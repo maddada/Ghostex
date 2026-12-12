@@ -356,8 +356,10 @@ fn is_project_file(path: &str, cwd: Option<&str>) -> bool {
 }
 
 /// A shell command that builds or tests (cargo build/test, bun run, npm, xcodebuild and the like).
-/// A `ghostex` call and `cargo xtask` (coordinators run `cargo xtask rebuild`) never count.
-fn builds_or_tests(command: &str) -> bool {
+/// A `ghostex` call never counts; `cargo xtask` is exempt on v1 coordinators, while v2 coordinators
+/// offload local rebuilds/builds (`cargo xtask rebuild|start|build|test`) to a reusable worker
+/// thread (`Q1095 offload-linux-rebuilds`).
+fn builds_or_tests_for(command: &str, is_v2: bool) -> bool {
     const BUILDS: [&str; 16] = [
         "cargo build",
         "cargo test",
@@ -376,10 +378,26 @@ fn builds_or_tests(command: &str) -> bool {
         "go build",
         "go test",
     ];
+    const V2_XTASK_BUILDS: [&str; 5] = [
+        "cargo xtask rebuild",
+        "cargo xtask start",
+        "cargo xtask build",
+        "cargo xtask test",
+        "cargo xtask typecheck",
+    ];
     command.split(['\n', ';', '|', '&']).any(|part| {
         let part = part.trim();
-        !part.starts_with("ghostex")
-            && !part.contains("cargo xtask")
+        if part.starts_with("ghostex") {
+            return false;
+        }
+        if is_v2
+            && V2_XTASK_BUILDS
+                .iter()
+                .any(|build| part.starts_with(build) || part.contains(&format!(" {build}")))
+        {
+            return true;
+        }
+        !part.contains("cargo xtask")
             && BUILDS
                 .iter()
                 .any(|build| part.starts_with(build) || part.contains(&format!(" {build}")))
@@ -388,7 +406,7 @@ fn builds_or_tests(command: &str) -> bool {
 
 /// The newest turn did the work itself: it edited its project's files or ran a build or test, and
 /// started no thread.
-fn worked_itself(messages: &[SessionChatMessage], session: &Value) -> bool {
+fn worked_itself(messages: &[SessionChatMessage], session: &Value, is_v2: bool) -> bool {
     let Some(calls) = turn_tool_calls(messages) else {
         return false;
     };
@@ -399,7 +417,7 @@ fn worked_itself(messages: &[SessionChatMessage], session: &Value) -> bool {
             if command.contains("start-thread") {
                 return false;
             }
-            worked |= builds_or_tests(&command);
+            worked |= builds_or_tests_for(&command, is_v2);
         }
         worked |= edited_files(name, input)
             .iter()
@@ -1061,7 +1079,7 @@ pub fn coordinator_drift_delivery(
                 if asks_in_text(&reply) && !asked_this_turn(db, key) {
                     slips.push(DriftSlip::AskedInText);
                 }
-                if worked_itself(&messages, session) {
+                if worked_itself(&messages, session, is_v2) {
                     let server_id = session
                         .get("serverId")
                         .and_then(Value::as_str)
@@ -1071,8 +1089,11 @@ pub fn coordinator_drift_delivery(
                         slips.push(DriftSlip::WorkedItself);
                     }
                 }
-                // GBots reply in plain short text (gbots/playbook.md "How you reply").
-                if crate::agents::coordinator_marks_replies(paths)
+                // GBots and Coordinator v2 sessions reply in plain short sentences
+                // (gbots/playbook.md "How you reply", Q1096 `plain-short-replies`); only v1
+                // coordinators still use legacy Marked handovers sections.
+                if !is_v2
+                    && crate::agents::coordinator_marks_replies(paths)
                     && !crate::agents::is_gbot_chat(
                         session.get("runtimeSettings").and_then(Value::as_object),
                     )

@@ -3537,9 +3537,15 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     }
     // A coordinator's Codex starts without native subagents (multi_agent / multi_agent_v2) so it
     // starts Ghostex worker threads instead; worker threads keep their subagents
-    // (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs).
+    // (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs). Coordinator v2 also drops
+    // unused lean Codex features to slim its context floor (Q1094).
     if crate::coordinators::launched_as_coordinator() {
-        for feat in crate::agents::coordinator_codex_disabled_features() {
+        let disabled = if crate::coordinators::launched_as_v2_coordinator() {
+            crate::agents::coordinator_v2_codex_disabled_features()
+        } else {
+            crate::agents::coordinator_codex_disabled_features()
+        };
+        for feat in disabled {
             if !argv
                 .windows(2)
                 .any(|pair| pair[0] == "--disable" && pair[1] == feat)

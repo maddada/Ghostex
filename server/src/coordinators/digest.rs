@@ -30,7 +30,12 @@ const UNLINKED_PAGES_MAX: usize = 25;
 const UNLINKED_PAGE_TTL_SECS: i64 = 24 * 3600;
 const UNLINKED_THREAD_TITLE_MAX_CHARS: usize = 50;
 const UNLINKED_PAGE_TITLE_MAX_CHARS: usize = 90;
-const SELF_ACTION_TTL: Duration = Duration::from_secs(6 * 3600);
+const SELF_ACTION_TTL_MS: i64 = 6 * 3600 * 1_000;
+/// Keep a consumed `item done` self-action remembered briefly so a thread's short wrap-up turn
+/// ("nothing to push", "branch deleted") does not wake its v2 coordinator right after finishing
+/// (`Q1095 persist-self-actions`).
+const RECENT_DONE_TTL_MS: i64 = 15 * 60 * 1_000;
+const SELF_ACTIONS_METADATA_KEY: &str = "coordinators.threadSelfActions.v1";
 const FORWARDED_ECHO_TTL: Duration = Duration::from_secs(120);
 
 static DIGEST_LOCK: Mutex<()> = Mutex::new(());
@@ -451,9 +456,21 @@ pub(crate) fn pending_unlinked_pages_note(
 }
 
 /// Inbox-facing actions a worker thread performed directly during its current turn.
-#[derive(Clone, Debug)]
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User picked `persist-self-actions` (Q1095) after the 74-hour `Ghostex PM v2` audit showed two
+/// quiet-finish leaks: (1) keeping self-actions in RAM only lost them whenever `gxserver` restarted
+/// during a rebuild, waking the coordinator on every in-flight worker finish; (2) deleting the
+/// entry on turn 1 let a worker's short wrap-up turn ("nothing to push") wake the coordinator right
+/// after `item done`. Entries now persist in SQLite `metadata` (`coordinators.threadSelfActions.v1`)
+/// with epoch timestamps, and consumed `item done` records stay for `RECENT_DONE_TTL_MS` so quiet
+/// post-done wrap-up turns stay silent unless a new open item or blocker appears.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ThreadTurnSelfAction {
-    pub updated_at: Instant,
+    pub updated_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumed_at_ms: Option<i64>,
     pub item_done_ref: Option<String>,
     pub item_done_title: Option<String>,
     pub item_done_summary: Option<String>,
@@ -463,23 +480,6 @@ pub struct ThreadTurnSelfAction {
     pub asks: Vec<(String, String, String, bool)>,
     pub status_notes: Vec<String>,
     pub wake_requested: bool,
-}
-
-impl Default for ThreadTurnSelfAction {
-    fn default() -> Self {
-        Self {
-            updated_at: Instant::now(),
-            item_done_ref: None,
-            item_done_title: None,
-            item_done_summary: None,
-            item_done_landed: None,
-            status_pages: Vec::new(),
-            question_pages: Vec::new(),
-            asks: Vec::new(),
-            status_notes: Vec::new(),
-            wake_requested: false,
-        }
-    }
 }
 
 impl ThreadTurnSelfAction {
@@ -492,22 +492,133 @@ impl ThreadTurnSelfAction {
     pub fn posted_status_to_inbox(&self) -> bool {
         !self.status_pages.is_empty() || !self.status_notes.is_empty()
     }
+
+    fn is_active(&self, now_ms: i64) -> bool {
+        self.consumed_at_ms.is_none()
+            && now_ms.saturating_sub(self.updated_at_ms) < SELF_ACTION_TTL_MS
+    }
+
+    fn is_recent_done(&self, now_ms: i64) -> bool {
+        self.consumed_at_ms
+            .is_some_and(|at| now_ms.saturating_sub(at) < RECENT_DONE_TTL_MS)
+            && self.item_done_ref.is_some()
+            && !self.wake_requested
+    }
+
+    fn keep_in_store(&self, now_ms: i64) -> bool {
+        self.is_active(now_ms) || self.is_recent_done(now_ms)
+    }
 }
 
-fn self_actions_map() -> &'static Mutex<HashMap<SessionKey, ThreadTurnSelfAction>> {
-    static MAP: OnceLock<Mutex<HashMap<SessionKey, ThreadTurnSelfAction>>> = OnceLock::new();
-    MAP.get_or_init(Default::default)
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedSelfActionEntry {
+    project_id: String,
+    session_id: String,
+    action: ThreadTurnSelfAction,
+}
+
+#[derive(Default)]
+struct SelfActionsStore {
+    paths: Option<crate::paths::GxserverPaths>,
+    map: HashMap<SessionKey, ThreadTurnSelfAction>,
+}
+
+fn self_actions_store() -> &'static Mutex<SelfActionsStore> {
+    static STORE: OnceLock<Mutex<SelfActionsStore>> = OnceLock::new();
+    STORE.get_or_init(Default::default)
+}
+
+fn now_epoch_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn save_self_actions_snapshot(
+    paths: &crate::paths::GxserverPaths,
+    map: &HashMap<SessionKey, ThreadTurnSelfAction>,
+    now_ms: i64,
+) {
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
+        return;
+    };
+    let mut entries: Vec<PersistedSelfActionEntry> = map
+        .iter()
+        .filter(|(_, action)| action.keep_in_store(now_ms))
+        .map(
+            |((project_id, session_id), action)| PersistedSelfActionEntry {
+                project_id: project_id.clone(),
+                session_id: session_id.clone(),
+                action: action.clone(),
+            },
+        )
+        .collect();
+    entries.sort_by(|a, b| (&a.project_id, &a.session_id).cmp(&(&b.project_id, &b.session_id)));
+    let _ = if entries.is_empty() {
+        db.execute(
+            "DELETE FROM metadata WHERE key = ?1",
+            [SELF_ACTIONS_METADATA_KEY],
+        )
+    } else {
+        let Ok(raw) = serde_json::to_string(&entries) else {
+            return;
+        };
+        db.execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+            rusqlite::params![SELF_ACTIONS_METADATA_KEY, raw, now_iso()],
+        )
+    };
+}
+
+/// Loads persisted worker self-actions at supervisor startup and binds SQLite persistence to
+/// `paths`, so a `gxserver` restart never forgets an in-flight `item done` or direct ask.
+pub fn load_thread_self_actions(paths: &crate::paths::GxserverPaths) {
+    let now_ms = now_epoch_ms();
+    let loaded: HashMap<SessionKey, ThreadTurnSelfAction> =
+        crate::storage::open_gxserver_database(paths)
+            .ok()
+            .and_then(|db| {
+                db.query_row(
+                    "SELECT value FROM metadata WHERE key = ?1",
+                    [SELF_ACTIONS_METADATA_KEY],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
+            })
+            .and_then(|raw| serde_json::from_str::<Vec<PersistedSelfActionEntry>>(&raw).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|entry| entry.action.keep_in_store(now_ms))
+            .map(|entry| ((entry.project_id, entry.session_id), entry.action))
+            .collect();
+    let mut store = self_actions_store()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    store.paths = Some(paths.clone());
+    for (key, action) in loaded {
+        store.map.entry(key).or_insert(action);
+    }
 }
 
 fn update_self_action(thread: &SessionKey, f: impl FnOnce(&mut ThreadTurnSelfAction)) {
-    let mut map = self_actions_map()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let now = Instant::now();
-    map.retain(|_, entry| now.duration_since(entry.updated_at) < SELF_ACTION_TTL);
-    let entry = map.entry(thread.clone()).or_default();
-    entry.updated_at = now;
-    f(entry);
+    let (snapshot_paths, snapshot_map, now_ms) = {
+        let mut store = self_actions_store()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now_ms = now_epoch_ms();
+        store.map.retain(|_, entry| entry.keep_in_store(now_ms));
+        let entry = store.map.entry(thread.clone()).or_default();
+        if entry.consumed_at_ms.is_some() {
+            *entry = ThreadTurnSelfAction::default();
+        }
+        entry.updated_at_ms = now_ms;
+        entry.consumed_at_ms = None;
+        f(entry);
+        (store.paths.clone(), store.map.clone(), now_ms)
+    };
+    if let Some(paths) = snapshot_paths {
+        save_self_actions_snapshot(&paths, &snapshot_map, now_ms);
+    }
 }
 
 pub fn note_thread_item_done(
@@ -573,33 +684,38 @@ pub fn note_thread_status_posted(thread: &SessionKey, title: &str) {
 }
 
 pub fn peek_thread_published_status_page(thread: &SessionKey) -> bool {
-    let map = self_actions_map()
+    let store = self_actions_store()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.get(thread).is_some_and(|entry| {
-        Instant::now().duration_since(entry.updated_at) < SELF_ACTION_TTL
-            && !entry.status_pages.is_empty()
-    })
+    let now_ms = now_epoch_ms();
+    store
+        .map
+        .get(thread)
+        .is_some_and(|entry| entry.is_active(now_ms) && !entry.status_pages.is_empty())
 }
 
 /// True when the worker already published any Live page (status or question) this turn.
 pub fn peek_thread_published_any_page(thread: &SessionKey) -> bool {
-    let map = self_actions_map()
+    let store = self_actions_store()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.get(thread).is_some_and(|entry| {
-        Instant::now().duration_since(entry.updated_at) < SELF_ACTION_TTL
+    let now_ms = now_epoch_ms();
+    store.map.get(thread).is_some_and(|entry| {
+        entry.is_active(now_ms)
             && (!entry.status_pages.is_empty() || !entry.question_pages.is_empty())
     })
 }
 
-/// Question Live page ids the worker published directly this turn (still inside `SELF_ACTION_TTL`).
+/// Question Live page ids the worker published directly this turn (still inside `SELF_ACTION_TTL_MS`).
 pub fn peek_thread_published_question_page_ids(thread: &SessionKey) -> Vec<String> {
-    let map = self_actions_map()
+    let store = self_actions_store()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.get(thread)
-        .filter(|entry| Instant::now().duration_since(entry.updated_at) < SELF_ACTION_TTL)
+    let now_ms = now_epoch_ms();
+    store
+        .map
+        .get(thread)
+        .filter(|entry| entry.is_active(now_ms))
         .map(|entry| {
             entry
                 .question_pages
@@ -615,11 +731,12 @@ pub fn peek_thread_published_question_page_ids(thread: &SessionKey) -> Vec<Strin
 /// force an extra worker turn nor wrap the final reply into a duplicate fallback status page
 /// (CDXC:Coordinators 2026-12-09 in stop_guard.rs).
 pub fn peek_thread_handled_status(thread: &SessionKey) -> bool {
-    let map = self_actions_map()
+    let store = self_actions_store()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.get(thread).is_some_and(|entry| {
-        Instant::now().duration_since(entry.updated_at) < SELF_ACTION_TTL
+    let now_ms = now_epoch_ms();
+    store.map.get(thread).is_some_and(|entry| {
+        entry.is_active(now_ms)
             && (entry.item_done_ref.is_some()
                 || !entry.status_pages.is_empty()
                 || !entry.question_pages.is_empty()
@@ -628,11 +745,74 @@ pub fn peek_thread_handled_status(thread: &SessionKey) -> bool {
 }
 
 pub fn take_thread_self_actions(thread: &SessionKey) -> Option<ThreadTurnSelfAction> {
-    let mut map = self_actions_map()
+    let (taken, snapshot_paths, snapshot_map, now_ms) = {
+        let mut store = self_actions_store()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now_ms = now_epoch_ms();
+        let taken = match store.map.get_mut(thread) {
+            Some(entry) if entry.is_active(now_ms) => {
+                let copy = entry.clone();
+                if entry.item_done_ref.is_some() && !entry.wake_requested {
+                    entry.consumed_at_ms = Some(now_ms);
+                } else {
+                    store.map.remove(thread);
+                }
+                Some(copy)
+            }
+            _ => None,
+        };
+        if taken.is_some() {
+            store.map.retain(|_, entry| entry.keep_in_store(now_ms));
+            (taken, store.paths.clone(), store.map.clone(), now_ms)
+        } else {
+            (None, None, HashMap::new(), now_ms)
+        }
+    };
+    if let Some(paths) = snapshot_paths {
+        save_self_actions_snapshot(&paths, &snapshot_map, now_ms);
+    }
+    taken
+}
+
+/// If `thread` recently completed an item cleanly via `item done` (consumed within
+/// `RECENT_DONE_TTL_MS`), returns `(item_ref, summary)` so a follow-up wrap-up turn ("nothing to
+/// push") stays quiet on v2 coordinators when the thread has no new open work item.
+pub fn recent_thread_done_ref(thread: &SessionKey) -> Option<(String, String)> {
+    let store = self_actions_store()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.remove(thread)
-        .filter(|entry| Instant::now().duration_since(entry.updated_at) < SELF_ACTION_TTL)
+    let now_ms = now_epoch_ms();
+    let entry = store.map.get(thread)?;
+    if !entry.is_recent_done(now_ms) {
+        return None;
+    }
+    Some((
+        entry.item_done_ref.clone()?,
+        entry.item_done_summary.clone().unwrap_or_default(),
+    ))
+}
+
+/// Clears any remembered `recent_done` marker for `thread` when new work starts on it.
+pub fn clear_thread_recent_done(thread: &SessionKey) {
+    let (snapshot_paths, snapshot_map, now_ms) = {
+        let mut store = self_actions_store()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if store
+            .map
+            .get(thread)
+            .is_some_and(|entry| entry.consumed_at_ms.is_some())
+        {
+            store.map.remove(thread);
+            (store.paths.clone(), store.map.clone(), now_epoch_ms())
+        } else {
+            (None, HashMap::new(), 0)
+        }
+    };
+    if let Some(paths) = snapshot_paths {
+        save_self_actions_snapshot(&paths, &snapshot_map, now_ms);
+    }
 }
 
 #[derive(Clone, Debug)]

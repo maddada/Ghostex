@@ -569,6 +569,7 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
     let _ = coordinators::ensure_coordinator_role_file(&state.paths);
     let mut initial_memory = SupervisorMemory::default();
     initial_memory.held_reports = coordinators::load_held_reports(&state.paths);
+    coordinators::load_thread_self_actions(&state.paths);
     init_report_retry(
         state.paths.clone(),
         state.metadata.server_id.as_str(),
@@ -1283,19 +1284,40 @@ fn supervise(
             }
             ThreadState::Finished | ThreadState::Sleeping => {
                 idle_wait_report(db, memory, &thread, &session, turn_open, now).or_else(|| {
-                    let held = memory.held_reports.get(&key)?;
-                    if held.is_empty() {
+                    let (max_age_reached, idle_flush_due) = {
+                        let held = memory.held_reports.get(&key)?;
+                        if held.is_empty() {
+                            return None;
+                        }
+                        let oldest_held_at =
+                            held.first().map(|item| item.held_at_ms).unwrap_or(now);
+                        let last_held_at = held.last().map(|item| item.held_at_ms).unwrap_or(now);
+                        let max_age_reached =
+                            now - oldest_held_at >= coordinators::held_report_max_age_ms();
+                        let idle_flush_due =
+                            crate::presentation::session_background_work_detected_at(&session)
+                                .is_none()
+                                && now - last_held_at >= coordinators::held_report_idle_flush_ms();
+                        (max_age_reached, idle_flush_due)
+                    };
+                    if !(max_age_reached || idle_flush_due) {
                         return None;
                     }
-                    let oldest_held_at = held.first().map(|item| item.held_at_ms).unwrap_or(now);
-                    let last_held_at = held.last().map(|item| item.held_at_ms).unwrap_or(now);
-                    let max_age_reached =
-                        now - oldest_held_at >= coordinators::held_report_max_age_ms();
-                    let idle_flush_due =
-                        crate::presentation::session_background_work_detected_at(&session)
-                            .is_none()
-                            && now - last_held_at >= coordinators::held_report_idle_flush_ms();
-                    (max_age_reached || idle_flush_due).then_some(ReportKind::HeldIdleFlush)
+                    // CDXC:Coordinators 2026-12-12 DECISION (`Q1095 hold-polling-turns`):
+                    // On v2 coordinators, intermediate polling/in-between turns already update the
+                    // passive digest when held and must not flush into a coordinator wake-up after
+                    // 10/30 minutes while CI, TestFlight, or builds are still running. Prune stale
+                    // held entries quietly; genuine stalls/unfinished waits still wake via
+                    // `idle_wait_report` round 2+. v1 coordinators keep `HeldIdleFlush` unchanged.
+                    if coordinators::is_coordinator_v2(db, &coordinator_key) {
+                        memory.held_reports.remove(&key);
+                        memory.held_reports_version = memory.held_reports_version.saturating_add(1);
+                        let snapshot = memory.held_reports.clone();
+                        let version = memory.held_reports_version;
+                        coordinators::save_held_reports_versioned(&state.paths, &snapshot, version);
+                        return None;
+                    }
+                    Some(ReportKind::HeldIdleFlush)
                 })
             }
             _ => None,
@@ -2263,14 +2285,33 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             )
                         })
                         .unwrap_or_default();
-                    let (save_state, thread, settled_text) =
-                        (state.clone(), report.thread.clone(), held_text.clone());
+                    let (save_state, thread, settled_text, digest_coord, sender_title) = (
+                        state.clone(),
+                        report.thread.clone(),
+                        held_text.clone(),
+                        coordinator.clone(),
+                        report.sender.title.clone(),
+                    );
                     let _ = tokio::task::spawn_blocking(move || {
                         coordinators::save_held_reports_versioned(
                             &save_state.paths,
                             &held_snapshot,
                             held_version,
                         );
+                        if let Ok(db) = open_gxserver_database(&save_state.paths) {
+                            if coordinators::is_coordinator_v2(&db, &digest_coord) {
+                                let excerpt = coordinators::report_headline(&settled_text, 140);
+                                if !excerpt.is_empty() {
+                                    coordinators::record_coordinator_digest(
+                                        &db,
+                                        &digest_coord,
+                                        &format!(
+                                            "Thread \"{sender_title}\" still in progress: {excerpt}"
+                                        ),
+                                    );
+                                }
+                            }
+                        }
                         settle_report(&save_state, &thread, Some(&settled_text), None, false);
                     })
                     .await;
@@ -2638,7 +2679,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                 )),
                             )
                             } else if let Some(ref done_ref) = action.item_done_ref {
-                                let (has_waiter, has_unshown_page, open_ask_tags) = {
+                                let (
+                                    unblocked_waiters,
+                                    still_waiting,
+                                    has_unshown_page,
+                                    open_ask_tags,
+                                ) = {
                                     let wait_state = state.clone();
                                     let coord_key = coordinator.clone();
                                     let th_key = report.thread.key();
@@ -2646,17 +2692,19 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     tokio::task::spawn_blocking(move || {
                                         let Ok(db) = open_gxserver_database(&wait_state.paths)
                                         else {
-                                            return (false, false, Vec::new());
+                                            return (Vec::new(), Vec::new(), false, Vec::new());
                                         };
+                                        let thread_rows =
+                                            coordinators::cached_thread_rows(&coord_key);
+                                        let (unblocked, waiting) =
+                                            coordinators::waiters_after_item_done(
+                                                &db,
+                                                &coord_key,
+                                                &thread_rows,
+                                                &target_ref,
+                                            );
                                         let items = coordinators::list_work_items(&db, &coord_key)
                                             .unwrap_or_default();
-                                        let waiter = items.iter().any(|it| {
-                                            it.dropped_at.is_none()
-                                                && it.finished_at.is_none()
-                                                && it.waits.iter().any(|w| {
-                                                    w.on.trim().eq_ignore_ascii_case(&target_ref)
-                                                })
-                                        });
                                         // GitHub #1499 (Q1064): keep a worker thread open while an
                                         // ask it posted (`needs-you add`) is still unanswered,
                                         // including on the work item it just finished.
@@ -2678,15 +2726,17 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                             &db, &coord_key, &th_key,
                                         )
                                         .is_some();
-                                        (waiter, unshown, open_asks)
+                                        (unblocked, waiting, unshown, open_asks)
                                     })
                                     .await
                                     .unwrap_or((
-                                        false,
+                                        Vec::new(),
+                                        Vec::new(),
                                         false,
                                         Vec::new(),
                                     ))
                                 };
+                                let has_waiter = !unblocked_waiters.is_empty();
                                 let quiet_done = !action.wake_requested
                                     && !has_waiter
                                     && !has_unshown_page
@@ -2695,7 +2745,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                 let auto_resolve = open_ask_tags.is_empty();
                                 let summary =
                                     action.item_done_summary.as_deref().unwrap_or_default();
-                                let state_note = if auto_resolve {
+                                let mut state_note = if auto_resolve {
                                     "status posted, auto-resolved".to_string()
                                 } else {
                                     format!(
@@ -2703,6 +2753,14 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                         open_ask_tags.join(", ")
                                     )
                                 };
+                                if !still_waiting.is_empty() {
+                                    let waiting_parts: Vec<String> = still_waiting
+                                        .iter()
+                                        .map(|(wref, rem)| format!("{wref} still waits on {rem}"))
+                                        .collect();
+                                    state_note.push_str("; ");
+                                    state_note.push_str(&waiting_parts.join(", "));
+                                }
                                 (
                                     quiet_done,
                                     auto_resolve,
@@ -2713,6 +2771,62 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                         )
                                     }),
                                 )
+                            } else {
+                                (false, false, None)
+                            }
+                        } else if let Some((recent_ref, _)) =
+                            coordinators::recent_thread_done_ref(&report.thread.key())
+                        {
+                            // CDXC:Coordinators 2026-12-12 DECISION (`Q1095 persist-self-actions`):
+                            // A worker that just completed its item cleanly and emits a short
+                            // wrap-up turn ("nothing to push", "branch cleaned") without any new
+                            // open work item, blocker, error, PR, or unshown page stays quiet in
+                            // the passive digest instead of waking the v2 coordinator.
+                            let has_open_item_or_unshown = {
+                                let check_state = state.clone();
+                                let coord_key = coordinator.clone();
+                                let th_key = report.thread.key();
+                                tokio::task::spawn_blocking(move || {
+                                    let Ok(db) = open_gxserver_database(&check_state.paths) else {
+                                        return true;
+                                    };
+                                    let items = coordinators::list_work_items(&db, &coord_key)
+                                        .unwrap_or_default();
+                                    let has_open = items.iter().any(|it| {
+                                        it.dropped_at.is_none()
+                                            && it.finished_at.is_none()
+                                            && it.status != "finished"
+                                            && it.has_thread(&th_key.0, &th_key.1)
+                                    });
+                                    let unshown = coordinators::unshown_page_title_for_thread(
+                                        &db, &coord_key, &th_key,
+                                    )
+                                    .is_some();
+                                    has_open || unshown
+                                })
+                                .await
+                                .unwrap_or(true)
+                            };
+                            let quiet_followup = !has_open_item_or_unshown
+                                && !needs_coord
+                                && !had_page_failure
+                                && !coordinators::report_needs_user_or_blocked(reply_str)
+                                && !coordinators::reply_has_blocker_error_or_pr(reply_str)
+                                && !crate::visual_pages::has_page_blocks(reply_str);
+                            if quiet_followup {
+                                let excerpt = coordinators::report_headline(reply_str, 120);
+                                let line = if excerpt.is_empty() {
+                                    format!(
+                                        "Thread \"{}\" wrapped up after completing {recent_ref}",
+                                        report.sender.title
+                                    )
+                                } else {
+                                    format!(
+                                        "Thread \"{}\" wrapped up after completing {recent_ref}: {excerpt}",
+                                        report.sender.title
+                                    )
+                                };
+                                (true, false, Some(line))
                             } else {
                                 (false, false, None)
                             }
@@ -4916,7 +5030,10 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
 
 /// Returns true when a worker thread's final reply signals an unhandled blocker or failure
 /// that should still wake the coordinator even if the thread marked its item done.
-fn reply_needs_coordinator_attention(reply: &str, already_opened_holding_ask: bool) -> bool {
+pub(super) fn reply_needs_coordinator_attention(
+    reply: &str,
+    already_opened_holding_ask: bool,
+) -> bool {
     let lower = reply.to_ascii_lowercase();
     for line in lower.lines() {
         let trimmed = line.trim();

@@ -34,6 +34,8 @@ use super::records::{read_coordinator, read_thread};
 
 /// `coordinator` for a coordinator's own agent, `thread` for a thread's.
 pub const COORDINATOR_ROLE_ENV: &str = "GHOSTEX_COORDINATOR_ROLE";
+/// `v2` for a Coordinator v2 session's own agent, omitted for v1 coordinators and non-coordinators.
+pub const COORDINATOR_GENERATION_ENV: &str = "GHOSTEX_COORDINATOR_GENERATION";
 /// A thread's coordinator, as its global session ref (`S1:P1abc:G1abc`).
 pub const COORDINATOR_SESSION_ENV: &str = "GHOSTEX_COORDINATOR_SESSION";
 
@@ -129,7 +131,12 @@ pub fn coordinator_launch_environment(
     resolve_global_ref: impl Fn(&str, &str) -> Option<String>,
 ) -> Vec<(&'static str, String)> {
     if matches!(read_coordinator(db, project_id, session_id), Ok(Some(_))) {
-        return vec![(COORDINATOR_ROLE_ENV, "coordinator".to_string())];
+        let mut environment = vec![(COORDINATOR_ROLE_ENV, "coordinator".to_string())];
+        let key = (project_id.to_string(), session_id.to_string());
+        if super::v2_rollout::is_coordinator_v2(db, &key) {
+            environment.push((COORDINATOR_GENERATION_ENV, "v2".to_string()));
+        }
+        return environment;
     }
     let coordinator_ref = match read_thread(db, project_id, session_id) {
         Ok(Some(thread)) => Some(resolve_global_ref(
