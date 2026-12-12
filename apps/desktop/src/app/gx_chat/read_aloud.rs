@@ -334,15 +334,17 @@ fn sent() -> std::sync::MutexGuard<'static, Sent> {
 }
 
 /// The chat on screen changed (`setOnScreen`): its retention key, or none.
-pub(crate) fn read_aloud_on_screen(key: Option<String>) {
-    {
+pub(crate) fn read_aloud_on_screen(key: Option<&str>) {
+    let owned = {
         let mut sent = sent();
-        if sent.on_screen == key {
+        if sent.on_screen.as_deref() == key {
             return;
         }
-        sent.on_screen = key.clone();
-    }
-    super::worker::send_read_aloud(ReadAloudInput::OnScreen(key));
+        let owned = key.map(str::to_owned);
+        sent.on_screen = owned.clone();
+        owned
+    };
+    super::worker::send_read_aloud(ReadAloudInput::OnScreen(owned));
 }
 
 /// A voice agent conversation opened or ended (`setVoiceConversation`).
