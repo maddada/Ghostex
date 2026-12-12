@@ -276,8 +276,12 @@ impl GhostexGpuiApp {
                         .unwrap_or(false)
             })
         };
+        let page_url = self
+            .native_docs_active_page()
+            .map(|page| page.url.clone())
+            .unwrap_or_default();
         self.native_docs.page_dictation =
-            crate::app::page_dictation::PageDictation::attach(&surface, shown, cx);
+            crate::app::page_dictation::PageDictation::attach(&surface, shown, page_url, cx);
         Ok(surface)
     }
 

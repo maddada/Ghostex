@@ -62,6 +62,13 @@ pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
     out.push_str(THEME_STYLE);
     out.push_str(PAGE_BOOTSTRAP);
     out.push_str(MEDIA_SCRIPT);
+    out.push_str(concat!(
+        "<style>",
+        include_str!("videos/player.css"),
+        "</style><script>",
+        include_str!("videos/player.js"),
+        "</script>"
+    ));
     out.push_str(PAGE_API);
     out.push_str(at_state);
     out.push_str(KIT_STYLE);

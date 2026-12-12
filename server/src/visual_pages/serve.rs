@@ -247,6 +247,10 @@ fn served_policy(id: &str, host: Option<&str>, assets: bool) -> String {
                 "connect-src https: 'self'",
                 &format!("connect-src https: http://{host}{VISUAL_PAGE_ROUTE_PREFIX}{id}/"),
             );
+            let policy = policy.replace(
+                "media-src data: blob: https:",
+                &format!("media-src data: blob: https: http://{host}/visual/video/"),
+            );
             if assets {
                 policy.replace(
                     "img-src data: blob: https:",

@@ -9,6 +9,8 @@ use gpui::{Corners, CursorStyle, KeyUpEvent, MouseMoveEvent, SharedString};
 mod site_prompt;
 pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_browser};
 
+#[path = "live_video.rs"]
+mod live_video;
 #[path = "cef_surface_picture.rs"]
 mod picture;
 
@@ -75,6 +77,9 @@ pub(crate) struct CefSurface {
     dev_tools_drag: Option<(f32, f32)>,
     /// The width of the pane's row DevTools shares, from the last paint.
     dev_tools_row_width: Rc<std::cell::Cell<f32>>,
+    /// A pressed Live page movie stays within the last placed page in either viewer.
+    video: live_video::Playback,
+    pub(crate) video_bounds: std::cell::Cell<Option<(gpui::AnyWindowHandle, Bounds<Pixels>)>>,
     /// A windowless page (Windowless web views on): its picture and pointer (page_frame.rs), and
     /// DevTools' beside it.
     frame: SharedPageFrame,
@@ -332,6 +337,8 @@ impl CefSurface {
             dev_tools_fraction: crate::cef::DEFAULT_DEVTOOLS_FRACTION,
             dev_tools_drag: None,
             dev_tools_row_width: Rc::new(std::cell::Cell::new(0.0)),
+            video: Default::default(),
+            video_bounds: Default::default(),
             frame,
             dev_tools_frame: PageFrame::shared(),
             dev_tools_focus: cx.focus_handle().tab_stop(false),
@@ -364,6 +371,7 @@ impl CefSurface {
     }
 
     pub(crate) fn load_url(&mut self, url: &str) {
+        self.stop_page_video();
         self.picture.borrow_mut().invalidate();
         self.browser.load_url(url);
     }
@@ -828,6 +836,8 @@ impl CefSurface {
                 .set_motion_hidden(true, std::time::Duration::ZERO);
         }
         if !visible {
+            self.stop_page_video();
+            self.video_bounds.set(None);
             self.picture.borrow_mut().page_hidden();
         }
         if visible {
@@ -882,7 +892,11 @@ impl CefSurface {
         script: &str,
         cx: &mut gpui::App,
     ) -> Option<PageBridge> {
-        let installed = surface.read(cx).browser.install_page_bridge_script(script);
+        let reader = uuid::Uuid::new_v4();
+        let installed = surface
+            .read(cx)
+            .browser
+            .install_page_bridge_script(script, reader);
         support_logs::append_for_scenario(
             support_logs::GpuiSupportLog::SidebarRefresh,
             "native.sidebar.refresh",
@@ -896,9 +910,9 @@ impl CefSurface {
         let surface = surface.downgrade();
         let driver = cx.spawn(async move |cx| {
             loop {
-                let Ok(Some(answer)) =
-                    surface.update(cx, |surface, _| surface.browser.wait_for_page_messages())
-                else {
+                let Ok(Some(answer)) = surface.update(cx, |surface, _| {
+                    surface.browser.wait_for_page_messages(reader)
+                }) else {
                     return;
                 };
                 let answer = answer.await;
@@ -1283,6 +1297,10 @@ impl Element for CefElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        self.parent
+            .read(cx)
+            .video_bounds
+            .set(Some((gpui::Window::window_handle(window), bounds)));
         if self.browser.is_windowless() {
             if !self.parent.read(cx).visible {
                 self.browser.set_visible(false);

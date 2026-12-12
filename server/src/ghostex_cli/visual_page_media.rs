@@ -1,10 +1,6 @@
-//! The video and audio check `ghostex show` and `ghostex visual check` run on a prepared page: a
-//! `<video>`, `<audio>` or `<source>` that still holds an H.264 or HEVC MP4 or MOV (or AAC sound)
-//! after the publish step's conversion (visual_pages/videos/) plays as a blank box in Ghostex's
-//! page viewer, so the agent is told to convert it to WebM.
-//!
-//! CDXC:SessionChat 2026-12-12 WHY:
-//! Since the user's Live pages Q1409-Q1413 decisions (visual_pages/videos/embed.rs), MP4s up to 2 minutes are converted when the page is published and the rest become thumbnails with a Play link, which supersedes the 2026-12-03 "Guide + warning" decision for those. This warning now names only what that step left behind: an inline MP4 it could not convert, AAC sound, or anything on a computer without a converter. A data URI is decoded to read its codec (the MP4 sample entries `avc1`/`avc3`/`hvc1`/`hev1`, and `mp4a` for AAC sound), so an MP4 that already holds AV1 or VP9 with Opus is not flagged; a web address is flagged by its type or file extension alone.
+//! Compatibility advice for older viewers and computers without a suitable decoder.
+//! Local Live page recordings now use separate routes (Q11–13). Direct web
+//! addresses are never fetched here to identify a codec.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::io::{Read, Seek, SeekFrom};
@@ -45,7 +41,7 @@ pub(crate) fn media_warnings(html: &str) -> Vec<String> {
             .replace("{in}", &input)
             .replace("{out}", &output);
         warnings.push(format!(
-            "{name} {verdict}, which Ghostex's page viewer can't play (the reader sees a blank video). Convert it to WebM and use that: `{command}`."
+            "{name} {verdict}, which some viewers can’t decode. For wider support, use WebM with `{command}`."
         ));
     }
     warnings

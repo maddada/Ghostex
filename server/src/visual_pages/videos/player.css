@@ -1,0 +1,102 @@
+[data-gx-player] {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 10px;
+  background: #101116;
+  color: white;
+  min-height: 160px;
+}
+[data-gx-player] video {
+  display: block;
+  position: absolute !important;
+  inset: 0;
+  border-radius: inherit;
+}
+[data-gx-player] [hidden] {
+  display: none !important;
+}
+[data-gx-player] .gx-v-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 12px;
+  background: #080917bb;
+  color: white;
+  text-align: center;
+  font: 500 14px/1.35 var(--font-sans);
+  overflow: auto;
+}
+[data-gx-player] .gx-v-overlay strong {
+  color: white;
+  font-size: 19px;
+  font-weight: 650;
+  max-width: 100%;
+}
+[data-gx-player] .gx-v-actions,
+[data-gx-player] .gx-v-ready {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+}
+[data-gx-player] .gx-v-ready {
+  align-content: flex-end;
+  justify-content: flex-start;
+  background: linear-gradient(transparent 55%, #07091699);
+  padding: 14px;
+}
+[data-gx-player] .gx-v-ready span {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 3px #000;
+}
+[data-gx-player] button {
+  font: 600 14px/1.3 var(--font-sans);
+  border: 1px solid #ffffff70;
+  border-radius: 30px;
+  background: #242531;
+  color: white;
+  padding: 10px 15px;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+[data-gx-player] .gx-v-actions button:first-child {
+  background: #fff;
+  color: #141416;
+}
+[data-gx-player] button:hover {
+  filter: brightness(0.9);
+}
+[data-gx-player] button:focus-visible {
+  outline: 3px solid #91b7ff;
+  outline-offset: 2px;
+}
+[data-gx-player] button.gx-v-more {
+  position: absolute;
+  right: 7px;
+  top: 5px;
+  font-size: 13px;
+  padding: 5px 11px;
+  background: #14141bdf;
+  line-height: 16px;
+  letter-spacing: 1px;
+}
+[data-gx-player] .gx-v-back {
+  font-size: 13px;
+  padding: 6px 12px;
+}
+[data-gx-player].gx-v-native video {
+  visibility: hidden;
+}
+[data-gx-player]:has(.gx-v-overlay:not([hidden]):not(.gx-v-ready)) {
+  min-height: 224px;
+}

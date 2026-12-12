@@ -1377,6 +1377,14 @@ fn main() {
         .file(gpui_intro_video_web_view)
         .compile("ghostex_gpui_intro_video_web_view");
 
+    let live_video = manifest_dir.join("native/macos/GpuiLiveVideo.m");
+    println!("cargo:rerun-if-changed={}", live_video.display());
+    gpui_macos_objc_build()
+        .file(live_video)
+        .compile("ghostex_live_video");
+    println!("cargo:rustc-link-lib=framework=AVKit");
+    println!("cargo:rustc-link-lib=framework=CoreMedia");
+
     // The remote screen window's viewer (CDXC:RemoteScreen 2026-11-27 in the .m file).
     let gpui_remote_screen_web_view = manifest_dir.join("native/macos/GpuiRemoteScreenWebView.m");
     println!(

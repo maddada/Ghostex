@@ -42,12 +42,20 @@ pub(crate) struct PreparedPage {
     pub(crate) media: super::videos::MediaReport,
 }
 
-/// Readies an agent's HTML file for publishing: local images become data URIs, videos are
-/// embedded and converted (videos/), and `<head>`
+/// Readies an agent's HTML file for publishing: local images become data URIs, recordings are
+/// stored separately (videos/), and `<head>`
 /// starts with the charset and viewport (when the page has none), the content policy and the
 /// Ghostex theme.
 /// `base_dir` is the HTML file's own folder, which relative image paths resolve against.
 pub(crate) fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
+    prepare_document(source, base_dir, true)
+}
+
+pub(crate) fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
+    prepare_document(source, base_dir, false)
+}
+
+fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<PreparedPage, String> {
     let scan = scan_document(source);
     // Rows' Markdown first, so the images it names are embedded with the rest.
     let rows = super::pick_markdown::render_pick_markdown(source);
@@ -58,6 +66,7 @@ pub(crate) fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage
         &with_images,
         base_dir,
         VISUAL_PAGE_MAX_BYTES.saturating_sub(head_room),
+        live,
     )?;
     let html = inject_head(&with_media, &scan);
     if html.len() > VISUAL_PAGE_MAX_BYTES {
