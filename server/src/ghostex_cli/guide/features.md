@@ -3012,6 +3012,12 @@ signed in). Pi Agent, OMP, OpenCode, Hermes Agent, Kiro CLI, fx and Muse Code si
 in in their own app, so their card says what to run on the computer (Pi and OMP:
 run `pi` or `omp` and use `/login`; OpenCode: `opencode auth login`), and Try again
 restarts the chat and sends the message that failed once more.
+A chat on another computer signs in from wherever you press Sign in: your phone or
+your other computer opens the sign-in page itself and takes the code it ends on
+(Antigravity, Claude Code). Codex shows a one-time code to enter on its page; if
+your ChatGPT workspace has code sign-in turned off, Sign in another way opens
+Codex's usual page, and you paste the address its last page tried to load. Adding
+a Codex account from another device in Settings > Accounts works the same way.
 Ghostex supports OpenCode 2 (version 2.0 or newer); OpenCode 1 is not supported.
 OpenCode chats read and send through OpenCode's own background service instead
 of its terminal screen, and support streamed replies, reasoning, tool results,

@@ -50,6 +50,9 @@ pub(crate) struct FlowState {
     pub(crate) poll: Option<Task<()>>,
     /// The sign-in page of a sign-in on another computer was opened on this device.
     pub(crate) opened_url: bool,
+    /// A Codex sign-in on another computer runs the usual login (`codexBrowser`) instead of the
+    /// one-time code, after Sign in another way.
+    pub(crate) codex_browser: bool,
 }
 
 impl FlowState {
@@ -64,6 +67,7 @@ impl FlowState {
             code: String::new(),
             poll: None,
             opened_url: false,
+            codex_browser: false,
         }
     }
 }
@@ -269,6 +273,9 @@ impl AccountsTab {
         if !flow.email.trim().is_empty() {
             params["email"] = json!(flow.email.trim());
         }
+        if flow.codex_browser {
+            params["codexBrowser"] = json!(true);
+        }
         if let Some(account) = &account {
             if account.registered() {
                 params["accountId"] = json!(account.id());
@@ -324,6 +331,38 @@ impl AccountsTab {
                     }
                     page.ensure_flow_poll(&key, cx);
                     cx.notify();
+                });
+            },
+            cx,
+        );
+    }
+
+    /// Sign in another way: cancels a Codex one-time-code sign-in on another computer and starts
+    /// its usual login there, whose page's last address is pasted here (`codexBrowser`, see
+    /// CDXC:AgentProviders 2026-12-12 in server/src/agent_sign_in_address.rs).
+    fn sign_in_another_way(
+        &mut self,
+        key: &str,
+        job_id: Value,
+        account: Option<Account>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(flow) = self.flows.get_mut(key) else {
+            return;
+        };
+        flow.codex_browser = true;
+        flow.opened_url = false;
+        flow.code.clear();
+        flow.starting = true;
+        cx.notify();
+        let this = cx.weak_entity();
+        let key = key.to_string();
+        super::client::AccountsClient::call(
+            &self.client.clone(),
+            json!({ "operation": "setupCancel", "owner": ACCOUNT_SETUP_OWNER, "jobId": job_id }),
+            move |_, cx| {
+                let _ = this.update(cx, |page, cx| {
+                    page.start_flow(&key, "codex", account.clone(), None, cx)
                 });
             },
             cx,
@@ -421,6 +460,7 @@ impl AccountsTab {
             .and_then(|job| job["userCode"].as_str())
             .filter(|code| !code.is_empty())
             .map(str::to_string);
+        let takes_address = job.as_ref().is_some_and(|job| job["takesAddress"] == true);
         let status = job
             .as_ref()
             .and_then(|job| job["status"].as_str().map(str::to_string));
@@ -449,6 +489,8 @@ impl AccountsTab {
                         format!(
                             "Ghostex is starting the {label} sign-in on {name}. Its page opens here."
                         )
+                    } else if takes_address {
+                        "Sign in on the page that opened. Its last page won't load: copy that page's address from the address bar and paste it below.".to_string()
                     } else if user_code.is_some() {
                         "Enter the code below on the page that opened, then sign in. Ghostex finishes the rest.".to_string()
                     } else {
@@ -547,6 +589,37 @@ impl AccountsTab {
                     cx,
                 ));
             }
+            // CDXC:AgentProviders 2026-12-12: a Codex one-time code on another computer offers Sign
+            // in another way, for a ChatGPT workspace that has code sign-in turned off.
+            if user_code.is_some()
+                && !saving
+                && provider == "codex"
+                && let Some(job) = job.as_ref().filter(|job| job["fromAnotherDevice"] == true)
+            {
+                let other_key = key.clone();
+                let job_id = job["id"].clone();
+                let other_account = account.clone();
+                actions.push(settings_sized_button(
+                    p,
+                    SharedString::from(format!("{key}-sign-in-another-way")),
+                    "Sign in another way",
+                    None,
+                    None,
+                    SizedButtonVariant::Outline,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.sign_in_another_way(
+                            &other_key,
+                            job_id.clone(),
+                            other_account.clone(),
+                            cx,
+                        )
+                    },
+                    cx,
+                ));
+            }
             if let Some(user_code) = user_code.filter(|_| !saving) {
                 children.push(self.render_user_code(p, &key, user_code, cx));
             }
@@ -562,9 +635,42 @@ impl AccountsTab {
             }
             if !saving
                 && let Some(job) = job.as_ref()
+                && takes_address
+            {
+                children.push(self.render_code_box(
+                    p,
+                    &key,
+                    job,
+                    &code,
+                    ghostex_i18n::tr("Paste the address"),
+                    "http://localhost:1455/auth/callback?code=…",
+                    window,
+                    cx,
+                ));
+            } else if !saving
+                && let Some(job) = job.as_ref()
                 && output.as_deref().is_some_and(asks_for_code)
             {
-                children.push(self.render_code_box(p, &key, job, &code, window, cx));
+                children.push(self.render_code_box(
+                    p,
+                    &key,
+                    job,
+                    &code,
+                    ghostex_i18n::tr("If your browser shows a code, paste it here."),
+                    "Code",
+                    window,
+                    cx,
+                ));
+            }
+            // A refused code or address while the sign-in still waits (the reason gxserver gave).
+            if !error.is_empty() && job.is_some() {
+                children.push(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(hsla(p.destructive))
+                        .child(error.clone())
+                        .into_any_element(),
+                );
             }
         } else if status.as_deref() == Some("complete") {
             let email = job
@@ -716,13 +822,17 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    /// The code box: shown while the helper asks for a code the browser displays.
+    /// The code box: shown while the helper asks for a code the browser displays, or for the
+    /// address a usual Codex sign-in on another computer ended on (`takesAddress`).
+    #[allow(clippy::too_many_arguments)]
     fn render_code_box(
         &mut self,
         p: &SettingsPalette,
         key: &str,
         job: &Value,
         code: &str,
+        label: &'static str,
+        placeholder: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -732,10 +842,11 @@ impl AccountsTab {
             self,
             &code_id,
             code,
-            Some("Code"),
+            Some(placeholder),
             move |page: &mut Self, text, _window, cx| {
                 if let Some(flow) = page.flows.get_mut(&code_key) {
                     flow.code = text;
+                    flow.error.clear();
                 }
                 cx.notify();
             },
@@ -776,9 +887,7 @@ impl AccountsTab {
                 div()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr(
-                        "If your browser shows a code, paste it here.",
-                    )),
+                    .child(label),
             )
             .child(
                 h_flex()

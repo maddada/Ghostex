@@ -309,6 +309,8 @@ pub(crate) fn switch_account(
                 crate::agent_sign_in::IfSignedIn::Finish
             },
             after_sign_in: Some(Box::new(landed)),
+            from_another_device: false,
+            codex_browser: false,
         },
     )
     .map_err(DomainStateError::bad_request)?;

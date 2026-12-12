@@ -77,6 +77,7 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "fresh",
             "stopCodex",
             "fromAnotherDevice",
+            "codexBrowser",
             "policy",
             "sleepSessions",
         ],
@@ -127,6 +128,7 @@ const ACCOUNT_SWITCHES: &[&str] = &[
     "fresh",
     "stopCodex",
     "fromAnotherDevice",
+    "codexBrowser",
     "clearManagementKey",
     "localCallback",
 ];

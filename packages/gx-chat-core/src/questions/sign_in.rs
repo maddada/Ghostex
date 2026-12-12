@@ -14,12 +14,12 @@
 //! paired phones get Open sign-in page and their own code box and sign in by themselves. gxserver
 //! sends the page's address and its sign-in id only to callers it counts as the user's own
 //! (server/src/session_chat_agent_sign_in.rs `drop_link`): it refuses Collab guests, agent sessions
-//! and connected computers' agents. The owner's other desktop over an SSH tunnel counts as the
-//! user's own there, and only this card hides the link and the box from it (`remote`). Codex keeps
-//! the old phone card ("Sign in on <computer>", no link): its page returns to the computer
-//! (`localhost`). Q215 ("Build it"): the desktop's card has the same box under the link. The code
+//! and connected computers' agents. Q215 ("Build it"): the desktop's card has the same box under the link. The code
 //! goes only to `agentSignInCode`, for the sign-in whose page the card shows (`signInId`); it is
 //! never kept in a draft, in storage or in the document.
+//!
+//! CDXC:AgentProviders 2026-12-12 DECISION:
+//! Q1436 ("That, plus a code sign-in for Codex"), after Sign in on the user's MacBook for a chat on their Arch PC dead-ended on "Sign in in the browser on m7-arch" with no link and no box: the owner's other desktop (`remote`) gets the link and the code box like the phone, which supersedes Q216's rule that hid them there. Sign in pressed on another device says so (`fromAnotherDevice`), and Codex then runs its code sign-in, whose one-time code the card's words carry with the page's link on every device, plus "Sign in another way" for a workspace that turned code sign-in off (Q1438: the box takes the last page's address).
 
 use serde_json::{json, Map, Value};
 
@@ -69,16 +69,28 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
     // Only a gxserver that knows the code box says `takesCode`; an older one keeps today's card.
     let takes_code = sign_in.get("takesCode") == Some(&Value::Bool(true)) && agent_id.is_some();
     let held = sign_in.get("held") == Some(&Value::Bool(true));
+    // What the person does on the page (server/src/agent_sign_in.rs `Kind`): "deviceCode" (Codex's
+    // one-time code, shown in the card's words), "address" (paste the last page's address),
+    // "code" or "browser". A gxserver before 2026-12-12 sends none.
+    let kind = text("kind");
+    let device_code = kind.as_deref() == Some("deviceCode");
+    let address = kind.as_deref() == Some("address");
+    // Whether a device other than the computer can finish this agent's sign-in; an older gxserver
+    // says it only through `takesCode`.
+    let anywhere = sign_in
+        .get("anywhere")
+        .and_then(Value::as_bool)
+        .unwrap_or(takes_code);
+    let elsewhere = touch || remote;
     let goes_out = if held {
         "your message goes out"
     } else {
         "the chat continues"
     };
-    // The box: on the computer's own app, and on the owner's phone, which gxserver sends the page
-    // to (Q216), once the page is out; its code goes to that sign-in only (`signInId`). The owner's
-    // other desktop (`remote`) gets neither from this card.
-    let code_box =
-        waiting && takes_code && (touch || !remote) && url.is_some() && sign_in_id.is_some();
+    // The box: on every device of the owner's that gxserver sends the page to (Q216, and Q1436 for
+    // the owner's other desktop), once the page is out; its code goes to that sign-in only
+    // (`signInId`).
+    let code_box = waiting && takes_code && url.is_some() && sign_in_id.is_some();
     if waiting {
         let note = if code_box {
             WAITING_FOR_CODE_NOTE
@@ -98,12 +110,24 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
         .as_deref()
         .is_some_and(|id| id.starts_with("antigravity"));
     if code_box {
-        let detail = if touch {
+        let detail = if address {
+            format!("Sign in on the {agent} sign-in page. Its last page won't load: copy that page's address from the address bar and paste it here, and {goes_out}.")
+        } else if touch {
             format!("Open the sign-in page on this phone and sign in. Paste the code its last page shows, and {goes_out}.")
         } else if always_code {
-            format!("Sign in to {agent} in the browser on this computer, then copy the code its last page shows. Paste it here, and {goes_out} as soon as you're done.")
+            let browser = if remote {
+                "your browser"
+            } else {
+                "the browser on this computer"
+            };
+            format!("Sign in to {agent} in {browser}, then copy the code its last page shows. Paste it here, and {goes_out} as soon as you're done.")
         } else {
-            format!("Finish signing in to {agent} in the browser on this computer. If its last page shows a code, paste it here, and {goes_out}.")
+            let browser = if remote {
+                "your browser"
+            } else {
+                "the browser on this computer"
+            };
+            format!("Finish signing in to {agent} in {browser}. If its last page shows a code, paste it here, and {goes_out}.")
         };
         object.insert("detail".to_string(), Value::from(detail));
         object.insert("title".to_string(), Value::from("Finish signing in"));
@@ -124,7 +148,7 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
                 "page": page,
                 "sending": code.sending,
                 "error": error,
-                "placeholder": "Paste the code",
+                "placeholder": if address { "Paste the address" } else { "Paste the code" },
                 "button": if touch { "Finish" } else { "Finish sign-in" },
                 // `agy acp --login` opens no browser, so the computer's own app opens the page
                 // when its Sign in started this sign-in; Claude Code opens its browser itself.
@@ -132,16 +156,38 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
             }),
         );
     }
+    // CDXC:AgentProviders 2026-12-12 DECISION: Q1437 ("Open it by itself"): on a computer, the page a sign-in pressed there brings opens in its browser by itself, the owner's other desktop included; the renderer opens it once, only after this view's own Sign in. A page that finishes on the computer's localhost opens only on that computer.
+    let finishable_here = !remote
+        || device_code
+        || address
+        || matches!(kind.as_deref(), Some("code"))
+        || (kind.is_none() && takes_code);
+    // Claude Code, Codex and Cursor open their own browser for a sign-in started on the computer.
+    let opens_its_own = !remote && !always_code && !device_code && !address;
+    if waiting && !touch && url.is_some() && finishable_here && !opens_its_own {
+        object.insert("signInAutoOpen".to_string(), Value::Bool(true));
+    }
+    // A Codex code sign-in: its page goes to every device, whose card's words carry the code.
+    if waiting && device_code {
+        if let Some(url) = url.as_deref() {
+            object.insert("signInLink".to_string(), Value::from(url));
+        }
+    }
+    // Sign in pressed here runs the sign-in for this device's browser (server/src/agent_sign_in.rs
+    // `login_for`): Codex's code sign-in, no browser opened on the computer.
+    if elsewhere && anywhere {
+        mark_from_another_device(object);
+    }
     if touch {
         if let Some(computer) = computer.as_deref() {
-            if waiting && !code_box {
+            if waiting && !code_box && !device_code {
                 object.insert(
                     "title".to_string(),
                     Value::from(format!("Finish signing in on {computer}")),
                 );
             }
             // An agent whose page the phone can finish itself keeps plain Sign in.
-            if !takes_code {
+            if !anywhere {
                 relabel_sign_in(object, &format!("Sign in on {computer}"));
             }
         }
@@ -167,6 +213,21 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
                     let words = words.replace(&named, " on this computer");
                     object.insert(key.to_string(), Value::from(words));
                 }
+            }
+        }
+    }
+}
+
+/// Says on Sign in's (and Try again's) answer that it was pressed on another device than the
+/// computer, so gxserver runs a sign-in this device's browser can finish.
+fn mark_from_another_device(object: &mut Map<String, Value>) {
+    let Some(actions) = object.get_mut("actions").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for action in actions {
+        if action["id"] == ACTION_SIGN_IN {
+            if let Some(answer) = action.get_mut("answer").and_then(Value::as_object_mut) {
+                answer.insert("fromAnotherDevice".to_string(), Value::Bool(true));
             }
         }
     }

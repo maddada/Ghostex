@@ -12,6 +12,7 @@ pub(crate) mod agent_model_pickers;
 pub mod agent_model_pins;
 pub mod agent_prompt_search;
 pub(crate) mod agent_sign_in;
+pub(crate) mod agent_sign_in_address;
 pub mod agent_skills;
 pub(crate) mod agent_skills_readers;
 pub mod agent_skills_remote;

@@ -182,12 +182,17 @@ pub(crate) fn dispatch(
         command.env("USERPROFILE", &state.paths.home_dir);
         command.env(crate::ghostex_cli::account_login::MANAGED_ENV, "1");
         // CDXC:AgentProviders 2026-11-13 DECISION:
-        // User (Q2779 B, Q2782): Settings › Accounts on one device signs in another computer's accounts, and the phone does the same. The login still runs here, on the computer that keeps the account, but the person is at the device that asked (`fromAnotherDevice`), so its browser does the signing in. Claude's CLI opens the sign-in page with `$BROWSER` (else `open`) and also prints it with "Paste code here if prompted"; `BROWSER=true` makes that opener a no-op, so no tab appears on this unattended computer, and the device shows the printed link and the code box. Codex's own login waits for a browser on this computer, so it runs as a device-code login (`xswap … --device-auth`), whose page and one-time code the device shows (`userCode`).
+        // User (Q2779 B, Q2782): Settings › Accounts on one device signs in another computer's accounts, and the phone does the same. The login still runs here, on the computer that keeps the account, but the person is at the device that asked (`fromAnotherDevice`), so its browser does the signing in. Claude's CLI opens the sign-in page with `$BROWSER` (else `open`) and also prints it with "Paste code here if prompted"; `BROWSER=true` makes that opener a no-op, so no tab appears on this unattended computer, and the device shows the printed link and the code box. Codex's own login waits for a browser on this computer, so it runs as a device-code login (`xswap … --device-auth`), whose page and one-time code the device shows (`userCode`). When a ChatGPT workspace has code sign-in off, the device's "Sign in another way" runs the usual login instead (`codexBrowser`), per CDXC:AgentProviders 2026-12-12 in agent_sign_in_address.rs.
         let from_another_device =
             params.get("fromAnotherDevice").and_then(Value::as_bool) == Some(true);
+        let codex_browser = from_another_device
+            && provider == Provider::Codex
+            && params.get("codexBrowser").and_then(Value::as_bool) == Some(true);
         if from_another_device {
             match provider {
                 Provider::Claude => command.env("BROWSER", "true"),
+                // Codex's own login opens its page with `$BROWSER` too, and prints the link.
+                Provider::Codex if codex_browser => command.env("BROWSER", "true"),
                 Provider::Codex => command.arg("--device-auth"),
             }
         }
@@ -221,7 +226,7 @@ pub(crate) fn dispatch(
         let mut child = pair.slave.spawn_command(command).map_err(store::error)?;
         drop(pair.slave);
         let job = Arc::new(Mutex::new(SetupJob {
-            view: json!({"id":id,"owner":owner,"provider":provider,"email":email,"status":"signingIn","output":"","accountId":reconnect,"acknowledged":false,"fromAnotherDevice":from_another_device,"createdAt":chrono::Utc::now().timestamp_millis()}),
+            view: json!({"id":id,"owner":owner,"provider":provider,"email":email,"status":"signingIn","output":"","accountId":reconnect,"acknowledged":false,"fromAnotherDevice":from_another_device,"codexBrowser":codex_browser,"createdAt":chrono::Utc::now().timestamp_millis()}),
             process_id: child.process_id(),
             writer: Some(writer),
             killer: Some(child.clone_killer()),
@@ -312,6 +317,8 @@ pub(crate) fn dispatch(
                         job.view["output"] = json!("");
                         job.view["url"] = Value::Null;
                         job.view["userCode"] = Value::Null;
+                        job.view["signInUrl"] = Value::Null;
+                        job.view["takesAddress"] = json!(false);
                     }
                     Err(error) => {
                         job.view["status"] = json!("failed");
@@ -345,6 +352,13 @@ pub(crate) fn dispatch(
             }
         });
     } else if matches!(operation, "setupInput" | "setupCancel" | "setupAcknowledge") {
+        if operation == "setupInput" {
+            if let Some(address) = address_input(state, params, owner)? {
+                // Delivered with no lock held: the login's listener answers within its own timeout.
+                crate::agent_sign_in_address::deliver(&address)
+                    .map_err(DomainStateError::bad_request)?;
+            }
+        }
         let id = field(params, "jobId")?;
         let jobs = state.accounts.setup_jobs.lock().map_err(store::error)?;
         let mut job = jobs
@@ -357,7 +371,9 @@ pub(crate) fn dispatch(
                 "This login belongs to another window.",
             ));
         }
-        if operation == "setupInput" {
+        if operation == "setupInput" && job.view["takesAddress"] == true {
+            // `address_input` above already delivered this job's address.
+        } else if operation == "setupInput" {
             let input = field(params, "input")?;
             job.writer
                 .as_mut()
@@ -371,6 +387,7 @@ pub(crate) fn dispatch(
             job.view["output"] = json!("");
             job.view["url"] = Value::Null;
             job.view["userCode"] = Value::Null;
+            job.view["signInUrl"] = Value::Null;
         }
     }
     let jobs = state.accounts.setup_jobs.lock().map_err(store::error)?;
@@ -385,6 +402,45 @@ pub(crate) fn dispatch(
         .collect();
     views.sort_by_key(|view| view["createdAt"].as_i64().unwrap_or_default());
     Ok(response(views))
+}
+/// For a usual Codex sign-in from another device (`codexBrowser`, whose sign-in page ends on this
+/// computer's loopback): the address to hand the login's listener for what the device pasted. It is
+/// never typed into the login's terminal, and only one address is taken per sign-in. `None` for
+/// every other login, whose input goes to its terminal.
+fn address_input(
+    state: &AppState,
+    params: &Map<String, Value>,
+    owner: &str,
+) -> Result<Option<String>, DomainStateError> {
+    let id = field(params, "jobId")?;
+    let jobs = state.accounts.setup_jobs.lock().map_err(store::error)?;
+    let mut job = jobs
+        .get(id)
+        .ok_or_else(|| DomainStateError::not_found("Login job not found."))?
+        .lock()
+        .map_err(store::error)?;
+    if job.view["owner"] != owner || job.view["takesAddress"] != true {
+        return Ok(None);
+    }
+    if job.writer.is_none() {
+        return Err(DomainStateError::bad_request("This login has finished."));
+    }
+    if job.view["addressDelivered"] == true {
+        return Err(DomainStateError::bad_request(
+            "This sign-in already took an address. Start it again.",
+        ));
+    }
+    // A sign-in address is longer than a code, so it gets more room than `field`'s.
+    let pasted = params
+        .get("input")
+        .and_then(Value::as_str)
+        .filter(|input| !input.trim().is_empty() && input.len() <= 4096)
+        .ok_or_else(|| DomainStateError::bad_request("input is required"))?;
+    let page = job.view["signInUrl"].as_str().unwrap_or_default();
+    let address = crate::agent_sign_in_address::address_to_deliver(pasted, page)
+        .map_err(DomainStateError::bad_request)?;
+    job.view["addressDelivered"] = json!(true);
+    Ok(Some(address))
 }
 /// The login ended on another account than the one asked for: the email the browser signed in to
 /// (empty when the helper did not say), from `ghostex account-login`'s "signed in to <email>
@@ -532,6 +588,18 @@ fn read_output(mut reader: Box<dyn Read + Send>, job: Arc<Mutex<SetupJob>>) -> S
                             )
                         ) {
                             job.view["url"] = json!(url.as_str());
+                            // The usual Codex sign-in from another device: its page's last address
+                            // is pasted on the device (`setupInput`). The screen joins wrapped rows,
+                            // and a link cut by a read boundary is replaced by the next read's whole one.
+                            if job.view["codexBrowser"] == true
+                                && crate::agent_sign_in_address::takes_address(url.as_str())
+                                && url
+                                    .query_pairs()
+                                    .any(|(key, value)| key == "state" && !value.is_empty())
+                            {
+                                job.view["signInUrl"] = json!(url.as_str());
+                                job.view["takesAddress"] = json!(true);
+                            }
                         }
                     }
                 }

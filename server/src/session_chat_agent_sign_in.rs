@@ -37,6 +37,9 @@ pub(crate) const ACTION_CANCEL: &str = "agentSignInCancel";
 /// user signed in on the computer. A `restartAgent` answer, which every chat client sends with
 /// the action's id.
 pub(crate) const ACTION_RETRY: &str = "agentSignInRetry";
+/// "Sign in another way" on a waiting Codex code sign-in: its usual sign-in instead, finished by
+/// pasting the last page's address (agent_sign_in_address.rs, Q1438). A `restartAgent` answer.
+pub(crate) const ACTION_OTHER_WAY: &str = "agentSignInOtherWay";
 
 /// How often a chat waiting on a sign-in asks where it stands. agy's own read is reused for 30 s
 /// at most while its sign-in runs (agent_sign_in.rs `reading`).
@@ -68,6 +71,10 @@ enum Phase {
         url: Option<String>,
         takes_code: bool,
         checking: bool,
+        /// What the person does on the page (agent_sign_in.rs `Kind::as_str`), and Codex's
+        /// one-time code.
+        kind: Option<String>,
+        user_code: Option<String>,
     },
     DidntFinish(Ended),
 }
@@ -463,6 +470,7 @@ fn word_card(
         _ => crate::agent_sign_in::takes_code(agent),
     };
     let mut sign_in_id = None;
+    let (mut kind, mut user_code) = (None, None);
     let (state, url) = match phase {
         None => {
             if never_started {
@@ -491,9 +499,52 @@ fn word_card(
         Some(Phase::Waiting {
             url,
             sign_in_id: id,
+            kind: running_kind,
+            user_code: running_code,
+            ..
+        }) if running_kind.as_deref() == Some("deviceCode") => {
+            sign_in_id = id;
+            kind = running_kind;
+            user_code = running_code.clone();
+            notice.severity = SessionChatTerminalNoticeSeverity::Warning;
+            notice.title = "Finish signing in".to_string();
+            notice.detail = Some(match running_code {
+                Some(code) => format!(
+                    "Open the {label} sign-in page and enter the code {code}. If ChatGPT says code sign-in is turned off, choose Sign in another way. {} as soon as you're done.",
+                    capitalized(goes_out)
+                ),
+                None => format!("{label} is getting a sign-in code."),
+            });
+            notice.actions = vec![
+                action(ACTION_CANCEL, "Cancel"),
+                action(ACTION_OTHER_WAY, "Sign in another way"),
+            ];
+            ("waiting", url)
+        }
+        Some(Phase::Waiting {
+            url,
+            sign_in_id: id,
+            kind: running_kind,
+            ..
+        }) if running_kind.as_deref() == Some("address") => {
+            sign_in_id = id;
+            kind = running_kind;
+            notice.severity = SessionChatTerminalNoticeSeverity::Warning;
+            notice.title = "Finish signing in".to_string();
+            notice.detail = Some(format!(
+                "Sign in on the {label} sign-in page. Its last page won't load: copy that page's address from the address bar and paste it into Ghostex, and {goes_out}."
+            ));
+            notice.actions = vec![action(ACTION_CANCEL, "Cancel")];
+            ("waiting", url)
+        }
+        Some(Phase::Waiting {
+            url,
+            sign_in_id: id,
+            kind: running_kind,
             ..
         }) => {
             sign_in_id = id;
+            kind = running_kind;
             notice.severity = SessionChatTerminalNoticeSeverity::Warning;
             notice.title = "Finish signing in".to_string();
             // Clients older than the code box (11.2.1 phones) show these words with no box, so
@@ -551,6 +602,12 @@ fn word_card(
         "signInId": sign_in_id,
         "takesCode": takes_code,
         "held": held,
+        // Newer than the chat cores before 2026-12-12, which read none of them: what the person
+        // does on the page (agent_sign_in.rs `Kind`), Codex's one-time code, and whether a
+        // device other than the computer can finish the sign-in.
+        "kind": kind,
+        "userCode": user_code,
+        "anywhere": kind.as_deref().map_or(takes_code || agent == "codex", |kind| kind != "browser"),
     }));
 }
 
@@ -698,13 +755,18 @@ pub(crate) async fn start(
         })
     };
     let home = state.paths.home_dir.clone();
+    // The card's Sign in on a paired phone or the owner's other desktop says so (gx-chat-core
+    // questions/sign_in.rs); older clients don't, and keep the computer's own sign-in.
+    let from_another_device =
+        params.get("fromAnotherDevice").and_then(Value::as_bool) == Some(true);
     // Signed in meanwhile (in a terminal, in Settings): nothing to open, only the restart
     // (`chat_start` answers true). The chat waits on a sign-in only once one runs for it, so its
     // Cancel can only ever stop that one.
-    let started =
-        tokio::task::spawn_blocking(move || crate::agent_sign_in::chat_start(&home, agent))
-            .await
-            .map_err(|error| invalid(error.to_string()))?;
+    let started = tokio::task::spawn_blocking(move || {
+        crate::agent_sign_in::chat_start(&home, agent, from_another_device, false)
+    })
+    .await
+    .map_err(|error| invalid(error.to_string()))?;
     let waiting = |phase: Phase, resend: Option<_>| Wait {
         agent,
         phase,
@@ -727,6 +789,8 @@ pub(crate) async fn start(
                         url: None,
                         takes_code: crate::agent_sign_in::takes_code(agent),
                         checking: false,
+                        kind: None,
+                        user_code: None,
                     },
                     resend,
                 ),
@@ -757,6 +821,67 @@ pub(crate) async fn start(
                 &format!("{}'s sign-in did not start: {why}", agent_label(agent)),
                 &[],
             );
+        }
+    }
+    crate::session_chat_options::forget_session_chat_options(state, &project_id, &session_id);
+    Ok(())
+}
+
+/// "Sign in another way" on a waiting Codex code sign-in: Codex's usual sign-in replaces it, and
+/// the card takes the address its last page tried to load. The chat keeps waiting throughout.
+pub(crate) async fn other_way(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let target = crate::session_chat_send::resolve_session_chat_send_target(
+        state,
+        params,
+        ACTION_OTHER_WAY,
+    )?;
+    let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
+    let agent = {
+        let book = book();
+        let wait = book
+            .waits
+            .get(&key(&project_id, &session_id))
+            .filter(|wait| matches!(wait.phase, Phase::Waiting { .. }) && wait.agent == "codex")
+            .ok_or_else(|| invalid("This chat isn't waiting on a Codex sign-in."))?;
+        wait.agent
+    };
+    let home = state.paths.home_dir.clone();
+    let started = tokio::task::spawn_blocking(move || {
+        crate::agent_sign_in::chat_start(&home, agent, true, true)
+    })
+    .await
+    .map_err(|error| invalid(error.to_string()))?;
+    match started {
+        // Signed in meanwhile: the watcher restarts the chat on its next look.
+        Ok(_) => {
+            if let Some(wait) = book().waits.get_mut(&key(&project_id, &session_id)) {
+                if let Phase::Waiting {
+                    url,
+                    sign_in_id,
+                    kind,
+                    user_code,
+                    takes_code,
+                    ..
+                } = &mut wait.phase
+                {
+                    // Until the new login prints its page, the card shows no old page or code.
+                    *url = None;
+                    *sign_in_id = None;
+                    *user_code = None;
+                    *kind = Some("address".to_string());
+                    *takes_code = true;
+                }
+            }
+            watch(state, agent);
+        }
+        Err(why) => {
+            if let Some(wait) = book().waits.get_mut(&key(&project_id, &session_id)) {
+                wait.phase = Phase::DidntFinish(Ended::Refused(why));
+                wait.since = Instant::now();
+            }
         }
     }
     crate::session_chat_options::forget_session_chat_options(state, &project_id, &session_id);
@@ -939,12 +1064,16 @@ fn watch(state: &AppState, agent: &'static str) {
                     url,
                     takes_code,
                     checking,
+                    kind,
+                    user_code,
                 } => {
                     let now = Phase::Waiting {
                         sign_in_id,
                         url,
                         takes_code,
                         checking,
+                        kind,
+                        user_code,
                     };
                     let changed = {
                         let mut book = book();
