@@ -4417,9 +4417,10 @@ only for Grok Build, Cursor, Copilot and Antigravity, and CLIProxyAPI hub. With 
 **Back to accounts** above it. **Manage** on an account opens its details: its
 usage bars and reset times, **Edit name & badge**, **Use this account** (Automatically: Ghostex may start sessions on
 it and move sessions to it at a limit; Only when I pick it: automatic switching
-skips it; Paused), Show usage in the sidebar, and under Advanced the Session
-badge (up to two letters or numbers on its session icons) and its Account
-number, which you can swap with another account's. A Claude account also shows
+skips it; Paused) and Show usage in the sidebar. **Edit name & badge** opens
+both fields under the header with the name selected. The session badge shows
+up to two letters or numbers on session icons. Choose **Done** to close the
+fields. Under Advanced you can swap account numbers. A Claude account also shows
 **claude.ai in Ghostex**: whether its own Browser profile is signed in to
 claude.ai for its cloud sessions and the Claude view, with **Sign in to
 claude.ai** or **Sign out** (see Claude cloud sessions). Changes save as you make
@@ -10767,10 +10768,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Continue turns every picked agent on. A "Setting your agents up"
   screen installs each one that is missing in turn (and adds it to your PATH
   when needed), with Try again and Run in terminal if an install fails, and
-  Skip for that agent when you picked others. Sign in, once for each picked
-  agent: the agent's own sign-in starts by itself in your browser (a box
-  takes the code when the page shows one), with Open the page again and Skip
-  for now; a saved account in Settings > Accounts counts as signed in.
+  Skip for that agent when you picked others. Setup checks sign-in for each
+  agent. If a browser page opens, paste any code it gives you into the box.
+  You can choose Open the page again or Skip for now. A saved account in
+  Settings > Accounts counts as signed in. If Ghostex can’t check sign-in,
+  choose Continue. The chat will ask you to sign in if needed.
   In Integrations & Permissions you can install Ghostex for agents. On a Mac,
   open System permissions and start with Notifications. Choose Options and
   Allow on the banner if you want alerts. Next, open Full Disk Access. Drag
