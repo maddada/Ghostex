@@ -36,14 +36,24 @@ impl FieldStates {
     }
 }
 
-fn toggle_select<V: SettingsPage>(
+/// Selects only need local widget state. Private editors never touch the Settings store.
+pub(crate) trait SelectOwner: Sized + 'static {
+    fn select_fields(&mut self) -> &mut FieldStates;
+}
+impl<V: SettingsPage> SelectOwner for V {
+    fn select_fields(&mut self) -> &mut FieldStates {
+        self.field_states()
+    }
+}
+
+fn toggle_select<V: SelectOwner>(
     page: &mut V,
     id: &SharedString,
     selected: Option<usize>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let states = page.field_states();
+    let states = page.select_fields();
     if states.open_select.as_ref().is_some_and(|open| open != id) {
         states.close_select();
     }
@@ -55,8 +65,8 @@ fn toggle_select<V: SettingsPage>(
     cx.notify();
 }
 
-fn close_select<V: SettingsPage>(page: &mut V, cx: &mut Context<V>) {
-    page.field_states().close_select();
+fn close_select<V: SelectOwner>(page: &mut V, cx: &mut Context<V>) {
+    page.select_fields().close_select();
     cx.notify();
 }
 
@@ -64,7 +74,7 @@ fn close_select<V: SettingsPage>(page: &mut V, cx: &mut Context<V>) {
 /// User: select rows carry no check mark. The selected row is marked by a different background instead, so the popup can match the trigger width exactly.
 /// The trigger and, while open, its popup. `on_change` runs with the chosen option's value.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select<V: SettingsPage>(
+pub(crate) fn settings_select<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -97,7 +107,7 @@ pub(crate) fn settings_select<V: SettingsPage>(
 type SelectChange<V> = Rc<dyn Fn(&mut V, String, &mut Window, &mut Context<V>)>;
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_in_dialog<V: SettingsPage>(
+pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -132,7 +142,7 @@ pub(crate) fn settings_select_in_dialog<V: SettingsPage>(
 /// [`settings_select`] where each option may carry a muted description line beneath its label.
 /// Used for Settings > Agents > Permission mode so each approval mode explains what it does.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_described<V: SettingsPage>(
+pub(crate) fn settings_select_described<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -171,7 +181,7 @@ pub(crate) fn settings_select_described<V: SettingsPage>(
 ///
 /// CDXC:Release 2026-10-22 WHY: the body lives in `settings_select_shared`, generic over the page only; generic over the change handler too it was copied into the release binary once per call site (11 copies plus 12 inlined into `select_field`, about 0.29 MB).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_with_unavailable<V: SettingsPage>(
+pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -207,7 +217,7 @@ pub(crate) fn settings_select_with_unavailable<V: SettingsPage>(
 /// [`settings_select`] whose open list ends with a quiet line that can't be picked (`footer`):
 /// Settings › Dictation's machine picker says "Only connected machines shown" there.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_with_footer<V: SettingsPage>(
+pub(crate) fn settings_select_with_footer<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -239,7 +249,7 @@ pub(crate) fn settings_select_with_footer<V: SettingsPage>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn settings_select_shared<V: SettingsPage>(
+fn settings_select_shared<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: SharedString,
@@ -258,15 +268,15 @@ fn settings_select_shared<V: SettingsPage>(
 ) -> AnyElement {
     let unavailable: Vec<String> = unavailable.to_vec();
     let selected = options.iter().position(|option| option.value == value);
-    if page.field_states().pending_open_select.as_ref() == Some(&id) {
-        page.field_states().pending_open_select = None;
+    if page.select_fields().pending_open_select.as_ref() == Some(&id) {
+        page.select_fields().pending_open_select = None;
         toggle_select(page, &id, selected, window, cx);
     }
     let label = selected
         .map(|index| ghostex_i18n::tr(&options[index].label).to_string())
         .unwrap_or_else(|| value.to_string());
     let (open, focus, trigger_bounds, highlight) = {
-        let state = page.field_states().select_state(&id, cx);
+        let state = page.select_fields().select_state(&id, cx);
         (
             state.select.open,
             state.focus.clone(),
@@ -323,7 +333,7 @@ fn settings_select_shared<V: SettingsPage>(
                 .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
                     let key = event.keystroke.key.as_str();
                     let count = key_options.len();
-                    let state = page.field_states().select_state(&key_id, cx);
+                    let state = page.select_fields().select_state(&key_id, cx);
                     if !state.select.open {
                         if matches!(key, "enter" | "space" | "down" | "up") {
                             cx.stop_propagation();
@@ -353,7 +363,7 @@ fn settings_select_shared<V: SettingsPage>(
                     let key = if key == "space" { "enter" } else { key };
                     match state.select.handle_key(key, count) {
                         ModalSelectKey::Choose(index) => {
-                            page.field_states().open_select = None;
+                            page.select_fields().open_select = None;
                             if let Some(value) = key_options
                                 .get(index)
                                 .filter(|value| !key_unavailable.contains(value))
@@ -363,8 +373,8 @@ fn settings_select_shared<V: SettingsPage>(
                             }
                         }
                         ModalSelectKey::Consumed => {
-                            if !page.field_states().select_state(&key_id, cx).select.open {
-                                page.field_states().open_select = None;
+                            if !page.select_fields().select_state(&key_id, cx).select.open {
+                                page.select_fields().open_select = None;
                             }
                         }
                         ModalSelectKey::Ignored => {}

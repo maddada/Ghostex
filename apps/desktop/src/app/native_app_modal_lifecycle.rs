@@ -109,7 +109,7 @@ impl GhostexGpuiApp {
         if kind == GpuiAppModalKind::Settings {
             crate::app::claude_cloud_sign_in_return::hide_claude_sign_in_return_button(cx);
         }
-        let (width, initial_height) = if kind.is_large_panel() {
+        let (width, initial_height) = if kind.is_large_panel() || V::RESIZE_MIN.is_some() {
             let (width, height) = kind.large_panel_size(width, initial_height);
             self.gpui_native_modal_size_on_screen(size(px(width), px(height)), cx)
         } else {
@@ -121,7 +121,12 @@ impl GhostexGpuiApp {
         // Settings window is moved, not resized, and opens where it was left (CDXC:Settings
         // 2026-12-05 DECISION in app/window/settings_modal/shell.rs).
         let movable = kind == GpuiAppModalKind::VisualPage || settings;
-        let resizable = kind == GpuiAppModalKind::VisualPage;
+        let minimum = V::RESIZE_MIN
+            .map(|(w, h)| size(px(w.min(width)), px(h.min(initial_height))))
+            .or_else(|| {
+                (kind == GpuiAppModalKind::VisualPage)
+                    .then_some(crate::app::window::visual_page_modal::frame::MIN_SIZE)
+            });
         // A page window left on another display opens there, placed against that display and
         // shown on it (CDXC:SessionChat 2026-12-01 in app/window/visual_page_modal/frame.rs).
         let mut off_main_display = None;
@@ -192,9 +197,8 @@ impl GhostexGpuiApp {
             focus: take_focus,
             icon: gpui_platform_window_icon(),
             show: true,
-            is_resizable: resizable,
-            window_min_size: resizable
-                .then_some(crate::app::window::visual_page_modal::frame::MIN_SIZE),
+            is_resizable: minimum.is_some(),
+            window_min_size: minimum,
             is_minimizable: false,
             display_id: off_main_display.unwrap_or_else(|| {
                 self.main_window_popup_owner()
@@ -226,7 +230,7 @@ impl GhostexGpuiApp {
                 );
                 // An AppKit child of the main window moves with it (CDXC:AppModal 2026-10-04 in
                 // workspace_windows/owned_windows.rs); a no-op elsewhere.
-                if movable {
+                if movable || minimum.is_some() {
                     crate::app::window::visual_page_modal::frame::attach_to_main_window(
                         window,
                         main_window_native_view,
@@ -234,11 +238,11 @@ impl GhostexGpuiApp {
                 } else {
                     attach_gpui_app_modal_window_to_main_window(window, main_window_native_view);
                 }
-                if resizable && let Ok(native) = crate::app::helpers::cef_parent_native_view(window)
+                if let Some(minimum) = minimum && let Ok(native) = crate::app::helpers::cef_parent_native_view(window)
                 {
                     crate::app::ghostex_capture::platform::make_resizable(
                         native as usize,
-                        crate::app::window::visual_page_modal::frame::MIN_SIZE,
+                        minimum,
                     );
                 }
                 /*
@@ -256,7 +260,7 @@ impl GhostexGpuiApp {
                         }
                     })
                     .detach();
-                    if movable && let Some(follow) = ModalWindowFrame::follow_window_moves(window, cx)
+                    if (movable || minimum.is_some()) && let Some(follow) = ModalWindowFrame::follow_window_moves(window, cx)
                     {
                         follow.detach();
                     }

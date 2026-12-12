@@ -1,11 +1,20 @@
 //! A single, revision-checked editor for a draft or running coordinator.
 use super::native_modal_kit::*;
-use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+use super::settings_modal::{
+    catalog::SettingOption,
+    fields::{self, ButtonVariant, RowSpec},
+    page::CONTENT_GUTTER,
+    palette::SettingsPalette,
+    rail, shell,
 };
+use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
+};
+use gpui::{KeyDownEvent, ScrollHandle};
 use gpui_component::{
     h_flex,
     input::{InputEvent, TextareaState},
@@ -134,13 +143,17 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
 }
 
 pub(crate) struct ControlPanel {
-    p: ModalPalette,
+    p: SettingsPalette,
     host: Host,
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     ids: Value,
     initial: Option<Value>,
     focus: FocusHandle,
-    fit: ModalScrollFit,
+    groups: ScrollHandle,
+    pages: ScrollHandle,
+    scroll: ScrollHandle,
+    last_page: [usize; 3],
+    stacked: bool,
     data: Value,
     draft: Value,
     tab: usize,
@@ -152,8 +165,7 @@ pub(crate) struct ControlPanel {
     aux: Value,
     inputs: HashMap<String, Entity<TextareaState>>,
     subscriptions: Vec<Subscription>,
-    selects: HashMap<&'static str, ModalSelect>,
-    overlay: Option<AnyElement>,
+    fields: fields::FieldStates,
 }
 impl ControlPanel {
     pub(crate) fn new(
@@ -168,13 +180,17 @@ impl ControlPanel {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut this = Self {
-            p,
+            p: SettingsPalette::resolve(&p),
             host,
             remote,
             ids,
             initial,
             focus,
-            fit: ModalScrollFit::new(),
+            groups: ScrollHandle::new(),
+            pages: ScrollHandle::new(),
+            scroll: ScrollHandle::new(),
+            last_page: [0, 3, 6],
+            stacked: false,
             data: Value::Null,
             draft: Value::Null,
             tab: 0,
@@ -186,8 +202,7 @@ impl ControlPanel {
             aux: json!({"name":"","section":"","test":"fallback","preview":"Coordinator"}),
             inputs: HashMap::new(),
             subscriptions: vec![],
-            selects: HashMap::new(),
-            overlay: None,
+            fields: fields::FieldStates::default(),
         };
         this.request("read", cx);
         this
@@ -198,9 +213,7 @@ impl ControlPanel {
     fn reset(&mut self) {
         self.inputs.clear();
         self.subscriptions.clear();
-        for s in self.selects.values_mut() {
-            s.close()
-        }
+        self.fields.close_select();
         self.error.clear()
     }
     fn request(&mut self, op: &'static str, cx: &mut Context<Self>) {
@@ -221,7 +234,10 @@ impl ControlPanel {
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
                 match res {
-                    Err(e) => this.error = e.message,
+                    Err(e) => {
+                        this.error = e.message;
+                        this.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                    }
                     Ok(v) => match op {
                         "read" => {
                             this.data = v;
@@ -296,7 +312,15 @@ impl ControlPanel {
             ));
             self.inputs.insert(path.into(), input);
         }
-        modal_text_area(&self.p, &self.inputs[path], None, self.busy, window, cx)
+        fields::settings_textarea(
+            &self.p,
+            &self.inputs[path],
+            64.,
+            false,
+            self.busy,
+            window,
+            cx,
+        )
     }
     fn btn(
         &self,
@@ -306,32 +330,39 @@ impl ControlPanel {
         f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        modal_action_button(
-            &self.p,
-            id,
-            label.to_string(),
-            None,
-            if primary {
-                ModalButtonTone::Primary
-            } else {
-                ModalButtonTone::Neutral
-            },
-            self.busy,
-            move |this, _, cx| {
-                f(this, cx);
-                cx.notify()
-            },
-            cx,
-        )
+        // Intrinsic width even when this action sits in a stretched vertical stack.
+        h_flex()
+            .flex_shrink_0()
+            .child(fields::settings_button(
+                &self.p,
+                id,
+                label.to_string(),
+                None,
+                if primary {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Outline
+                },
+                self.busy,
+                None,
+                move |this, _, cx| {
+                    f(this, cx);
+                    cx.notify()
+                },
+                cx,
+            ))
+            .into_any_element()
     }
     fn go(&mut self, s: &'static str) {
         self.screen = s;
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.reset()
     }
     fn note(&self, t: impl Into<String>) -> gpui::Div {
         div()
             .text_size(px(13.))
-            .text_color(self.p.muted)
+            .line_height(px(18.85))
+            .text_color(hsla(self.p.muted))
             .child(t.into())
     }
     fn menu(
@@ -342,41 +373,33 @@ impl ControlPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let labels: Vec<_> = items.iter().map(|p| p.1.clone()).collect();
-        let selected = items.iter().position(|p| p.0 == value);
-        let label = selected
-            .map(|i| labels[i].clone())
-            .unwrap_or_else(|| format!("{value} · unavailable"));
-        let select = self.selects.entry(id).or_insert_with(ModalSelect::new);
-        let trigger = modal_select_trigger(
-            &self.p,
-            select,
+        let p = self.p;
+        let value = if items.iter().any(|item| item.0 == value) {
+            value
+        } else {
+            format!("{value} · unavailable")
+        };
+        let options: Vec<_> = items
+            .into_iter()
+            .map(|(value, label)| SettingOption { value, label })
+            .collect();
+        fields::settings_select(
+            self,
+            &p,
             id,
-            Some(label),
-            "Choose",
+            &options,
+            &value,
+            None,
             self.busy,
-            move |this: &mut Self, _, cx| {
-                for (k, s) in &mut this.selects {
-                    if *k == id {
-                        s.toggle(selected)
-                    } else {
-                        s.close()
-                    }
-                }
-                cx.notify()
-            },
-            cx,
-        );
-        let popup = modal_select_menu(
-            &self.p,
-            select,
-            id,
-            &labels,
-            selected,
-            move |this: &mut Self, i, _, cx| {
-                let Some((v, _)) = items.get(i) else { return };
-                this.selects.get_mut(id).unwrap().close();
+            None,
+            move |this, v, _, cx| {
                 match id {
+                    "navigation" => {
+                        if let Ok(index) = v.parse::<usize>() {
+                            this.navigate(index, cx);
+                        }
+                        return;
+                    }
                     "profile" if v == "@" => {}
                     k if CHECKS.iter().any(|p| p.0 == k) => {
                         this.draft["config"][k] = match v.as_str() {
@@ -407,22 +430,33 @@ impl ControlPanel {
                 this.reset();
                 cx.notify()
             },
-            move |this, _, cx| {
-                this.selects.get_mut(id).unwrap().close();
-                cx.notify()
-            },
             window,
             cx,
-        );
-        if popup.is_some() {
-            self.overlay = popup
-        }
-        h_flex()
-            .w_full()
-            .on_children_prepainted(capture_child_bounds(select.trigger_bounds.clone(), 0))
-            .child(trigger)
-            .into_any_element()
+        )
     }
+    fn option_row(
+        &mut self,
+        id: &'static str,
+        label: &'static str,
+        items: Choices,
+        value: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let trigger = self.menu(id, items, value, w, cx);
+        let control = div()
+            .w_full()
+            .min_w_0()
+            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
+            .child(trigger);
+        fields::editor_row(
+            &self.p,
+            id,
+            RowSpec::new(label).stacked(self.stacked),
+            control.into_any_element(),
+        )
+    }
+
     fn machines(&self, inherit: bool) -> Choices {
         let m = &self.data["computers"];
         let name = |v: &Value| {
@@ -497,7 +531,7 @@ impl ControlPanel {
 
     fn rules(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
-        let mut body = v_flex().gap_3();
+        let mut body = v_flex().w_full().min_w_0().flex_shrink_0().gap_3();
         let cfg = self.draft["config"].clone();
         let rules = rows(&cfg["rules"]);
         if self.screen == "try" {
@@ -563,9 +597,7 @@ impl ControlPanel {
                     .iter()
                     .map(|a| (text(&a["agentId"]), text(&a["name"]))),
             );
-            body = body
-                .child("Agent")
-                .child(self.menu("agent", opts, text(&r["agent"]), w, cx));
+            let mut picks = vec![self.option_row("agent", "Agent", opts, text(&r["agent"]), w, cx)];
             if !a.is_null() {
                 let mut opts = vec![("".into(), "Agent default".into())];
                 opts.extend(
@@ -573,9 +605,7 @@ impl ControlPanel {
                         .iter()
                         .map(|v| (text(&v["value"]), text(&v["label"]))),
                 );
-                body =
-                    body.child("Model")
-                        .child(self.menu("model", opts, text(&r["model"]), w, cx));
+                picks.push(self.option_row("model", "Model", opts, text(&r["model"]), w, cx));
                 if !rows(&m["efforts"]).is_empty() {
                     let mut opts = vec![("".into(), "Model default".into())];
                     opts.extend(
@@ -583,8 +613,9 @@ impl ControlPanel {
                             .iter()
                             .map(|v| (text(&v["value"]), text(&v["label"]))),
                     );
-                    body = body.child("Effort").child(self.menu(
+                    picks.push(self.option_row(
                         "effort",
+                        "Effort",
                         opts,
                         text(&r["effort"]),
                         w,
@@ -596,8 +627,16 @@ impl ControlPanel {
             if fallback && machine.is_empty() {
                 machine = "default".into()
             }
-            body=body.child("Computer").child(self.menu("computer",self.machines(!fallback),machine,w,cx)).child(self.note("Default follows this coordinator. Main follows Ghostex. A pinned computer stays fixed."));
-            let mut actions = h_flex().gap_2();
+            picks.push(self.option_row(
+                "computer",
+                "Computer",
+                self.machines(!fallback),
+                machine,
+                w,
+                cx,
+            ));
+            body=body.children(fields::settings_section(&p,"",None,None,picks)).child(self.note("Default follows this coordinator. Main follows Ghostex. A pinned computer stays fixed."));
+            let mut actions = h_flex().flex_wrap().gap_2();
             if !fallback {
                 for (id, label, step) in [("up", "Move up", -1), ("down", "Move down", 1)] {
                     if let Some(j) = i.checked_add_signed(step).filter(|j| *j < rules.len()) {
@@ -624,7 +663,7 @@ impl ControlPanel {
                     move |t, _| {
                         t.draft["config"]["rules"].as_array_mut().unwrap().remove(i);
                         t.edit.clear();
-                        t.reset()
+                        t.go("")
                     },
                     cx,
                 ))
@@ -636,13 +675,13 @@ impl ControlPanel {
                     false,
                     |t, _| {
                         t.edit.clear();
-                        t.reset()
+                        t.go("")
                     },
                     cx,
                 )))
                 .into_any_element();
         }
-        let mut bar = h_flex().gap_2().child(self.btn(
+        let mut bar = h_flex().flex_wrap().gap_2().child(self.btn(
             "add",
             "+ Add case",
             false,
@@ -664,13 +703,7 @@ impl ControlPanel {
             |t, _| t.go("try"),
             cx,
         )));
-        let mut list = v_flex()
-            .w_full()
-            .rounded_lg()
-            .overflow_hidden()
-            .border_1()
-            .border_color(p.hairline)
-            .bg(p.panel);
+        let mut list = Vec::new();
         for (i, r) in rules.iter().chain([&cfg["fallback"]]).enumerate() {
             let (model, computer) = self.choice(r);
             let last = i == rules.len();
@@ -679,33 +712,37 @@ impl ControlPanel {
             } else {
                 format!("{:02}   {}", i + 1, text(&r["when"]))
             };
-            list = list.child(
-                h_flex()
+            let detail = format!("{model}  ·  {computer}");
+            list.push(
+                div()
                     .id(("case", i))
                     .w_full()
+                    .role(gpui::Role::Button)
+                    .aria_label(label.clone())
                     .cursor_pointer()
-                    .hover(move |s| s.bg(p.raised_hover))
-                    .px_3()
-                    .py_4()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(p.hairline)
-                    .child(div().flex_1().min_w_0().child(label))
-                    .child(div().w(px(187.)).child(model))
-                    .child(div().w(px(185.)).text_color(p.muted).child(computer))
-                    .child("›")
-                    .on_click(cx.listener(move |t, _, _, cx| {
+                    .hover(move |s| s.bg(hsla(ui_hover_wash(p.foreground))))
+                    .child(fields::settings_list_item_wrapped(
+                        &p,
+                        label,
+                        div().child(detail).into_any_element(),
+                        Some(fields::muted_icon(&p, fields::icon::CHEVRON_RIGHT, 16.)),
+                    ))
+                    .on_press(cx, move |t, _, cx| {
+                        if t.busy {
+                            return;
+                        }
                         t.edit = if last {
                             "/config/fallback".into()
                         } else {
                             format!("/config/rules/{i}")
                         };
-                        t.reset();
+                        t.go("");
                         cx.notify()
-                    })),
+                    })
+                    .into_any_element(),
             );
         }
-        body.child(list)
+        body.children(fields::settings_section(&p, "", None, None, list))
             .child(
                 self.note(
                     "First match wins for new work. Follow-ups stay with their original worker.",
@@ -718,7 +755,7 @@ impl ControlPanel {
         let p = self.p;
         let d = self.data["defaults"].clone();
         let c = self.draft["config"].clone();
-        let mut body = v_flex().gap_3();
+        let mut body = v_flex().w_full().min_w_0().flex_shrink_0().gap_3();
         match self.screen {
             "saveAs" => return body.child("Profile name")
                   .child(self.field("@name",text(&self.aux["name"]),w,cx))
@@ -743,9 +780,9 @@ impl ControlPanel {
                 changes("",&self.data["draft"],&self.draft,&mut diff);
                 body=body.child(self.note(if self.proposal{"Proposed by your coordinator. Nothing has been applied."}else{"Only this coordinator will change."}));
                 for (k,a,b) in diff{
-                    body=body.child(v_flex().rounded_md().bg(p.panel).p_3().gap_1().child(k)
+                    body=body.child(v_flex().rounded_md().bg(hsla(p.raised)).p_3().gap_1().child(k)
                        .child(self.note(format!("Before   {a}")))
-                       .child(div().text_color(p.success).child(format!("After      {b}"))));
+                       .child(div().text_color(p.modal.success).child(format!("After      {b}"))));
                 }
                 return body.into_any_element()
             }
@@ -754,41 +791,57 @@ impl ControlPanel {
         match self.tab {
             0 => return self.rules(w, cx),
             1 => {
-                body = body
-                    .child("Goal")
-                    .child(self.field("/goal", text(&self.draft["goal"]), w, cx))
-                    .child("Standing instructions")
-                    .child(self.field("/instructions", text(&self.draft["instructions"]), w, cx))
+                let goal = self.field("/goal", text(&self.draft["goal"]), w, cx);
+                let instructions =
+                    self.field("/instructions", text(&self.draft["instructions"]), w, cx);
+                body = body.children(fields::settings_section(
+                    &p,
+                    "",
+                    None,
+                    None,
+                    vec![
+                        fields::editor_row(&p, "goal", RowSpec::new("Goal").wide(), goal),
+                        fields::editor_row(
+                            &p,
+                            "instructions",
+                            RowSpec::new("Standing instructions").wide(),
+                            instructions,
+                        ),
+                    ],
+                ))
             }
             2 => {
                 body = body.child(
                     self.note("Private to this coordinator. Profiles never include memory."),
                 );
+                let mut notes = Vec::new();
                 for (i, v) in rows(&self.draft["memory"].clone()).iter().enumerate() {
-                    body = body.child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().flex_1().child(self.field(
-                                &format!("/memory/{i}"),
-                                text(v),
-                                w,
-                                cx,
-                            )))
-                            .child(
-                                div()
-                                    .id(("delete-note", i))
-                                    .px_2()
-                                    .cursor_pointer()
-                                    .text_color(p.destructive)
-                                    .child("Remove")
-                                    .on_click(cx.listener(move |t, _, _, cx| {
-                                        t.draft["memory"].as_array_mut().unwrap().remove(i);
-                                        t.reset();
-                                        cx.notify()
-                                    })),
-                            ),
+                    let input = self.field(&format!("/memory/{i}"), text(v), w, cx);
+                    let remove = fields::settings_icon_button(
+                        &p,
+                        ("delete-note", i),
+                        fields::icon::TRASH,
+                        16.,
+                        32.,
+                        ButtonVariant::Ghost,
+                        Some("Remove memory".into()),
+                        self.busy,
+                        move |t: &mut Self, _, cx| {
+                            t.draft["memory"].as_array_mut().unwrap().remove(i);
+                            t.reset();
+                            cx.notify()
+                        },
+                        cx,
                     );
+                    notes.push(fields::card_inset(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(input))
+                            .child(remove),
+                    ));
                 }
+                body = body.children(fields::settings_section(&p, "", None, None, notes));
                 body = body.child(self.btn(
                     "note",
                     "+ Add memory",
@@ -800,8 +853,9 @@ impl ControlPanel {
                 ));
             }
             3 => {
-                body = body.child(self.menu(
+                let mut rows_for_mode = vec![self.option_row(
                     "mode",
+                    "Coordinator mode",
                     vec![
                         ("".into(), format!("Inherit · {}", text(&d["mode"]))),
                         ("ghostex".into(), "Ghostex".into()),
@@ -810,10 +864,16 @@ impl ControlPanel {
                     text(&c["mode"]),
                     w,
                     cx,
-                ));
+                )];
                 if effective(&c, &d, "mode") == "custom" {
                     body = body
-                        .child("Custom prompt")
+                        .children(fields::settings_section(&p, "", None, None, rows_for_mode))
+                        .child(fields::settings_section_heading(
+                            &p,
+                            "Custom prompt",
+                            None,
+                            None,
+                        ))
                         .child(self.field(
                             "/config/customPrompt",
                             text(effective(&c, &d, "customPrompt")),
@@ -846,8 +906,16 @@ impl ControlPanel {
                         } else {
                             text(&c["sections"][&id])
                         };
+                        rows_for_mode.push(self.option_row(
+                            "section",
+                            "Section",
+                            options,
+                            id.clone(),
+                            w,
+                            cx,
+                        ));
                         body = body
-                            .child(self.menu("section", options, id.clone(), w, cx))
+                            .children(fields::settings_section(&p, "", None, None, rows_for_mode))
                             .child(self.field(&format!("/config/sections/{id}"), value, w, cx))
                             .child(self.btn(
                                 "restore",
@@ -862,9 +930,22 @@ impl ControlPanel {
                                 },
                                 cx,
                             ));
+                    } else {
+                        body = body.children(fields::settings_section(
+                            &p,
+                            "",
+                            None,
+                            None,
+                            rows_for_mode,
+                        ));
                     }
                     body = body
-                        .child("Additional rules")
+                        .child(fields::settings_section_heading(
+                            &p,
+                            "Additional rules",
+                            None,
+                            None,
+                        ))
                         .child(self.field(
                             "/config/extraRules",
                             text(effective(&c, &d, "extraRules")),
@@ -925,6 +1006,7 @@ impl ControlPanel {
                     ))
             }
             6 => {
+                let mut checks = Vec::new();
                 for (k, label) in CHECKS {
                     let value = if c[k].is_null() {
                         "inherit"
@@ -933,20 +1015,20 @@ impl ControlPanel {
                     } else {
                         "off"
                     };
-                    body = body.child(h_flex().justify_between().child(label).child(
-                        div().w(px(200.)).child(self.menu(
-                            k,
-                            vec![
-                                ("inherit".into(), format!("Inherit · {}", summary(&d[k]))),
-                                ("on".into(), "On".into()),
-                                ("off".into(), "Off".into()),
-                            ],
-                            value.into(),
-                            w,
-                            cx,
-                        )),
+                    checks.push(self.option_row(
+                        k,
+                        label,
+                        vec![
+                            ("inherit".into(), format!("Inherit · {}", summary(&d[k]))),
+                            ("on".into(), "On".into()),
+                            ("off".into(), "Off".into()),
+                        ],
+                        value.into(),
+                        w,
+                        cx,
                     ));
                 }
+                body = body.children(fields::settings_section(&p, "", None, None, checks));
             }
             _ => {
                 body = body.child(self.menu(
@@ -972,36 +1054,141 @@ impl ControlPanel {
         body.into_any_element()
     }
 }
+impl fields::SelectOwner for ControlPanel {
+    fn select_fields(&mut self) -> &mut fields::FieldStates {
+        &mut self.fields
+    }
+}
 impl ModalCornerClose for ControlPanel {
+    const RESIZE_MIN: Option<(f32, f32)> = Some((470., 400.));
+    fn keeps_open_on_click_away(&self, _: &Window, _: &App) -> bool {
+        true
+    }
     fn close_from_corner(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if !self.busy {
             (self.host)(PanelAction::Close, cx)
         }
     }
 }
+
+const GROUPS: [(&str, &str, std::ops::Range<usize>); 3] = [
+    ("Coordinator", "titlebar/coordinator-crown.svg", 0..3),
+    ("Instructions", "modals/settings/book.svg", 3..6),
+    ("Advanced", "modals/settings/settings.svg", 6..8),
+];
+const PAGE_ICONS: [&str; 8] = [
+    "modals/settings/adjustments-horizontal.svg",
+    "modals/settings/file-text.svg",
+    "modals/settings/note.svg",
+    "modals/settings/book.svg",
+    "modals/settings/message-circle.svg",
+    "modals/settings/terminal-2.svg",
+    "modals/settings/shield-check.svg",
+    "modals/settings/eye.svg",
+];
+
+impl ControlPanel {
+    fn navigate(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(group) = GROUPS
+            .iter()
+            .position(|(_, _, range)| range.contains(&index))
+        else {
+            return;
+        };
+        self.last_page[group] = index;
+        self.tab = index;
+        self.edit.clear();
+        self.go("");
+        if index == 7 {
+            self.request("preview", cx)
+        }
+        cx.notify()
+    }
+
+    fn page_label(&self, index: usize) -> String {
+        if index == 2 && !rows(&self.draft["memory"]).is_empty() {
+            format!("Memory ({})", rows(&self.draft["memory"]).len())
+        } else {
+            TABS[index].to_owned()
+        }
+    }
+
+    // CDXC:CoordinatorControl 2026-12-12 DECISION: "copy how settings looks" including the
+    // sidebar. Use the same navigation and surface directly, with local draft destinations.
+    fn navigation(&self, cx: &Context<Self>) -> AnyElement {
+        let mut groups = Vec::new();
+        let mut pages = Vec::new();
+        for (i, (title, icon, range)) in GROUPS.into_iter().enumerate() {
+            let selected = range.contains(&self.tab);
+            groups.push(rail::rail_group(
+                &self.p,
+                title,
+                title,
+                title,
+                icon,
+                selected,
+                None,
+                bind_press(cx, move |panel, _, cx| {
+                    panel.navigate(panel.last_page[i], cx)
+                }),
+            ));
+            if selected {
+                pages.push(rail::rail_heading(&self.p, title));
+                for index in range {
+                    pages.push(
+                        rail::rail_page(
+                            &self.p,
+                            TABS[index],
+                            &self.page_label(index),
+                            PAGE_ICONS[index],
+                            self.tab == index && self.screen != "review",
+                            false,
+                            bind_press(cx, move |panel, _, cx| panel.navigate(index, cx)),
+                        )
+                        .into_any_element(),
+                    )
+                }
+            }
+        }
+        rail::rail_columns(&self.p, groups, pages, true, &self.groups, &self.pages)
+    }
+}
+
 impl Render for ControlPanel {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
-        let mut head = h_flex()
-            .w_full()
-            .pr_6()
-            .gap_3()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(17.))
-                    .child("Control panel"),
-            )
-            .child(self.note(if self.fresh() {
-                "New coordinator"
+        let width = f32::from(w.viewport_size().width);
+        let short = f32::from(w.viewport_size().height) < 540.;
+        // In a narrow window the same destinations fit in a keyboard-accessible picker.
+        let compact = width < rail::RAIL_WIDTH + 510.;
+        self.stacked = width
+            - if compact {
+                0.
             } else {
-                "Running coordinator"
-            }))
-            .child(div().flex_1());
+                rail::RAIL_WIDTH + shell::BODY_PADDING
+            }
+            < 610.;
+        let nav = if compact {
+            div().into_any_element()
+        } else {
+            self.navigation(cx)
+        };
+        let gutter = if self.stacked { 8. } else { CONTENT_GUTTER };
+        let column = || {
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .pl(px(gutter))
+                .pr(px(gutter + shell::BODY_PADDING))
+        };
         let dirty = self.data["draft"] != self.draft;
         let pending = self.data["pending"]["id"].is_string() && !self.proposal;
-        let mut body = h_flex().items_start().w_full().gap_5().min_h(px(460.));
-        let mut footer = h_flex().w_full().gap_2();
+        let mut actions = h_flex().gap_2().flex_wrap().min_w_0();
+        let mut content = column().gap_3().pb_3();
+        let mut footer = h_flex().gap_2().flex_wrap().justify_end().min_w_0();
         if self.data.is_object() {
             if self.screen != "review" {
                 let profiles: Choices = self.data["profiles"]
@@ -1017,64 +1204,24 @@ impl Render for ControlPanel {
                         current = "@".into();
                         items.insert(0, (current.clone(), "Load profile".into()))
                     }
-                    head = head.child(
+                    actions = actions.child(
                         div()
-                            .w(px(210.))
+                            .w(px(if self.stacked {
+                                154.
+                            } else {
+                                fields::SELECT_WIDTH
+                            }))
+                            .min_w_0()
                             .child(self.menu("profile", items, current, w, cx)),
                     )
                 }
-                head =
-                    head.child(self.btn("save-as", "Save as…", false, |t, _| t.go("saveAs"), cx));
-            }
-            let mut rail = v_flex()
-                .w(px(186.))
-                .flex_shrink_0()
-                .gap_1()
-                .bg(p.panel)
-                .p_2()
-                .rounded_lg();
-            for (i, title) in TABS.iter().enumerate() {
-                if [0, 3, 6].contains(&i) {
-                    rail = rail.child(
-                        self.note(match i {
-                            0 => "Coordinator",
-                            3 => "Instructions",
-                            _ => "Advanced",
-                        })
-                        .pl_2()
-                        .pt_2(),
-                    )
-                }
-                let active = i == self.tab && self.screen != "review";
-                let label = if i == 2 {
-                    format!("Memory     {}", rows(&self.draft["memory"]).len())
-                } else {
-                    title.to_string()
-                };
-                rail = rail.child(
-                    div()
-                        .id(("tab", i))
-                        .rounded_md()
-                        .px_2()
-                        .py_2()
-                        .cursor_pointer()
-                        .bg(if active { p.raised_hover } else { p.panel })
-                        .text_color(if active { p.foreground } else { p.muted })
-                        .hover(move |s| s.bg(p.raised_hover))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.busy {
-                                return;
-                            }
-                            this.tab = i;
-                            this.edit.clear();
-                            this.go("");
-                            if i == 7 {
-                                this.request("preview", cx)
-                            }
-                            cx.notify()
-                        })),
-                );
+                actions = actions.child(self.btn(
+                    "save-as",
+                    "Save as…",
+                    false,
+                    |t, _| t.go("saveAs"),
+                    cx,
+                ));
             }
             let title = match self.screen {
                 "review" => "Review changes",
@@ -1083,15 +1230,21 @@ impl Render for ControlPanel {
                 "ask" => "Ask agent",
                 _ => TABS[self.tab],
             };
-            let mut content = v_flex().flex_1().min_w_0().gap_4().child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(19.))
-                    .child(title),
-            );
+
+            if compact && self.screen != "review" {
+                let choices = (0..TABS.len())
+                    .map(|i| (i.to_string(), self.page_label(i)))
+                    .collect();
+                content =
+                    content.child(self.menu("navigation", choices, self.tab.to_string(), w, cx));
+            }
+            if !compact || !self.screen.is_empty() {
+                content = content.child(fields::settings_section_heading(&p, title, None, None));
+            }
             if pending {
                 let stale = self.data["pending"]["revision"] != self.data["revision"];
                 let mut line = h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(self.note(if stale {
                         "Outdated proposal"
@@ -1120,15 +1273,8 @@ impl Render for ControlPanel {
                     cx,
                 )));
             }
+
             content = content.child(self.editor(w, cx));
-            body = body.child(rail).child(content);
-            footer = footer
-                .child(self.note(if self.fresh() {
-                    "Applies when you start this coordinator."
-                } else {
-                    "This coordinator only · Active work continues."
-                }))
-                .child(div().flex_1());
             if self.screen == "review" {
                 footer = footer
                     .child(self.btn("back-review", "Back", false, |t, _| t.go(""), cx))
@@ -1177,18 +1323,35 @@ impl Render for ControlPanel {
                 ))
             }
         }
-        if self.busy {
-            head = head.child(self.note("Working…"))
-        }
-        let mut top = v_flex().gap_2().child(head);
+
+        let status = if self.busy {
+            "Working…"
+        } else if self.fresh() {
+            "New coordinator"
+        } else {
+            "Running coordinator"
+        };
+        let title =
+            fields::settings_section_heading(&p, "Control panel", Some(status.into()), None);
+        let header = h_flex()
+            .w_full()
+            .flex_wrap()
+            .justify_between()
+            .gap_2()
+            .child(div().min_w(px(150.)).flex_1().child(title))
+            .child(actions);
+        let header = column().flex_shrink_0().pb_3().child(header);
+        let mut top = v_flex().w_full().flex_shrink_0();
         if !self.error.is_empty() {
             top = top.child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         div()
+                            .min_w_0()
                             .flex_1()
-                            .text_color(p.destructive)
+                            .text_color(hsla(p.destructive))
                             .child(self.error.clone()),
                     )
                     .child(self.btn(
@@ -1198,24 +1361,59 @@ impl Render for ControlPanel {
                         |t, cx| t.request("read", cx),
                         cx,
                     )),
-            )
+            );
         }
-        modal_shell_scrolling(
-            &p,
-            "coordinator-controls",
-            "control-body",
-            &self.focus,
-            &self.fit,
-            |this: &mut Self, e, w, cx| {
+        let messages = column().child(top);
+        let footnote = if self.fresh() {
+            "Applies when you start this coordinator."
+        } else {
+            "This coordinator only · Active work continues."
+        };
+        let bottom = column().pt_2().flex_shrink_0().child(
+            h_flex()
+                .w_full()
+                .gap_2()
+                .flex_wrap()
+                .pt_3()
+                .border_t_1()
+                .border_color(hsla(p.hairline))
+                .child(self.note(footnote).flex_1().min_w(px(150.)))
+                .child(footer),
+        );
+        let mut fixed = v_flex().flex_1().min_w_0().h_full();
+        let mut scroller = v_flex().w_full().flex_shrink_0();
+        if short {
+            scroller = scroller.child(header)
+        } else {
+            fixed = fixed.child(header)
+        }
+        scroller = scroller.child(messages).child(content);
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                div()
+                    .id("control-body")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(scroller),
+            )
+            .child(modal_edge_scrollbar(&self.scroll));
+        shell::settings_surface("coordinator-controls", &p)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.key == "escape" {
-                    this.close_from_corner(w, cx)
+                    if this.fields.open_select.is_some() {
+                        this.fields.close_select();
+                        cx.notify()
+                    } else {
+                        this.close_from_corner(w, cx)
+                    }
                 }
-            },
-            top.into_any_element(),
-            body.into_any_element(),
-            Some(footer.into_any_element()),
-            self.overlay.take(),
-            cx,
-        )
+            }))
+            .child(shell::settings_layout(nav, fixed.child(body).child(bottom)))
     }
 }

@@ -281,7 +281,7 @@ fn rail_fold(
 
 /// The selected group's heading at the top of the sub-page list (sentence case, matching
 /// CDXC:Settings 2026-11-08).
-fn render_group_heading(p: &SettingsPalette, tier: RailTier) -> AnyElement {
+pub(crate) fn rail_heading(p: &SettingsPalette, title: &'static str) -> AnyElement {
     div()
         .w_full()
         .min_w_0()
@@ -291,7 +291,7 @@ fn render_group_heading(p: &SettingsPalette, tier: RailTier) -> AnyElement {
         .line_height(px(16.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
-        .child(ghostex_i18n::tr(tier.title()))
+        .child(ghostex_i18n::tr(title))
         .into_any_element()
 }
 
@@ -303,31 +303,21 @@ fn chevron(fraction: f32, color: gpui::Rgba) -> gpui::Svg {
     )
 }
 
-/// One rail page: its row and, when it has them and is expanded, its sections.
-fn render_page(
-    shell: &GpuiSettingsModalWindow,
+/// One Settings navigation row. Independent dialogs supply their own destination.
+pub(crate) fn rail_page(
     p: &SettingsPalette,
-    page: RailPage,
-    active_tab: SettingsTabId,
-    cx: &mut Context<GpuiSettingsModalWindow>,
-) -> AnyElement {
+    id: &str,
+    title: &str,
+    icon: &'static str,
+    active: bool,
+    expanded: bool,
+    press: BoundPress,
+) -> gpui::Div {
     let accent = p.raised_hover;
     let wash = ui_hover_wash(p.foreground);
     let resting = p.foreground_alpha(0.82);
-    let dim = p.rail_dim();
-    let tab = page.tab;
-    let expanded = shell
-        .rail
-        .expanded_pages
-        .get(&tab)
-        .copied()
-        .unwrap_or(false);
-    let has_sections = !page.sections.is_empty();
-    let page_fold_key = format!("page:{}", tab.id());
-    let (page_fraction, page_present) = shell.rail.fold(&page_fold_key, has_sections && expanded);
-    let active = active_tab == tab;
-    let fill_when_active = active && !(has_sections && expanded);
-    let row = h_flex()
+    let fill_when_active = active && !expanded;
+    h_flex()
         .w_full()
         .min_w_0()
         .gap(px(2.0))
@@ -335,16 +325,16 @@ fn render_page(
         .when(fill_when_active, |this| this.bg(hsla(accent)))
         // CDXC:DesignSystem 2026-12-08: page, section and subsection names all show the UI
         // scale's one hover wash; the picked page keeps its stronger fill.
-        .when(!(has_sections && expanded) && !fill_when_active, |this| {
+        .when(!expanded && !fill_when_active, |this| {
             this.hover(move |this| this.bg(hsla(wash)))
         })
         .child(
             h_flex()
-                .id(SharedString::from(format!("rail-page-{}", tab.id())))
+                .id(SharedString::from(format!("rail-page-{}", id)))
                 .role(gpui::Role::Button)
-                .aria_label(tab.title())
+                .aria_label(title.to_owned())
                 .aria_selected(active)
-                .accessibility_id(format!("rail-page-{}", tab.id()))
+                .accessibility_id(format!("rail-page-{}", id))
                 .flex_1()
                 .min_w_0()
                 .min_h(px(32.0))
@@ -359,61 +349,89 @@ fn render_page(
                 .text_color(hsla(if active { p.foreground } else { resting }))
                 .when(active, |this| this.font_weight(FontWeight::MEDIUM))
                 .hover(|this| this.text_color(hsla(p.foreground)))
-                .on_press(cx, move |shell, window, cx| {
-                    shell.select_page(tab, window, cx);
-                })
+                .on_bound_press(press)
                 .child(
-                    settings_icon(
-                        tab.icon(),
-                        16.0,
-                        if active { p.foreground } else { resting },
-                    )
-                    .flex_shrink_0(),
+                    settings_icon(icon, 16.0, if active { p.foreground } else { resting })
+                        .flex_shrink_0(),
                 )
                 .child(
                     div()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(ghostex_i18n::tr(tab.title())),
+                        .child(ghostex_i18n::tr(title).to_owned()),
                 ),
         )
-        .when(has_sections, |this| {
-            this.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "rail-page-disclosure-{}",
-                        tab.id()
-                    )))
-                    .role(gpui::Role::Button)
-                    .aria_label(format!("{} sections", tab.title()))
-                    .aria_expanded(expanded)
-                    .flex_shrink_0()
-                    .size(px(32.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(MODAL_RADIUS_CONTROL))
-                    .cursor_pointer()
-                    .on_press(cx, move |shell, _window, cx| {
-                        let open = !shell
-                            .rail
-                            .expanded_pages
-                            .get(&tab)
-                            .copied()
-                            .unwrap_or(false);
-                        let duration = rail_fold_duration(shell, cx);
-                        shell
-                            .rail
-                            .fold_toward(&format!("page:{}", tab.id()), open, duration);
-                        shell.rail.expanded_pages.insert(tab, open);
-                        cx.notify();
-                    })
-                    .child(chevron(
-                        page_fraction,
-                        if active { p.foreground } else { p.muted },
-                    )),
-            )
-        });
+}
+
+/// One rail page: its row and, when it has them and is expanded, its sections.
+fn render_page(
+    shell: &GpuiSettingsModalWindow,
+    p: &SettingsPalette,
+    page: RailPage,
+    active_tab: SettingsTabId,
+    cx: &mut Context<GpuiSettingsModalWindow>,
+) -> AnyElement {
+    let wash = ui_hover_wash(p.foreground);
+    let dim = p.rail_dim();
+    let tab = page.tab;
+    let expanded = shell
+        .rail
+        .expanded_pages
+        .get(&tab)
+        .copied()
+        .unwrap_or(false);
+    let has_sections = !page.sections.is_empty();
+    let page_fold_key = format!("page:{}", tab.id());
+    let (page_fraction, page_present) = shell.rail.fold(&page_fold_key, has_sections && expanded);
+    let active = active_tab == tab;
+    let row = rail_page(
+        p,
+        tab.id(),
+        tab.title(),
+        tab.icon(),
+        active,
+        has_sections && expanded,
+        bind_press(cx, move |shell, window, cx| {
+            shell.select_page(tab, window, cx)
+        }),
+    )
+    .when(has_sections, |this| {
+        this.child(
+            div()
+                .id(SharedString::from(format!(
+                    "rail-page-disclosure-{}",
+                    tab.id()
+                )))
+                .role(gpui::Role::Button)
+                .aria_label(format!("{} sections", tab.title()))
+                .aria_expanded(expanded)
+                .flex_shrink_0()
+                .size(px(32.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .cursor_pointer()
+                .on_press(cx, move |shell, _window, cx| {
+                    let open = !shell
+                        .rail
+                        .expanded_pages
+                        .get(&tab)
+                        .copied()
+                        .unwrap_or(false);
+                    let duration = rail_fold_duration(shell, cx);
+                    shell
+                        .rail
+                        .fold_toward(&format!("page:{}", tab.id()), open, duration);
+                    shell.rail.expanded_pages.insert(tab, open);
+                    cx.notify();
+                })
+                .child(chevron(
+                    page_fraction,
+                    if active { p.foreground } else { p.muted },
+                )),
+        )
+    });
     let mut group = v_flex().w_full().min_w_0().child(row);
     if has_sections && page_present {
         let mut list = v_flex().ml(px(8.0)).min_w_0().gap(px(2.0));
@@ -579,15 +597,15 @@ fn render_page(
 /// One button in the narrow left icon rail: neutral icon + short label for a `RailTier`, with
 /// `count` (the Updates count) muted in its top-right corner.
 #[allow(clippy::too_many_arguments)]
-fn render_icon_rail_button(
+pub(crate) fn rail_group(
     p: &SettingsPalette,
-    tier: RailTier,
+    id: &str,
+    title: &'static str,
+    short: &'static str,
+    icon: &'static str,
     selected: bool,
-    target_tab: SettingsTabId,
-    needs_switch: bool,
-    start_at_top: bool,
     count: Option<u64>,
-    cx: &mut Context<GpuiSettingsModalWindow>,
+    press: BoundPress,
 ) -> AnyElement {
     let accent = p.raised_hover;
     let foreground = p.foreground;
@@ -597,11 +615,11 @@ fn render_icon_rail_button(
         p.foreground_alpha(0.70)
     };
     v_flex()
-        .id(SharedString::from(format!("rail-group-{}", tier.id())))
+        .id(SharedString::from(format!("rail-group-{}", id)))
         .role(gpui::Role::Button)
-        .aria_label(tier.title())
+        .aria_label(title)
         .aria_selected(selected)
-        .accessibility_id(format!("rail-group-{}", tier.id()))
+        .accessibility_id(format!("rail-group-{}", id))
         .relative()
         .w_full()
         .flex_shrink_0()
@@ -616,12 +634,8 @@ fn render_icon_rail_button(
         .text_color(hsla(icon_color))
         .when(selected, |this| this.bg(hsla(accent)))
         .hover(move |this| this.bg(hsla(accent)).text_color(hsla(foreground)))
-        .on_press(cx, move |shell, window, cx| {
-            if needs_switch {
-                shell.select_page_from_group(target_tab, start_at_top, window, cx);
-            }
-        })
-        .child(settings_icon(tier.icon(), 17.0, icon_color).flex_shrink_0())
+        .on_bound_press(press)
+        .child(settings_icon(icon, 17.0, icon_color).flex_shrink_0())
         .child(
             div()
                 .w_full()
@@ -630,7 +644,7 @@ fn render_icon_rail_button(
                 .text_size(px(UI_TEXT_MIN))
                 .line_height(px(14.0))
                 .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
-                .child(ghostex_i18n::tr(tier.short_label())),
+                .child(ghostex_i18n::tr(short)),
         )
         // CDXC:Updates 2026-11-05 DECISION: User (Q1360): the Updates row shows how many updates count (the top bar's number), muted. Since Updates stands on the icon rail by itself (CDXC:Settings 2026-12-05 in model.rs) the number sits muted in its button's top-right corner.
         .when_some(count, |this, count| {
@@ -707,17 +721,21 @@ pub(crate) fn render_rail(
             let start_at_top = remembered.is_none();
             let active_in_bucket =
                 active_tier == *tier && bucket.iter().any(|page| page.tab == active_tab);
-            render_icon_rail_button(
+            rail_group(
                 p,
-                *tier,
+                tier.id(),
+                tier.title(),
+                tier.short_label(),
+                tier.icon(),
                 selected,
-                target_tab,
-                !active_in_bucket,
-                start_at_top,
                 (*tier == RailTier::Updates)
                     .then_some(updates_count)
                     .flatten(),
-                cx,
+                bind_press(cx, move |shell, window, cx| {
+                    if !active_in_bucket {
+                        shell.select_page_from_group(target_tab, start_at_top, window, cx);
+                    }
+                }),
             )
         };
         if *tier == RailTier::About {
@@ -735,7 +753,7 @@ pub(crate) fn render_rail(
     let shows_sub_rail = selected_tier.is_some_and(|tier| tier.single_page().is_none());
     let mut sub_items: Vec<AnyElement> = Vec::new();
     if let Some(tier) = selected_tier.filter(|_| shows_sub_rail) {
-        sub_items.push(render_group_heading(p, tier));
+        sub_items.push(rail_heading(p, tier.title()));
         if let Some((_, bucket)) = grouped.into_iter().find(|(t, _)| *t == tier) {
             for page in bucket {
                 sub_items.push(render_page(shell, p, page, active_tab, cx));
@@ -743,9 +761,24 @@ pub(crate) fn render_rail(
         }
     }
 
-    let icon_scroll = shell.icon_rail_scroll.clone();
-    let list_scroll = shell.rail_scroll.clone();
+    rail_columns(
+        p,
+        icon_buttons,
+        sub_items,
+        shows_sub_rail,
+        &shell.icon_rail_scroll,
+        &shell.rail_scroll,
+    )
+}
 
+pub(crate) fn rail_columns(
+    p: &SettingsPalette,
+    icon_buttons: Vec<AnyElement>,
+    sub_items: Vec<AnyElement>,
+    shows_sub_rail: bool,
+    icon_scroll: &gpui::ScrollHandle,
+    list_scroll: &gpui::ScrollHandle,
+) -> AnyElement {
     let icon_rail = v_flex()
         .w(px(ICON_RAIL_WIDTH))
         .flex_shrink_0()
@@ -761,7 +794,7 @@ pub(crate) fn render_rail(
                 .id("settings-icon-rail")
                 .size_full()
                 .overflow_y_scroll()
-                .track_scroll(&icon_scroll)
+                .track_scroll(icon_scroll)
                 .child(
                     v_flex()
                         .w_full()
@@ -794,7 +827,7 @@ pub(crate) fn render_rail(
                         .id("settings-rail-list")
                         .size_full()
                         .overflow_y_scroll()
-                        .track_scroll(&list_scroll)
+                        .track_scroll(list_scroll)
                         .child(
                             v_flex()
                                 .w_full()
@@ -805,7 +838,7 @@ pub(crate) fn render_rail(
                                 .children(sub_items),
                         ),
                 )
-                .child(app_vertical_scrollbar(&list_scroll)),
+                .child(app_vertical_scrollbar(list_scroll)),
         );
 
     h_flex()
