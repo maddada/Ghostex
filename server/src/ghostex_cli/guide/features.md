@@ -461,7 +461,8 @@ view from the strip.
   link to an .mp4, .mov, .m4v or .m4a file opens it in the system's default
   video or audio player instead, on macOS, Windows and Linux (a file from a web
   address is downloaded to a temporary folder first). A video inside a page
-  plays only when it is WebM.
+  plays only when it is WebM; one the Browser can't play shows its poster (or
+  its file name) with a **Play ↗** button that opens it in the video player.
   **Lend to Agent** (the robot button in the Browser toolbar) hands the tab you
   are looking at to one running coordinator or main agent of the tab's project
   (never a coordinator's worker): pick it from the list, and a message in that
