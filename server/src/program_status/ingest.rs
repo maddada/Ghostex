@@ -44,6 +44,7 @@ struct SnapshotWire {
     records: Vec<ProgramStatusRecord>,
 }
 
+#[cfg_attr(unix, allow(dead_code))]
 pub(crate) fn parse_program_status_line(line: &str) -> Option<ProgramStatusLine> {
     if !line.trim_start().starts_with("{\"programStatus") {
         return None;
@@ -54,6 +55,17 @@ pub(crate) fn parse_program_status_line(line: &str) -> Option<ProgramStatusLine>
     }
     let snapshot: SnapshotWire =
         serde_json::from_value(value.get("programStatus")?.clone()).ok()?;
+    Some(ProgramStatusLine::Snapshot {
+        reported: snapshot.reported,
+        submits: snapshot.submits,
+        records: snapshot.records,
+    })
+}
+
+/// Parses a raw `ipc.Tag.ProgramStatus` payload received directly from a zmx session socket.
+#[cfg(unix)]
+pub(crate) fn parse_program_status_payload(payload: &[u8]) -> Option<ProgramStatusLine> {
+    let snapshot: SnapshotWire = serde_json::from_slice(payload).ok()?;
     Some(ProgramStatusLine::Snapshot {
         reported: snapshot.reported,
         submits: snapshot.submits,

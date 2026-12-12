@@ -379,6 +379,181 @@ pub(crate) fn stop_all_zmx_title_observers(state: &AppState) {
 
 pub(crate) const ZMX_TITLE_OBSERVER_HEALTHY_WATCH_DURATION: Duration = Duration::from_secs(5);
 
+async fn handle_program_status_observation(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    program_status: crate::program_status::ProgramStatusLine,
+) {
+    // Off the async worker: ending a Claude turn can wait for its transcript
+    // (program_status/command_turn.rs). Awaited, so frames stay in order.
+    let (state, project_id, session_id) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::program_status::ingest_program_status_line(
+            &state,
+            &project_id,
+            &session_id,
+            program_status,
+        );
+    })
+    .await;
+}
+
+async fn handle_zmx_title_observation(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+) {
+    crate::hookless_activity::observe_opencode_terminal_title(project_id, session_id, title);
+    let should_probe_identity = ingest_zmx_title_observation(state, project_id, session_id, title);
+    if should_probe_identity {
+        /*
+        CDXC:SessionIdentity 2026-08-16:
+        A terminal-button row starts without agent identity.
+        Supported CLIs announce themselves through the zmx
+        title stream that gxserver already watches; use that
+        event to run one targeted foreground-process repair
+        off the async worker. This avoids a permanent `ps`
+        poll while still publishing the canonical identity
+        delta as soon as Codex (or another recognized CLI)
+        starts in an existing terminal.
+        */
+        let probe_state = state.clone();
+        let probe_project_id = project_id.to_string();
+        let probe_session_id = session_id.to_string();
+        let _ = tokio::task::spawn_blocking(move || {
+            sync_title_signaled_zmx_process_identity(
+                &probe_state,
+                &probe_project_id,
+                &probe_session_id,
+            )
+        })
+        .await;
+    }
+}
+
+#[cfg(unix)]
+pub(crate) async fn run_zmx_title_observer(
+    state: AppState,
+    project_id: String,
+    session_id: String,
+    zmx_name: String,
+) {
+    use crate::zmx::ipc_frame::{
+        parse_zmx_ipc_header, zmx_ipc_header, ZMX_IPC_HEADER_BYTES, ZMX_IPC_INFO_BYTES,
+        ZMX_IPC_TAG_INFO, ZMX_IPC_TAG_PROGRAM_STATUS, ZMX_IPC_TAG_PROGRAM_STATUS_SUBSCRIBE,
+        ZMX_IPC_TAG_TITLE_OBSERVED, ZMX_IPC_TAG_TITLE_SUBSCRIBE,
+    };
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let mut subscribe_packet = [0_u8; ZMX_IPC_HEADER_BYTES * 3];
+    subscribe_packet[0..ZMX_IPC_HEADER_BYTES]
+        .copy_from_slice(&zmx_ipc_header(ZMX_IPC_TAG_TITLE_SUBSCRIBE, 0));
+    subscribe_packet[ZMX_IPC_HEADER_BYTES..ZMX_IPC_HEADER_BYTES * 2]
+        .copy_from_slice(&zmx_ipc_header(ZMX_IPC_TAG_PROGRAM_STATUS_SUBSCRIBE, 0));
+    subscribe_packet[ZMX_IPC_HEADER_BYTES * 2..ZMX_IPC_HEADER_BYTES * 3]
+        .copy_from_slice(&zmx_ipc_header(ZMX_IPC_TAG_INFO, 0));
+
+    let mut failure_count = 0usize;
+    let mut header = [0_u8; ZMX_IPC_HEADER_BYTES];
+    let mut payload = Vec::new();
+    loop {
+        let socket_path = crate::zmx::zmx_session_socket_path(&zmx_name);
+        let mut stream = match tokio::net::UnixStream::connect(&socket_path).await {
+            Ok(stream) => stream,
+            Err(_) => {
+                failure_count += 1;
+                delay_zmx_title_observer_retry(failure_count).await;
+                continue;
+            }
+        };
+        if stream.write_all(&subscribe_packet).await.is_err() {
+            failure_count += 1;
+            delay_zmx_title_observer_retry(failure_count).await;
+            continue;
+        }
+        let watch_started_at = Instant::now();
+        let mut observed_output = false;
+        let mut program_status_known = false;
+        loop {
+            if stream.read_exact(&mut header).await.is_err() {
+                break;
+            }
+            let Ok((tag, payload_len)) = parse_zmx_ipc_header(&header) else {
+                break;
+            };
+            payload.resize(payload_len, 0);
+            if payload_len > 0 && stream.read_exact(&mut payload).await.is_err() {
+                break;
+            }
+            match tag {
+                ZMX_IPC_TAG_TITLE_OBSERVED => {
+                    observed_output = true;
+                    if let Ok(raw) = std::str::from_utf8(&payload) {
+                        let title = raw.trim();
+                        if !title.is_empty() {
+                            handle_zmx_title_observation(&state, &project_id, &session_id, title)
+                                .await;
+                        }
+                    }
+                }
+                ZMX_IPC_TAG_PROGRAM_STATUS => {
+                    observed_output = true;
+                    program_status_known = true;
+                    if let Some(program_status) =
+                        crate::program_status::parse_program_status_payload(&payload)
+                    {
+                        handle_program_status_observation(
+                            &state,
+                            &project_id,
+                            &session_id,
+                            program_status,
+                        )
+                        .await;
+                    }
+                }
+                ZMX_IPC_TAG_INFO => {
+                    if payload.len() != ZMX_IPC_INFO_BYTES {
+                        break;
+                    }
+                    if !program_status_known {
+                        observed_output = true;
+                        program_status_known = true;
+                        handle_program_status_observation(
+                            &state,
+                            &project_id,
+                            &session_id,
+                            crate::program_status::ProgramStatusLine::Unsupported,
+                        )
+                        .await;
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Release oversized scratch buffers between reconnects.
+        if payload.capacity() > 4096 {
+            payload = Vec::new();
+        }
+        // The daemon is gone or the watch broke; a new watch starts from the
+        // daemon's own snapshot.
+        crate::program_status::end_program_status_watch(&state, &project_id, &session_id);
+        if observed_output
+            || watch_started_at.elapsed() >= ZMX_TITLE_OBSERVER_HEALTHY_WATCH_DURATION
+        {
+            failure_count = 0;
+        }
+        failure_count += 1;
+        delay_zmx_title_observer_retry(failure_count).await;
+    }
+}
+
+#[cfg(not(unix))]
 pub(crate) async fn run_zmx_title_observer(
     state: AppState,
     project_id: String,
@@ -387,7 +562,7 @@ pub(crate) async fn run_zmx_title_observer(
 ) {
     let mut failure_count = 0usize;
     loop {
-        let zmx = match require_bundled_zmx() {
+        let zmx = match crate::toolchain::require_bundled_zmx() {
             Ok(zmx) => zmx,
             Err(_) => {
                 failure_count += 1;
@@ -441,54 +616,18 @@ pub(crate) async fn run_zmx_title_observer(
                     if let Some(program_status) =
                         crate::program_status::parse_program_status_line(&line)
                     {
-                        // Off the async worker: ending a Claude turn can wait for its
-                        // transcript (program_status/command_turn.rs). Awaited, so lines stay in
-                        // order.
-                        let (state, project_id, session_id) =
-                            (state.clone(), project_id.clone(), session_id.clone());
-                        let _ = tokio::task::spawn_blocking(move || {
-                            crate::program_status::ingest_program_status_line(
-                                &state,
-                                &project_id,
-                                &session_id,
-                                program_status,
-                            );
-                        })
+                        handle_program_status_observation(
+                            &state,
+                            &project_id,
+                            &session_id,
+                            program_status,
+                        )
                         .await;
                         continue;
                     }
                     if let Some(title) = parse_zmx_title_line(&line) {
-                        crate::hookless_activity::observe_opencode_terminal_title(
-                            &project_id,
-                            &session_id,
-                            &title,
-                        );
-                        let should_probe_identity =
-                            ingest_zmx_title_observation(&state, &project_id, &session_id, &title);
-                        if should_probe_identity {
-                            /*
-                            CDXC:SessionIdentity 2026-08-16:
-                            A terminal-button row starts without agent identity.
-                            Supported CLIs announce themselves through the zmx
-                            title stream that gxserver already watches; use that
-                            event to run one targeted foreground-process repair
-                            off the async worker. This avoids a permanent `ps`
-                            poll while still publishing the canonical identity
-                            delta as soon as Codex (or another recognized CLI)
-                            starts in an existing terminal.
-                            */
-                            let probe_state = state.clone();
-                            let probe_project_id = project_id.clone();
-                            let probe_session_id = session_id.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
-                                sync_title_signaled_zmx_process_identity(
-                                    &probe_state,
-                                    &probe_project_id,
-                                    &probe_session_id,
-                                )
-                            })
+                        handle_zmx_title_observation(&state, &project_id, &session_id, &title)
                             .await;
-                        }
                     }
                 }
                 Ok(None) => break,
@@ -517,6 +656,7 @@ const ZMX_TITLE_OBSERVER_RETRY_DELAYS_MS: [u64; 6] = [250, 500, 1_000, 2_000, 5_
 
 /// CDXC:SessionTitles 2026-10-06 WHY:
 /// While Windows shuts down, every watcher exits and its replacement can no longer load (0xc0000142, user32 cannot reach the closing desktop). That is not a watch that ended, so the 250 ms retry ladder only kept starting processes that could not run. A watcher Windows could not load waits the longest retry delay instead.
+#[cfg_attr(unix, allow(dead_code))]
 fn zmx_title_watcher_failed_to_load(status: Option<std::process::ExitStatus>) -> bool {
     const LOADER_FAILURES: [u32; 5] = [
         0xC000_0142, // STATUS_DLL_INIT_FAILED

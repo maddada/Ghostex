@@ -181,7 +181,8 @@ fn write_input_chunk(
         stream
             .read_exact(&mut header)
             .map_err(|error| format!("zmx session input receipt was unreadable: {error}"))?;
-        let (tag, len) = parse_zmx_ipc_header(&header);
+        let (tag, len) = parse_zmx_ipc_header(&header)
+            .map_err(|error| format!("zmx session input receipt header was invalid: {error}"))?;
         let mut body = vec![0_u8; len];
         stream
             .read_exact(&mut body)
