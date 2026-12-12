@@ -314,12 +314,23 @@ impl SessionChatQueueSnapshot {
         let queue: Vec<SessionChatQueuedPrompt> = self
             .queue
             .iter()
-            .map(|prompt| {
+            .filter_map(|prompt| {
                 let mut prompt = prompt.clone();
                 if let Some(words) = crate::chat_import::continued::without_lead_in(&prompt.text) {
                     prompt.text = words;
                 }
-                prompt
+                // Only the chat copy changes. The queue delivers the original bytes.
+                if let Some(words) =
+                    ghostex_gx_chat_core::session::appended_notes::without_system_blocks(
+                        &prompt.text,
+                    )
+                {
+                    if words.is_empty() && prompt.image_paths.is_empty() {
+                        return None;
+                    }
+                    prompt.text = words;
+                }
+                Some(prompt)
             })
             .collect();
         target.insert(

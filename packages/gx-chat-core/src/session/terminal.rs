@@ -151,10 +151,15 @@ pub fn terminal_stream_from_activity(
     if kind(activity) != AGENT_TERMINAL_STREAM_KIND || text.is_empty() {
         return None;
     }
+    let text = crate::session::appended_notes::without_system_blocks(text)
+        .unwrap_or_else(|| text.to_owned());
+    if text.is_empty() {
+        return None;
+    }
     Some(TerminalStream {
         id: detected_at(activity).to_string(),
         started_at_ms: stamp(activity, context),
-        text: text.to_string(),
+        text,
         key: terminal_status_text(label(activity)),
         live: true,
     })
@@ -646,7 +651,7 @@ pub fn apply_terminal_activity(
         );
     }
 
-    if stream.is_some() {
+    if activity.is_some_and(|value| kind(value) == AGENT_TERMINAL_STREAM_KIND) {
         // Rendered in the transcript as the streaming bubble, never in the working strip.
         state.session.terminal_activity = None;
         return;

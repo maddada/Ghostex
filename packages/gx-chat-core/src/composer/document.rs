@@ -268,7 +268,7 @@ pub fn queue(state: &ChatState) -> Queue {
                             == prompt.get("id").and_then(Value::as_str)
                 })
         })
-        .map(queued_prompt)
+        .filter_map(queued_prompt)
         .map(|mut row| {
             row.can_pause = capabilities.can_retry && !row.paused.is_absent() && !row.busy;
             row
@@ -305,7 +305,8 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
                     .contains(&crate::composer::send::SendPhase::QueueText)
         })
         .filter_map(|(index, submission)| {
-            let text = submission.text.trim().to_string();
+            let text = crate::session::appended_notes::without_system_blocks(&submission.text)
+                .unwrap_or_else(|| submission.text.trim().to_string());
             if text.is_empty() || queued.iter().any(|row| row.text.trim() == text) {
                 return None;
             }
@@ -331,8 +332,14 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
         .collect()
 }
 
-fn queued_prompt(prompt: &Value) -> QueuedPrompt {
+fn queued_prompt(prompt: &Value) -> Option<QueuedPrompt> {
     let mut row: QueuedPrompt = serde_json::from_value(prompt.clone()).unwrap_or_default();
+    if let Some(plain) = crate::session::appended_notes::without_system_blocks(&row.text) {
+        if plain.is_empty() && row.image_paths.is_empty() {
+            return None;
+        }
+        row.text = plain;
+    }
     // Answers a page or question form queued (`transcript/page_answers.rs`) read as what they are,
     // not as their envelope.
     let (envelopes, rest) = crate::transcript::page_answers::split_all_page_answers(&row.text);
@@ -372,7 +379,7 @@ fn queued_prompt(prompt: &Value) -> QueuedPrompt {
     {
         row.wait_label = Tri::Value(QUEUE_WAIT_FALLBACK_LABEL.to_string());
     }
-    row
+    Some(row)
 }
 
 /// The status chip's words on a row whose gxserver gave a reason but no label.

@@ -201,10 +201,7 @@ pub fn user_model_content_key(model: &serde_json::Value) -> Option<String> {
             _ => {}
         }
     }
-    let raw_text: &str = joined_text
-        .as_deref()
-        .or(single_text)
-        .unwrap_or_default();
+    let raw_text: &str = joined_text.as_deref().or(single_text).unwrap_or_default();
     let text = if let Some(envelope) = parse_command_envelope(raw_text) {
         format!("{} {}", envelope.name, envelope.args)
     } else if let Some(command) = crate::transcript::local_command::shell_command_input(raw_text) {
@@ -647,7 +644,7 @@ pub fn assign_occurrence(existing: &[PendingSend], entry: PendingSend) -> Pendin
 pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
     pending
         .iter()
-        .map(|entry| {
+        .filter_map(|entry| {
             let mut blocks: Vec<ChatBlock> = entry
                 .image_paths
                 .iter()
@@ -657,9 +654,15 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                     alt: None,
                 })
                 .collect();
-            if !entry.text.trim().is_empty() {
+            // Startup queue echoes and restored pending sends join after transcript filtering.
+            let plain = crate::session::appended_notes::without_system_blocks(&entry.text);
+            if plain.as_deref() == Some("") && blocks.is_empty() {
+                return None;
+            }
+            let text = plain.as_deref().unwrap_or(&entry.text);
+            if !text.trim().is_empty() {
                 blocks.push(ChatBlock::Text {
-                    text: entry.text.clone(),
+                    text: text.to_owned(),
                 });
             }
             let startup_delivery = entry.startup_delivery.clone().or_else(|| {
@@ -700,10 +703,10 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                 .strip_prefix('!')
                 .map(str::trim)
                 .filter(|command| entry.shell_command && !command.is_empty());
-            std::sync::Arc::new(match command {
+            Some(std::sync::Arc::new(match command {
                 Some(command) => shell_command_message(&echo, command, None),
                 None => echo,
-            })
+            }))
         })
         .collect()
 }

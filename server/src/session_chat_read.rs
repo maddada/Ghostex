@@ -1412,6 +1412,7 @@ pub(crate) async fn handle_read_session_chat_http(
             {
                 result.insert("prompt".to_string(), value);
             }
+            crate::session_chat_history::hide_version_updates(&mut messages);
             let messages = crate::session_chat_local_command::merge_session_chat_local_commands(
                 messages,
                 &local_commands,
