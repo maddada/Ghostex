@@ -10760,8 +10760,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   them that lists every other agent Ghostex supports. Pick one or more, and
   press the star on a logo to make that agent your default: new chats start
   with it (until a project remembers the agent you last picked there), Ghostex
-  AI uses it, and so do quick tasks such as session names when that agent can
-  run them. Continue turns every picked agent on; a "Setting your agents up"
+  AI uses it. On first setup, Quick tasks such as naming sessions also use
+  that agent if supported. Setup keeps your saved Quick tasks choice, including
+  Off, and any model or effort you picked. If your saved agent is no longer
+  available when setup resumes, Ghostex asks you to choose again.
+  Continue turns every picked agent on. A "Setting your agents up"
   screen installs each one that is missing in turn (and adds it to your PATH
   when needed), with Try again and Run in terminal if an install fails, and
   Skip for that agent when you picked others. Sign in, once for each picked

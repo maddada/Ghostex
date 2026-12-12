@@ -1,5 +1,6 @@
 //! Only the choices needed to reconstruct setup. Never serialize a window, a settings
 //! snapshot, a sign-in response, a pending command or a previous permission result.
+use super::super::settings_modal::catalog::{module, settings_catalog};
 use super::{GpuiOnboardingWindow, Screen, setting_up::Phase};
 use ghostex_settings_catalog::permission_level::PermissionLevel;
 use gpui::Context;
@@ -28,6 +29,48 @@ pub(crate) struct SetupProgress {
     phone_open: bool,
     android: bool,
     pair_phone: bool,
+}
+
+impl SetupProgress {
+    /// The live roster arrives after restore. Validate against the built-in list
+    /// first, keeping the sign-in target by identity if an earlier pick disappeared.
+    fn validate_picks(&mut self) {
+        let roster = settings_catalog()
+            .module_value(module::SIDEBAR_AGENTS, "DEFAULT_SIDEBAR_AGENTS")
+            .and_then(serde_json::Value::as_array);
+        let default = self.picked.first().cloned();
+        let signing_in = self
+            .picked
+            .iter()
+            .filter(|id| !self.skipped.contains(id))
+            .nth(self.sign_in_index)
+            .cloned();
+        let mut seen = BTreeSet::new();
+        self.picked.retain(|id| {
+            id != super::model::CLAUDE_CLOUD_AGENT_ID
+                && roster.is_some_and(|agents| agents.iter().any(|agent| agent["agentId"] == *id))
+                && seen.insert(id.clone())
+        });
+        self.skipped.retain(|id| seen.contains(id));
+        let current = self
+            .picked
+            .iter()
+            .filter(|id| !self.skipped.contains(id))
+            .position(|id| Some(id) == signing_in.as_ref());
+        self.sign_in_index = current.unwrap_or(0);
+        if !matches!(self.screen, Screen::Welcome | Screen::Look | Screen::Pick)
+            && (self.picked.iter().all(|id| self.skipped.contains(id))
+                || self.picked.first() != default.as_ref()
+                || (self.screen == Screen::SettingUp
+                    && (!seen.contains(&self.setup_agent)
+                        || self.skipped.contains(&self.setup_agent)))
+                || (self.screen == Screen::SignIn && current.is_none()))
+        {
+            self.screen = Screen::Pick;
+            self.picked_by_user = true;
+            self.more_open = false;
+        }
+    }
 }
 
 impl GpuiOnboardingWindow {
@@ -69,7 +112,8 @@ impl GpuiOnboardingWindow {
         }));
     }
 
-    pub(super) fn restore(&mut self, saved: SetupProgress, cx: &mut Context<Self>) {
+    pub(super) fn restore(&mut self, mut saved: SetupProgress, cx: &mut Context<Self>) {
+        saved.validate_picks();
         self.picked = saved.picked;
         self.picked_by_user = saved.picked_by_user
             || !matches!(saved.screen, Screen::Welcome | Screen::Look | Screen::Pick);

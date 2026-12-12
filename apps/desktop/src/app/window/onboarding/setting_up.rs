@@ -60,7 +60,7 @@ impl SetupState {
 
 /// The agents gxserver can run a quick task on (server/src/server/title_generation/title_command.rs
 /// `read_title_generation_command`).
-const QUICK_TASK_AGENTS: &[&str] = &["claude", "codex", "cursor", "grok", "pi", "empryo"];
+const QUICK_TASK_AGENTS: &[&str] = &["claude", "codex", "grok", "pi", "empryo"];
 
 fn row_key(agent_id: &str) -> String {
     format!("setup:{agent_id}")
@@ -80,23 +80,13 @@ impl GpuiOnboardingWindow {
                 cx,
             );
         }
-        // The starred default also runs the quick tasks (titles, Catch me up) when it can
-        // (CDXC:Onboarding 2026-12-10 in pick.rs); its model goes back to the agent's quick default.
-        if QUICK_TASK_AGENTS.contains(&agent_id.as_str()) {
-            let mut patch = serde_json::Map::new();
-            patch.insert(
-                "sessionTitleGenerationAgent".to_string(),
-                serde_json::Value::String(agent_id.clone()),
-            );
-            patch.insert(
-                "sessionTitleGenerationModel".to_string(),
-                serde_json::Value::String(String::new()),
-            );
-            patch.insert(
-                "sessionTitleGenerationEffort".to_string(),
-                serde_json::Value::String(String::new()),
-            );
-            self.update_settings(patch, cx);
+        // Seed Quick tasks once. Back, resume and a later setup run must keep an
+        // independent choice, including Off or a custom model and effort.
+        if self.first_run
+            && !self.settings.quick_tasks_explicit
+            && QUICK_TASK_AGENTS.contains(&agent_id.as_str())
+        {
+            self.update_one("sessionTitleGenerationAgent", agent_id.clone().into(), cx);
         }
         self.send(OnboardingCommand::EnableAgents(self.picked.clone()), cx);
         self.sign_in_index = 0;

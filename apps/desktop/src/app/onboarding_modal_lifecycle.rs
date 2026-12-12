@@ -220,6 +220,12 @@ impl GhostexGpuiApp {
     ) {
         match command {
             OnboardingCommand::UpdateSettings(patch) => {
+                // A synced preference can arrive between Next and this deferred write.
+                if patch.contains_key("sessionTitleGenerationAgent")
+                    && gpui_onboarding_settings().quick_tasks_explicit
+                {
+                    return;
+                }
                 self.handle_gpui_app_modal_update_settings_patch_message(
                     &serde_json::json!({
                         "patch": patch,

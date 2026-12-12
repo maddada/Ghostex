@@ -72,7 +72,7 @@ pub(crate) struct MoreAgent {
 
 /// Claude Code run on Anthropic's cloud: a way to run the first card's agent, with no CLI of its
 /// own for Next to install.
-const CLAUDE_CLOUD_AGENT_ID: &str = "claude-cloud";
+pub(super) const CLAUDE_CLOUD_AGENT_ID: &str = "claude-cloud";
 
 /// The More agents list: every built-in agent of gxserver's `agentRoster` (a `readSidebarHud {
 /// includeAgentRoster }` answer) that is not one of the four cards, in the roster's order. `None`
@@ -224,6 +224,7 @@ pub(crate) struct OnboardingSettings {
     pub(crate) agent_session_mode: Map<String, Value>,
     /// True when `preferredAgentInterface` was explicitly saved in the user's settings file.
     pub(crate) preferred_interface_explicit: bool,
+    pub(crate) quick_tasks_explicit: bool,
     pub(crate) default_prompt_agent_id: String,
     /// The computer's permission level (`agentPermissionLevel`, read the way gxserver counts it).
     pub(crate) permission_level: ghostex_settings_catalog::permission_level::PermissionLevel,
@@ -262,6 +263,13 @@ impl OnboardingSettings {
                 text("preferredAgentInterface"),
                 Some("chat" | "terminal")
             ),
+            quick_tasks_explicit: [
+                "sessionTitleGenerationAgent",
+                "sessionTitleGenerationModel",
+                "sessionTitleGenerationEffort",
+            ]
+            .iter()
+            .any(|key| object.contains_key(*key)),
             default_prompt_agent_id: text("defaultPromptAgentId")
                 .filter(|value| !value.is_empty())
                 .unwrap_or("claude")
@@ -283,6 +291,9 @@ impl OnboardingSettings {
 
     /// Shows a patch at once, before the host echoes the saved settings back.
     pub(crate) fn apply_patch(&mut self, patch: &Map<String, Value>) {
+        if patch.contains_key("sessionTitleGenerationAgent") {
+            self.quick_tasks_explicit = true;
+        }
         if patch.contains_key("preferredAgentInterface") {
             self.preferred_interface_explicit = true;
         }
