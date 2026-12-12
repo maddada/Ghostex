@@ -4001,6 +4001,14 @@ pub(crate) fn handle_coordinator_http(
         } else {
             crate::coordinators::CompletionGateOutcome::PostSingle
         };
+        // `item done --link-purpose <purpose>=<url>`: keep what each Live page is for on its
+        // record, also when this piece is held for a later consolidated Finished card.
+        let declared_purposes = declared_link_purposes(&params);
+        for (url, purpose) in &declared_purposes {
+            if let Some(page_id) = crate::visual_pages::page_id_of(url) {
+                crate::visual_pages::note_page_purpose(&state.paths.root_dir, &page_id, *purpose);
+            }
+        }
         if !skip_dup_page && is_v2 {
             match gate_outcome {
                 crate::coordinators::CompletionGateOutcome::HoldMidstep {
@@ -4095,6 +4103,7 @@ pub(crate) fn handle_coordinator_http(
                         }
                         _ => (landed.to_string(), release.to_string(), note.to_string()),
                     };
+                    let link_purposes = finished_link_purposes(state, &links, &declared_purposes);
                     let card = crate::coordinators::build_done_card(
                         headline,
                         summary,
@@ -4103,6 +4112,7 @@ pub(crate) fn handle_coordinator_http(
                         &effective_release,
                         item_ref,
                         &links,
+                        &link_purposes,
                     );
                     let thread_label = output.result["threadTitle"].as_str().unwrap_or_default();
                     // CDXC:Coordinators 2026-12-10 DECISION:
@@ -4472,6 +4482,49 @@ fn result_link_urls(result: &Value) -> Vec<String> {
         push(url);
     }
     urls
+}
+
+/// The `linkPurposes` an `item done` declared (`[{url, purpose}]`, from `--link-purpose`), with
+/// unknown purposes and non-Live-page URLs left out.
+fn declared_link_purposes(
+    params: &Map<String, Value>,
+) -> Vec<(String, crate::coordinators::LinkPurpose)> {
+    params
+        .get("linkPurposes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let url = entry.get("url").and_then(Value::as_str)?.trim();
+            let purpose = crate::coordinators::LinkPurpose::parse(entry.get("purpose")?.as_str()?)?;
+            crate::coordinators::is_live_page_url(url).then(|| (url.to_string(), purpose))
+        })
+        .collect()
+}
+
+/// What each Live page among a Finished card's `links` is for: the purpose this `item done`
+/// declared, else the one its publishing agent stored on the page's record. Pages with neither
+/// are left out, so their button stays "Open Live page" (coordinators/link_purpose.rs).
+fn finished_link_purposes(
+    state: &AppState,
+    links: &[String],
+    declared: &[(String, crate::coordinators::LinkPurpose)],
+) -> Vec<(String, crate::coordinators::LinkPurpose)> {
+    links
+        .iter()
+        .filter(|url| crate::coordinators::is_live_page_url(url))
+        .filter_map(|url| {
+            let purpose = declared
+                .iter()
+                .find(|(declared_url, _)| declared_url == url)
+                .map(|(_, purpose)| *purpose)
+                .or_else(|| {
+                    let page_id = crate::visual_pages::page_id_of(url)?;
+                    crate::visual_pages::page_purpose(&state.paths.root_dir, &page_id)
+                })?;
+            Some((url.clone(), purpose))
+        })
+        .collect()
 }
 
 /// Window in which a user's own answer on a work item's ask or Live page suppresses an unread

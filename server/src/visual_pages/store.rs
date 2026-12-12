@@ -654,6 +654,36 @@ pub(super) fn note_requested_page(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
+/// Records what stored page `id` is for (`purpose`: request, approved-design, preview or report),
+/// as its publishing agent declared it, so a Finished card linking it can say so
+/// (coordinators/link_purpose.rs); `false` when the page is not stored. Older gxservers and clients
+/// ignore the key.
+pub(crate) fn note_page_purpose(
+    gxserver_state_dir: &Path,
+    id: &str,
+    purpose: crate::coordinators::LinkPurpose,
+) -> bool {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut record) = read_record(gxserver_state_dir, id) else {
+        return false;
+    };
+    record["purpose"] = json!(purpose.as_str());
+    write_record(gxserver_state_dir, id, &record).is_ok()
+}
+
+/// The declared purpose of stored page `id`, or `None` when none was declared.
+pub(crate) fn page_purpose(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<crate::coordinators::LinkPurpose> {
+    read_record_shared(gxserver_state_dir, id)?
+        .get("purpose")
+        .and_then(serde_json::Value::as_str)
+        .and_then(crate::coordinators::LinkPurpose::parse)
+}
+
 /// Whether stored page `id` was marked as fulfilling an explicit coming-page request.
 pub(super) fn is_requested_page(gxserver_state_dir: &Path, id: &str) -> bool {
     read_record(gxserver_state_dir, id)

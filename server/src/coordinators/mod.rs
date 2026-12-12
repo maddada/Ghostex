@@ -25,6 +25,7 @@ mod idle_wait;
 mod import;
 mod later_hygiene;
 mod launch_env;
+mod link_purpose;
 mod live;
 mod main_coordinator;
 mod panel;
@@ -103,6 +104,7 @@ pub use import::{
 };
 pub use later_hygiene::*;
 pub use launch_env::*;
+pub(crate) use link_purpose::*;
 pub use live::*;
 pub use main_coordinator::*;
 pub use panel::*;

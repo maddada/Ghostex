@@ -663,6 +663,33 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     if checkpoint {
                         params.insert("checkpoint".into(), json!(true));
                     }
+                    // `--link-purpose "<purpose>=<Live page url>"`, repeated: links the page like
+                    // `--link` and says what it is, so the Finished card's button names it
+                    // (server/src/coordinators/link_purpose.rs).
+                    let mut purposes = Vec::new();
+                    for raw in repeated(args, "link-purpose") {
+                        let (purpose, url) = crate::coordinators::parse_link_purpose_arg(&raw)
+                            .map_err(|reason| usage_error(&reason))?;
+                        let mut all: Vec<String> = params
+                            .remove("links")
+                            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+                            .unwrap_or_default();
+                        if let Some(Value::String(one)) = params.remove("link") {
+                            all.insert(0, one);
+                        }
+                        if !all.iter().any(|existing| existing == &url) {
+                            all.push(url.clone());
+                        }
+                        if all.len() > 1 {
+                            params.insert("links".into(), json!(all));
+                        } else if let Some(first) = all.first() {
+                            params.insert("link".into(), json!(first));
+                        }
+                        purposes.push(json!({ "url": url, "purpose": purpose.as_str() }));
+                    }
+                    if !purposes.is_empty() {
+                        params.insert("linkPurposes".into(), json!(purposes));
+                    }
                     let line = words.get(rest_idx).cloned().or(line);
                     if let Some(line) = line {
                         params.insert("text".into(), json!(line));

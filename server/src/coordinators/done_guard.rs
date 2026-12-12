@@ -25,6 +25,7 @@
 
 use crate::session_needs_you::StatusAction;
 
+use super::link_purpose::LinkPurpose;
 use super::user_handoff::unquoted;
 use super::work::WorkItem;
 
@@ -345,8 +346,10 @@ pub fn clean_done_headline(raw: &str) -> String {
 }
 
 /// Classifies a link into `(priority, action_label, short_markdown_label)`.
-/// Lower priority number wins for the card's single footer action button.
-fn classify_link(url: &str) -> Option<(u8, String, String)> {
+/// Lower priority number wins for the card's single footer action button. A Live page keeps its
+/// priority whatever its purpose; `purpose` (declared by the agent, link_purpose.rs) only changes
+/// its words, and a page without one says "Open Live page".
+fn classify_link(url: &str, purpose: Option<LinkPurpose>) -> Option<(u8, String, String)> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         return None;
@@ -364,7 +367,14 @@ fn classify_link(url: &str) -> Option<(u8, String, String)> {
     }
     // Live page: http://127.0.0.1:<port>/visual/<id> or .../visual/<id>
     if segments.iter().any(|s| *s == "visual") {
-        return Some((1, "Open Live page".to_string(), "Live page".to_string()));
+        return Some(match purpose {
+            Some(purpose) => (
+                1,
+                purpose.action_label().to_string(),
+                purpose.short_label().to_string(),
+            ),
+            None => (1, "Open Live page".to_string(), "Live page".to_string()),
+        });
     }
     // GitHub issue: https://github.com/<owner>/<repo>/issues/<n>
     if let Some(pos) = segments.iter().position(|s| *s == "issues") {
@@ -386,7 +396,9 @@ fn classify_link(url: &str) -> Option<(u8, String, String)> {
     Some((4, "Open link".to_string(), host.to_string()))
 }
 
-/// Builds the complete user-facing Done status card (Q1086-Q1090).
+/// Builds the complete user-facing Done status card (Q1086-Q1090). `link_purposes` names what
+/// declared Live pages among `links` are for (`(url, purpose)`); other links keep generic words.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_done_card(
     headline: &str,
     summary: &str,
@@ -395,7 +407,14 @@ pub(crate) fn build_done_card(
     release: &str,
     item_ref: &str,
     links: &[String],
+    link_purposes: &[(String, LinkPurpose)],
 ) -> DoneCard {
+    let purpose_of = |url: &str| {
+        link_purposes
+            .iter()
+            .find(|(declared, _)| declared.trim() == url)
+            .map(|(_, purpose)| *purpose)
+    };
     let title = clean_done_headline(headline);
     let title = if title.is_empty() {
         "Completed update".to_string()
@@ -417,7 +436,7 @@ pub(crate) fn build_done_card(
     let action = unique_links
         .iter()
         .filter_map(|url| {
-            let (priority, label, _) = classify_link(url)?;
+            let (priority, label, _) = classify_link(url, purpose_of(url))?;
             Some((
                 priority,
                 StatusAction {
@@ -432,7 +451,7 @@ pub(crate) fn build_done_card(
     // Collapsed Details Markdown: links, work item ref, landed target, and optional internal note.
     let mut meta_parts: Vec<String> = Vec::new();
     for url in &unique_links {
-        if let Some((_, _, short_label)) = classify_link(url) {
+        if let Some((_, _, short_label)) = classify_link(url, purpose_of(url)) {
             meta_parts.push(format!("[{short_label}]({url})"));
         } else {
             meta_parts.push(format!("[{url}]({url})"));
