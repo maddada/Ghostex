@@ -189,6 +189,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "2e82764237649746",
         changes: "- **Finished card links** can now name the Live page they open. Use `ghostex show --purpose <word>` or `item done --link-purpose <word>=<url>` when the page is the original request (`request`), the mockup the user chose (`approved-design`), screenshots of the finished changes (`preview`) or a report (`report`). Leave the purpose out for other pages so the button still says **Open Live page**.",
     },
+    CoordinatorRelease {
+        version: "2.26",
+        instructions: "cabb09a52c10b70c",
+        changes: "Continue designs with their author. Read `ghostex coordinator panel show` before every launch, then pass --revision and --rule <number|default> to start-thread. Propose panel edits for user review.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

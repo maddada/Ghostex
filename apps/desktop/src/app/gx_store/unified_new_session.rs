@@ -832,6 +832,7 @@ impl GhostexGpuiApp {
             params["promoteCoordinator"] = json!({
                 "forDraft": true,
                 "skillOnlyStart": send.skill_only_start,
+                "control": send.coordinator_control,
             });
         }
         let machine_id = send.target.machine_id.clone();
@@ -1053,9 +1054,30 @@ impl GhostexGpuiApp {
                         "goal": "",
                         "forDraft": true,
                         "skillOnlyStart": send.skill_only_start,
+                        "control": send.coordinator_control,
                     });
-                    let _ =
-                        super::rpc::gx_rpc(None, "/api/promoteCoordinator", promote_params).await;
+                    if super::rpc::gx_rpc(None, "/api/promoteCoordinator", promote_params)
+                        .await
+                        .is_err()
+                    {
+                        let _ = this.update(cx, |this, cx| {
+                            view.update(cx, |chat, cx| {
+                                chat.restore_failed_pending_send(
+                                    &send.send_request_id,
+                                    &send.original_draft,
+                                    true,
+                                    cx,
+                                )
+                            });
+                            this.gx_store_create_toast(
+                                "warning",
+                                "Could not start coordinator",
+                                Some("The computer did not accept the coordinator settings."),
+                                cx,
+                            );
+                        });
+                        return;
+                    }
                 }
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_remember_new_session_keep_space(
@@ -1147,6 +1169,7 @@ impl GhostexGpuiApp {
                         "goal": "",
                         "forDraft": true,
                         "skillOnlyStart": send.skill_only_start,
+                        "control": send.coordinator_control,
                     });
                     let promote_task = this.update(cx, |this, cx| {
                         this.start_gpui_remote_sidebar_rpc(
@@ -1158,8 +1181,15 @@ impl GhostexGpuiApp {
                             cx,
                         )
                     });
-                    if let Ok(promote_task) = promote_task {
-                        let _ = promote_task.await;
+                    let promoted=match promote_task{
+                        Ok(task)=>task.await.is_ok(),Err(_)=>false
+                    };
+                    if !promoted{
+                        let _=this.update(cx,|this,cx|{
+                            view.update(cx,|chat,cx|chat.restore_failed_pending_send(&send.send_request_id,&send.original_draft,true,cx));
+                            this.gx_store_create_toast("warning","Could not start coordinator",Some("The computer did not accept the coordinator settings."),cx);
+                        });
+                        return;
                     }
                 }
                 let _ = this.update(cx, |this, cx| {

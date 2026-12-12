@@ -164,6 +164,22 @@ pub(super) async fn route_agents_http(
         | "/api/ingestTerminalTitleEvent"
         | "/api/updateAgentActivity"
         | "/api/ingestAgentHookEvent" => {
+            if endpoint.path == "/api/moveDraftSession"
+                && !caller.is_users_own_caller()
+                && read_domain_rpc_params(&body_json).ok().is_some_and(|p| {
+                    Value::Object(p)
+                        .pointer("/promoteCoordinator/control")
+                        .is_some_and(|v| !v.is_null())
+                })
+            {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    crate::domain::DomainStateError::bad_request(
+                        "Only the user can apply coordinator controls.",
+                    ),
+                ));
+            }
             if endpoint.path == "/api/ingestAgentHookEvent" {
                 if let Some(error) = refuse_other_sessions_hook_event(&caller, &body_json) {
                     return Ok(domain_error_response(endpoint.path, request_id, error));

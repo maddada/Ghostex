@@ -17,8 +17,12 @@ USAGE
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
   ghostex coordinator thread <ref>      Brief state and latest report headline
+  ghostex coordinator panel show [--json] [--coordinator <ref>]
+  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default>]
+                              [--agent <id> --model <id> --effort <level>] [--work <kind>] [--item Wn]
+  ghostex coordinator panel propose --revision <version> --body-file <file|->
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
-                              [--work <large|focused|simple>]
+                              [--work <large|focused|simple>] [--revision <version> --rule <number|default>]
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
                               [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
                               [--worktree [--base-branch <branch>]]
@@ -143,6 +147,17 @@ WHAT A COORDINATOR IS
   playbook changed. The playbook is a lean core; guide <chapter> prints one
   of its chapters (heal, usage, asking, items, briefs, wide, finish,
   memory), which the core names where a coordinator needs one.
+
+CONTROL PANEL
+  Read panel show before each launch. Match the first case by meaning (numbered from 1),
+  otherwise default. Supply --revision and --rule to start-thread. Resolve previews the
+  model, effort and computer without launching. Default means coordinator host, main follows Sync, an id
+  pins a computer. Keep the original thread for follow-ups, including implementation.
+  Reuse the worker on an existing --item Wn, including implementation. Use --new-thread only for a separate assignment or requested handoff.
+  panel show --json includes draft, model ids and efforts. To edit, propose a JSON object
+  containing only changed draft fields. config merges one level, lists replace in full.
+  For example {"config":{"rules":[{"when":"Design","computer":"main"}]}}.
+  Tell the user to review the proposal in Control panel. Never approve a proposal yourself.
 
 CREATE
   create starts a coordinator in your project (--project-id picks another;

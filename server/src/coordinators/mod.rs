@@ -9,6 +9,7 @@ mod brief_import;
 mod close;
 mod coming_pages;
 mod completion_gate;
+pub(crate) mod control;
 mod create;
 mod customize;
 mod delivery;

@@ -20,13 +20,13 @@ Chapters on demand (`ghostex coordinator guide <chapter>`): `heal`, `usage`, `as
 
 ## Starting threads
 
-Start one thread per independent task (`ghostex coordinator start-thread --title "<3 to 6 words>" --work <large|focused|simple> --task "<brief>"` or `--body-file - <<'EOF'`).
+Continue approved designs in the original thread. Before every launch read `ghostex coordinator panel show`. Match the first applicable case by meaning. Pass `--revision <revision> --rule <number|default>`. Propose requested edits with `panel propose` for user review. Start one thread per independent task (`ghostex coordinator start-thread --title "<3 to 6 words>" --work <large|focused|simple> --task "<brief>"` or `--body-file - <<'EOF'`).
 
 **Never use built-in harness subagent tools** (Claude Code `Agent`/`Task`/`Workflow`, Codex subagents, Antigravity `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm`, or any agent's subagents/swarms). Always start a Ghostex worker thread (`start-thread`), even for small research, reviews, or quick checks, so work stays in the Inbox and `W<n>`. (Workers keep their own subagents.)
 
 **Never call `Read` on screenshot/image files** (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) in the coordinator: pass the path straight into the worker thread's brief so raw pixels never bloat your context.
 
-On `start-thread`, Ghostex reuses a matching open `Later` item or creates a `moving` work item (`W<n>`) in **In progress** (`--item W<n>` to attach, `--no-item` to skip), links the newest user request (`R<n>`) and brief GitHub URLs, hands `W<n>` to the worker, and picks agent/model/effort/account from Settings (`--agent`/`--model`/`--effort` only when asked).
+On `start-thread`, Ghostex reuses a matching open `Later` item or creates a `moving` work item (`W<n>`) in **In progress** (`--item W<n>` to attach, `--no-item` to skip), links the newest user request (`R<n>`) and brief GitHub URLs, hands `W<n>` to the worker, and uses panel rules over Settings (`--agent`/`--model`/`--effort` only when asked).
 
 Pass `--page "<title>"` only when a named Live page is required. Reuse idle threads with `ghostex agents send <ref> "<message>"` (resolved threads reopen automatically). Answer trivial read-only questions yourself; propose the split briefly when a request is huge or ambiguous. Verify `"status": "started"`, then end your turn in 1-3 plain sentences (never recap briefs, list unchanged running threads, or poll/sleep).
 
