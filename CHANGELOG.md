@@ -8,6 +8,7 @@
 
 ### 🔑 Accounts and connections
 
+- **Codex keeps messages queued when your sign-in expires.** The sign-in prompt stays visible while Ghostex tries to reconnect.
 - **Accounts has its own page in Settings.** Add a login, check usage and queue an account switch for when a busy chat is free. Cancel a queued switch from the chat. On your computer, Edit name & badge opens both fields directly below the account name.
 - **Finish sign-in from the device you’re using** when the agent runs on another computer. On your phone, open the sign-in page from the code card or choose Sign in another way.
 - **Device checks shows when Ghostex last reached each computer** and what to try next. Open it from the sidebar.
@@ -16,6 +17,7 @@
 
 ### 🧭 Coordinators and Inbox
 
+- **Coordinator chats are quieter.** You see fewer routine acknowledgments and repeated links to Live pages. Use Control panel to customize your coordinator. Older global instructions no longer apply to v2 coordinators.
 - **Control panel sits beside Boost in coordinator chats.** Choose how a coordinator starts threads and review changes to its instructions while it works.
 - **Inbox keeps a task’s result together with its Live page.** Finished cards say whether a button opens a preview, report, approved design or original request.
 - **Mark all as read works by section, with Undo.** On your phone, touch and hold a Work or Inbox title for more actions. Expand the card for requests and child tasks.
@@ -23,6 +25,8 @@
 
 ### 💬 Chats and Live pages
 
+- **Disconnecting from a terminal on Mac or Linux no longer runs a command you were still typing.** On desktop, a disconnected local terminal stays selected so you can choose Retry to reconnect.
+- **Codex progress updates no longer appear as duplicate replies** when a thread reports back mid-answer.
 - **Pause a queued message** to hold it while other messages go through. Resume it when you’re ready.
 - **Your saved Boosts follow you across computers.** Type `*` in the message box to use one.
 - **Claude Code question cards accept answers from chat again**, thanks to @roypadina. ([#1579](https://github.com/maddada/Ghostex/pull/1579))
@@ -32,6 +36,7 @@
 
 ### 🖥️ Setup and everyday use
 
+- **The Quick tasks model picker explains what to do when no agents are available.** Sign in from the terminal or turn on another agent in Settings > Agents.
 - **Setup resumes after a restart.** Your Quick tasks preferences stay intact. When Ghostex can’t check sign-in, setup explains when the agent may ask you to sign in. On Mac, a floating window guides you through permissions. Spaces starts off on fresh installs. Existing profiles keep their choices.
 - **Use Grok Build for new chats in place of Cursor CLI.** An open Cursor session keeps running until you close it. Its history stays searchable and exportable.
 - **Settings labels have more room.** Choose Customize from the Work header menu to change its buttons. Shortcuts stay visible in tooltips without repeating button text.
