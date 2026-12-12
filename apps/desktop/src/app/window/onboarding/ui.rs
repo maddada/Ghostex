@@ -418,9 +418,10 @@ pub(super) fn check_mark(p: &ModalPalette, picked: bool, size: f32) -> AnyElemen
         .into_any_element()
 }
 
-/// A small status mark: a check (done), the loader (running) or a warning.
+/// A small status mark for a setup step.
 pub(super) enum Mark {
     Done,
+    Info,
     Busy,
     Warning,
 }
@@ -428,6 +429,9 @@ pub(super) enum Mark {
 pub(super) fn status_mark(p: &ModalPalette, mark: Mark, size: f32) -> AnyElement {
     match mark {
         Mark::Done => modal_icon("modals/settings/circle-check.svg", size, p.success)
+            .flex_none()
+            .into_any_element(),
+        Mark::Info => modal_icon(INFO_ICON, size, p.muted)
             .flex_none()
             .into_any_element(),
         Mark::Busy => spinner(p.muted, size),

@@ -478,14 +478,18 @@ impl GpuiOnboardingWindow {
                 Vec::new(),
             );
         }
-        (
-            ui::Mark::Done,
-            "Ready to go".into(),
-            Some(format!(
-                "Ghostex can't check {name}'s sign-in from here. If it needs one, the chat asks you."
-            )),
-            Vec::new(),
-        )
+        // CDXC:Onboarding 2026-12-12 WHY: Pi can be installed without reporting
+        // sign-in status. Continue is available in either case, even after a
+        // restart while the installation scan is still pending.
+        let installed = self
+            .agent(&state.agent_id)
+            .is_some_and(|agent| agent.installed);
+        let line = if installed {
+            "Installed. Ghostex can't verify sign-in."
+        } else {
+            "Ghostex can't verify sign-in."
+        };
+        (ui::Mark::Info, line.into(), None, Vec::new())
     }
 
     fn cancel_link(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -506,6 +510,7 @@ impl GpuiOnboardingWindow {
         let agent = self.face(&self.sign_in.agent_id);
         let count = self.sign_in_agents().len();
         let (mark, line, info, actions) = self.sign_in_status(&agent.name, cx);
+        let unverified = matches!(mark, ui::Mark::Info);
         let state = self.sign_in.clone();
         // The box shows while a sign-in that takes a code waits for one, once its page is out.
         let code_box = state.signing_in
@@ -566,11 +571,19 @@ impl GpuiOnboardingWindow {
             .size_full()
             .flex()
             .flex_col()
-            .child(ui::title(format!("Sign in to {}", agent.name)))
+            .child(ui::title(if unverified && count > 1 {
+                format!("{} ({}/{count})", agent.name, self.sign_in_index + 1)
+            } else if unverified {
+                agent.name.clone()
+            } else {
+                format!("Sign in to {}", agent.name)
+            }))
             .child(
                 ui::subtitle(
                     &p,
-                    if count > 1 {
+                    if unverified {
+                        "Continue setup. Sign in from chat if asked.".to_string()
+                    } else if count > 1 {
                         format!(
                             "Agent {} of {count}, so your first message goes through.",
                             self.sign_in_index + 1
