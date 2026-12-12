@@ -1,7 +1,5 @@
-//! The Connectors Hub page's tabs: Map, Services, Sources and Rules.
-//!
-//! CDXC:Connectors 2026-12-11 DECISION:
-//! User (Connectors Hub, Q1098 A, "Hub home: Settings › Connectors"): Settings › Connectors is rebuilt as the Connectors Hub with Map, Services, Sources and Rules tabs; Session details keeps its per-chat list. Map shows what reaches each agent account; Services the apps connected in the hub; Sources where they come from (Composio, Executor, gh and gws); Rules the Ask / Allow / Never rules. A search shows every matching section whatever the tab.
+//! CDXC:Connectors 2026-12-12 DECISION:
+//! User (Q31): default to the service list but let me switch to accounts. Explain the best way to connect each app and show Claude logins with that app. Supersedes the separate Map, Services and Sources tabs of Q1098. Keep per-chat details and the existing search section keys.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
@@ -13,6 +11,7 @@ use gpui::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PageTab {
     Map,
+    Accounts,
     Services,
     Sources,
     Rules,
@@ -21,16 +20,17 @@ pub(super) enum PageTab {
 impl PageTab {
     pub(super) const ALL: [PageTab; 4] = [
         PageTab::Map,
-        PageTab::Services,
+        PageTab::Accounts,
         PageTab::Sources,
         PageTab::Rules,
     ];
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            PageTab::Map => "Map",
-            PageTab::Services => "Services",
-            PageTab::Sources => "Sources",
+            PageTab::Map => "By app",
+            PageTab::Accounts => "By account",
+            PageTab::Services => "Manage connections",
+            PageTab::Sources => "Sign-ins",
             PageTab::Rules => "Rules",
         }
     }
@@ -39,7 +39,7 @@ impl PageTab {
     pub(super) fn shows_section(self, section: &str) -> bool {
         matches!(
             (self, section),
-            (PageTab::Map, "map")
+            (PageTab::Map | PageTab::Accounts, "map")
                 | (PageTab::Services, "services")
                 | (PageTab::Sources, "composio" | "executor" | "cli")
                 | (PageTab::Rules, "rules")
@@ -50,6 +50,12 @@ impl PageTab {
 impl ConnectorsTab {
     pub(super) fn set_page_tab(&mut self, tab: PageTab, cx: &mut Context<Self>) {
         self.page_tab = tab;
+        self.expanded_app = None;
+        self.compare = None;
+        if self.store.read(cx).is_searching() {
+            self.store
+                .update(cx, |store, cx| store.set_search_query(String::new(), cx));
+        }
         cx.notify();
     }
 
@@ -62,7 +68,7 @@ impl ConnectorsTab {
         let selected = PageTab::ALL
             .iter()
             .position(|tab| *tab == self.page_tab)
-            .unwrap_or(0);
+            .unwrap_or(usize::MAX);
         let needs_you = self.map_needs_you();
         let items: Vec<ModalRailItem> = PageTab::ALL
             .iter()

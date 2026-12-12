@@ -415,99 +415,57 @@ impl ConnectorsTab {
         )
     }
 
-    /// The sections that offer the helper, one per workspace: services some saved Claude logins
-    /// lack on claude.ai. On the Map, those another login already has there; on Services, the
-    /// hub's.
-    pub(super) fn claude_logins_sections(
-        &mut self,
-        p: &SettingsPalette,
-        hub_only: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<(String, Div)> {
-        let Some(map) = self.map.clone() else {
-            return Vec::new();
-        };
-        let workspaces_enabled = flag(&map, "workspacesEnabled");
-        let mut sections = Vec::new();
-        for workspace in super::data::workspaces(Some(&map)) {
-            let rows = self.claude_logins_rows(p, &workspace, hub_only, cx);
-            let id = text(&workspace, "workspaceId");
-            let title = if workspaces_enabled {
-                format!("{} · Claude logins", text(&workspace, "name"))
-            } else {
-                "Claude logins".to_string()
-            };
-            let description = if hub_only {
-                "Services your Claude logins don't have on claude.ai yet. Add one there and that login's chats use it directly."
-            } else {
-                "Services one Claude login has on claude.ai and others don't."
-            };
-            if let Some(section) = settings_section(p, title, Some(description.into()), None, rows)
-            {
-                let key = if hub_only {
-                    "services-claude"
-                } else {
-                    "map-claude"
-                };
-                sections.push((format!("{id}-{key}"), section));
-            }
-        }
-        sections
-    }
-
-    fn claude_logins_rows(
+    /// Offer a login-specific setup only where the map already supported it.
+    pub(super) fn claude_option(
         &mut self,
         p: &SettingsPalette,
         workspace: &Value,
-        hub_only: bool,
+        row: &Value,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let agents = list(workspace, "agents");
-        let workspace_id = text(workspace, "workspaceId");
-        let offline = !self.rpc_available(cx);
-        let going = with_steps(|steps| steps.is_some());
-        let mut rows = Vec::new();
-        for (index, row) in list(workspace, "rows").into_iter().enumerate() {
-            let missing = list(&row, "claudeMissing");
-            if missing.is_empty() {
-                continue;
-            }
-            let has = row.get("claudeHas").and_then(Value::as_u64).unwrap_or(0);
-            if (hub_only && !flag(&row, "inHub")) || (!hub_only && has == 0) {
-                continue;
-            }
-            let names: Vec<String> = agents
-                .iter()
-                .filter(|agent| missing.contains(&Value::String(text(agent, "id"))))
-                .map(|agent| text(agent, "label"))
-                .collect();
-            let line = format!("Not on claude.ai for {}", names.join(", "));
-            let agents = agents.clone();
-            let button_row = row.clone();
-            let control = settings_button(
-                p,
-                SharedString::from(format!(
-                    "connectors-{}-claude-add-{workspace_id}-{index}",
-                    if hub_only { "services" } else { "map" }
-                )),
-                "Add on claude.ai",
-                Some("modals/settings/external-link.svg"),
-                ButtonVariant::Outline,
-                offline || going,
-                None,
-                move |page: &mut Self, _window, cx| {
-                    page.start_claude_steps(&button_row, &agents, cx)
-                },
-                cx,
-            );
-            rows.push(settings_list_item_wrapped_with_status(
-                p,
-                ListItemStatus::Neutral,
-                text(&row, "name"),
-                detail(line),
-                Some(control.into_any_element()),
-            ));
+    ) -> Option<AnyElement> {
+        let missing = list(row, "claudeMissing");
+        let shared = flag(row, "inHub");
+        if missing.is_empty() || (!shared && row["claudeHas"].as_u64().unwrap_or(0) == 0) {
+            return None;
         }
-        rows
+        let agents = list(workspace, "agents");
+        let names = agents
+            .iter()
+            .filter(|a| flag(a, "savedLogin") && missing.contains(&a["id"]))
+            .map(|a| text(a, "label"))
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            return None;
+        }
+        let row = row.clone();
+        let control = settings_button(
+            p,
+            SharedString::from(format!(
+                "connectors-claude-{}-{}",
+                text(workspace, "workspaceId"),
+                text(&row, "service")
+            )),
+            "Add on claude.ai",
+            Some("modals/settings/external-link.svg"),
+            ButtonVariant::Outline,
+            !self.rpc_available(cx) || with_steps(|steps| steps.is_some()),
+            None,
+            move |page: &mut Self, _, cx| page.start_claude_steps(&row, &agents, cx),
+            cx,
+        );
+        Some(settings_list_item_wrapped_with_status(
+            p,
+            ListItemStatus::Neutral,
+            if shared {
+                "Optional · Use a separate Claude connection"
+            } else {
+                "Connect other Claude accounts"
+            },
+            detail(format!(
+                "Set up {} on claude.ai, one account at a time.",
+                names.join(", ")
+            )),
+            Some(control),
+        ))
     }
 }

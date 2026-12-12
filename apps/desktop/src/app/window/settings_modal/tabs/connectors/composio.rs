@@ -90,11 +90,11 @@ impl ConnectorsTab {
                 Some(ListItemStatus::Neutral),
                 None,
                 "Composio isn't signed in",
-                Some(detail("Sign in on Sources, then connect apps here.")),
+                Some(detail("Open Sign-ins to connect your Composio account.")),
                 Some(settings_button(
                     p,
                     format!("connectors-{id}-composio-go-sources"),
-                    "Go to Sources",
+                    "Go to Sign-ins",
                     None,
                     ButtonVariant::Outline,
                     false,
@@ -182,7 +182,7 @@ impl ConnectorsTab {
                 None,
                 "Signed in",
                 Some(detail(if connected.is_empty() {
-                    "No apps connected yet; connect them on Services".to_string()
+                    "No apps yet. Choose Add app under By app.".to_string()
                 } else {
                     connected.join(", ")
                 })),
@@ -231,7 +231,7 @@ impl ConnectorsTab {
         settings_section(
             p,
             title,
-            Some("Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps on Services.".into()),
+            Some("Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Add app under By app.".into()),
             None,
             rows,
         )

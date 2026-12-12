@@ -57,7 +57,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Server,
         url: Some("https://mcp.linear.app/mcp"),
         composio_app: Some("linear"),
-        why: "Linear's own server. Sign in with Linear in your browser.",
+        why: "Sign in directly with Linear once to share it with this workspace.",
     },
     KnownService {
         id: "notion",
@@ -65,7 +65,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Server,
         url: Some("https://mcp.notion.com/mcp"),
         composio_app: Some("notion"),
-        why: "Notion's own server. Sign in with Notion in your browser; your Notion admin may limit which apps can connect.",
+        why: "Sign in directly with Notion. Your Notion admin may need to allow the connection.",
     },
     KnownService {
         id: "atlassian",
@@ -73,7 +73,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Server,
         url: Some("https://mcp.atlassian.com/v1/mcp"),
         composio_app: Some("jira"),
-        why: "Jira and Confluence through Atlassian's own server. Sign in with Atlassian in your browser.",
+        why: "Sign in directly with Atlassian to connect Jira and Confluence together.",
     },
     KnownService {
         id: "sentry",
@@ -81,7 +81,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Server,
         url: Some("https://mcp.sentry.dev/mcp"),
         composio_app: Some("sentry"),
-        why: "Sentry's own server. Sign in with Sentry in your browser.",
+        why: "Sign in directly with Sentry once to share it with this workspace.",
     },
     KnownService {
         id: "supabase",
@@ -89,7 +89,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Server,
         url: Some("https://mcp.supabase.com/mcp"),
         composio_app: Some("supabase"),
-        why: "Supabase's own server. Sign in with Supabase in your browser.",
+        why: "Sign in directly with Supabase once to share it with this workspace.",
     },
     KnownService {
         id: "vercel",
@@ -99,7 +99,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Composio,
         url: Some("https://mcp.vercel.com"),
         composio_app: Some("vercel"),
-        why: "Vercel only lets approved apps use its own server for now, so connect it through Composio.",
+        why: "Use Composio because Vercel limits direct connections to approved apps.",
     },
     KnownService {
         id: "stripe",
@@ -107,7 +107,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Server,
         url: Some("https://mcp.stripe.com"),
         composio_app: Some("stripe"),
-        why: "Stripe's own server. Sign in with Stripe in your browser.",
+        why: "Sign in directly with Stripe once to share it with this workspace.",
     },
     KnownService {
         id: "github",
@@ -131,7 +131,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Composio,
         url: None,
         composio_app: Some("figma"),
-        why: "Figma only lets approved apps use its own server, so connect it through Composio.",
+        why: "Use Composio because Figma limits direct connections to approved apps.",
     },
     KnownService {
         id: "gmail",
@@ -139,7 +139,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Composio,
         url: None,
         composio_app: Some("gmail"),
-        why: "Gmail has no server of its own. Connect it through Composio.",
+        why: "Connect Gmail through Composio to share it with this workspace.",
     },
     KnownService {
         id: "googlecalendar",
@@ -147,7 +147,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Composio,
         url: None,
         composio_app: Some("googlecalendar"),
-        why: "Google Calendar has no server of its own. Connect it through Composio.",
+        why: "Connect Google Calendar through Composio to share it with this workspace.",
     },
     KnownService {
         id: "googledrive",
@@ -155,7 +155,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Composio,
         url: None,
         composio_app: Some("googledrive"),
-        why: "Google Drive has no server of its own. Connect it through Composio.",
+        why: "Connect Google Drive through Composio to share it with this workspace.",
     },
     KnownService {
         id: "discord",
@@ -163,7 +163,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Composio,
         url: None,
         composio_app: Some("discord"),
-        why: "Discord has no server of its own. Connect it through Composio.",
+        why: "Connect Discord through Composio to share it with this workspace.",
     },
     KnownService {
         id: "telegram",
@@ -171,7 +171,7 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         path: Path::Composio,
         url: None,
         composio_app: Some("telegram"),
-        why: "Telegram has no server of its own. Connect it through Composio.",
+        why: "Connect Telegram through Composio to share it with this workspace.",
     },
     KnownService {
         id: "custom",

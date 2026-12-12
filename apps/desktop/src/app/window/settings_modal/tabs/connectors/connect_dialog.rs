@@ -71,7 +71,7 @@ impl ConnectorsTab {
         cx.notify();
     }
 
-    fn catalog(&self) -> Vec<Value> {
+    pub(super) fn catalog(&self) -> Vec<Value> {
         self.connectors
             .as_ref()
             .map(|connectors| list(connectors, "serverCatalog"))
@@ -101,7 +101,7 @@ impl ConnectorsTab {
                 store.toast(
                     "error",
                     "Sign in to Composio first",
-                    &format!("Then connect {name} from Connect a service."),
+                    &format!("Then open By app and choose Add app to connect {name}."),
                     cx,
                 )
             });
@@ -134,6 +134,7 @@ impl ConnectorsTab {
             return;
         }
         self.connect = None;
+        self.set_page_tab(PageTab::Services, cx);
         self.server_add(&workspace, &target, &name, cx);
     }
 
@@ -212,10 +213,10 @@ impl ConnectorsTab {
             cx,
         );
         (
-            SettingsDialogSpec::new("connectors-connect-dialog", "Connect a service")
+            SettingsDialogSpec::new("connectors-connect-dialog", "Add app")
                 .width(560.0)
                 .description(
-                    "Connect it once and every agent in this workspace can use it. Each service shows the way that works best for it."
+                    "Choose an app to see the recommended way to connect it in this workspace. Composio lets Ghostex share one sign-in across agents."
                         .into_any_element(),
                 ),
             vec![v_flex().w_full().gap(px(2.0)).children(rows).into_any_element()],

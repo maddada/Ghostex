@@ -37,7 +37,7 @@ pub(super) fn redirect_uri(redirect_base: &str) -> String {
 
 fn not_signed_in(connection: &Connection) -> String {
     format!(
-        "{} isn't signed in. Sign in again on Settings > Connectors > Services, or run `ghostex connectors reconnect \"{}\"`.",
+        "{} isn't signed in. Sign in again on Settings > Connectors > Manage connections, or run `ghostex connectors reconnect \"{}\"`.",
         connection.display_name(),
         connection.display_name()
     )

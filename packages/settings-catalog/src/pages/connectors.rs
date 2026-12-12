@@ -1,6 +1,6 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings › Connectors (the Connectors Hub: Map, Services, Sources and Rules tabs), shown only
+/// Settings › Connectors (the Connectors Hub: By app, By account, Sign-ins and Rules), shown only
 /// while its switch in Settings > Extensions > Experimental is on.
 pub(crate) fn page() -> Page {
     Page {
@@ -20,16 +20,16 @@ pub(crate) fn page() -> Page {
 pub(crate) fn map() -> Section {
     section(
         "map",
-        "Map",
+        "By app",
         vec![
             row(
                 "connectorsMap",
-                "Connectors map",
-                "Which services each agent account reaches in each workspace, and how: through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings. Services that reach an agent two ways are marked 2 ways.",
+                "By app and By account",
+                "Open an app to see who can use it. Switch to By account for one agent or Compare all for the full connectors map. A Claude login with its own claude.ai connection skips the shared copy.",
             ),
             row(
                 "connectorsFoundInAgents",
-                "Found in your agents",
+                "Agent settings",
                 "The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.",
             ),
         ],
@@ -39,12 +39,12 @@ pub(crate) fn map() -> Section {
 pub(crate) fn services() -> Section {
     section(
         "services",
-        "Services",
+        "Manage connections",
         vec![
             row(
                 "connectorsConnectService",
-                "Connect a service",
-                "Connect Linear, Notion, Atlassian, Sentry or any MCP server once for every agent in a workspace, each by its own sign-in and a name of your choosing, so two connections to one service stay apart. Slack, GitHub and apps without a server of their own show the way that works for them.",
+                "Add app",
+                "Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup. Manage connections lists shared services, including custom MCP servers.",
             ),
             row(
                 "composioApps",
@@ -68,7 +68,7 @@ pub(crate) fn composio() -> Section {
             row(
                 "composioSignIn",
                 "Composio sign-in",
-                "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps on Services.",
+                "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Add app under By app.",
             ),
         ],
     )

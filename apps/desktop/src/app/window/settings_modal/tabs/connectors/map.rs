@@ -16,8 +16,8 @@ use super::page_tabs::PageTab;
 use super::widgets::detail;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::h_flex;
 use serde_json::Value;
@@ -185,7 +185,7 @@ impl ConnectorsTab {
                     .py(px(ROW_PADDING_Y))
                     .text_size(px(14.0))
                     .text_color(hsla(p.muted))
-                    .child("Nothing connected yet. Connect a service on Services, or set up a source on Sources.")
+                    .child("No apps yet. Choose Add app or open Sign-ins.")
                     .into_any_element(),
             );
             return elements;
@@ -281,16 +281,20 @@ impl ConnectorsTab {
             .into_any_element()
     }
 
-    fn found_rows(
+    pub(super) fn found_rows(
         &mut self,
         p: &SettingsPalette,
         workspace: &Value,
+        service_key: &str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let workspace_id = text(workspace, "workspaceId");
         let offline = !self.rpc_available(cx);
         let mut rows = Vec::new();
         for (index, found) in list(workspace, "found").into_iter().enumerate() {
+            if text(&found, "service") != service_key {
+                continue;
+            }
             let service = text(&found, "serviceName");
             let agent = text(&found, "agentLabel");
             let mut line = format!(
@@ -301,6 +305,9 @@ impl ConnectorsTab {
             );
             if flag(&found, "secretsInline") {
                 line.push_str(" · a key is written in this file and stays there");
+            }
+            if found["moveToHub"].is_object() {
+                line.push_str(" · Move to hub starts a shared connection and copies the command to remove this copy yourself.");
             }
             let hint = text(&found, "removeHint");
             let server_move = found
@@ -442,10 +449,11 @@ impl ConnectorsTab {
         self.open_connect_dialog(workspace, Some(service), window, cx);
     }
 
-    /// The Map tab's sections, one map and one "Found in your agents" per workspace.
+    /// Each workspace keeps its own account selection.
     pub(super) fn map_sections(
         &mut self,
         p: &SettingsPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<(String, Div)> {
         let mut sections = Vec::new();
@@ -456,7 +464,7 @@ impl ConnectorsTab {
                 .unwrap_or_else(|| "Reading the map…".to_string());
             if let Some(section) = settings_section(
                 p,
-                "Map",
+                "Apps",
                 None,
                 None,
                 vec![
@@ -480,34 +488,35 @@ impl ConnectorsTab {
             .unwrap_or(true);
         for workspace in super::data::workspaces(Some(&map)) {
             let id = text(&workspace, "workspaceId");
-            let title = |section: &str| {
-                if workspaces_enabled {
-                    format!("{} · {section}", text(&workspace, "name"))
-                } else {
-                    section.to_string()
-                }
-            };
-            let mut rows = self.map_grid(p, &workspace);
-            rows.push(self.map_legend(p));
-            let description = if sign_ins_readable {
-                "Which services each agent account gets, and how. When a Claude login has its own claude.ai connector for a service, Ghostex leaves the hub's copy out for that login; other agents still get the hub's."
+            let title = if workspaces_enabled {
+                text(&workspace, "name")
             } else {
-                "Which services each agent gets, and how. Claude logins aren't shown while Settings > Permissions doesn't allow reading agents' sign-ins."
+                "Apps".to_string()
             };
-            if let Some(section) =
-                settings_section(p, title("Map"), Some(description.into()), None, rows)
-            {
-                sections.push((format!("{id}-map"), section));
+            let mut rows = self.app_rows(p, &workspace, window, cx);
+            if self.compare.as_ref() == Some(&id) {
+                let count = list(&workspace, "agents").len();
+                let width = 2. * ROW_PADDING_X + 140. + count as f32 * (CELL_WIDTH + 4.);
+                let grid = div()
+                    .min_w(px(width))
+                    .flex()
+                    .flex_col()
+                    .children(self.map_grid(p, &workspace));
+                rows.push(
+                    div()
+                        .id(SharedString::from(format!("compare-{id}")))
+                        .w_full()
+                        .overflow_x_scroll()
+                        .child(grid)
+                        .into_any_element(),
+                );
+                rows.push(self.map_legend(p));
             }
-            let found = self.found_rows(p, &workspace, cx);
-            if let Some(section) = settings_section(
-                p,
-                title("Found in your agents"),
-                Some("MCP servers in each agent's own settings. Ghostex only reads them. Move to hub connects the service here for every agent and copies the command that removes the agent's own copy.".into()),
-                None,
-                found,
-            ) {
-                sections.push((format!("{id}-found"), section));
+            let description = (!sign_ins_readable).then(|| {
+                "Claude accounts are hidden because Ghostex cannot read agent sign-ins.".into()
+            });
+            if let Some(section) = settings_section(p, title, description, None, rows) {
+                sections.push((format!("{id}-map"), section));
             }
         }
         sections

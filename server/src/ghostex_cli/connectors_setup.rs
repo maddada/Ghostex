@@ -303,7 +303,7 @@ fn best_way(service: &Service, composio_signed_in: bool) -> (Vec<String>, String
         ),
         "custom" => (
             vec![
-                "A server by its address is added by the user: Settings > Connectors > Services > Connect a service… > Custom MCP server.".to_string(),
+                "A server by its address is added by the user: Settings > Connectors > By app > Add app > Custom MCP server.".to_string(),
             ],
             "ghostex connectors open services".to_string(),
         ),

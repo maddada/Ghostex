@@ -1,14 +1,9 @@
-//! The Connectors Hub page (experimental): what the `ghostex connectors` CLI does with buttons, in
-//! four tabs (page_tabs.rs). Map: which services each agent account reaches and how (map.rs).
-//! Services: each workspace's connections to services' own servers (and the Connect dialog), its
-//! Composio apps and the Executor's apps. Sources: the computer's
-//! Executor CLI (install it, sign it in or out, or use This computer), each workspace's Composio
-//! sign-in and its own gh and gws sign-ins. Rules: Ask, Allow or Never for calls that change
-//! something. It reads `/api/readConnectors` and `/api/readConnectorsMap` when it opens, on every
-//! `connectorsChanged` the app forwards, and after each action.
+//! By app and By account read the same workspace map. Sign-ins, Rules and Manage connections
+//! keep the existing setup and approval paths. Refresh after each action and connectorsChanged.
 //! SEE-ALSO: server/src/connectors/ (the routes), server/src/connectors/gate.rs (the experimental
 //! switch this page follows, `SettingsStore::connectors_visible`).
 mod actions;
+mod apps;
 mod claude_steps;
 mod cli;
 mod cli_start;
@@ -69,6 +64,9 @@ pub(crate) struct ConnectorsTab {
     executor_host_open: bool,
     /// The open tab.
     page_tab: page_tabs::PageTab,
+    account_by_workspace: HashMap<String, String>,
+    expanded_app: Option<(String, String)>,
+    compare: Option<String>,
     /// The last `/api/readConnectorsMap` answer, and why the last read failed.
     map: Option<Value>,
     map_error: Option<String>,
@@ -132,6 +130,9 @@ impl ConnectorsTab {
             cli_generation: 0,
             executor_host_open: false,
             page_tab: page_tabs::PageTab::Map,
+            account_by_workspace: HashMap::new(),
+            expanded_app: None,
+            compare: None,
             map: None,
             map_error: None,
             was_active: true,
@@ -183,7 +184,18 @@ impl Render for ConnectorsTab {
         }
         let intro = static_note(
             &p,
-            "Connect a service once and every agent in its workspace gets it. Reads run on their own; before an agent sends, posts, changes or deletes anything, Ghostex asks you in that chat. Experimental.",
+            match self.page_tab {
+                page_tabs::PageTab::Sources => {
+                    "Manage the sign-ins that connect your apps. Composio can connect several apps with one account."
+                }
+                page_tabs::PageTab::Services => {
+                    "Manage shared connections here. Open By app to see who can use each one."
+                }
+                page_tabs::PageTab::Rules => {
+                    "Choose when agents need your approval to use a shared connection."
+                }
+                _ => "Open an app to see who can use it and how it connects. Experimental.",
+            },
             false,
         );
         let refresh = settings_button(
@@ -201,12 +213,31 @@ impl Render for ConnectorsTab {
             |page: &mut Self, _window, cx| page.reload(cx),
             cx,
         );
+        let manage = (!search.tab.is_searching
+            && matches!(
+                self.page_tab,
+                page_tabs::PageTab::Map | page_tabs::PageTab::Accounts
+            ))
+        .then(|| {
+            settings_button(
+                &p,
+                "connectors-manage",
+                "Manage connections",
+                None,
+                ButtonVariant::Outline,
+                false,
+                None,
+                |page: &mut Self, _, cx| page.set_page_tab(page_tabs::PageTab::Services, cx),
+                cx,
+            )
+        });
         blocks.push(PageBlock::plain(
             h_flex()
                 .w_full()
                 .gap(px(12.0))
                 .items_center()
                 .child(div().flex_1().min_w_0().child(intro))
+                .children(manage)
                 .child(refresh),
         ));
         let unreachable = self.error.as_deref().is_some_and(is_service_unreachable);
@@ -259,10 +290,7 @@ impl Render for ConnectorsTab {
             .filter(|executor| executor.is_object())
             .cloned();
         if section_shown("map") {
-            for (key, section) in self.map_sections(&p, cx) {
-                blocks.push(PageBlock::section(key, section));
-            }
-            for (key, section) in self.claude_logins_sections(&p, false, cx) {
+            for (key, section) in self.map_sections(&p, window, cx) {
                 blocks.push(PageBlock::section(key, section));
             }
         }
@@ -274,9 +302,12 @@ impl Render for ConnectorsTab {
                 {
                     blocks.push(PageBlock::section(format!("{id}-servers"), section));
                 }
-                if let Some(section) =
-                    self.composio_apps_section(&p, workspace, title_of(workspace, "Services"), cx)
-                {
+                if let Some(section) = self.composio_apps_section(
+                    &p,
+                    workspace,
+                    title_of(workspace, "Apps through Composio"),
+                    cx,
+                ) {
                     blocks.push(PageBlock::section(format!("{id}-services"), section));
                 }
             }
@@ -285,9 +316,6 @@ impl Render for ConnectorsTab {
                 .and_then(|executor| self.executor_apps_section(&p, executor, cx))
             {
                 blocks.push(PageBlock::section("executor-apps".to_string(), section));
-            }
-            for (key, section) in self.claude_logins_sections(&p, true, cx) {
-                blocks.push(PageBlock::section(key, section));
             }
         }
         // Which computer holds the sign-ins (main_computer.rs), above the sources themselves.
