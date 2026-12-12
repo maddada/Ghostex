@@ -1122,6 +1122,10 @@ impl NativeChatView {
             // edge, `dock_group_line`), and a header is as tall as a row, so the headers and rows
             // sit as close as the pings do and opening a group still never moves a header.
             // A group's line stays while its fold is still closing (`dock_fold`).
+            // CDXC:Coordinators 2026-12-12 DECISION: User, pointing between an open Finished
+            // list's "16 more" and the folded In progress header: "please show a line here". A
+            // header also draws the line when the group just above it is open, closing that
+            // group off; two folded headers in a row still have none.
             let pings_body = pings_shown.then(|| {
                 if pings.is_object() {
                     self.disclosure_body_motion(
@@ -1147,24 +1151,30 @@ impl NativeChatView {
             let rows_above =
                 pings.is_object() || rows.len().min(if all { rows.len() } else { limit }) > 0;
             // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
+            // Whether the group just above is open (or folding), so the next header draws the
+            // hairline that closes it off (`dock_group_line`).
+            let mut open_above = false;
             if statuses.is_object() {
-                for parts in self.work_dock_status_sections(&statuses, rows_above, p, cx) {
+                for parts in
+                    self.work_dock_status_sections(&statuses, rows_above, &mut open_above, p, cx)
+                {
                     list = list.child(self.dock_sticky(parts, p));
                 }
             }
             let rows_above = rows_above || statuses.is_object();
             if being_built.is_object() {
-                let parts = self.work_dock_being_built(&being_built, rows_above, p, cx);
+                let parts =
+                    self.work_dock_being_built(&being_built, rows_above, &mut open_above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
             let shown_above = rows_above || being_built.is_object();
             if !snoozed.is_empty() {
-                let parts = self.work_dock_snoozed(&snoozed, shown_above, p, cx);
+                let parts = self.work_dock_snoozed(&snoozed, shown_above, &mut open_above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
             if !recent.is_empty() {
                 let above = shown_above || !snoozed.is_empty();
-                let parts = self.work_dock_recent(&recent, above, p, cx);
+                let parts = self.work_dock_recent(&recent, above, &mut open_above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
             let held = div()
@@ -1255,13 +1265,15 @@ impl NativeChatView {
         &self,
         snoozed: &[Value],
         above: bool,
+        open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
         let open = self.expanded.contains(DOCK_SNOOZED_ROWS);
         let (motion, turn) = self.dock_fold(DOCK_SNOOZED_MOTION, open, cx);
-        let line_above = above && (open || motion.is_some());
+        let line_above = above && (open || motion.is_some() || *open_above);
+        *open_above = open || motion.is_some();
         let line = div()
             .id("work-dock-snoozed")
             .role(gpui::Role::Button)
@@ -1338,6 +1350,7 @@ impl NativeChatView {
         &self,
         recent: &[Value],
         above: bool,
+        open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -1346,7 +1359,8 @@ impl NativeChatView {
             || self.expanded.contains(DOCK_LEGACY_DONE_ROWS)
             || self.expanded.contains(DOCK_LEGACY_ANSWERED_ROWS);
         let (motion, turn) = self.dock_fold(DOCK_RECENT_MOTION, open, cx);
-        let line_above = above && (open || motion.is_some());
+        let line_above = above && (open || motion.is_some() || *open_above);
+        *open_above = open || motion.is_some();
         let (done_icon, done_color) = status_look("finished", p);
         let line = div()
             .id("work-dock-recent")

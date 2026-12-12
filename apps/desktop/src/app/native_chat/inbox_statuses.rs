@@ -87,12 +87,13 @@ impl NativeChatView {
         &self,
         value: &Value,
         above: bool,
+        open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<Vec<AnyElement>> {
         let sections = value["sections"].as_array().cloned().unwrap_or_default();
         if sections.is_empty() {
-            return vec![self.work_dock_statuses(value, "", above, p, cx)];
+            return vec![self.work_dock_statuses(value, "", above, open_above, p, cx)];
         }
         let mut above = above;
         let mut out = Vec::new();
@@ -107,7 +108,7 @@ impl NativeChatView {
                     .cloned()
                     .collect(),
             );
-            out.push(self.work_dock_statuses(&section, &id, above, p, cx));
+            out.push(self.work_dock_statuses(&section, &id, above, open_above, p, cx));
             above = true;
         }
         out
@@ -120,6 +121,7 @@ impl NativeChatView {
         value: &Value,
         kind: &str,
         above: bool,
+        open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -128,6 +130,8 @@ impl NativeChatView {
         let core_open = value["folded"] != true;
         let open = self.effective_dock_section_open(kind.section, core_open);
         let (motion, turn) = self.dock_fold(kind.motion, open, cx);
+        let line_above = above && (open || motion.is_some() || *open_above);
+        *open_above = open || motion.is_some();
         let mark_all = value["markAllRead"]["command"].clone();
         let header = div()
             .id(kind.element)
@@ -190,7 +194,7 @@ impl NativeChatView {
                 turn,
                 p,
             ))
-            .when(above && (open || motion.is_some()), |header| {
+            .when(line_above, |header| {
                 header.child(dock_group_line(p))
             })
             .on_click(cx.listener(move |this, _, _, cx| {

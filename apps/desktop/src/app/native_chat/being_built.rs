@@ -55,6 +55,7 @@ impl NativeChatView {
         &mut self,
         value: &Value,
         above: bool,
+        open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -62,7 +63,8 @@ impl NativeChatView {
         let core_open = value["open"] == true;
         let open = self.effective_dock_section_open("beingBuilt", core_open);
         let (motion, turn) = self.dock_fold(BEING_BUILT_MOTION, open, cx);
-        let line_above = above && (open || motion.is_some());
+        let line_above = above && (open || motion.is_some() || *open_above);
+        *open_above = open || motion.is_some();
         let header = div()
             .id("work-dock-being-built")
             .role(gpui::Role::Button)
