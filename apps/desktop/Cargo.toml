@@ -228,6 +228,10 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # windows-sys, pinned to the same major as the cef crate's own Windows dependency.
 [target.'cfg(target_os = "windows")'.dependencies]
 ghostex-editor-client = { path = "../../packages/editor-client" }
+# Windowless browser frames stay on the GPU: CEF's shared D3D11 texture is copied into a texture
+# on GPUI's own Direct3D 11 device (cef/shell/offscreen/gpu_frames/d3d11.rs). Already in the graph
+# through gpui_platform.
+gpui_windows = { path = "../../.dependencies/zed/crates/gpui_windows" }
 # The installer's LZMA payload (src/bin/ghostex_windows_installer.rs unpacks it, ghostex_windows_installer_pack.rs writes it); `static` builds the bundled C source, so no system xz or libclang is needed.
 liblzma = { version = "0.4", default-features = false, features = ["static", "parallel"] }
 # The same zip version Velopack reads its Setup.exe package with (ghostex_windows_installer_pack.rs stores that package uncompressed).

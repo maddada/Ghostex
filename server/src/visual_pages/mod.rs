@@ -82,7 +82,7 @@ pub(crate) use markup::has_element;
 pub(crate) use mentions::{is_mentions_route, read as read_page_mentions};
 pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
-pub(crate) use prepare::{page_too_large, prepare_page};
+pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
     handle_publish_visual_page_http, publish_page, publish_system_page, published_page_summary,
     rewrite_stored_page_tags, visual_block_for_published_page,
@@ -106,9 +106,9 @@ pub(crate) use source::{
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
-    page_answered_at_ms, page_exists as page_is_stored, page_from_thread, page_session_ref,
-    page_source_path, prune_old_pages, read_import_page_record, repoint_page_session,
-    source_key_of, ImportPageRecord, VISUAL_PAGE_MAX_BYTES,
+    note_page_purpose, page_answered_at_ms, page_exists as page_is_stored, page_from_thread,
+    page_purpose, page_session_ref, page_source_path, prune_old_pages, read_import_page_record,
+    repoint_page_session, source_key_of, ImportPageRecord, VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,

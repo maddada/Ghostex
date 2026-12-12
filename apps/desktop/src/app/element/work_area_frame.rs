@@ -529,7 +529,7 @@ pub(crate) fn refresh_native_work_area_frame_clip(
 /// Rounds a web page's native window on Windows and Linux to the card's inner corners in `window`
 /// where it meets them; square where it does not and before the window has drawn its card.
 /// SEE-ALSO: cef/linux_x11.rs and cef/windows.rs (`set_native_view_corner_radii`).
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(all(not(ghostex_web), any(target_os = "windows", target_os = "linux")))]
 pub(crate) fn clip_native_view_to_work_area_frame(
     browser: &crate::cef::CefBrowser,
     bounds: Bounds<Pixels>,

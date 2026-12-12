@@ -398,24 +398,27 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-send-button:hover:not(:disabled){opacity:.9}
 .gx-send-button:disabled{opacity:.5;cursor:default}
 .gx-skip-all{display:inline-flex;align-items:center;gap:6px;margin-left:auto;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-text);cursor:pointer}
-.gx-skip-all:hover{background:color-mix(in srgb,var(--gx-fg) 14%,transparent)}
+.gx-skip-all:disabled,.gx-box[aria-readonly=true].gx-empty{opacity:.5;cursor:default}
+.gx-skip-all:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 14%,transparent)}
 .gx-send-button,.gx-skip-all{position:relative}
 .gx-skip-all+.gx-send-button{margin-left:0}
-.gx-skip-confirm,.gx-send-confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid color-mix(in srgb,var(--gx-warn) 52%,transparent);border-radius:14px;background:color-mix(in srgb,var(--gx-warn) 14%,var(--gx-footer));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);font-size:13px;color:var(--gx-fg)}
-.gx-skip-confirm[hidden],.gx-send-confirm[hidden]{display:none}
-.gx-skip-confirm-body{flex:1;min-width:180px;display:flex;flex-direction:column;gap:2px}
+.gx-skip-confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid color-mix(in srgb,var(--gx-warn) 52%,transparent);border-radius:14px;background:color-mix(in srgb,var(--gx-warn) 14%,var(--gx-footer));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);font-size:13px;color:var(--gx-fg)}
+.gx-skip-confirm[hidden]{display:none}
 .gx-skip-confirm-msg{flex:1;min-width:180px;font-weight:500}
-.gx-confirm-hint{font-size:12px;color:var(--gx-muted)}
 .gx-skip-confirm-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:none}
-.gx-skip-keep,.gx-skip-go,.gx-confirm-go{display:inline-flex;align-items:center;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;cursor:pointer;white-space:nowrap;flex:none}
+.gx-skip-keep,.gx-skip-go{display:inline-flex;align-items:center;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;cursor:pointer;white-space:nowrap;flex:none}
 .gx-skip-keep{border:1px solid var(--gx-line-strong);background:var(--gx-option);color:var(--gx-fg)}
 .gx-skip-keep:hover{background:color-mix(in srgb,var(--gx-fg) 10%,var(--gx-option))}
 .gx-skip-go{border:1px solid color-mix(in srgb,var(--destructive) 42%,transparent);background:color-mix(in srgb,var(--destructive) 14%,transparent);color:var(--destructive)}
 .gx-skip-go:hover{background:color-mix(in srgb,var(--destructive) 22%,transparent)}
-.gx-confirm-go{border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg)}
-.gx-confirm-go:hover{opacity:.9}
 .gx-send-status{flex:1;min-width:0;font-size:12.5px;color:var(--gx-muted)}
 .gx-send-status.gx-error{color:var(--destructive)}
+button.gx-review-info{position:absolute;top:max(6px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));z-index:10;width:36px;height:36px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--gx-muted);cursor:help}
+button.gx-review-info:hover,button.gx-review-info:focus-visible{background:var(--gx-option);color:var(--gx-fg)}
+button.gx-review-info:focus-visible{outline:2px solid currentColor}
+@media(pointer:coarse){button.gx-review-info{width:44px;height:44px}}
+html body:has(>button.gx-review-info)>.gx-outside-bar{margin-right:calc(52px + env(safe-area-inset-right));max-width:min(480px,calc(100% - 52px - 2*var(--gx-controls-inset,18px) - env(safe-area-inset-right)))}
+body:has(>button.gx-review-info)>:is(#gx-replaced,#gx-layout-notice){margin-top:calc(56px + env(safe-area-inset-top))}
 .gx-send-info{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;background:none;color:var(--gx-muted);font:inherit;cursor:default}
 #gx-tip{position:fixed;left:0;top:0;z-index:2147483647;margin:0;inset:auto;display:flex;align-items:center;gap:16px;box-sizing:border-box;max-width:min(360px,calc(100vw - 16px));padding:8px 11px;border-radius:10px;border:1px solid var(--gx-tip-border);background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);font:500 12.5px/1.4 Inter,var(--font-sans);letter-spacing:0;text-align:left;white-space:normal;box-shadow:var(--gx-tip-shadow);pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s ease,visibility 0s linear .12s}
 #gx-tip.gx-tip-on{opacity:1;visibility:visible;transition:opacity .12s ease}
@@ -778,41 +781,69 @@ document.addEventListener("click",function(e){var pill=e.target&&e.target.closes
 document.addEventListener("pointerdown",function(e){if(!peekFor)return;var t=e.target;if(t&&t.closest&&(t.closest(".gx-ref")||(peek&&peek.contains(t))))return;hidePeek();},true);
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&peekFor)hidePeek();},true);
 ["scroll","wheel","resize"].forEach(function(name){addEventListener(name,function(e){if(peekFor&&!(peek&&e.target&&e.target.nodeType===1&&peek.contains(e.target)))hidePeek();},true);});
+/* Capture a second tap before the shared tooltip dismisses on pointerdown. */
+var dismissReviewTip=false;
+if(window.__gxReadOnly)addEventListener("pointerdown",function(e){
+  dismissReviewTip=e.pointerType==="touch"&&tipFor&&tipFor.classList.contains("gx-review-info")&&tipFor.contains(e.target);
+},true);
 /* Tooltips: any element with `data-gx-tip` (and optional `data-gx-tip-keys`, key caps split by spaces; `data-gx-tip-more` and `data-gx-tip-more-keys` add a second action on a row of its own) gets the app's tooltip bubble on hover or keyboard focus, never the browser's own `title` box. One bubble in the top layer, placed above its control (below when there is no room) and kept inside the window; found through shadow roots too, so the floating window's picture viewer uses it. */
-var tip=null,tipFor=null,tipNext=null,tipTimer=0;
+var tip=null,tipFor=null,tipNext=null,tipTimer=0,confirmingSend=false;
 function tipTarget(e){var path=e.composedPath?e.composedPath():[e.target];for(var i=0;i<path.length;i++){var n=path[i];if(n&&n.nodeType===1&&n.hasAttribute("data-gx-tip"))return n;}return null;}
-function showTip(target){
-  var label=target.getAttribute("data-gx-tip");if(!label||target.disabled||!document.body)return;
+function showTip(target,confirmation){
+  if(confirmingSend&&!confirmation)return;
+  var label=confirmation||target.getAttribute("data-gx-tip");if(!label||target.disabled||!document.body)return;
   if(!tip){tip=document.createElement("div");tip.id="gx-tip";tip.setAttribute("role","tooltip");if(tip.showPopover)tip.setAttribute("popover","manual");}
   if(!tip.isConnected)document.body.append(tip);
-  var rows=[[label,(target.getAttribute("data-gx-tip-keys")||"").trim()]],more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
-  if(more&&moreKeys)rows.push([more,moreKeys]);
+  confirmingSend=!!confirmation;
+  tip.setAttribute("aria-live",confirmingSend?"polite":"off");
+  var rows=[[label,""]];
+  if(!confirmingSend){
+    rows[0][1]=(target.getAttribute("data-gx-tip-keys")||"").trim();
+    var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
+    if(more&&moreKeys)rows.push([more,moreKeys]);
+  }
   tip.textContent="";tip.classList.toggle("gx-tip-rows",rows.length>1);
   rows.forEach(function(row){var line=rows.length>1?el("div","gx-tip-row"):tip;line.append(el("span","gx-tip-label",row[0]));
     if(row[1]){var caps=el("span","gx-tip-keys");row[1].split(/\s+/).forEach(function(k){caps.append(el("kbd",null,k));});line.append(caps);}
     if(line!==tip)tip.append(line);});
   if(tip.showPopover&&!tip.matches(":popover-open"))try{tip.showPopover();}catch(x){}
-  var r=target.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight,vw=document.documentElement.clientWidth||innerWidth,vh=innerHeight,m=8,gap=6;
-  var x=Math.min(Math.max(r.left+r.width/2-w/2,m),Math.max(m,vw-w-m)),y=r.top-gap-h;
-  if(y<m)y=Math.min(r.bottom+gap,Math.max(m,vh-h-m));
-  tip.style.left=Math.round(x)+"px";tip.style.top=Math.round(y)+"px";
+  placeTip(target);
   if(tipFor&&tipFor!==target)tipFor.removeAttribute("aria-describedby");
   tipFor=target;target.setAttribute("aria-describedby","gx-tip");
   requestAnimationFrame(function(){if(tipFor===target)tip.classList.add("gx-tip-on");});
 }
-function hideTip(){clearTimeout(tipTimer);tipNext=null;if(tipFor){tipFor.removeAttribute("aria-describedby");tipFor=null;}if(tip)tip.classList.remove("gx-tip-on");}
+function placeTip(target){
+  var r=target.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight,vw=document.documentElement.clientWidth||innerWidth,vh=innerHeight,m=8,gap=6;
+  var x=Math.min(Math.max(r.left+r.width/2-w/2,m),Math.max(m,vw-w-m)),y=r.top-gap-h;
+  if(y<m)y=Math.min(r.bottom+gap,Math.max(m,vh-h-m));
+  tip.style.left=Math.round(x)+"px";tip.style.top=Math.round(y)+"px";
+}
+function hideTip(){confirmingSend=false;clearTimeout(tipTimer);tipNext=null;if(tipFor){tipFor.removeAttribute("aria-describedby");tipFor=null;}if(tip)tip.classList.remove("gx-tip-on");}
 /* Followed on every move, not only `pointerover`: Chromium skips the boundary events when the pointer jumps onto a control in another shadow root (the picture viewer's buttons). */
 function hover(e){
-  if(e.pointerType==="touch")return;var t=tipTarget(e);if(t===tipFor||(t&&t===tipNext))return;hideTip();
+  if(confirmingSend||e.pointerType==="touch")return;var t=tipTarget(e);if(t===tipFor||(t&&t===tipNext))return;hideTip();
   if(t){tipNext=t;tipTimer=setTimeout(function(){tipNext=null;showTip(t);},350);}
 }
 document.addEventListener("pointerover",hover,true);
 document.addEventListener("pointermove",hover,true);
-document.addEventListener("pointerout",function(e){if(!e.relatedTarget)hideTip();},true);
+document.addEventListener("pointerout",function(e){if(!e.relatedTarget&&!confirmingSend)hideTip();},true);
 document.addEventListener("focusin",function(e){var t=tipTarget(e);if(t&&t.matches(":focus-visible"))showTip(t);},true);
-document.addEventListener("focusout",function(e){if(tipTarget(e)===tipFor)hideTip();},true);
-["pointerdown","scroll","wheel"].forEach(function(name){addEventListener(name,hideTip,true);});
-document.addEventListener("keydown",function(e){if(e.key==="Escape")hideTip();},true);
+document.addEventListener("focusout",function(e){if(e.target===tipFor||tipTarget(e)===tipFor)hideTip();},true);
+/* A send is armed only while its confirmation is showing. Keep it through the
+   second press on the same button, including a tap on its label. */
+addEventListener("pointerdown",function(e){if(!confirmingSend||!tipFor.contains(e.target))hideTip();},true);
+["scroll","resize"].forEach(function(name){addEventListener(name,function(){
+  if(!confirmingSend){hideTip();return;}
+  var r=tipFor.getBoundingClientRect();
+  if(!r.width||r.bottom<=0||r.top>=innerHeight)hideTip();else placeTip(tipFor);
+},true);});
+addEventListener("wheel",function(){if(!confirmingSend)hideTip();},true);
+document.addEventListener("keydown",function(e){
+  if(e.key==="Escape"){
+    if(confirmingSend){e.preventDefault();e.stopPropagation();}
+    hideTip();
+  }
+},true);
 /* A control whose tip text changes while it shows (the picture viewer's Copy) redraws it. */
 window.__ghostexTips={refresh:function(target){if(target&&target===tipFor)showTip(target);}};
 
@@ -884,7 +915,7 @@ function question(qe,index,used,changed){
       collect:function(out){var v={};sels.forEach(function(s){v[s.name]=s.value;});out[key]=sels.length?v:SKIPPED;var w=mnote.value.trim();if(w)out[key+" (note)"]=w;},
       restore:function(answers){var v=answers[key];if(v&&typeof v==="object"&&!Array.isArray(v))sels.forEach(function(s){if(typeof v[s.name]==="string"){setv(s,v[s.name]);fit();}});mnote.value=typeof answers[key+" (note)"]==="string"?answers[key+" (note)"]:"";live();},
       prefill:function(){sels.forEach(function(s){var d=Array.prototype.filter.call(s.options,function(o){return o.defaultSelected;})[0];if(d)d.selected=true;});fit();live();},
-      lock:function(){answered(has());press(true);sels.forEach(function(s){s.disabled=true;});mnote.readOnly=true;if(!mnote.value)mnote.hidden=true;},
+      lock:function(keepEmpty){if(!keepEmpty)answered(has());press(true);sels.forEach(function(s){s.disabled=true;});mnote.readOnly=true;if(!keepEmpty&&!mnote.value)mnote.hidden=true;},
       lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(has());qe.classList.add("gx-outside-preview");press(true);sels.forEach(function(s){s.disabled=true;});mnote.readOnly=true;mnote.hidden=!mnote.value.trim();},
       unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");press(false);sels.forEach(function(s){s.disabled=false;});mnote.readOnly=false;mnote.hidden=false;live();}};
     live();return menusQ;
@@ -895,7 +926,7 @@ function question(qe,index,used,changed){
     return{el:qe,title:title,key:key,tag:(tag||"").trim(),choices:[],collect:function(out){out[key]=area.value.trim()||SKIPPED;},
       restore:function(answers){area.value=(typeof answers[key]==="string"&&answers[key]!==SKIPPED)?answers[key]:"";live();},
       prefill:function(){},
-      lock:function(){answered(!!area.value.trim());area.readOnly=true;if(!area.value)area.hidden=true;},
+      lock:function(keepEmpty){if(!keepEmpty)answered(!!area.value.trim());area.readOnly=true;if(!keepEmpty&&!area.value)area.hidden=true;},
       lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(!!area.value.trim());qe.classList.add("gx-outside-preview");area.readOnly=true;area.hidden=!area.value.trim();},
       unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");area.readOnly=false;area.hidden=false;live();}};
   }
@@ -929,7 +960,7 @@ function question(qe,index,used,changed){
       if(note.__gxBox)boxState(note);live();},
     prefill:function(){legacyOther=false;var marked=choices.some(function(c){return c.picked;}),blank=(qe.getAttribute("preselect")||"").trim().toLowerCase()==="false",first=true;
       choices.forEach(function(c){var on=(marked?c.picked:c.recommended&&!blank)&&(multiple||first);if(on)first=false;c.set(on);});live();},
-    lock:function(){answered(has());choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;if(!note.value)note.hidden=true;},
+    lock:function(keepEmpty){if(!keepEmpty)answered(has());choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;if(!keepEmpty&&!note.value)note.hidden=true;},
     lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(has());qe.classList.add("gx-outside-preview");choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;note.hidden=!note.value.trim();},
     unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");choices.forEach(function(c){c.button.disabled=false;});note.readOnly=false;note.hidden=false;live();}};
 }
@@ -1254,7 +1285,7 @@ function setup(root){
   allRows.forEach(function(o){var q=o.q,k=q.key+" \u00b7 "+o.value+" (note)",c0=q.collect,r0=q.restore,l0=q.lock,lp0=q.lockPreview,u0=q.unlock;
     q.collect=function(out){c0(out);var t=o.note.value.trim();if(t)out[k]=t;};
     q.restore=function(a){r0(a);o.note.value=typeof a[k]==="string"?a[k]:"";};
-    q.lock=function(){l0();o.note.readOnly=true;};
+    q.lock=function(keepEmpty){l0(keepEmpty);o.note.readOnly=true;};
     q.lockPreview=function(){lp0();o.note.readOnly=true;};
     q.unlock=function(){u0();o.note.readOnly=false;};});
   var cards=tidyCards(questions,explicit.concat(auto.options,rowTies));
@@ -1303,12 +1334,8 @@ function setup(root){
   var skipConfirm=el("div","gx-skip-confirm"),skipMsg=el("span","gx-skip-confirm-msg"),skipActions=el("span","gx-skip-confirm-actions"),skipKeep=el("button","gx-skip-keep","Keep my picks"),skipGo=el("button","gx-skip-go","Skip all");
   skipConfirm.hidden=true;skipConfirm.setAttribute("role","alertdialog");skipConfirm.setAttribute("aria-live","polite");
   skipKeep.type="button";skipGo.type="button";skipActions.append(skipKeep,skipGo);skipConfirm.append(skipMsg,skipActions);
-  /* Confirm unchanged defaults: when the user presses Send or Cmd/Ctrl+Enter without having clicked or typed anything, pause on a yellow confirm bar. Pressing Cmd/Ctrl+Enter again confirms and sends; pressing Escape rejects (Review). */
-  var sendConfirm=el("div","gx-send-confirm"),sendConfirmBody=el("div","gx-skip-confirm-body"),sendConfirmMsg=el("span","gx-skip-confirm-msg"),sendConfirmHint=el("span","gx-confirm-hint",mac?"Press ⌘Enter again to confirm, or Esc to review.":"Press Ctrl+Enter again to confirm, or Esc to review."),sendConfirmActions=el("span","gx-skip-confirm-actions"),sendReview=el("button","gx-skip-keep","Review"),sendConfirmGo=el("button","gx-confirm-go","Confirm");
-  sendConfirm.hidden=true;sendConfirm.setAttribute("role","alertdialog");sendConfirm.setAttribute("aria-live","polite");
-  sendReview.type="button";sendConfirmGo.type="button";sendConfirmBody.append(sendConfirmMsg,sendConfirmHint);sendConfirmActions.append(sendReview,sendConfirmGo);sendConfirm.append(sendConfirmBody,sendConfirmActions);
   function hideSkipConfirm(){if(skipConfirm)skipConfirm.hidden=true;}
-  function hideSendConfirm(){if(sendConfirm)sendConfirm.hidden=true;}
+  function hideSendConfirm(){if(confirmingSend)hideTip();}
   function unchangedDefaultCount(){
     if(seen||exported||userTouched)return 0;
     if(boxes().some(function(b){return !!b.value.trim();}))return 0;
@@ -1330,7 +1357,7 @@ function setup(root){
     /* Never clear picks, notes or typed text on the page; the draft keeps them until the user really sends. */
     send(out);
   }
-  button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);bar.append(status,button);}else{button.append(label);bar.append(status,skipAll,button);}if(notesCard)root.append(notesCard);if(!seen)root.append(skipConfirm,sendConfirm);root.append(bar);
+  button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);bar.append(status,button);}else{button.append(label);bar.append(status,skipAll,button);}if(notesCard)root.append(notesCard);if(!seen)root.append(skipConfirm);root.append(bar);
   skipAll.addEventListener("click",function(){
     if(button.disabled)return;
     hideSendConfirm();
@@ -1342,14 +1369,20 @@ function setup(root){
   });
   skipKeep.addEventListener("click",hideSkipConfirm);
   skipGo.addEventListener("click",doSkipAll);
-  sendReview.addEventListener("click",function(){hideSendConfirm();button.focus();});
-  sendConfirmGo.addEventListener("click",function(){hideSendConfirm();send(collect());});
   document.addEventListener("keydown",function(e){
-    if(e.key==="Escape"&&!sendConfirm.hidden){e.preventDefault();e.stopPropagation();hideSendConfirm();button.focus();return;}
     if(e.key==="Escape"&&!skipConfirm.hidden){e.preventDefault();e.stopPropagation();hideSkipConfirm();skipAll.focus();}
   },true);
   var dictStop=null;
-  function lock(){if(dictStop)dictStop();hideSkipConfirm();hideSendConfirm();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;skipAll.remove();skipConfirm.remove();sendConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{label.textContent=seen?"Seen":"Sent";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and marked seen.":"Marked seen."):"Sent to the agent.";}
+  function lock(){if(dictStop)dictStop();hideSkipConfirm();hideSendConfirm();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{label.textContent=seen?"Seen":"Sent";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and marked seen.":"Marked seen."):"Sent to the agent.";}
+  function reviewOnly(){
+    questions.forEach(function(q){q.lock(true);});
+    if(notes)notes.readOnly=true;
+    syncOptions();allPills();
+    button.disabled=skipAll.disabled=true;
+    info.remove();
+    root.querySelectorAll(".gx-send-button,.gx-skip-all").forEach(function(b){b.removeAttribute("data-gx-tip");});
+    document.querySelectorAll(".gx-rowbar .gx-send-button").forEach(function(b){b.disabled=true;});
+  }
   function showDelivery(){
     var failure=ghostex.deliveryFailure&&ghostex.deliveryFailure("owner");
     if(!failure){if(ghostex.deliveryPending)status.textContent="Your answers are saved and on their way.";return;}
@@ -1376,9 +1409,10 @@ function setup(root){
     /* While a list's rows are on screen, a bar takes the pill's place: that list's picks, the page's count and Send (the SessionChat 2026-11-20 DECISION on `bindRows`). `ghostex visual check` treats it as it does the pill. */
     var rowbar=null,barNow=null,barAll=null;
     if(lists.length){rowbar=el("div","gx-rowbar");rowbar.setAttribute("role","region");rowbar.setAttribute("aria-label","Picks");barNow=el("span","gx-rowbar-now");barAll=el("span","gx-rowbar-all");
-      var barSend=el("button","gx-send-button");barSend.type="button";barSend.append(el("span",null,root.getAttribute("submit")||"Send answers"));barSend.addEventListener("click",function(){button.click();});rowbar.append(barNow,barAll,barSend);}
+      var barSend=el("button","gx-send-button");barSend.type="button";barSend.append(el("span",null,root.getAttribute("submit")||"Send answers"));barSend.addEventListener("click",clickSend);rowbar.append(barNow,barAll,barSend);}
     var barSync=function(){if(!rowbar)return;var vh=innerHeight,best=null,most=0;
       if(!button.disabled)lists.forEach(function(L){var r=L.range();if(!isFinite(r.top))return;var vis=Math.min(r.bottom,vh*0.85)-Math.max(r.top,vh*0.15);if(vis>most){most=vis;best=L;}});
+      if(!best&&tipFor===barSend)hideTip();
       rowbar.classList.toggle("gx-on",!!best);tally.classList.toggle("gx-tally-off",!!best);
       if(best){var n=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;barNow.innerHTML=(best.q.tag?'<span class="gx-rowbar-tag">'+esc(best.q.tag)+"</span>":"")+best.now();barAll.textContent=n+" of "+questions.length+" answered";}};
     var barQueued=false,barLater=function(){if(barQueued)return;barQueued=true;requestAnimationFrame(function(){barQueued=false;barSync();});};
@@ -1544,9 +1578,8 @@ function setup(root){
         questions.forEach(function(q){q.unlock();});
         if(notes){notes.readOnly=false;if(notesCard)notesCard.hidden=false;}
         restore(snap.ownerAnswers||{});
-        syncOptions();
-        allPills();
-        syncSeenButton();
+        if(window.__gxReadOnly)reviewOnly();
+        else{syncOptions();allPills();syncSeenButton();}
       }
       if(ghostex.__setPreview)ghostex.__setPreview(false);
       renderBar();
@@ -1559,12 +1592,12 @@ function setup(root){
       if(target)enterPreview(target);
     };
   }
-  if(!window.ghostex){button.disabled=true;skipAll.remove();skipConfirm.remove();sendConfirm.remove();status.textContent="This Ghostex can't send answers from a page; type them in the chat.";return;}
+  if(!window.ghostex){button.disabled=true;skipAll.remove();skipConfirm.remove();status.textContent="This Ghostex can't send answers from a page; type them in the chat.";return;}
   if(ghostex.answered){restore(ghostex.answers||{});lock();showDelivery();setupOutsideAnswers();return;}
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
-  if(exported){if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}label.textContent="Export answers";button.setAttribute("data-gx-tip","Export answers");skipAll.remove();skipConfirm.remove();sendConfirm.remove();infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
+  if(exported){if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}label.textContent="Export answers";button.setAttribute("data-gx-tip","Export answers");skipAll.remove();skipConfirm.remove();infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
   prefill();var prefillJson=JSON.stringify(collect());
   var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object"){restore(saved,true);if(JSON.stringify(collect())!==prefillJson)userTouched=true;}syncOptions();
   syncSeenButton();
@@ -1572,6 +1605,7 @@ function setup(root){
   var pendingImages=0,kept={},keptSize=0,savedThumbs=ghostex.__draft&&ghostex.__draft("thumbs");
   function keepSmall(k,d){if(typeof d==="string"&&/^data:image\//.test(d)&&!kept[k]){small[k]=kept[k]=d;keptSize+=d.length;}}
   if(savedThumbs&&typeof savedThumbs==="object")Object.keys(savedThumbs).forEach(function(k){keepSmall(k,savedThumbs[k]);});
+  if(window.__gxReadOnly){reviewOnly();setupOutsideAnswers();return;}
   /* A small JPEG of the pasted image for the draft, so a reopened page still shows its thumbnail. */
   function shrink(file){return new Promise(function(resolve){var url=URL.createObjectURL(file),img=new Image();
     img.onload=function(){var k=Math.min(1,112/Math.max(img.naturalWidth,img.naturalHeight,1)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));var g=c.getContext("2d");g.fillStyle="rgb(128,128,128)";g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);try{resolve(c.toDataURL("image/jpeg",0.7));}catch(x){resolve(null);}};
@@ -1657,23 +1691,37 @@ function setup(root){
     /* A send that can't reach Ghostex keeps trying with everything left as typed, and says so (PAGE_API's submit). */
     ghostex.submit(out,function(message){status.classList.add("gx-error");status.textContent=message;}).then(function(){if(sent)sent();lock();showDelivery();},function(error){button.disabled=false;syncSeenButton();status.classList.add("gx-error");status.textContent=error&&error.message||"Your answers were not sent.";});
   }
-  function requestSend(){
+  /* CDXC:SessionChat 2026-12-12 DECISION: Show a confirmation tooltip above or
+     below Send and require another click on that same button. */
+  function requestSend(anchor,action){
     if(button.disabled)return;
     hideSkipConfirm();
-    if(!sendConfirm.hidden){hideSendConfirm();send(collect());return;}
+    var approved=confirmingSend&&tipFor===anchor;
+    hideTip();
     var n=unchangedDefaultCount();
-    if(n>0){
-      sendConfirmMsg.textContent="Send "+n+" unchanged recommended "+(n===1?"pick":"picks")+"?";
-      sendConfirm.hidden=false;
-      sendConfirmGo.focus();
-      if(sendConfirm.scrollIntoView)try{sendConfirm.scrollIntoView({block:"nearest",behavior:"smooth"});}catch(x){}
+    if(n&&!approved){
+      anchor.focus({preventScroll:true});
+      if(!action){
+        action="Press "+(mac?"⌘Enter":"Ctrl+Enter");
+        anchor.scrollIntoView({block:"nearest",behavior:"instant"});
+      }
+      showTip(anchor,action+" again to send "+(n===1?"the recommended answer.":n+" recommended answers."));
       return;
     }
     send(collect());
   }
-  button.addEventListener("click",requestSend);
-  /* Ctrl+Enter (Cmd+Enter on macOS) presses Send (and pressing it again while the unchanged-defaults confirm bar is open confirms and sends). Skip all has no keyboard shortcut (Shift+Enter adds a new line in text boxes, and Cmd/Ctrl+Shift+Enter does nothing). */
-  document.addEventListener("keydown",function(e){if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing&&!button.disabled){e.preventDefault();requestSend();}});
+  function clickSend(e){
+    requestSend(e.currentTarget,e.pointerType==="touch"?"Tap":e.detail?"Click":"Press Enter");
+  }
+  button.addEventListener("click",clickSend);
+  /* Holding Enter must not confirm the first press. */
+  document.addEventListener("keydown",function(e){
+    if(e.key!=="Enter"||e.isComposing||button.disabled)return;
+    if(e.repeat&&confirmingSend){e.preventDefault();return;}
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){
+      e.preventDefault();if(!e.repeat)requestSend(confirmingSend?tipFor:button);
+    }
+  });
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
   var stepAt=-1,stepAnswer=-1;
   function stepSlots(){var s=questions.filter(function(q){return !q.el.hidden;}).map(function(q){return{q:q,el:q.el};});if(notesCard&&notes&&!notes.hidden)s.push({notes:true,el:notesCard});s.push({send:true,el:button});return s;}
@@ -2031,7 +2079,17 @@ function setupMentions(){
 }
 /* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and Archive (which switches live to Send to agent when the reader types a reply), sending `{"seen": true, "reply": …}` as its answers. It goes at the very end of the page, so the reader reaches the end to press it. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");r.setAttribute("submit","Seen");(document.querySelector("gx-page")||document.body).append(r);setup(r);}
-function init(){followPaint();addThemeSwitch();setupTabs();var root=document.querySelector("gx-questions");if(root)setup(root);else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
+/* CDXC:SessionChat 2026-12-12 DECISION:
+   User: disable unavailable inputs and explain why from an info icon at the top right instead of a permanent read-only message. */
+function readOnlyInfo(){
+  var b=el("button","gx-review-info");b.type="button";
+  b.setAttribute("aria-label","Why answers are disabled");
+  b.setAttribute("data-gx-tip",window.__gxReadOnlyWhy);
+  b.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>';
+  b.addEventListener("click",function(){if(dismissReviewTip)hideTip();else showTip(b);dismissReviewTip=false;});
+  document.body.prepend(b);
+}
+function init(){followPaint();addThemeSwitch();setupTabs();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root)setup(root);else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 addEventListener("load",followPaint);
 })();</script>"#;

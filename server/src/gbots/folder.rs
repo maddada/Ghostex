@@ -18,7 +18,7 @@ pub(crate) const MEMORY_DIR: &str = "memory";
 pub(crate) const FILES_DIR: &str = "files";
 pub(crate) const PREFERENCES_FILE: &str = "PREFERENCES.md";
 /// The instruction files the agents read at start (Claude Code: CLAUDE.md; Codex and the others:
-/// AGENTS.md), with the same text.
+/// AGENTS.md).
 pub(crate) const INSTRUCTION_FILES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
 
 /// `<app data>/gbots/`: every bot folder, the shared preferences, and (later) the memory journal.
@@ -104,8 +104,16 @@ pub(crate) fn write_instruction_files(
     text: &str,
 ) -> std::io::Result<()> {
     let folder = bot_folder(paths, &bot.bot_id);
-    for name in INSTRUCTION_FILES {
-        write_atomic(&folder.join(name), text)?;
-    }
-    Ok(())
+    // CDXC:GBots 2026-12-12 WHY: Claude in Ask mode stops for Bash even to read
+    // the guide and brief. Keep both in its auto-loaded file. Other agents still
+    // fetch the guide, so it doesn't crowd out their AGENTS.md context budget.
+    let [claude, agents] = INSTRUCTION_FILES;
+    write_atomic(
+        &folder.join(claude),
+        &format!("{text}\n\n{}", super::GBOT_PLAYBOOK_MD),
+    )?;
+    write_atomic(
+        &folder.join(agents),
+        &format!("{text}\nRun `ghostex gbots brief` before your first reply and again after any context compaction: it prints this with your latest memory.\n"),
+    )
 }

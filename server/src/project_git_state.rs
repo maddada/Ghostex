@@ -704,10 +704,9 @@ pub(crate) async fn read_git_state(
     let additions: i64 = files.iter().map(|file| file.additions).sum();
     let deletions: i64 = files.iter().map(|file| file.deletions).sum();
     let (has_origin_remote, origin_url) = remotes;
-    let resolved_provider =
-        crate::source_control::pull_request::resolve_repo_provider_from_origin(
-            origin_url.as_deref(),
-        );
+    let resolved_provider = crate::source_control::pull_request::resolve_repo_provider_from_origin(
+        origin_url.as_deref(),
+    );
     Ok(Some(json!({
         "additions": additions,
         "aheadCount": status.ahead,

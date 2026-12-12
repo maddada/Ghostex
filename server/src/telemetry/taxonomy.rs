@@ -467,7 +467,8 @@ Native mode adoption tracking (no PII: closed enums and counts only).
   `claude_mode`, `codex_mode` in `SESSION_MODES`) plus `preferred_view`, emitted on app start and
   whenever those settings change (also written to `$set` person properties).
 - `session_mode.switched`: Terminal <-> Native switches with `agent`, `direction`, `source`
-  (`pill`, `more_menu`, `bulk_modal`, `settings`, `unknown`) and `client`.
+  (`pill`, `more_menu`, `bulk_modal`, `settings`, `unknown`) and `client`, plus an optional
+  `chat_state` (`starting`, `start_failed`, `ready`, `working`) on a live Native -> Terminal switch.
 - `session_mode.daily_rollup`: daily counts of live sessions by agent family x mode plus switch
   counts by direction x entry point since the last rollup.
 */
@@ -489,6 +490,11 @@ pub const SESSION_MODE_SWITCH_DIRECTIONS: &[&str] = &["native_to_terminal", "ter
 pub const SESSION_MODE_SWITCH_SOURCES: &[&str] =
     &["bulk_modal", "more_menu", "pill", "settings", "unknown"];
 pub const SESSION_MODE_CLIENTS: &[&str] = &["desktop", "mobile", "server"];
+/// What the Native chat was doing when it was switched to Terminal (`session_mode.switched`
+/// `chat_state`, optional): still `starting`, showing its failed-start card (`start_failed`),
+/// `working` on a turn, or `ready` (idle or waiting on the user). Left out when not known or
+/// when the switch has no single chat (a Settings mode toggle, Terminal -> Native).
+pub const SESSION_MODE_CHAT_STATES: &[&str] = &["ready", "start_failed", "starting", "working"];
 
 /*
 CDXC:Telemetry 2026-11-20:
@@ -856,6 +862,9 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
         (EVENT_FEATURE_USED, "feature") => Some(PropertySpec::Enum(FEATURES)),
         (EVENT_FEATURE_USED, "action") => Some(PropertySpec::Enum(FEATURE_ACTIONS)),
         (EVENT_FEATURE_USED, "client") => Some(PropertySpec::Enum(FEATURE_CLIENTS)),
+        (EVENT_SESSION_MODE_SWITCHED, "chat_state") => {
+            Some(PropertySpec::Enum(SESSION_MODE_CHAT_STATES))
+        }
         (EVENT_SESSION_MODE_DAILY_ROLLUP, "preferred_view") => {
             Some(PropertySpec::Enum(INTERFACE_KINDS))
         }

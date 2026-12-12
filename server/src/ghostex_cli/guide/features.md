@@ -3314,12 +3314,13 @@ any project and on your other computers. Cmd+F (Ctrl+F on Windows and Linux) fin
 text in the page, as in the Browser: Enter and Shift+Enter go to the next and previous
 match, and Escape closes the find bar. Your answers reach the agent the same way
 from all three, and the picture viewer and the remembered scroll position below work in all three.
-Videos on a Live page play right in it. When the agent publishes the page,
-Ghostex converts an MP4 of up to 2 minutes to WebM (with the computer's ffmpeg, or
-on a Mac without it, with Ghostex's own converter) and embeds it, a linked web MP4 too when it is 50 MB or less and fits in the
-page; a longer, larger or signed-in video shows as a picture of it with a
-**Play · 3:12 ↗** button that opens it in your video player (or, for a video
-behind a sign-in, in your web browser).
+Press **Play** on a Live page to watch in place. Ghostex keeps recordings
+separate from the page. You can jump ahead when the source supports seeking.
+A shared link gives visitors the same access to the recording as to the page.
+A video from another website loads from that site when you press Play.
+If the popup can’t play it, **Open in browser** opens the full Live page.
+**Open in video player** opens just the video. If the player needs a download,
+Ghostex asks first and shows the size when available.
 In the popup, Send and Archive close the page at once: Ghostex sends your answers in the
 background and shows a small row at the bottom of the sidebar until they arrive, even after a
 restart. If they can't be sent, the row says so (point at it for the reason) with Retry and
@@ -3395,7 +3396,9 @@ blank or click a choice again to clear it. A question you leave blank is sent to
 without asking again, and Skip all sends with every question marked skipped (asking first whenever you have picks or notes, with no keyboard shortcut and without wiping your picks or text on the page). A
 form with more than one question also ends with an optional notes box
 for anything else you want the agent to know, and every Live page with questions ends
-with an "Anything else?" box just above Send, whatever the agent wrote. You
+with an "Anything else?" box just above Send, whatever the agent wrote.
+If you accept the recommendations without editing a Live page’s form, Send answers
+shows a tooltip. Click the same button again to send or press Esc to cancel. You
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the
@@ -4397,16 +4400,16 @@ start of the pill strip above the chat box (it shortens to Draft, or just its
 icon, when the chat box is narrow). Click (or tap) it to preview the draft, then
 choose Use draft to load it into your input, or Dismiss to keep what you have.
 
-**What Ghostex reads** is the first section of Settings > Accounts (and of
-Accounts on the phone). **Claude and Codex sign-ins** asks whether Ghostex may
+Open **Privacy** in Settings > Accounts for **What Ghostex reads**. On an
+empty page, Privacy is beside Accounts. On the phone, open Accounts > Privacy. **Claude and Codex sign-ins** asks whether Ghostex may
 read them: it uses them to show your usage and limits, switch accounts when one
 hits its limit, claim free limit resets, open Claude cloud sessions and use
 ChatGPT for voice (Details lists the files it reads). **Allow** keeps all of
 that. **Don't allow** turns all of that off, along with the account badges on
 sessions and your Codex sign-in on cloud boxes (boxes already running keep the
 copy they have), and hides your Claude and Codex
-accounts (Cursor, Copilot and Antigravity stay); the rest of Ghostex keeps working, and Allow
-on the same row turns them back on. Until you choose, Ghostex reads them as
+accounts (Grok Build, Cursor, Copilot and Antigravity stay). To turn access
+back on, choose **Change access** and **Allow**. Until you choose, Ghostex reads them as
 before. **Read chats from outside
 Ghostex** (on by default) lets Search by Prompt, Import Chats, Quick Access >
 Sessions > External, session search and the Last 30 days chart also use the
@@ -4416,16 +4419,19 @@ on this version, even with Settings > Sync off, and both keep your choice when y
 settings to defaults. Settings: `agentSignIns`,
 `readChatsOutsideGhostex` (only you can change them, not an agent).
 
-Settings > Accounts saves Claude and Codex logins, and shows the usage of
-Grok Build, Cursor, Copilot and Antigravity accounts. The left side lists each provider's
-accounts, each with a usage bar (or "Sign in needed" when a login stopped
-working: its Reconnect is on the right), and the Claude and Codex rules. At its
-foot sit a row of logos (Claude and Codex always, and Grok Build, Cursor,
-Antigravity and Copilot while none of that kind is added; click one to sign in to it) and one
-**Add account** button, which lists every provider. Within each provider, turned-off accounts (Disabled)
-sit at the bottom, below the ones in use and the ones that need a sign-in. Click one
-to see it on the right: its usage bars with reset times (labelled 5 hours, 7
-days and Fable), Name, **Use this account** (Automatically: Ghostex may start sessions on
+Settings > Accounts (its own page in the Settings sidebar, right below Agents)
+saves Claude and Codex logins, and shows the usage of Grok Build, Cursor,
+Copilot and Antigravity accounts. Its tabs are **Overview**, **Rules** (which
+account new chats start on, and what happens at a limit), **Privacy**, **Tools**
+(Claude Swap, Codex Swap and other sign-ins) and **Hubs** (CLIProxyAPI hubs). The Overview lists each agent's accounts with which one new chats start on,
+and each account shows its 5-hour and weekly usage with reset times, or "Sign in
+needed" with **Reconnect** when its login stopped working; usage-only accounts
+sit under Usage only. Turned-off accounts (Paused) sit at the bottom.
+**Add account** starts by picking the agent (Claude or Codex), with Track usage
+only for Grok Build, Cursor, Copilot and Antigravity, and CLIProxyAPI hub. With nothing saved yet, that choice is the page itself. Every task
+(adding an account, a sign-in, an account's details) takes the whole page, with
+**Back to accounts** above it. **Manage** on an account opens its details: its
+usage bars and reset times, **Edit name & badge**, **Use this account** (Automatically: Ghostex may start sessions on
 it and move sessions to it at a limit; Only when I pick it: automatic switching
 skips it; Paused), Show usage in the sidebar, and under Advanced the Session
 badge (up to two letters or numbers on its session icons) and its Account
@@ -4433,8 +4439,10 @@ number, which you can swap with another account's. A Claude account also shows
 **claude.ai in Ghostex**: whether its own Browser profile is signed in to
 claude.ai for its cloud sessions and the Claude view, with **Sign in to
 claude.ai** or **Sign out** (see Claude cloud sessions). Changes save as you make
-them; the account's ⋯ menu holds Sign in again and Remove…, which asks first and
-says how many sessions use the account.
+them. **Start new chats here** changes the default. **Start chatting** starts
+one chat without changing that default. With a compatible chat open, **Use in
+this chat** switches that chat alone. **Manage** includes Sign in again and
+Remove…, which asks first and says how many chats use the account.
 While a Native Claude or Codex chat works, the 5-hour and weekly bars of the
 account it runs on move as the agent reports its limits, without waiting for
 Ghostex's next reading; a Native chat on a login with no saved account shows
@@ -4465,12 +4473,20 @@ the account's email filled in, Settings shows "Waiting for you to sign in…" (a
 box for a sign-in code appears only if the browser shows one, and the sign-in
 log stays under Details), and the account shows Connected with fresh usage when
 you finish. If the browser signed in to another account, Settings names it and
-offers Try again or adding it as a new account. To add an account, click **Add
-account** and pick a provider: your browser opens on its sign-in page right
-away, and Settings waits with Copy link and Open browser until you finish, then
-shows the new account. Nothing needs typing first: pick the account in the
-browser (Codex needs Codex Swap 0.3.6 or later for this; Settings offers the
-update). Claude and Codex accounts always share chat history between a
+offers Try again or adding it as a new account. Pick an agent, then choose
+**Save a Claude account** or **Save a Codex account** to see usage and switch
+accounts. **Sign in to chat** uses the agent's own login on that computer
+without adding a saved account. For another account, choose **Add account**
+and pick the agent. The browser opens right away. Choose **Open browser
+again** if you closed it, or **Finish later** and **Resume sign-in** from
+Overview. Signing in to a saved identity keeps one copy and its preferences.
+When Claude Swap or Codex Swap isn't installed yet, **Install & sign in**
+installs it and then opens the browser. Nothing needs typing first: pick the
+account in the browser (Codex needs Codex Swap 0.3.6 or later for this;
+Settings offers the update). The new account starts on Use this account
+Automatically and shows in the sidebar; the screen after it saved can change
+that, start a chat on it, or open the account. Chats already running keep their
+accounts. Claude and Codex accounts always share chat history between a
 provider's accounts, so a conversation carries on with another account when one
 runs out. Logins that Claude Swap or Codex Swap already keep on the computer are
 listed under the providers with an Add button.
@@ -4579,12 +4595,12 @@ lists hubs and their accounts, `update` and `remove` change them.
 kept). Setting: `cliProxyApiEnabled`.
 Each Codex login is its own account with its own name and settings, also when
 two people sign in to the same ChatGPT Business workspace or one person has
-several workspaces; this needs Codex Swap 0.3.2 or later (its Update is in the ⋯
-menu at the top of Settings > Accounts), and accounts saved earlier keep
+several workspaces; this needs Codex Swap 0.3.2 or later (its Update is on the
+Tools tab of Settings > Accounts), and accounts saved earlier keep
 their names, settings and sessions.
 Quick launch, the main launcher row, and any session started without
 picking an account use New sessions start on in each provider's rules (Claude
-rules or Codex rules in the list). The automatic rules only consider accounts
+rules or Codex rules on the Rules tab). The automatic rules only consider accounts
 set to Use this account Automatically: Auto (the default) weighs remaining limit against time to reset and
 picks the account that can absorb the most usage before any of its limits
 resets, Most limit remaining picks the account with the most limit left, Soonest
@@ -4608,8 +4624,8 @@ profile, link its `skills` folder to `~/.claude/skills` to use them.
 A custom agent that starts Claude Code or Codex through Wally
 (`wally claude-code -m <model>` or `wally codex -m <model>`) takes no account
 either: Wally runs it on its own key and model.
-The ⋯ menu at the top of Settings > Accounts holds Refresh accounts, How
-accounts work, and each account tool, Claude Swap (cswap) and Codex Swap (xswap),
+The Tools tab and the ⋯ menu at the top of Settings > Accounts hold Refresh
+accounts, How accounts work, and each account tool, Claude Swap (cswap) and Codex Swap (xswap),
 with its version, Update (when a newer release is out, otherwise Check for
 updates), Reinstall and Uninstall…, which asks first and keeps saved logins and
 shared conversations. Ghostex runs the update with the tool that installed it
@@ -4618,8 +4634,8 @@ one installed some other way those items are off, so update it the way you
 installed it.
 When saved accounts need Claude Swap or Codex Swap and it isn't on the computer
 (for example accounts that arrived from another computer through Settings sync),
-a row at the top of Settings > Accounts says so, with how many accounts wait for
-it and an Install button; those accounts read "Needs Claude Swap" (or Codex
+a row on the Overview of Settings > Accounts and on its Tools tab says so, with
+how many accounts wait for it and an Install button; those accounts read "Needs Claude Swap" (or Codex
 Swap) until it's installed. A failed install says why, with Try again and Copy
 details; when Codex Swap's installer needs curl and security certificates on
 Linux, the row offers to install them in a terminal.
@@ -4682,7 +4698,11 @@ pointer across other menu items, so you can move into them without rushing.
 In the chat's Accounts & limits panel the account the session is on carries an Active tag,
 and a problem with it (a login that expired or needs signing in, a usage reading that
 failed, a limit reached, the account turned off) shows on that row, with Reconnect
-when signing in again fixes it.
+when signing in again fixes it. Picking another account there while the chat is
+working asks first ("A task is running"): **Switch when finished** (the main
+choice) switches as soon as the task ends, and the chat says "Switches to … when
+this task finishes" with **Cancel switch** until then; **Restart & switch now**
+stops the task and switches at once, keeping the chat history.
 Switching a running Claude or Codex session to another account, from More
 actions > Switch Account, a terminal notice, or automatically when its account hits a usage limit,
 exits the CLI inside its own terminal and resumes the same conversation there,
@@ -4827,7 +4847,7 @@ When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
 resume when you open them.
 
-Hide emails in Settings > Accounts > Power User Flags keeps the first and last characters before
+Hide emails in Settings > Accounts > Privacy > Screen sharing keeps the first and last characters before
 `@` and shows the same `•••••.•••` for every domain, with no blur effect.
 It also masks email addresses in the status
 line below the chat box, the context meter's More details popover, and the
@@ -4835,7 +4855,7 @@ Context details dialog previews and hover text. It also covers account choices
 and selected dropdown values, account setup and reconnect fields, and account
 errors and recovery messages in Settings, launchers, and the account usage popup.
 
-Screenshot mode (Settings > Accounts > Power User Flags, or Toggle Screenshot Mode in the command
+Screenshot mode (Settings > Accounts > Privacy > Screen sharing, or Toggle Screenshot Mode in the command
 palette, where you can also give it a hotkey) hides what is private before a
 screenshot or a screen share: it masks every email the way Hide emails does,
 calls each account "Account" and its number instead of its name, hides the
@@ -5821,7 +5841,11 @@ version of the Projects features in Cursor and Claude Code.
   availability badge (such as "Ready after next rebuild" or "Live in your app
   now"), an optional **Details** fold holding PR links, commit hashes, work IDs
   and internal notes, and one footer action link (such as **Open PR #1532**)
-  when relevant. **Open Live page** opens the page where Open Live pages in
+  when relevant. A Live page link names the page when the agent said what it
+  is: **View original request** (where you asked for the work), **View
+  approved design** (the mockup you chose), **Preview changes** (screenshots
+  of the finished work) or **View report** (findings or results); otherwise it
+  reads **Open Live page**. It opens the page where Open Live pages in
   says (the popup by default); right-click it (long press on the phone) for
   **Open in Side Panel** (computer only) or **Open in Default Browser**. Its **⋯** menu (a long press on the phone) has **Copy as
   Markdown**, and on a finished-work status **Copy reference** and **Reference in
@@ -6242,7 +6266,7 @@ version of the Projects features in Cursor and Claude Code.
     `<project>/.ghostex/coordinator/` (`coordinator.md`, `worker.md`,
     `extra.md`) and reloads saved edits live. Existing `coordinatorChecksByProject`
     entries remain supported for older clients.
-- **Settings > Coordinators**: one setup every coordinator shares. **Thread
+- **Settings > Coordinators** sets the shared defaults. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level
@@ -6256,11 +6280,22 @@ version of the Projects features in Cursor and Claude Code.
   Accounts). **Playbook** holds the coordinator playbook, **How coordinators
   work** (a short page about working with a coordinator, opened in your
   browser), every effort level in pickers, how the board opens and Quiet View
-  for coordinators. A change reaches every coordinator at once. To
-  have one coordinator work differently ("use Codex for this project"), tell
-  it; it keeps that as a note. From a terminal: `ghostex coordinator setup
-  show` prints the setup and `ghostex coordinator start-thread --work
-  large|focused|simple` uses it.
+  for coordinators. Run `ghostex coordinator setup show` to see the defaults.
+- **Control panel** opens in a coordinator chat or after turning on **Coordinator**
+  before the first message. Write cases in priority order, such as “For design
+  work”, and choose an agent, model, effort and computer. The coordinator
+  selects the first matching case for a new thread. An explicit pick for that
+  thread takes priority. Keep an approved design with its original designer.
+  **Default computer** means the computer running the coordinator. **Main machine**
+  follows the current Ghostex main. Choose a named computer to stay on it.
+  If a pick is unavailable, wait or choose another. A saved profile copies rules
+  and playbook preferences while the goal, instructions, memory and opening
+  message stay private to this coordinator. Ask the coordinator to propose
+  edits, then review them in **Control panel**. Changes apply to future work.
+  Read `ghostex coordinator panel show` before each launch. Preview with
+  `ghostex coordinator panel resolve --revision <revision> --rule <number|default> --work focused`
+  and pass the same options to `ghostex coordinator start-thread`. Submit edits
+  with `ghostex coordinator panel propose --revision <revision> --body-file -`.
 - **Coordinator v2 and versions**: every coordinator runs a version of
   Ghostex's coordinator instructions, such as Coordinator 1.0 or Coordinator
   2.1. **Use Coordinator v2** (Settings > Coordinators > Playbook, on the
@@ -6494,7 +6529,7 @@ moves a chat out of No project.
 
 Every agent on a computer asks before acting at one **permission level**, picked
 in the setup flow's Permissions step and changed anytime in **Settings >
-Permissions** (under Agents & accounts):
+Permissions** (under Agents):
 
 - **Ask for everything**: agents ask before edits, commands and leaving plan mode.
 - **Ask for risky things** (the default for new users): agents edit, build and
@@ -7121,10 +7156,8 @@ you turn them back on.
   message that would be the first after the agent starts again or that finds it not running
   (or another program in front of it), waits in a card in the chat box: start the agent again
   if needed (Full Reload, or Sleep and Wake), then press Start once it is ready. Ghostex types it once the agent has been running
-  for a few seconds. Whatever agent it runs on, every
-  chat starts by reading its brief with `ghostex gbots brief` (its name, instructions
-  and memory), and its folder's CLAUDE.md and AGENTS.md hold the same brief for agents
-  that read them. Turning off Computer use takes the screen tools away from Claude
+  for a few seconds. Every GBot starts with a brief containing its name,
+  instructions and memory. Turning off Computer use takes the screen tools away from Claude
   Code and Codex only; on other agents it asks the GBot not to use them.
 - **Adding a GBot**: press + at the top of the GBots space (pick a starter under
   Start from, or Blank), ask Ghostex AI for one, or run
@@ -7151,10 +7184,11 @@ you turn them back on.
   chat, `ghostex gbots desk`).
 - **Its folder**: each GBot has a folder holding its instructions (`SOUL.md`),
   its memory (`MEMORY.md` and `memory/`) and its working files (`files/`);
-  `ghostex gbots show <bot>` says where. A new chat starts with its
-  instructions and memory loaded: its first message tells it to run `ghostex
-  gbots guide` (the GBot playbook) and `ghostex gbots brief`, and `ghostex
-  gbots brief --bot <bot>` shows what it loads. Change its instructions with
+  `ghostex gbots show <bot>` says where. When Claude Code starts in the
+  GBot's own folder, it reads the playbook and brief from `CLAUDE.md` without
+  asking to run shell commands. Other agents can load them with
+  `ghostex gbots guide` and `ghostex gbots brief`. To see the brief, run
+  `ghostex gbots brief --bot <bot>`. Change its instructions with
   `ghostex gbots edit <bot> --soul-file <file>`: editing `SOUL.md` itself
   changes nothing, and `show` points such an edit out.
 - **Its memory**: a GBot keeps dated notes in `MEMORY.md` (`ghostex gbots
@@ -9103,7 +9137,10 @@ opens it. The pill says just Resources and stays while the chat has anything to
 list, with a number only while a question is unanswered (none: just its word).
 The count and the list cover the whole conversation, including what the chat hasn't
 loaded. A coordinator's list also has Worker pages: the pages its Workers posted,
-closed Workers included, each with the Worker's name. They open read-only there.
+closed Workers included, each with the Worker's name. In Coordinator v2, replies
+go directly to the thread that asked. In older coordinators, you can review the
+page here and reply in the coordinator's chat. When answers are disabled, hover
+over, focus or tap the info icon at the top right to see why and where to reply.
 Each group (Unanswered, Earlier, Worker pages) shows its newest 30 rows at first
 (Unanswered always in full) with its own "Show all N" under them, which loads the
 rest; a folded group shows none.
@@ -10095,10 +10132,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   whether they are pinned. The icon is only there once you have starred an
   account and hidden the meters. Both the button and the icon can be reached
   with Tab.
-  Claude meters show the two tightest of the 7d, 5h, and Fable
-  limits, so the Fable limit is never hidden when it is running out; launcher
-  and picker rows and the Accounts figures use the same two numbers. Each
-  meter opens that login's live limits, reset times, and extra usage or rate
+  Codex and Claude meters show 5h usage above weekly usage when both apply.
+  Claude plans without a 5h limit show Fable usage above weekly usage.
+  A circular arrow at the bottom right of the logo means the account has
+  a limit reset available. The arrow appears even before you hit a limit.
+  Each meter opens that login's live limits, reset times, and extra usage or rate
   limit resets, with the Fable limit as a main bar for Claude. A Cursor
   or Copilot meter opens that provider's own popup: its name and logo, its
   limits and plan, and a cell that opens the account in Settings. Right-click a
@@ -10107,7 +10145,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   button to close the current dropdown and open that one in a single click.
   Clicking outside, including in
   Session Chat, closes usage dropdowns. More model
-  limits starts collapsed. Codex and Claude meters both show a Rate limit
+  limits starts collapsed. Codex and Claude popups both show a Rate limit
   resets row when the provider has granted the account free resets (for
   Claude, promotions such as a model-launch reset). Click the count to list
   each reset with its expiry date, click Use beside one, then Reset to confirm:
@@ -10729,8 +10767,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   runs, one short screen at a time with a round Back arrow and Continue, and
   any explanation behind the info icon that shows when you point at a card or
   row. Welcome: a two-minute video of Ghostex (it plays in a window inside
-  setup on macOS and Windows, and in your browser on Linux), the anonymous
-  usage data switch (see "Usage analytics" below) and Skip for now. Customize
+  setup on macOS and Windows, and in your browser on Linux) and Skip for
+  now. Customize
   how Ghostex looks: Auto, Light or Dark, a solid or glass window, and a row
   of the built-in themes of Settings >
   Themes; each pick changes the app at once. Pick your agents: big cards for
@@ -10763,13 +10801,17 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   your phone: Get the app… shows a code for the App Store or, for Android, the
   app from GitHub (it isn't on Google Play yet), with both links; Pair… opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
-  keys from your own keymap (Quick Access, Recent sessions, New chat), Start
-  chatting and Back. Start chatting closes setup and opens a new chat with
+  keys from your own keymap (Quick Access, Recent sessions, New chat), the
+  anonymous usage data switch (see "Usage analytics" below), Start chatting
+  and Back. Start chatting closes setup and opens a new chat with
   your default agent (in Main Hub on a new computer), ready to type in; with
   no project yet the button is Add a project and Add Project opens. Then
-  Ghostex opens the How Ghostex works page: six real ways to use Ghostex,
-  each a line you can type (like "live page" for a report about everything,
-  or "show me options") with a picture of what comes back. Closing the window
+  Ghostex opens How Ghostex works. Click a sample prompt to preview the reply
+  without sending anything. Scroll down to see how to start a regular thread
+  or a coordinator. Short requests and screenshots show how to compare designs
+  on a Live page, answer in the Inbox and follow up in the same chat.
+  Escape or the X that shows when you point near the top closes the guide, and
+  `ghostex debug show-modal ghostex-way` opens it again. Closing the window
   instead (with no project yet) leaves setup unfinished and opens Add Project;
   it comes back on the next launch only if there is still no project. Reopen
   the setup any time from Quick Access > Commands > Setup.
@@ -11001,7 +11043,10 @@ is on, the Chromium runtime, and anything whose update failed. Click it for a
 short list with **Update all** and **Open Updates…**; other updates (tools,
 extensions, remote machines) are counted only on the page. The count includes
 every connected computer's updates; an item from another computer names it
-("Claude Code · Linux box"). Click an item in the
+("Claude Code · Linux box"). When a new Ghostex release is waiting on this
+computer, the button becomes a highlighted **Update Ghostex** pill in your
+theme's accent colour, with the count of other updates beside it ("+2"), so a
+Ghostex release stands out from routine agent updates. Click an item in the
 list to update it (or Retry a failed one); the list stays open and the item
 shows a spinner while it updates, and the ↑ button shows a spinner while any
 update runs. When an update fails the button turns red and stays red until you
@@ -11533,8 +11578,8 @@ Ghostex has three telemetry states:
 1. **Full anonymous analytics (default ON):** Shares anonymous usage counts,
    OS/version, and closed-enum feature usage, plus `install.weekly_count`
    (`analytics_enabled: true`).
-2. **Settings switch OFF (`analyticsEnabled: false`, on onboarding's Welcome screen
-   or in Settings > About):** Stops all usage and feature tracking immediately, drops
+2. **Settings switch OFF (`analyticsEnabled: false`, on onboarding's You're all set
+   screen or in Settings > About):** Stops all usage and feature tracking immediately, drops
    queued product events, and wipes `analytics.state.v1` detail fields (retaining
    only `lastWeeklyCountAt`). Ghostex discards the full analytics ID and creates
    a fresh random UUIDv4 for the weekly count. The ID stays stable while the
@@ -11568,7 +11613,9 @@ for the full table):
   messages, paths, or stack traces).
 - Session modes: whether Antigravity, Claude Code, and Codex are set to Native
   or Terminal mode (`session_mode.state`), switches between them
-  (`session_mode.switched`), and a daily active rollup
+  (`session_mode.switched`, with whether the chat was starting, failed to
+  start, ready, or working when it was switched to Terminal), and a daily
+  active rollup
   (`session_mode.daily_rollup`).
 - Boosts: when a message goes out with Boosts, which of Ghostex's built-in
   Boosts it had and a bucketed count of your own; never your own Boosts' names
@@ -11592,7 +11639,9 @@ for the full table):
   computers, your own Boosts, extensions), which catalog agents you use, and
   notable allowlisted settings such as Appearance, the colour presets,
   Transparency and its strengths, the sidebar kind and its main options, Boosts
-  on or off, and Lean Codex workers. Numbers such as tints, zoom, and sidebar
+  on or off, Lean Codex workers, and whether a newer Ghostex is waiting (and
+  whether it is a new major version) and Keep this machine up to date is on.
+  Numbers such as tints, zoom, and sidebar
   width are sent as ranges, and a background picture or video only as "set or
   not".
 - Accounts: bucketed counts of Claude, Codex, Cursor, and Copilot
@@ -11611,7 +11660,7 @@ To turn usage tracking off or stop all events completely:
 - **Settings switch (stops usage tracking; keeps 1 anonymous weekly count):**
   Turn off **Share 100% Fully Anonymous Usage Analytics to Support Ghostex
   Development** in **Settings > About**, or Share anonymous usage data on
-  onboarding's Welcome screen (sets
+  onboarding's You're all set screen (sets
   `"analyticsEnabled": false` in `native-sidebar-settings.json`).
 - **Complete opt-out (0 events ever, stops even the weekly count):** Start
   Ghostex or `gxserver` with `DO_NOT_TRACK=1`, `GHOSTEX_TELEMETRY_DISABLED=1`,

@@ -184,6 +184,16 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "2363faf21b9d2735",
         changes: "- **Whole-task Inbox Finished gate:** `gxserver` now holds mid-step `item done` and worker `needs-you status` cards quietly in **In progress** while a parent item, undone steps, or active shared-request (`R<n>`) siblings are still open, then posts one consolidated **Finished** card when the last piece finishes. Fallback status pages never wrap mid-step replies, and status pages dropped the contradictory \"Nothing needs you\" pill and bare label stubs. Save screenshots and verification Live pages for final completion; pass `--checkpoint` only if the user explicitly asked for a mid-way check-in.\n- **Later-item hygiene:** `start-thread` now reuses matching open `Later` items instead of minting duplicate `W<n>` twins; `item done` auto-closes covered `Later` twins and superseded older `Release <ver>` items quietly into **Recent**; no-op `item edit --status later` no longer resets the 3-day stale timer (pass `--note` after a real recheck); and intentional user reminders (`--reminder`) stay separate from the 3-day backlog nag.",
     },
+    CoordinatorRelease {
+        version: "2.25",
+        instructions: "2e82764237649746",
+        changes: "- **Finished card links** can now name the Live page they open. Use `ghostex show --purpose <word>` or `item done --link-purpose <word>=<url>` when the page is the original request (`request`), the mockup the user chose (`approved-design`), screenshots of the finished changes (`preview`) or a report (`report`). Leave the purpose out for other pages so the button still says **Open Live page**.",
+    },
+    CoordinatorRelease {
+        version: "2.26",
+        instructions: "cabb09a52c10b70c",
+        changes: "Continue designs with their author. Read `ghostex coordinator panel show` before every launch, then pass --revision and --rule <number|default> to start-thread. Propose panel edits for user review.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

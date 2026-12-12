@@ -358,6 +358,8 @@ pub struct Document {
     pub composer_cards: Tri<Value>,
     /// Coordinators v2 rollout summary (`coordinatorThreads.v2Upgrade`), `null` on non-coordinators.
     pub coordinator_v2: Tri<Value>,
+    /// True even before the coordinator has workers. Ordinary chats can also have a board.
+    pub coordinator_control: Tri<Value>,
     /// Ghostex Collab (`extras::collab::project`): who watches and types, the owner's "Message
     /// from" cards, a guest's waiting rows and chat box note; `null` while not shared. Family f.
     pub collab: Tri<Value>,

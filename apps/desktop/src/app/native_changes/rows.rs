@@ -47,7 +47,7 @@ pub(crate) fn status_badge(s: &ChangesStyle, status: FileStatus) -> AnyElement {
         .justify_center()
         .bg(hsla(rgba_of(color, 0.14)))
         .text_color(hsla(color))
-        .text_size(px(SMALL_SIZE))
+        .text_size(px(SMALL_SIZE - 1.0))
         .font_weight(FontWeight::BOLD)
         .child(status.letter())
         .into_any_element()
@@ -176,9 +176,7 @@ fn line_highlights(
             ci += 1;
         }
         let (active_tok, tok_next) = match tokens.get(ti) {
-            Some((range, tok_kind)) if range.start <= pos => {
-                (Some(*tok_kind), range.end.min(len))
-            }
+            Some((range, tok_kind)) if range.start <= pos => (Some(*tok_kind), range.end.min(len)),
             Some((range, _)) => (None, range.start.min(len)),
             None => (None, len),
         };

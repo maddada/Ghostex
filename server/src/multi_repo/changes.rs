@@ -113,9 +113,8 @@ pub(crate) async fn multi_repo_diff(
         .map(|repo| repo.rel.as_str())
         .collect::<Vec<_>>()
         .join("\x1f");
-    let variant = format!(
-        "multi\t{scope_str}\t{compare_branch}\t{commit}\t{ignore_whitespace}\t{repos_sig}"
-    );
+    let variant =
+        format!("multi\t{scope_str}\t{compare_branch}\t{commit}\t{ignore_whitespace}\t{repos_sig}");
     let repo_paths: Vec<std::path::PathBuf> = set
         .repos
         .iter()

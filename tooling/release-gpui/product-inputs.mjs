@@ -33,10 +33,12 @@ export const TOOLCHAIN = Object.freeze({
   ripgrepVersion: 'v15.0.1',
   /*
    * The Android job builds the tailcat gomobile bridge from
-   * apps/mobile/tailcat-bridge before Gradle compiles against it. Both pins are
-   * asserted against that module's go.mod and against the workflow file below.
+   * apps/mobile/tailcat-bridge before Gradle compiles against it.
+   * go.mod declares the minimum Go version. Pin the compiler separately so a
+   * security patch rebuilds the bridge without changing its module requirements.
    */
-  tailcatBridgeGo: '1.27.4',
+  tailcatBridgeGoMinimum: '1.27.4',
+  tailcatBridgeGo: '1.27.5',
   tailcatBridgeGomobile: 'v0.0.0-20260821190718-4776eadac327',
   /*
    * CDXC:CloudBoxes 2026-11-02 SEE-ALSO: the tailcat every gxserver Linux package
@@ -47,7 +49,7 @@ export const TOOLCHAIN = Object.freeze({
    * that script, server/src/tailcat/install.rs and the workflows.
    */
   tailcat: 'v0.6.0',
-  tailcatGo: '1.27.4',
+  tailcatGo: '1.27.5',
   vpk: '1.2.0',
   /*
    * One Zig toolchain for the whole repo. Ghostty and the zmx fork moved from

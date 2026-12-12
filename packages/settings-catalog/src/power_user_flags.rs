@@ -332,8 +332,6 @@ pub const PAGES: &[PageFlags] = &[
     PageFlags {
         page: "accounts",
         keys: &[
-            "screenshotMode",
-            "hideAccountEmails",
             "claudeAutoRedeemResetsAtLimit",
             "codexAutoRedeemResetsAtLimit",
         ],

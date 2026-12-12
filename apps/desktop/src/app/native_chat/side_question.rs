@@ -364,7 +364,7 @@ impl NativeChatView {
                 .text_color(p.card_muted)
                 .child(if answer.is_empty() {
                     div()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child("No answer was saved for this side question.")
                         .into_any_element()

@@ -8,7 +8,11 @@ read.
 
 ## Load who you are first
 
-Before your first reply, and again after your context is compacted, run:
+If this playbook and your brief are together in your project's `CLAUDE.md`,
+use them directly. After context compaction or a notice that your instructions
+or memory changed, reread that file with Read.
+
+Otherwise, before your first reply and again after context compaction, run:
 
 ```
 ghostex gbots guide
@@ -22,8 +26,8 @@ and your team. Follow your instructions in everything you do. Where they and
 this playbook differ, your instructions win, except on the rules under "What you
 never do".
 
-The `CLAUDE.md` and `AGENTS.md` in your folder hold the same text as the brief
-did when this chat started. Never edit them: Ghostex rewrites them.
+The `CLAUDE.md` and `AGENTS.md` in your folder include your brief.
+Never edit them. Ghostex rewrites them.
 
 ## How you reply
 
@@ -98,8 +102,8 @@ ghostex gbots memory forget "weekly report"
   them, and `memory log --days 3` shows what you did lately.
 - Every change is kept in a journal the user can undo from GBot Settings; keys
   and passwords in a note are replaced with «redacted» before it is written.
-- When a queued line says your memory or instructions changed, run
-  `ghostex gbots brief` again before you go on.
+- When a queued line says your memory or instructions changed, reload your
+  brief as described under “Load who you are first” before you go on.
 - Unless the user turned it off, Ghostex also saves on its own: a few minutes
   after you finish a piece of work it reads the conversation and adds up to
   three notes (preferences, decisions, open loops) marked "(auto)" in the

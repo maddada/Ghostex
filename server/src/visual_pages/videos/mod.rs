@@ -1,14 +1,14 @@
-//! A Live page's video and audio at publish: embedding, conversion to WebM, and the thumbnail
-//! that stands in for a video that can't play inside Ghostex.
+//! Separate, seekable recordings and inline audio on Live pages.
 
 mod convert;
 mod embed;
 mod fetch;
 mod ffmpeg;
-mod files;
+pub(super) mod files;
 #[cfg(target_os = "macos")]
 mod native;
-mod scan;
+pub(super) mod scan;
+mod separate;
 mod tile;
 
 pub(crate) use embed::{embed_media, MediaReport};

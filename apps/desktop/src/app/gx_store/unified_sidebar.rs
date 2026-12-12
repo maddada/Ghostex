@@ -750,7 +750,10 @@ impl UnifiedSidebarHost {
             // coordinator's computer (gx-core `UnifiedRow::lane`).
             let session = lanes
                 .get(&row.lane)
-                .and_then(|lane| lane.cached_sessions.get(&row.session.row.sidebar_session_id))?
+                .and_then(|lane| {
+                    lane.cached_sessions
+                        .get(&row.session.row.sidebar_session_id)
+                })?
                 .clone();
             Some(UnifiedCard {
                 session: with_unified_nesting(&session, row, &nesting),

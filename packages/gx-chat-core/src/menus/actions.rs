@@ -76,6 +76,9 @@ fn accounts(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     if request.is_null() {
         return Vec::new();
     }
+    if let Some(effects) = crate::menus::busy_switch::intercept(state, &request) {
+        return effects;
+    }
     state.menus.accounts_generation += 1;
     state.menus.accounts_busy = true;
     state.menus.account_error = None;

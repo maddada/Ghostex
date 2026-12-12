@@ -127,6 +127,10 @@ impl GhostexGpuiApp {
             "openBrowserChat" => {
                 self.gx_store_run_app_modal_create_command(&command_type, cx);
             }
+            // Settings › Accounts' Start chatting, as the desktop runs it.
+            "runSidebarAgent" => {
+                self.gx_store_run_sidebar_agent_message(&Value::Object(command.clone()), cx);
+            }
             "requestRecentProjects" if command.get("machineId").is_none_or(Value::is_null) => {
                 self.web_answer_recent_projects(cx);
             }
@@ -237,7 +241,9 @@ impl GhostexGpuiApp {
             "sessionId": session_id,
         });
         cx.spawn(async move |this, cx| {
-            let restored = gx_rpc(None, "/api/restorePreviousSession", params).await.ok();
+            let restored = gx_rpc(None, "/api/restorePreviousSession", params)
+                .await
+                .ok();
             let ids = restored.as_ref().and_then(|result| {
                 let new_session_id = result.get("sessionId").and_then(Value::as_str)?;
                 let new_project_id = result

@@ -295,6 +295,7 @@ pub(crate) enum GpuiAppToastAction {
         agent_id: String,
         name: String,
         group_id: Option<String>,
+        account_id: Option<String>,
     },
     /// The release page of the update a failed AppImage update was installing (Linux).
     #[cfg_attr(not(all(target_os = "linux", not(ghostex_web))), allow(dead_code))]

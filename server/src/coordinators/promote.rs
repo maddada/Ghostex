@@ -106,6 +106,18 @@ pub fn promote_session_to_coordinator(
     repository.update_session(&update)?;
     insert_coordinator(&transaction, &project_id, &session_id, &goal, "")?;
     let promoted_key = (project_id.clone(), session_id.clone());
+    if let Some(value) = params.get("control").filter(|v| !v.is_null()) {
+        if !for_draft {
+            return Err(DomainStateError::bad_request(
+                "Initial controls require a draft.",
+            ));
+        }
+        super::control::save(
+            &transaction,
+            &promoted_key,
+            &super::control::validate_create(value)?,
+        )?;
+    }
     super::playbook::mark_new_coordinator(&transaction, &promoted_key)?;
     let release = super::v2_rollout::stamp_coordinator(
         &transaction,

@@ -257,7 +257,7 @@ pub type PageBridgeAnswer = futures::channel::oneshot::Receiver<Option<String>>;
 pub struct CefBrowser;
 
 impl CefBrowser {
-    pub fn install_page_bridge_script(&self, _script: &str) -> bool {
+    pub fn install_page_bridge_script(&self, _script: &str, _reader: uuid::Uuid) -> bool {
         false
     }
 
@@ -265,7 +265,7 @@ impl CefBrowser {
         false
     }
 
-    pub fn wait_for_page_messages(&self) -> Option<PageBridgeAnswer> {
+    pub fn wait_for_page_messages(&self, _reader: uuid::Uuid) -> Option<PageBridgeAnswer> {
         None
     }
 

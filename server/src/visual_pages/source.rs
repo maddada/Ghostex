@@ -99,9 +99,7 @@ pub(crate) fn handle_read_http(
     let questions_left = record.as_deref().is_some_and(|record| {
         super::questions::questions_left_in(record, questions.as_deref().map(Vec::as_slice))
     });
-    let answered = record
-        .as_deref()
-        .is_some_and(super::questions::answered_in);
+    let answered = record.as_deref().is_some_and(super::questions::answered_in);
     // The session that published the page, for the page window's Snooze (added 2026-11-13).
     let (project_id, session_id) = record
         .as_deref()

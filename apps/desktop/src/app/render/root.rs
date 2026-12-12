@@ -221,8 +221,7 @@ impl Render for GhostexGpuiApp {
         self.check_native_sidebar_keyboard_entry(cx);
         // Native mode announcement, once after updating on desktop (app/native_mode_intro.rs).
         self.maybe_open_native_mode_intro(cx);
-        // After onboarding: the look question, then the How Ghostex works page
-        // (app/onboarding_wrap_up.rs).
+        // After onboarding: the How Ghostex works window (app/onboarding_wrap_up.rs).
         self.maybe_run_onboarding_wrap_up(cx);
         crate::app::workspace_windows::sync_workspace_window_title(window, &self.project_name, cx);
         self.sync_main_window_glass(window, cx);

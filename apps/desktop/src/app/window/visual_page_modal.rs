@@ -936,6 +936,9 @@ impl GpuiVisualPageModalWindow {
     pub(crate) fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.hidden = hidden;
         if hidden {
+            if let Some(surface) = &self.surface {
+                surface.update(cx, |view, _| view.stop_page_video());
+            }
             self.close_more_menu(cx);
             self.dismiss_page_context_menu(cx);
             if let Some(dictation) = &self.dictation {

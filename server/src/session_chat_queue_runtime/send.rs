@@ -295,7 +295,8 @@ fn coordinator_playbook_note(
     // The project's Coordinator reminders switch (coordinators/project_checks.rs) drops the
     // reminders below; the playbook, compaction and dismissed-question notes above are not ones.
     let reminders =
-        crate::coordinators::project_checks(&state.paths, &repository, project_id).reminders;
+        crate::coordinators::control::checks(&state.paths, &repository, project_id, session_id)
+            .reminders;
     let open_questions = session
         .as_ref()
         .filter(|_| reminders)
@@ -871,7 +872,9 @@ fn record_coordinator_user_request(
         // requests the coordinator is reminded to add, link or skip (coordinators/project_checks.rs).
         let repository =
             crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-        if !crate::coordinators::project_checks(&state.paths, &repository, project_id).reminders {
+        if !crate::coordinators::control::checks(&state.paths, &repository, project_id, session_id)
+            .reminders
+        {
             return;
         }
         let key = (project_id.to_string(), session_id.to_string());

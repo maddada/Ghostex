@@ -1,4 +1,4 @@
-//! What Ghostex reads, the first section of Settings › Accounts: Allow or Don't allow for the
+//! What Ghostex reads, inside Settings › Accounts › Privacy: Allow or Don't allow for the
 //! Claude and Codex sign-ins, and the Read chats from outside Ghostex switch
 //! (CDXC:AgentDataAccess 2026-11-29 DECISION in server/src/agent_data_access.rs). Both settings sync
 //! to every computer even with Settings › Sync off
@@ -11,7 +11,6 @@ use super::super::super::fields::{
     toggle_from_row,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::search::TabSearch;
 use super::AccountsTab;
 use super::widgets::account_logo;
 use gpui::prelude::FluentBuilder as _;
@@ -26,9 +25,9 @@ const OUTSIDE_CHATS: &str = "readChatsOutsideGhostex";
 const SIGN_INS_TITLE: &str = "Claude and Codex sign-ins";
 const ASK_LINE: &str = "Ghostex reads them to show your usage and limits, switch accounts when one hits its limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice.";
 const DETAILS_LINE: &str = "It reads the sign-in files Claude Code and Codex keep, the copies Claude Swap and Codex Swap save and, on a Mac, their Keychain items. They go to Anthropic or OpenAI, and your Codex sign-in also to your cloud boxes.";
-const ALLOWED_LINE: &str = "Allowed. Ghostex shows your usage and limits.";
+const ALLOWED_LINE: &str = "Allowed for usage, switching, resets, cloud chats and ChatGPT voice.";
 const DENIED_LINE: &str = "Not allowed. Usage and limits, account switching and badges, limit resets, Claude cloud sessions and ChatGPT voice are off, and Allow turns them back on. Cloud boxes already running keep their copy of your Codex sign-in.";
-const OUTSIDE_CHATS_LINE: &str = "Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.";
+const OUTSIDE_CHATS_LINE: &str = "Include these chats in search, import and usage history.";
 
 /// The choice saved in the synced `agentSignIns`: `None` until someone picks Allow or Don't allow.
 fn choice(value: &Value) -> Option<bool> {
@@ -59,20 +58,16 @@ impl AccountsTab {
     pub(super) fn render_agent_reads_section(
         &mut self,
         p: &SettingsPalette,
-        search: &TabSearch,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (picked, outside_chats) = {
             let store = self.store.read(cx);
             (choice(&store.value(SIGN_INS)), store.bool(OUTSIDE_CHATS))
         };
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if search.row_visible(SECTION, SIGN_INS) {
-            rows.push(self.sign_ins_row(p, picked, cx));
-        }
-        if search.row_visible(SECTION, OUTSIDE_CHATS) {
-            rows.push(self.outside_chats_row(p, outside_chats, cx));
-        }
+        let rows = vec![
+            self.sign_ins_row(p, picked, cx),
+            self.outside_chats_row(p, outside_chats, cx),
+        ];
         settings_section(p, "What Ghostex reads", None, None, rows)
             .map(IntoElement::into_any_element)
     }
@@ -112,28 +107,49 @@ impl AccountsTab {
                         "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                     });
                     page.sign_ins_details = false;
+                    page.change_access = false;
                     let store = page.store.clone();
                     store.update(cx, |store, cx| store.update_setting(SIGN_INS, value, cx));
                 },
                 cx,
             )
         };
+        let changing = self.change_access;
+        let change = |cx: &mut Context<Self>| {
+            settings_sized_button(
+                p,
+                "change-sign-in-access",
+                if changing { "Cancel" } else { "Change access" },
+                None,
+                None,
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _, cx| {
+                    page.change_access = !page.change_access;
+                    page.sign_ins_details = false;
+                    cx.notify();
+                },
+                cx,
+            )
+        };
         match picked {
-            Some(true) => settings_list_item_wrapped_with_icon(
+            Some(true) if !changing => settings_list_item_wrapped_with_icon(
                 p,
                 icon,
                 SIGN_INS_TITLE,
                 div().child(ALLOWED_LINE).into_any_element(),
-                Some(choose(false, SizedButtonVariant::Outline, cx)),
+                Some(change(cx)),
             ),
-            Some(false) => settings_list_item_wrapped_with_icon(
+            Some(false) if !changing => settings_list_item_wrapped_with_icon(
                 p,
                 icon,
                 SIGN_INS_TITLE,
                 div().child(DENIED_LINE).into_any_element(),
-                Some(choose(true, SizedButtonVariant::Outline, cx)),
+                Some(change(cx)),
             ),
-            None => {
+            _ => {
                 let open = self.sign_ins_details;
                 let details = settings_sized_button(
                     p,
@@ -161,10 +177,12 @@ impl AccountsTab {
                     .flex_wrap()
                     .child(choose(true, SizedButtonVariant::Primary, cx))
                     .child(choose(false, SizedButtonVariant::Outline, cx))
-                    .child(details);
+                    .child(details)
+                    .when(changing, |row| row.child(change(cx)));
                 let detail = v_flex()
                     .gap(px(8.0))
                     .child(div().child(ASK_LINE))
+                    .when(changing, |body| body.child(div().child("Don’t allow turns off these features. Saved logins stay on disk and running cloud boxes keep their copy.")))
                     .when(open, |this| {
                         this.child(div().text_color(hsla(p.muted)).child(DETAILS_LINE))
                     })

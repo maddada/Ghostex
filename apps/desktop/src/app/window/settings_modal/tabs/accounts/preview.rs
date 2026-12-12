@@ -2,6 +2,7 @@
 //! named state opens, with the sign-in jobs gxserver would report.
 use super::connect::FlowState;
 use super::editor::EditorDraft;
+use super::overview::AccountsView;
 use super::{AccountsTab, Pane};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
@@ -49,6 +50,10 @@ impl AccountsTab {
             eligible: account.eligible(),
             remove: false,
             advanced: false,
+            editing: false,
+            confirm_reset: None,
+            reset_busy: false,
+            reset_notice: None,
             swap_target: String::new(),
         };
         apply(&mut draft);
@@ -148,6 +153,11 @@ impl AccountsTab {
             "accounts-add" => self.pane = Some(Pane::Add("claude")),
             "accounts-add-codex" => self.pane = Some(Pane::Add("codex")),
             "accounts-add-pick" => self.pane = Some(Pane::AddPick),
+            "accounts-added" => self.pane = Some(Pane::Added("claude-1".into())),
+            "accounts-add-usage-pick" => self.pane = Some(Pane::AddUsagePick),
+            "accounts-privacy" => self.view = AccountsView::Privacy,
+            "accounts-tools" => self.view = AccountsView::Tools,
+            "accounts-hubs-view" => self.view = AccountsView::Hubs,
             "accounts-add-antigravity" => self.pane = Some(Pane::AddUsage("antigravity")),
             "accounts-add-grok" => self.pane = Some(Pane::AddUsage("grok")),
             "accounts-grok" | "accounts-grok-signed-out" => {

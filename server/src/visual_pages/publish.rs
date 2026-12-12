@@ -126,6 +126,11 @@ pub(crate) fn handle_publish_visual_page_http(
         }
     };
     let id = outcome.id;
+    // `ghostex show --purpose <word>`: what the page is for, read by a Finished card linking it
+    // (coordinators/link_purpose.rs). An unknown word is refused by the CLI and ignored here.
+    if let Some(purpose) = text("purpose").and_then(crate::coordinators::LinkPurpose::parse) {
+        super::store::note_page_purpose(&state.paths.root_dir, &id, purpose);
+    }
     if source.is_none() {
         if let (Some(remote_source), Some((project_id, session_id))) = (
             remote_source_buf.as_deref(),

@@ -59,8 +59,11 @@ pub(crate) use render::SessionPopupRoot;
 pub(crate) use tabs::SessionPopupTabDrag;
 
 /// The small window's default size, and the smallest either size can be.
-const SMALL_WIDTH: f32 = 420.0;
-const SMALL_HEIGHT: f32 = 600.0;
+///
+/// CDXC:SessionPopup 2026-12-12 DECISION:
+/// User: "when i first pop out a thread please pop it out 580 x 620 size". A popup with no saved frame opens small at 580 x 620; a size the user gave a popup before is still kept. Supersedes the 420 x 600 default.
+const SMALL_WIDTH: f32 = 580.0;
+const SMALL_HEIGHT: f32 = 620.0;
 const MIN_WIDTH: f32 = 340.0;
 const MIN_HEIGHT: f32 = 320.0;
 

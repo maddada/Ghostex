@@ -74,6 +74,15 @@ impl GhostexGpuiApp {
     /// Hub), else this computer's No project ([`no_project_row`]), else the active project or the
     /// first non-hidden local project.
     pub(crate) fn gx_store_new_session_default_group_id(&self) -> Option<String> {
+        self.new_session_group(false)
+    }
+
+    /// A saved login belongs to this computer even when Settings opened over a remote chat.
+    pub(crate) fn local_account_launch_group(&self) -> Option<String> {
+        self.new_session_group(true)
+    }
+
+    fn new_session_group(&self, local_only: bool) -> Option<String> {
         let presentation = self.gx_store.core.presentation();
         let is_hidden_system_project = |project: &ProjectKey| {
             project.project_id == ghostex_gx_core::QUICK_AUTOMATIONS_PROJECT_ID
@@ -89,7 +98,7 @@ impl GhostexGpuiApp {
         };
         if let Some(session) = self.gx_store.core.focus().focused_session.as_ref() {
             let project = session.project_key();
-            if !is_hidden_system_project(&project) {
+            if (!local_only || project.machine.is_local()) && !is_hidden_system_project(&project) {
                 return Some(project.to_sidebar_group_id());
             }
         }
@@ -99,6 +108,7 @@ impl GhostexGpuiApp {
             }
         }
         if let Some(project) = self.gx_store.core.focus().active_project.as_ref()
+            && (!local_only || project.machine.is_local())
             && !is_hidden_system_project(project)
         {
             return Some(project.to_sidebar_group_id());
@@ -832,6 +842,7 @@ impl GhostexGpuiApp {
             params["promoteCoordinator"] = json!({
                 "forDraft": true,
                 "skillOnlyStart": send.skill_only_start,
+                "control": send.coordinator_control,
             });
         }
         let machine_id = send.target.machine_id.clone();
@@ -1053,9 +1064,30 @@ impl GhostexGpuiApp {
                         "goal": "",
                         "forDraft": true,
                         "skillOnlyStart": send.skill_only_start,
+                        "control": send.coordinator_control,
                     });
-                    let _ =
-                        super::rpc::gx_rpc(None, "/api/promoteCoordinator", promote_params).await;
+                    if super::rpc::gx_rpc(None, "/api/promoteCoordinator", promote_params)
+                        .await
+                        .is_err()
+                    {
+                        let _ = this.update(cx, |this, cx| {
+                            view.update(cx, |chat, cx| {
+                                chat.restore_failed_pending_send(
+                                    &send.send_request_id,
+                                    &send.original_draft,
+                                    true,
+                                    cx,
+                                )
+                            });
+                            this.gx_store_create_toast(
+                                "warning",
+                                "Could not start coordinator",
+                                Some("The computer did not accept the coordinator settings."),
+                                cx,
+                            );
+                        });
+                        return;
+                    }
                 }
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_remember_new_session_keep_space(
@@ -1147,6 +1179,7 @@ impl GhostexGpuiApp {
                         "goal": "",
                         "forDraft": true,
                         "skillOnlyStart": send.skill_only_start,
+                        "control": send.coordinator_control,
                     });
                     let promote_task = this.update(cx, |this, cx| {
                         this.start_gpui_remote_sidebar_rpc(
@@ -1158,8 +1191,15 @@ impl GhostexGpuiApp {
                             cx,
                         )
                     });
-                    if let Ok(promote_task) = promote_task {
-                        let _ = promote_task.await;
+                    let promoted=match promote_task{
+                        Ok(task)=>task.await.is_ok(),Err(_)=>false
+                    };
+                    if !promoted{
+                        let _=this.update(cx,|this,cx|{
+                            view.update(cx,|chat,cx|chat.restore_failed_pending_send(&send.send_request_id,&send.original_draft,true,cx));
+                            this.gx_store_create_toast("warning","Could not start coordinator",Some("The computer did not accept the coordinator settings."),cx);
+                        });
+                        return;
                     }
                 }
                 let _ = this.update(cx, |this, cx| {

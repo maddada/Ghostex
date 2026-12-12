@@ -84,7 +84,7 @@ fn show(args: &[String]) -> CliResult<()> {
             "An app has no questions: take out <gx-questions> and ghostex.submit, and send to the chat with ghostex.app.send(text) instead (ghostex app guide). For questions, publish a Live page with ghostex show.".to_string(),
         ));
     }
-    let prepared = crate::visual_pages::prepare_page(&source, base_dir).map_err(CliError::Other)?;
+    let prepared = crate::visual_pages::prepare_app(&source, base_dir).map_err(CliError::Other)?;
     let name = parsed
         .flags
         .string_value("title")

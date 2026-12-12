@@ -320,7 +320,15 @@ fn reply_checks_for(
             ),
     };
     let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
-    super::project_checks(&state.paths, &repository, &coordinator_project)
+    let coord_sid = match role {
+        StopRole::Coordinator => session_id.to_string(),
+        StopRole::Thread => read_thread(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .map(|t| t.coordinator_session_id)
+            .unwrap_or_default(),
+    };
+    super::control::checks(&state.paths, &repository, &coordinator_project, &coord_sid)
 }
 
 /// Whether `reply` is long under the limits in effect: the project's own (project_checks.rs),

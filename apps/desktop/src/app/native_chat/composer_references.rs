@@ -426,11 +426,13 @@ impl NativeChatView {
         self.sync_boost_tooltips();
         if let Some(input) = self.input.clone() {
             // Fast path when the draft holds no reference pills and the input already has none.
-            if self.composer_references.is_empty() && input.read(cx).inline_replacements().is_empty()
+            if self.composer_references.is_empty()
+                && input.read(cx).inline_replacements().is_empty()
             {
                 return;
             }
-            let replacements = replacements(&self.composer_references, appearance, COMPOSER_FONT_PX);
+            let replacements =
+                replacements(&self.composer_references, appearance, COMPOSER_FONT_PX);
             input.update(cx, |input, cx| {
                 input.set_inline_replacements(replacements, cx)
             });

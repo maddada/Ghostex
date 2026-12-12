@@ -422,7 +422,7 @@ impl GpuiAgentsHubModalWindow {
                             entries.len().to_string(),
                             hsla(hp.foreground),
                             17.0,
-                            10.5,
+                            crate::app::window::native_modal_kit::UI_TEXT_COUNT,
                         ))
                         .when_some(*sub, |row, sub| {
                             row.child(div().text_color(hsla(hp.muted)).child(format!("· {sub}")))

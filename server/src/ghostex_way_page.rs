@@ -2,6 +2,8 @@
 //! (`/api/openGhostexWayPage`, app/onboarding_wrap_up.rs): six real ways to use Ghostex, each a
 //! line the user says and the README picture of what comes back. The page is
 //! server/assets/ghostex-way/page.html; its `{{img:<name>}}` marks become the pictures beside it.
+//! Since 2026-12-12 the desktop draws How Ghostex works itself (apps/desktop/src/app/window/
+//! ghostex_way_modal/); this page stays for apps from before that.
 //!
 //! CDXC:Onboarding 2026-12-09 DECISION:
 //! User, on the first version (four plain text cards): "this is ugly as cancer. please look at the github page and use the images there to explain ghostex. Explain how i use it by saying live page to get a report about everything. stuff like that please. make the page more interesting please!!" So the page shows the README's own screenshots (media/readme/gx-readme-*.png, cropped to the window and kept small as webp) under what the user would type ("live page: where is everything?", "show me options"), with a typing chat box and steps that slide in, in the page kit's neutral theme. Supersedes the 2026-12-09 four-card page. Stored once per page revision like the Coordinators v2 numbers page (coordinators/v2_numbers_page.rs), with no session (so no Inbox lists it) and no `awaitsSeen` (so no Mark as read).

@@ -1,0 +1,197 @@
+//! CDXC:SessionChat 2026-12-12 DECISION:
+//! Q11–13: play inside the page, store every recording outside the HTML, including short
+//! clips, and let recipients play through the same share. Supersedes Q1410–13's embedding,
+//! web download and external-player tiles. Web origins aren't contacted during publishing.
+use base64::{engine::general_purpose::STANDARD, Engine};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+use super::super::prepare::{is_absolute_path_start, relative_file_path};
+use super::{
+    convert::{Converter, Target},
+    embed::MediaReport,
+    files,
+    scan::MediaElement,
+};
+
+/// A content-addressed, immutable copy. A temporary recording can disappear as soon as
+/// show returns. Never keep a symlink, or use a public URL based on a guessable filename.
+fn snapshot(mut reader: impl Read) -> Result<PathBuf, String> {
+    let dir = files::records_dir().join("clips");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0; 256 * 1024];
+    let mut first = Vec::new();
+    loop {
+        let n = reader.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        if first.len() < 32 {
+            first.extend_from_slice(&buffer[..n.min(32 - first.len())]);
+        }
+        digest.update(&buffer[..n]);
+        temp.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+    }
+    let ext = if first.get(4..8) == Some(b"ftyp") {
+        if first.get(8..12) == Some(b"qt  ") {
+            "mov"
+        } else {
+            "mp4"
+        }
+    } else if first.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        "webm"
+    } else if first.starts_with(b"OggS") {
+        "ogv"
+    } else {
+        return Err("Use a recording in MP4, MOV, WebM or Ogg format.".into());
+    };
+    let dest = dir.join(format!("{}.{ext}", hex::encode(digest.finalize())));
+    if let Err(err) = temp.persist_noclobber(&dest) {
+        if err.error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(err.error.to_string());
+        }
+        // The link's change time must stay stable when the same recording is published again.
+    }
+    Ok(dest)
+}
+
+fn recording(src: &str, dir: &Path) -> Result<Option<PathBuf>, String> {
+    if src
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("data:"))
+    {
+        let data = &src[5..];
+        let (meta, payload) = data.split_once(',').ok_or("Invalid video data.")?;
+        if !meta.to_ascii_lowercase().ends_with(";base64") {
+            return Err("Use base64 video data or a local video file.".into());
+        }
+        return snapshot(base64::read::DecoderReader::new(
+            payload.as_bytes(),
+            &STANDARD,
+        ))
+        .map(Some);
+    }
+    if files::is_video_route(src) || src.starts_with("//") {
+        return Ok(None);
+    }
+    let path = if is_absolute_path_start(src.as_bytes()) {
+        PathBuf::from(src)
+    } else if let Some(p) = relative_file_path(src) {
+        dir.join(p)
+    } else {
+        return Ok(None);
+    };
+    if !path.is_file() {
+        return Err(format!("Could not find a video at {}", path.display()));
+    }
+    snapshot(fs::File::open(path).map_err(|e| e.to_string())?).map(Some)
+}
+
+pub(super) fn video(
+    html: &str,
+    element: &MediaElement,
+    dir: &Path,
+    report: &mut MediaReport,
+) -> Result<String, String> {
+    let mut edits = Vec::new();
+    let mut extra = String::from(" playsinline preload=\"none\"");
+    if element.attribute("controls").is_none() {
+        extra.push_str(" controls");
+    }
+    let mut variant = None;
+    let mut total = 0;
+    for source in &element.sources {
+        let Some(file) = recording(&source.src, dir)? else {
+            continue;
+        };
+        let url = files::stream_link(&file).ok_or("Could not save this recording.")?;
+        edits.push((source.span.clone(), url));
+        if total == 0 {
+            total = fs::metadata(&file).map_err(|e| e.to_string())?.len();
+            if matches!(
+                file.extension().and_then(|s| s.to_str()),
+                Some("mp4" | "mov")
+            ) {
+                extra.push_str(" data-gx-native=\"1\"");
+            }
+            extra.push_str(&format!(" data-gx-bytes=\"{total}\""));
+            if let Some(c) = Converter::find() {
+                if let Some(probe) = c.probe(&file.to_string_lossy()) {
+                    if matches!(probe.video_codec.as_deref(), Some("h264" | "hevc"))
+                        || probe.audio_codec.as_deref() == Some("aac")
+                    {
+                        extra.push_str(" data-gx-avc=\"1\"");
+                    }
+                    if let Some(d) = probe.seconds.filter(|s| s.is_finite() && *s > 0.) {
+                        extra.push_str(&format!(" data-gx-duration=\"{d:.3}\""));
+                    }
+                    if probe.width > 0 && probe.height > 0 {
+                        extra.push_str(&format!(
+                            " data-gx-ratio=\"{}/{}\"",
+                            probe.width, probe.height
+                        ));
+                    }
+                    if element.attribute("poster").is_none() {
+                        if let Ok(tmp) = tempfile::Builder::new().suffix(".jpg").tempfile() {
+                            if c.thumbnail(&file.to_string_lossy(), 0., tmp.path()) {
+                                if let Ok(bytes) = fs::read(tmp.path()) {
+                                    if bytes.len() <= 96 * 1024 {
+                                        extra.push_str(&format!(
+                                            " poster=\"data:image/jpeg;base64,{}\"",
+                                            STANDARD.encode(bytes)
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if probe
+                        .seconds
+                        .is_some_and(|s| s > 0. && s <= super::embed::MAX_CONVERT_SECONDS)
+                        && (matches!(probe.video_codec.as_deref(), Some("h264" | "hevc"))
+                            || probe.audio_codec.as_deref() == Some("aac"))
+                    {
+                        let start = std::time::Instant::now();
+                        if let Some(done) = c.webm(
+                            &file,
+                            Target {
+                                video: true,
+                                max_height: None,
+                            },
+                        ) {
+                            let copy =
+                                snapshot(fs::File::open(done.path).map_err(|e| e.to_string())?)?;
+                            if let Some(url) = files::stream_link(&copy) {
+                                variant = Some(url);
+                                report.converted += 1;
+                                if done.fresh {
+                                    report.seconds += start.elapsed().as_secs_f64()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(url) = variant {
+        extra.push_str(&format!(" data-gx-webm=\"{url}\""))
+    }
+    // First attribute wins in HTML, even if the author set preload=auto.
+    let at = element.range.start + 6;
+    let mut output = html[element.range.clone()].to_owned();
+    for (span, value) in edits.into_iter().rev() {
+        output.replace_range(
+            span.start - element.range.start..span.end - element.range.start,
+            &value,
+        )
+    }
+    output.insert_str(at - element.range.start, &extra);
+    Ok(output)
+}

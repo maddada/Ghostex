@@ -445,7 +445,7 @@ impl ChangesView {
                     )
                     .child(
                         div()
-                            .text_size(px(SMALL_SIZE))
+                            .text_size(px(SMALL_SIZE - 1.0))
                             .text_color(hsla(s.muted))
                             .whitespace_normal()
                             .child(detail),
@@ -982,7 +982,7 @@ impl ChangesView {
                             resolved.to_string(),
                             hsla(s.text),
                             17.0,
-                            10.5,
+                            crate::app::window::native_modal_kit::UI_TEXT_COUNT,
                         )),
                 )
             })

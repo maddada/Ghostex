@@ -1180,7 +1180,7 @@ pub fn coordinator_drift_delivery(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let repo = crate::domain::DomainRepository::new(db, server_id);
-    if !super::project_checks(paths, &repo, &key.0).reminders {
+    if !super::control::checks(paths, &repo, &key.0, &key.1).reminders {
         notes.truncate(compaction_notes);
     }
 

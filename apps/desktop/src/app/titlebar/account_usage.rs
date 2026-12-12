@@ -558,37 +558,13 @@ fn badge_lines(account: &Value) -> Vec<String> {
                 .as_i64()
                 .is_some_and(|s| s >= 604800)
         });
-        let usage = [session, weekly]
+        [session, weekly]
             .into_iter()
             .flatten()
-            .filter_map(|w| pct(w))
-            .collect::<Vec<_>>();
-        let mut lines = Vec::new();
-        if !usage.is_empty() {
-            lines.push(format!("{}%", usage.join("/")));
-        }
-        if let Some(resets) = account["resetCredits"].as_u64() {
-            lines.push(format!("{resets}rs"));
-        }
-        lines
+            .filter_map(|w| pct(w).map(|v| format!("{v}%")))
+            .collect()
     } else {
-        let headline = claude_headline_windows(windows);
-        // CDXC:AgentProviders 2026-11-21 DECISION:
-        // User: "why can't u see that they have resets btw? please add to sessions in ghostex the ability to see the resets for my claude accounts". The tile has two lines, both Claude's headline percentages. Once one of them is used up and the account still has a limit reset, the other line becomes the reset count ("100%" over "1rs", as a Codex tile writes it), so a stuck account says at a glance that a reset can free it; the usage popup lists the resets with their Use buttons.
-        let resets = account["resetCredits"].as_u64().filter(|n| *n > 0);
-        if let (Some(full), Some(resets)) = (
-            headline
-                .iter()
-                .find(|w| w["usedPercent"].as_f64().is_some_and(|v| v >= 100.0)),
-            resets,
-        ) {
-            return pct(full)
-                .map(|v| format!("{v}%"))
-                .into_iter()
-                .chain([format!("{resets}rs")])
-                .collect();
-        }
-        headline
+        claude_headline_windows(windows)
             .into_iter()
             .filter_map(|w| pct(w).map(|v| format!("{v}%")))
             .collect()
@@ -626,6 +602,8 @@ pub(crate) struct GpuiAccountUsageMeter {
     pub(crate) provider: String,
     pub(crate) indicator: Option<String>,
     pub(crate) badge_lines: Vec<String>,
+    pub(crate) has_reset: bool,
+    pub(crate) accessible_label: String,
     pub(crate) sign_in: MeterSignIn,
     /// The shown copy's computer did not answer: its numbers are its last reading, faded.
     pub(crate) unreachable: bool,
@@ -1034,12 +1012,30 @@ impl GhostexGpuiApp {
                     .clone()
                     .unwrap_or_else(|| account_display_name(account));
                 let (sign_in, unreachable, tooltip) = meter_state(&label, &copies);
+                // CDXC:AgentProviders 2026-12-12 DECISION:
+                // Q21: a small reset icon at the logo's lower right, never a count in place
+                // of usage. Only banked resets count, independent of usage and refresh times.
+                let has_reset = matches!(provider, "codex" | "claude")
+                    && account["resetCredits"].as_u64().is_some_and(|n| n > 0);
+                let badge_lines = badge_lines(account);
+                let mut accessible_label = tooltip
+                    .clone()
+                    .unwrap_or_else(|| format!("{label} · {}", provider_label(provider)));
+                for line in &badge_lines {
+                    accessible_label.push_str(", ");
+                    accessible_label.push_str(line);
+                }
+                if has_reset {
+                    accessible_label.push_str(", limit reset available");
+                }
                 Some(GpuiAccountUsageMeter {
                     id,
                     codex,
                     provider: provider.to_string(),
                     indicator,
-                    badge_lines: badge_lines(account),
+                    badge_lines,
+                    has_reset,
+                    accessible_label,
                     sign_in,
                     unreachable,
                     tooltip,
@@ -1050,7 +1046,7 @@ impl GhostexGpuiApp {
 
     /// CDXC:AgentProviders 2026-09-20 DECISION:
     /// User: the account usage meters live at the bottom of the sidebar, not in the titlebar; this supersedes the 2026-09-13 rule that placed them before the extension buttons in the titlebar strip.
-    /// Their shape is unchanged: darker Claude/Codex colors in light mode, the account label centered over a 19.2px background icon, a 9.9px label and 9.5px usage text in the chat indicator's monospace font, and the usage percentages or reset counts beside it. A meter still opens its account's usage popup.
+    /// Their shape is unchanged: darker Claude/Codex colors in light mode, the account label centered over a 19.2px background icon, a 9.9px label and 9.5px usage text in the chat indicator's monospace font, and the usage percentages beside it. A meter still opens its account's usage popup.
     /// CDXC:AgentProviders 2026-09-09 DECISION:
     /// User wants the same account-label font centered over a larger provider icon as its background. Account icons always use original provider colors; labels and adjacent usage figures share the chat indicator's monospace font. Claude keeps its label color; Codex uses #7db8fb. The background icon is 19.2px (20% smaller) and the label is 9.9px (10% bigger). This replaces the label-underneath design. Sidebar icons and account menus have no indicator. Labels accept up to two letters or digits; - hides the label and an empty setting uses the slot number.
     /// The host owns the geometry so the meter has one implementation wherever it is drawn.
@@ -1104,22 +1100,16 @@ impl GhostexGpuiApp {
         };
         let badge_color = chrome_color(0xb9b9b9, 0x404040);
         let unreachable = meter.unreachable;
-        let issue_dot = (meter.sign_in != MeterSignIn::SignedIn).then(|| {
-            let ring_rest = if open {
-                host.open_background
-            } else {
-                host.background
-            };
-            let ring_hover = if open {
-                host.open_background
-            } else {
-                host.hover_background
-            };
-            (
-                gpui::Hsla::from(needs_sign_in_amber(claude_card)),
-                ring_rest,
-                ring_hover,
-            )
+        let base = crate::app::helpers::titlebar_background();
+        let ring = base.blend(if open {
+            host.open_background
+        } else {
+            host.background
+        });
+        let hover_ring = base.blend(if open {
+            host.open_background
+        } else {
+            host.hover_background
         });
         let dot_group = format!("{}-{}", host.element_id_prefix, account_id.as_str());
         let tooltip = meter.tooltip.clone();
@@ -1164,16 +1154,32 @@ impl GhostexGpuiApp {
                             .child(indicator),
                     )
                 })
-                .children(issue_dot.clone().map(|(color, rest, hover)| {
-                    // The ring is the sidebar's colour under the card's own fill.
-                    let base = crate::app::helpers::titlebar_background();
-                    crate::app::native_sidebar::status::corner_dot(
-                        color,
+                .when(meter.sign_in != MeterSignIn::SignedIn, |glyph| {
+                    glyph.child(crate::app::native_sidebar::status::corner_dot(
+                        needs_sign_in_amber(claude_card).into(),
                         scale,
-                        base.blend(rest),
-                        Some((base.blend(hover), dot_group.clone().into())),
+                        ring,
+                        Some((hover_ring, dot_group.clone().into())),
+                    ))
+                })
+                .when(meter.has_reset, |glyph| {
+                    glyph.child(
+                        div()
+                            .absolute()
+                            .right(px(-2.5 * scale))
+                            .bottom(px(-2.5 * scale))
+                            .rounded_full()
+                            .bg(ring)
+                            .group_hover(dot_group.clone(), move |badge| badge.bg(hover_ring))
+                            .child(
+                                svg()
+                                    .path("titlebar/rotate-clockwise.svg")
+                                    .size(px(10.0 * scale))
+                                    .text_color(badge_color)
+                                    .when(unreachable, |icon| icon.opacity(0.45)),
+                            ),
                     )
-                }))
+                })
         };
 
         div()
@@ -1182,6 +1188,8 @@ impl GhostexGpuiApp {
                 host.element_id_prefix,
                 account_id.as_str()
             ))
+            .role(gpui::Role::Button)
+            .aria_label(meter.accessible_label.clone())
             .group(dot_group.clone())
             .when(!host.fill_width, |this| this.flex_shrink_0())
             .when(host.fill_width, |this| {

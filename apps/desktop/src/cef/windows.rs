@@ -51,6 +51,9 @@ const PUMP_PLACEHOLDER_DELAY_MS: i64 = i32::MAX as i64;
 const PUMP_IMMEDIATE_TIMER_DELAY_MS: i64 = 1000 / 120;
 /// Matches GhostexGpuiCEFMessagePumpMaxTimerDelayMs in the macOS shim.
 const PUMP_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
+/// How long CEF may ask for immediate work back to back, each step run straight from the posted
+/// pump message, before one step goes through the timer so paint and input run first.
+const PUMP_IMMEDIATE_BURST: std::time::Duration = std::time::Duration::from_millis(8);
 /// Subclass id of the page-background painter on a CEF host window.
 const HOST_BACKGROUND_SUBCLASS_ID: usize = 0x4758_4247;
 
@@ -64,6 +67,12 @@ static PUMP_WORK_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PUMP_REENTRANCY_DETECTED: AtomicBool = AtomicBool::new(false);
 static PUMP_DISPATCH_PENDING: AtomicBool = AtomicBool::new(false);
 static PUMP_DISPATCH_DELAY_MS: Mutex<i64> = Mutex::new(PUMP_PLACEHOLDER_DELAY_MS);
+
+thread_local! {
+    /// When the current run of back-to-back immediate pump steps began (main thread).
+    static PUMP_IMMEDIATE_BURST_START: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
 
 /// libcef.dll, loaded from the verified runtime folder for the rest of the process.
 pub(super) struct PlatformCefRuntime {
@@ -985,6 +994,8 @@ unsafe extern "system" fn pump_window_proc(
     }
 }
 
+/// CDXC:CefRuntime 2026-12-12 WHY:
+/// Immediate work (`delay_ms <= 0`) used to wait for an 8 ms `SetTimer`, which Windows rounds up to its timer tick (about 15.6 ms) and delivers only once paint and input are done. Windowless pages run their whole frame loop through this pump (each external BeginFrame and each frame Chromium hands back is a browser-process task on this thread), so pages stayed far below a 240Hz display. Immediate work now runs straight from the posted pump message, as GPUI's own foreground tasks do; after `PUMP_IMMEDIATE_BURST` of back-to-back steps one step takes the timer path so paint and input are not starved.
 fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
     if !PUMP_INSTALLED.load(Ordering::SeqCst) {
         return;
@@ -999,6 +1010,19 @@ fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
     unsafe {
         KillTimer(hwnd, PUMP_TIMER_ID);
+    }
+
+    if delay_ms > 0 {
+        PUMP_IMMEDIATE_BURST_START.set(None);
+    } else {
+        let now = std::time::Instant::now();
+        let burst_start = PUMP_IMMEDIATE_BURST_START.get().unwrap_or(now);
+        if now.duration_since(burst_start) < PUMP_IMMEDIATE_BURST {
+            PUMP_IMMEDIATE_BURST_START.set(Some(burst_start));
+            run_scheduled_message_pump_work();
+            return;
+        }
+        PUMP_IMMEDIATE_BURST_START.set(None);
     }
 
     let clamped_delay_ms = if delay_ms <= 0 {

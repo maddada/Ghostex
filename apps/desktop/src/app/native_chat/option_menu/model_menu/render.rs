@@ -480,14 +480,17 @@ impl ChatOptionMenuPanel {
                     palette.text
                 };
                 let lit = open == Some(index) || active == rows + index;
-                let tooltip = if value.is_empty() {
+                // The value stays in the accessible name; the tooltip of a lettered button names
+                // only the button, with its key as a key cap (CDXC:SessionChat 2026-12-12 below).
+                let spoken = match (value.is_empty(), letter) {
+                    (true, _) => label.clone(),
+                    (false, Some(letter)) => format!("{label}: {value}, shortcut {letter}"),
+                    (false, None) => format!("{label}: {value}"),
+                };
+                let tooltip = if value.is_empty() || letter.is_some() {
                     label.clone()
                 } else {
                     format!("{label}: {value}")
-                };
-                let tooltip = match letter {
-                    Some(letter) => format!("{tooltip} ({letter})"),
-                    None => tooltip,
                 };
                 // The core's note (Codex keeps Fast for new sessions) is a corner ⓘ on the icon and
                 // a line in the tooltip, so the row gets no wider.
@@ -503,13 +506,11 @@ impl ChatOptionMenuPanel {
                     setting["icon"].as_str(),
                     Some("reasoning" | "context" | "fast")
                 );
-                let group = gpui::SharedString::from(format!("model-menu-setting-{index}"));
                 buttons = buttons.child(
                     div()
                         .id(("model-menu-setting", index))
-                        .group(group.clone())
                         .role(gpui::Role::MenuItem)
-                        .aria_label(tooltip.clone())
+                        .aria_label(spoken)
                         .aria_expanded(open == Some(index))
                         .flex_auto()
                         .map(|button| {
@@ -530,7 +531,9 @@ impl ChatOptionMenuPanel {
                         .opacity(if disabled { 0.42 } else { 1.0 })
                         .when(lit, |button| button.bg(palette.ink(0.11)))
                         .when(shaking, |button| button.relative().left(px(shake * scale)))
+                        // CDXC:SessionChat 2026-12-12 DECISION: User (W406, Q1466) picked "Key cap after the label" for the Reasoning, Context and Fast tooltips, noting "remove the word \": High\"": the tooltip names the button ("Reasoning") with its hotkey as the app's key cap on the right, and no value, which the button already shows.
                         .tooltip(move |window, cx| {
+                            let keys = letter.unwrap_or_default();
                             if wraps {
                                 // The picker is its own small window, so a long note wraps inside it.
                                 let tooltip = tooltip.clone();
@@ -540,9 +543,11 @@ impl ChatOptionMenuPanel {
                                         .whitespace_normal()
                                         .child(tooltip.clone())
                                 })
+                                .keys(keys)
                                 .build(window, cx)
                             } else {
                                 gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                    .keys(keys)
                                     .build(window, cx)
                             }
                         })
@@ -569,9 +574,6 @@ impl ChatOptionMenuPanel {
                                 div()
                                     .relative()
                                     .flex_shrink_0()
-                                    // Room for the hotkey letter's circle beside the icon, so it
-                                    // covers neither the icon nor the label.
-                                    .when(letter.is_some(), |icon| icon.mr(px(16.0 * scale)))
                                     .child(
                                         svg()
                                             .path(path)
@@ -579,33 +581,7 @@ impl ChatOptionMenuPanel {
                                             .text_color(if on { palette.on } else { palette.muted })
                                             .when(fast && !on, |icon| icon.opacity(0.6)),
                                     )
-                                    // The hotkey sits right of the icon as a letter in a filled circle (it used to
-                                    // float on the icon's corner, which a 13px letter would cover).
-                                    // CDXC:SessionChat 2026-12-12 DECISION: User (W406, on the R / C / F circles): "please make the hotkeys for these only appear when i hover on them dont show them without htat". Each letter shows only while the pointer is on its own button; its room stays so the label never jumps. The letter still works as a key and is in the button's tooltip.
-                                    .when_some(letter, |icon, letter| {
-                                        icon.child(
-                                            div()
-                                                .opacity(0.0)
-                                                .group_hover(group.clone(), |circle| circle.opacity(1.0))
-                                                .absolute()
-                                                .right(px(-16.0 * scale))
-                                                .bottom(px(0.0))
-                                                .size(px(14.0 * scale))
-                                                .rounded_full()
-                                                .bg(palette.muted)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(
-                                                    crate::app::window::native_modal_kit::UI_TEXT_MARK
-                                                        * scale,
-                                                ))
-                                                .line_height(px(14.0 * scale))
-                                                .font_weight(gpui::FontWeight::BOLD)
-                                                .text_color(palette.surface)
-                                                .child(letter),
-                                        )
-                                    })
+                                    // CDXC:SessionChat 2026-12-12 DECISION: User (W406, on the R / C / F circles): "don't show the R letter on the button itself please just show it in the tooltip when hovering. and remove empty space between icon and text". The buttons draw no hotkey letter and keep only the usual gap between icon and value; the letter is named in the button's tooltip only.
                                     .when(hint.is_some(), |icon| {
                                         icon.child(
                                             svg()

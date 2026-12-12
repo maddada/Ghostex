@@ -63,6 +63,8 @@ pub(crate) struct UnopenedPageQueue {
     waiting: VecDeque<UnopenedPage>,
     running: Option<String>,
     tried: HashSet<String>,
+    /// One retry after a failed load or capture. A broken page must not keep starting browsers.
+    retried: HashSet<String>,
     /// Busy retries left for the page at the head of the queue.
     busy_retries: u32,
 }
@@ -180,6 +182,8 @@ fn low_power_mode() -> bool {
 enum Outcome {
     /// Pictured, or found not to need or allow it.
     Done,
+    /// The desktop tried but gxserver still has no usable picture.
+    Failed(&'static str),
     /// Could not start now; try again shortly.
     Busy,
     /// Not now (Low Power Mode); a later draw of the card offers it again.
@@ -328,17 +332,48 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let outcome =
                 picture_page_unopened(&page, window, light, background, viewport, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                match outcome {
-                    Outcome::Done => QUEUE.with(|queue| queue.borrow_mut().finish(&page.page_id)),
-                    Outcome::NotNow => QUEUE.with(|queue| queue.borrow_mut().forget(&page.page_id)),
-                    Outcome::Busy => {
-                        this.retry_unopened_page_later(page, cx);
-                        return;
+            // The queue outlives its host window. If that window closed while loading, clear
+            // its running slot so other windows can still take pictures.
+            let id = page.page_id.clone();
+            if this
+                .update(cx, |this, cx| {
+                    match outcome {
+                        Outcome::Done => {
+                            QUEUE.with(|queue| queue.borrow_mut().finish(&page.page_id))
+                        }
+                        Outcome::Failed(stage) => {
+                            // CDXC:SessionChat 2026-12-12 WHY:
+                            // A card kept asking for a missing PNG but start_next had already marked it
+                            // tried for the run. Retry once at the back, rechecking visibility and
+                            // server permission. Never log the capability URL or the page's contents.
+                            log::warn!("Live page preview failed during {stage}");
+                            QUEUE.with(|queue| {
+                                let mut queue = queue.borrow_mut();
+                                queue.finish(&page.page_id);
+                                if queue.retried.insert(page.page_id.clone()) {
+                                    queue.tried.remove(&page.page_id);
+                                    queue.offer(page);
+                                }
+                            });
+                        }
+                        Outcome::NotNow => {
+                            QUEUE.with(|queue| queue.borrow_mut().forget(&page.page_id))
+                        }
+                        Outcome::Busy => {
+                            this.retry_unopened_page_later(page, cx);
+                            return;
+                        }
                     }
-                }
-                this.picture_next_unopened_page(cx);
-            });
+                    this.picture_next_unopened_page(cx);
+                })
+                .is_err()
+            {
+                QUEUE.with(|queue| {
+                    let mut queue = queue.borrow_mut();
+                    queue.forget(&id);
+                    queue.clear_waiting();
+                });
+            }
         })
         .detach();
     }
@@ -368,7 +403,7 @@ async fn picture_page_unopened(
     let theme = if light { "light" } else { "dark" };
     let Some(state) = read_picture_state(page.remote.clone(), &page.page_id, Some(theme)).await
     else {
-        return Outcome::Done;
+        return Outcome::Failed("thumbnail lookup");
     };
     let should_picture = if page.force_stale {
         state["stale"] == true && state["gone"] != true
@@ -413,6 +448,11 @@ async fn load_and_picture(
     });
     let created = window.update(cx, |_, window, cx| {
         let parent = cef_parent_native_view(window).map_err(|error| error.to_string())?;
+        // This hidden surface never gets a GPUI paint to resize its initial 1x1 frame.
+        let frame = gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(viewport.0), px(viewport.1)),
+        );
         let surface = CefSurface::try_new(
             "ghostex-gpui-visual-page-picture".to_string(),
             parent,
@@ -431,29 +471,25 @@ async fn load_and_picture(
             None,
             Some(page_loaded),
             None,
-            None,
+            Some((frame, window.scale_factor())),
             cx,
         )?;
-        surface.read(cx).set_background_bounds(
-            gpui::Bounds::new(
-                gpui::point(px(0.0), px(0.0)),
-                gpui::size(px(viewport.0), px(viewport.1)),
-            ),
-            window.scale_factor(),
-        );
+        surface
+            .read(cx)
+            .set_background_bounds(frame, window.scale_factor());
         Ok::<_, String>(surface)
     });
     let Ok(Ok(surface)) = created else {
-        return Outcome::Done;
+        return Outcome::Failed("browser creation");
     };
     let timeout = cx.background_executor().timer(LOAD_TIMEOUT);
     let loaded = futures::select! {
         loaded = futures::StreamExt::next(&mut loaded).fuse() => loaded.is_some(),
         _ = timeout.fuse() => false,
     };
-    if loaded {
+    let outcome = if loaded {
         cx.background_executor().timer(SETTLE).await;
-        let _ = capture_and_store_themed_pictures(
+        if capture_and_store_themed_pictures(
             &surface.downgrade(),
             &page.page_id,
             page.remote.clone(),
@@ -461,11 +497,19 @@ async fn load_and_picture(
             light,
             cx,
         )
-        .await;
-    }
+        .await
+        .is_some()
+        {
+            Outcome::Done
+        } else {
+            Outcome::Failed("capture or storage")
+        }
+    } else {
+        Outcome::Failed("page load")
+    };
     // Closes the page's browser.
     let _ = cx.update(|_| drop(surface));
-    Outcome::Done
+    outcome
 }
 
 #[cfg(test)]

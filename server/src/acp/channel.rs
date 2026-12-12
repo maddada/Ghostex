@@ -1366,20 +1366,24 @@ pub(crate) async fn switch_to_cli(
         // A chat that lives in Antigravity's private profile stays Native, asleep or running:
         // the interactive agy cannot open it (acp/antigravity_profile.rs `terminal_refusal`).
         if let Some(reason) = super::antigravity_profile::terminal_refusal(&session) {
-            return Ok(Some(reason.to_string()));
+            return Ok((Some(reason.to_string()), None));
         }
         // CDXC:ChatImport 2026-12-05: an imported chat whose history is gone is presented as a
         // Native chat so it opens on its chat (the user's pick "chat first"), which makes the
         // phone offer Switch to Terminal-based on it. It has no agent to switch until its first
         // message hands it over (chat_import/continued.rs), so the switch says so.
         if crate::chat_import::is_read_only_import(&session) {
-            return Ok(Some(
-                "This imported chat continues here once you send it a message in its chat. Its terminal opens after that."
-                    .to_string(),
+            return Ok((
+                Some(
+                    "This imported chat continues here once you send it a message in its chat. Its terminal opens after that."
+                        .to_string(),
+                ),
+                None,
             ));
         }
-        Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
-            &paths, &session,
+        Ok::<_, DomainStateError>((
+            crate::accounts::test_server_home::session_start_refusal(&paths, &session),
+            native_chat_state_for_telemetry(&pid, &sid, &session),
         ))
     })
     .await
@@ -1387,6 +1391,7 @@ pub(crate) async fn switch_to_cli(
         code: "internalError",
         message: format!("Could not inspect Native session state: {error}"),
     })??;
+    let (hub_refusal, telemetry_chat_state) = hub_refusal;
     if let Some(reason) = hub_refusal {
         return Err(DomainStateError::bad_request(reason));
     }
@@ -1623,6 +1628,7 @@ pub(crate) async fn switch_to_cli(
             "native_to_terminal",
             telemetry_source,
             telemetry_client,
+            telemetry_chat_state,
         );
     }
 
@@ -1642,6 +1648,35 @@ pub(crate) async fn switch_to_cli(
         "switchedLive": switched_live,
         "nativeSessionId": native_session_id,
     }))
+}
+
+/// What a Native chat is doing as it is switched to Terminal, for `session_mode.switched`'s
+/// `chat_state` (`telemetry::taxonomy::SESSION_MODE_CHAT_STATES`), read before the switch changes
+/// anything. `None` when it is not a Native chat or it is asleep, stopped or a draft.
+fn native_chat_state_for_telemetry(
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+) -> Option<&'static str> {
+    if !super::session_is_acp(session) || crate::agents::session_is_draft(session) {
+        return None;
+    }
+    if super::startup_error::get(project_id, session_id).is_some() {
+        return Some("start_failed");
+    }
+    if crate::presentation::effective_lifecycle_state(session) != "running" {
+        return None;
+    }
+    let host_open = crate::pi_chat_channel::live(project_id, session_id)
+        .is_some_and(|channel| channel.agent.starts_with("acp:"));
+    if !host_open {
+        return Some("starting");
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    match crate::session_lifecycle::session_activity(session, &now).as_str() {
+        "working" => Some("working"),
+        _ => Some("ready"),
+    }
 }
 
 /// Origin of a Terminal -> Native switch attempt so `execute_switch_to_acp` enforces the exact
@@ -2736,6 +2771,7 @@ pub(crate) async fn execute_switch_to_acp(
             "terminal_to_native",
             telemetry_source,
             telemetry_client,
+            None,
         );
     }
 

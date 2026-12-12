@@ -732,6 +732,7 @@ impl GhostexGpuiApp {
                 .as_ref()
                 .is_none_or(|moved| moved.text.trim().is_empty());
         let (install_agent_id, install_group_id) = (agent.agent_id.clone(), group_id.clone());
+        let install_account_id = account_id.map(str::to_owned);
         let (refused_agent_name, refused_provider) = (
             agent.name.clone(),
             match agent.icon.as_deref().unwrap_or(agent.agent_id.as_str()) {
@@ -791,7 +792,11 @@ impl GhostexGpuiApp {
                         this.show_agent_not_installed_notice(
                             &name,
                             &error.message,
-                            Some((&install_agent_id, install_group_id.as_deref())),
+                            Some((
+                                &install_agent_id,
+                                install_group_id.as_deref(),
+                                install_account_id.as_deref(),
+                            )),
                             cx,
                         );
                     } else {
@@ -1077,7 +1082,7 @@ impl GhostexGpuiApp {
         &mut self,
         agent_name: &str,
         message: &str,
-        install: Option<(&str, Option<&str>)>,
+        install: Option<(&str, Option<&str>, Option<&str>)>,
         cx: &mut gpui::Context<Self>,
     ) {
         use crate::app::window::{
@@ -1086,12 +1091,13 @@ impl GhostexGpuiApp {
         // A page can't install agents (web_host/toasts.rs): it keeps the Settings > Agents button.
         let install = install.filter(|_| !cfg!(ghostex_web));
         let (description, action) = match install {
-            Some((agent_id, group_id)) => (
+            Some((agent_id, group_id, account_id)) => (
                 "Install it now, or pick another agent.".to_string(),
                 GpuiAppToastAction::InstallAgent {
                     agent_id: agent_id.to_string(),
                     name: agent_name.to_string(),
                     group_id: group_id.map(str::to_string),
+                    account_id: account_id.map(str::to_string),
                 },
             ),
             None => (message.to_string(), GpuiAppToastAction::OpenAgentSettings),

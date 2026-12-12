@@ -6,7 +6,7 @@
 //! Composio.
 //!
 //! CDXC:Connectors 2026-12-11 DECISION:
-//! User (Connectors Hub, Q1096 A, "Ghostex is the hub"): gxserver's `ghostex-connectors` tool server is the gateway; Composio, Executor, official remote MCP servers, local servers and gh/gws plug in underneath as sources. So the map lists sources by name under one hub column per agent, and an agent's own servers are offered Move to hub (T3 Code's "Found in your agents") rather than Ghostex editing their files.
+//! User (Connectors Hub, Q1096 A, "Ghostex is the hub"): gxserver's `ghostex-connectors` tool server is the gateway; Composio, Executor, official remote MCP servers, local servers and gh/gws plug in underneath as sources. So the map lists sources by name under one hub column per agent, and an agent's own servers are offered Move to hub rather than Ghostex editing their files.
 //!
 //! CDXC:Connectors 2026-12-11 DECISION:
 //! User (Q1101 A, "workspaces own connections", keeping 2026-10-15's per-workspace connectors): a chat gets its workspace's connections whatever account runs it, and one account used in two workspaces gets each workspace's set. So the map is drawn per workspace, with each Claude login pinned to it (all of them while none is pinned) as its own column.

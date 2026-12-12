@@ -1259,9 +1259,15 @@ pub(crate) fn decode_line_with_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    if std::ptr::fn_addr_eq(decode, decode_claude_transcript_line as SessionChatLineDecoder) {
+    if std::ptr::fn_addr_eq(
+        decode,
+        decode_claude_transcript_line as SessionChatLineDecoder,
+    ) {
         crate::session_chat_decode_claude::decode_claude_transcript_record(record, fallback_id)
-    } else if std::ptr::fn_addr_eq(decode, decode_codex_transcript_line as SessionChatLineDecoder) {
+    } else if std::ptr::fn_addr_eq(
+        decode,
+        decode_codex_transcript_line as SessionChatLineDecoder,
+    ) {
         crate::session_chat_decode_codex::decode_codex_transcript_record(record, fallback_id)
     } else {
         decode(line, fallback_id)
@@ -1319,8 +1325,10 @@ pub fn read_incremental_transcript_messages(
     if end <= state.offset {
         return Ok(Vec::new());
     }
-    let is_claude =
-        std::ptr::fn_addr_eq(decode, decode_claude_transcript_line as SessionChatLineDecoder);
+    let is_claude = std::ptr::fn_addr_eq(
+        decode,
+        decode_claude_transcript_line as SessionChatLineDecoder,
+    );
     let mut messages: Vec<SessionChatMessage> = Vec::new();
     let mut absolute_offset = state.offset;
     let mut buffer = vec![0u8; TAIL_CHUNK_BYTES];

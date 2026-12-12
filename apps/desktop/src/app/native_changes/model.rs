@@ -264,9 +264,15 @@ impl ChangesData {
             if let Some(repos) = answer.get("repos").and_then(serde_json::Value::as_array) {
                 repos.len().hash(&mut hasher);
                 for repo in repos {
-                    repo.get("rel").and_then(serde_json::Value::as_str).hash(&mut hasher);
-                    repo.get("branch").and_then(serde_json::Value::as_str).hash(&mut hasher);
-                    repo.get("toMerge").and_then(serde_json::Value::as_u64).hash(&mut hasher);
+                    repo.get("rel")
+                        .and_then(serde_json::Value::as_str)
+                        .hash(&mut hasher);
+                    repo.get("branch")
+                        .and_then(serde_json::Value::as_str)
+                        .hash(&mut hasher);
+                    repo.get("toMerge")
+                        .and_then(serde_json::Value::as_u64)
+                        .hash(&mut hasher);
                 }
             }
         }

@@ -188,6 +188,11 @@ pub(crate) fn settings_page_pinned(
     let intro = page_intro(tab);
     let (blocks, header) = if pinned.is_some() {
         (blocks, Some(page_header(tab, p, intro)))
+    } else if tab == SettingsTabId::Accounts && !blocks.is_empty() {
+        // Accounts owns its title row. Focused tasks replace it with Back.
+        let mut blocks = blocks;
+        blocks[0].margin_top = HEADER_TOP;
+        (blocks, None)
     } else {
         (with_page_header(tab, p, intro, blocks), None)
     };

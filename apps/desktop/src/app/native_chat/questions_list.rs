@@ -1045,8 +1045,8 @@ mod tests {
 
     #[test]
     fn a_groups_show_more_row_counts_in_its_height_only_while_it_is_open() {
-        let whole = json!({"id": "pages", "rows": [{"id": "a"}], "count": 30, "remaining": 0});
-        let cut = json!({"id": "pages", "rows": [{"id": "a"}], "count": 30, "remaining": 29});
+        let whole = json!({"id": "pages", "title": "Pages", "rows": [{"id": "a"}], "count": 30, "remaining": 0});
+        let cut = json!({"id": "pages", "title": "Pages", "rows": [{"id": "a"}], "count": 30, "remaining": 29});
         let other = json!({"id": "threads", "title": "Worker pages", "rows": [{"id": "w"}], "count": 1, "remaining": 0});
         let mut list = QuestionList::default();
         let plain = json!({"total": 31, "sections": [whole, other.clone()]});

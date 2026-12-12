@@ -1,11 +1,12 @@
 //! What Codex's app-server reports beside a reply and a Native chat used to drop: MCP servers that
-//! failed to start, a hook that stopped the reply, and why Auto-review denied a command.
+//! failed to start, hook warnings and stops, and why Auto-review denied a command.
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 /// How many Auto-review denials one reply keeps for its notice.
 const MAX_DENIALS: usize = 5;
+const MAX_HOOK_WARNINGS: usize = 5;
 /// A reason longer than this, or of several lines, goes behind the card's Details.
 const MAX_INLINE_REASON: usize = 220;
 /// How many closed notices one host remembers.
@@ -52,6 +53,7 @@ pub(super) struct CodexNotices {
     mcp_failed: BTreeMap<String, McpFailure>,
     mcp_failed_at: Option<String>,
     hook_stop: Option<(String, String)>,
+    hook_warnings: Vec<(String, String)>,
     denials: Vec<(String, String)>,
     denials_at: Option<String>,
     /// Why the chat started read-only, and when (`set_read_only_start`).
@@ -85,6 +87,7 @@ impl CodexNotices {
                 self.read_only_start.as_ref().map(|(_, at)| at.as_str()),
             ]
             .contains(&Some(time))
+                || self.hook_warnings.iter().any(|(_, at)| at == time)
                 || self.closed.iter().any(|closed| closed == time)
         };
         if !taken(now) {
@@ -93,8 +96,8 @@ impl CodexNotices {
         let Ok(mut at) = chrono::DateTime::parse_from_rfc3339(now) else {
             return now.to_string();
         };
-        // Four listed and `MAX_CLOSED` closed times can be taken, so one step more finds a free one.
-        for _ in 0..=(4 + MAX_CLOSED) {
+        // Four fixed notices, hook warnings and closed times can be taken, so one step more finds a free one.
+        for _ in 0..=(4 + MAX_HOOK_WARNINGS + MAX_CLOSED) {
             at += chrono::Duration::milliseconds(1);
             let time = at
                 .with_timezone(&chrono::Utc)
@@ -154,26 +157,42 @@ impl CodexNotices {
                 }
             }
             "hook/completed" => {
-                if text("/run/status") != Some("stopped") {
+                let Some(entries) = params.pointer("/run/entries").and_then(Value::as_array) else {
                     return false;
+                };
+                let lines = |kind: &str| {
+                    entries
+                        .iter()
+                        .filter(|entry| entry.get("kind").and_then(Value::as_str) == Some(kind))
+                        .filter_map(|entry| entry.get("text").and_then(Value::as_str))
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let mut changed = false;
+                if text("/run/status") == Some("stopped") {
+                    let reason = lines("stop");
+                    if !reason.is_empty() {
+                        self.hook_stop = Some((reason, self.own_time(now)));
+                        changed = true;
+                    }
                 }
-                let reason = params
-                    .pointer("/run/entries")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|entry| entry.get("kind").and_then(Value::as_str) == Some("stop"))
-                    .filter_map(|entry| entry.get("text").and_then(Value::as_str))
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if reason.is_empty() {
-                    return false;
+                if text("/turnId").is_some() {
+                    let warning = lines("warning");
+                    if !warning.is_empty() {
+                        // A hook may fire more than once with the same handler id.
+                        let at = self.own_time(now);
+                        if self.hook_warnings.len() == MAX_HOOK_WARNINGS {
+                            self.hook_warnings.remove(0);
+                        }
+                        let details =
+                            crate::session_chat_send_failure::displayable_reason(&warning);
+                        self.hook_warnings.push((details, at));
+                        changed = true;
+                    }
                 }
-                self.hook_stop = None;
-                self.hook_stop = Some((reason, self.own_time(now)));
-                true
+                changed
             }
             "item/autoApprovalReview/completed" => {
                 if text("/review/status") != Some("denied") {
@@ -252,6 +271,7 @@ impl CodexNotices {
     /// A new reply starts: the last one's hook reason and denials are no longer about it.
     pub(super) fn start_turn(&mut self) {
         self.hook_stop = None;
+        self.hook_warnings.clear();
         self.denials.clear();
         self.denials_at = None;
     }
@@ -344,6 +364,15 @@ impl CodexNotices {
                 "title": "A hook stopped Codex",
                 "detail": detail,
                 "details": reason,
+                "detectedAt": at,
+            }));
+        }
+        for (warning, at) in &self.hook_warnings {
+            notices.push(json!({
+                "severity": "warning",
+                "title": "Codex hook raised a warning",
+                "detail": "Open Details to read the warning.",
+                "details": warning,
                 "detectedAt": at,
             }));
         }

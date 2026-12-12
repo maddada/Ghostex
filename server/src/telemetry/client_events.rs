@@ -98,8 +98,10 @@ pub fn record_client_event(body: &Value) {
             let source = enum_property(properties, "source", taxonomy::SESSION_MODE_SWITCH_SOURCES);
             let client = enum_property(properties, "client", taxonomy::SESSION_MODE_CLIENTS)
                 .unwrap_or("desktop");
+            let chat_state =
+                enum_property(properties, "chat_state", taxonomy::SESSION_MODE_CHAT_STATES);
             if let (Some(agent), Some(direction), Some(source)) = (agent, direction, source) {
-                capture::session_mode_switched(agent, direction, source, client);
+                capture::session_mode_switched(agent, direction, source, client, chat_state);
             }
         }
         EVENT_FEATURE_USED => {

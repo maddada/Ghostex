@@ -240,6 +240,14 @@ impl NativeChatView {
     ) -> Option<(Arc<gpui::Image>, bool)> {
         let key = (page_id.to_string(), answered, light);
         let mut entries = self.visual.page_thumbnails.entries.borrow_mut();
+        // Keep the same-theme preview in place during the post-answer refresh.
+        let previous = answered
+            .then(|| {
+                entries
+                    .get(&(page_id.to_string(), false, light))
+                    .and_then(|old| old.image.clone().map(|image| (image, old.transparent)))
+            })
+            .flatten();
         let entry = entries.entry(key).or_default();
         if entry.url.is_empty() {
             entry.url = url.to_string();
@@ -263,6 +271,7 @@ impl NativeChatView {
             .image
             .as_ref()
             .map(|image| (image.clone(), entry.transparent))
+            .or(previous)
     }
 
     /// The core's `pageThumbnail` answer (`{pageId, png, settled, retryInMs, theme, transparent}`).
@@ -386,23 +395,9 @@ impl NativeChatView {
             .as_deref()
             .and_then(|id| self.snapshot["pageOpenQuestions"][id].as_u64())
             .unwrap_or(0) as usize;
-        let collapsible = p.collapse_page_cards;
-        let fold_key = format!("page-card:{key}");
-        let expanded = !collapsible || self.is_expanded(&fold_key, false);
-        if !expanded {
-            return self.collapsed_visual_page_card(
-                key,
-                fold_key,
-                page,
-                page_id,
-                answered,
-                open_questions,
-                p,
-                cx,
-            );
-        }
         // Its questions a later block withdrew, some or all (`withdrawnPages`, the core's
         // open_questions.rs): the card says so where an answered page says Answered.
+        let mut fully_withdrawn = false;
         let withdrawn = page_id
             .as_deref()
             .filter(|_| !answered)
@@ -424,6 +419,7 @@ impl NativeChatView {
                         "Replaced by a newer version of this page".to_string(),
                     )
                 } else if tags.len() >= total {
+                    fully_withdrawn = true;
                     (
                         "Withdrawn".to_string(),
                         "Withdrawn, no answer needed".to_string(),
@@ -472,6 +468,27 @@ impl NativeChatView {
         } else {
             withdrawn
         };
+        // CDXC:SessionChat 2026-12-12 DECISION:
+        // Answered, Seen and other finished Live pages take one row. A partial withdrawal
+        // leaves the remaining questions prominent. Summary can still fold pending cards.
+        let resolved = answered || canceled || replaced || fully_withdrawn;
+        let waiting = waiting.filter(|_| !resolved);
+        let later = later && !resolved;
+        let collapsible = p.collapse_page_cards && !resolved;
+        let fold_key = format!("page-card:{key}");
+        let expanded = !collapsible || self.is_expanded(&fold_key, false);
+        if !expanded {
+            return self.collapsed_visual_page_card(
+                key,
+                fold_key,
+                page,
+                page_id,
+                answered,
+                open_questions,
+                p,
+                cx,
+            );
+        }
         let picture = page_id
             .as_deref()
             .and_then(|page_id| self.page_thumbnail(page_id, &page.url, answered, p.light, cx));
@@ -532,6 +549,22 @@ impl NativeChatView {
             None => other_browser_row(&other_browser_url).into_iter().collect(),
         };
         let card_menu_rows = menu_rows.clone();
+        let compact_picture = resolved.then(|| match &picture {
+            Some((image, _)) => img(image.clone())
+                .w(px(48.0 * s))
+                .h(px(30.0 * s))
+                .flex_shrink_0()
+                .rounded(px(4.0 * s))
+                .into_any_element(),
+            None => svg()
+                .path("titlebar/file-type-html.svg")
+                .size(px(18.0 * s))
+                .flex_shrink_0()
+                .text_color(p.muted)
+                .into_any_element(),
+        });
+        let compact_menu = (resolved && !menu_rows.is_empty())
+            .then(|| page_menu_button(key, menu_rows.clone(), p, cx));
         let bar = div()
             .flex()
             .items_center()
@@ -685,9 +718,11 @@ impl NativeChatView {
         let footer = div()
             .flex()
             .items_center()
-            .gap(px(12.0 * s))
-            .px(px(v.footer_padding_x * s))
-            .py(px(v.footer_padding_y * s))
+            .gap(px(if resolved { 8.0 } else { 12.0 } * s))
+            .px(px(if resolved { 10.0 } else { v.footer_padding_x } * s))
+            .py(px(if resolved { 7.0 } else { v.footer_padding_y } * s))
+            .children(compact_picture)
+            .when(resolved && starred, |this| this.child(starred_mark(p)))
             .child(
                 div()
                     .flex()
@@ -702,13 +737,15 @@ impl NativeChatView {
                             .text_color(p.foreground)
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(v.detail_size * s))
-                            .text_color(p.muted)
-                            .child(detail),
-                    ),
+                    .when(!resolved, |this| {
+                        this.child(
+                            div()
+                                .truncate()
+                                .text_size(px(v.detail_size * s))
+                                .text_color(p.muted)
+                                .child(detail),
+                        )
+                    }),
             )
             .when_some(withdrawn, |this, (label, hint)| {
                 let hint = SharedString::from(hint);
@@ -820,7 +857,8 @@ impl NativeChatView {
                         open(cx)
                     })
                     .child(primary_button("Open", p)),
-            );
+            )
+            .children(compact_menu);
         div()
             .id(SharedString::from(format!("visual-page:{key}")))
             .group(CARD_GROUP)
@@ -852,8 +890,7 @@ impl NativeChatView {
                     }),
                 )
             })
-            .child(bar)
-            .child(preview)
+            .when(!resolved, |this| this.child(bar).child(preview))
             .child(footer)
             .into_any_element()
     }

@@ -84,6 +84,12 @@ fn titlebar_uses_light_theme() -> bool {
     CHROME_LIGHT_APPEARANCE.load(Ordering::Relaxed)
 }
 
+/// The theme's accent in the header's own appearance: the Update button's colour while a Ghostex
+/// release waits, so it stands apart from the quiet count routine agent and tool updates show.
+pub(crate) fn titlebar_ghostex_update_accent() -> Hsla {
+    crate::app::helpers::theme_accent_rgba(titlebar_uses_light_theme()).into()
+}
+
 fn titlebar_overlay_base() -> gpui::Rgba {
     rgb(if titlebar_uses_light_theme() {
         0x000000

@@ -368,7 +368,10 @@ impl OffscreenBrowser {
         }
         if resized || rescaled {
             host.was_resized();
-            self.shared.view.frame_rate().note_load_activity(&self.browser);
+            self.shared
+                .view
+                .frame_rate()
+                .note_load_activity(&self.browser);
         }
     }
 
@@ -382,7 +385,10 @@ impl OffscreenBrowser {
         if let Some(frame) = self.browser.main_frame() {
             frame.load_url(Some(&CefString::from(url)));
         }
-        self.shared.view.frame_rate().note_load_activity(&self.browser);
+        self.shared
+            .view
+            .frame_rate()
+            .note_load_activity(&self.browser);
     }
 
     /// Calls the page's `__ghostexSlotHostReceive(message)` with `message_json` (a JSON value).
@@ -398,7 +404,10 @@ impl OffscreenBrowser {
             Some(&CefString::from(OFFSCREEN_SCRIPT_URL)),
             1,
         );
-        self.shared.view.frame_rate().note_interaction(&self.browser);
+        self.shared
+            .view
+            .frame_rate()
+            .note_interaction(&self.browser);
     }
 
     /// Lightweight idle BeginFrame probe (`frame_rate.rs`).

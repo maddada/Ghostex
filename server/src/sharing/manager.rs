@@ -270,6 +270,7 @@ impl ShareManager {
                 page_id: page.id.clone(),
                 title: page.title.clone(),
                 html: Arc::new(page.html),
+                videos: page.videos,
                 answerable: page.answerable,
             },
             expires_at_ms,

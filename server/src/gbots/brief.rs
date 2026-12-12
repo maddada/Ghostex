@@ -1,8 +1,6 @@
 //! What loads into a bot: its persona, the shared preferences, `MEMORY.md` within its budget, the
-//! index of its memory topics and its team. The same text is the generated `CLAUDE.md` and
-//! `AGENTS.md` in the bot folder (read by the agent when a chat starts) and the answer of
-//! `ghostex gbots brief` (run by the bot before its first reply and after any compaction, so a
-//! long chat picks up memory that changed since it started).
+//! index of its memory topics and its team. The CLI and both generated instruction files share this brief.
+//! CLAUDE.md also includes the playbook so Claude can start without a Bash approval.
 
 use super::departments::{list_departments, Department};
 use super::folder::{bot_folder, read_preferences, MEMORY_FILE};
@@ -81,7 +79,7 @@ pub(crate) fn brief_text(paths: &GxserverPaths, bot: &Bot, team: &Team) -> Strin
     // (Q4262) were told to read the `ghostex-gbots` skill, which the update removes; after a
     // compaction they run only this brief, so it names the playbook's new home (Opus review,
     // finding 4).
-    out.push_str("Your playbook is `ghostex gbots guide` (the `ghostex-gbots` skill is retired): read it before your first reply and again after any context compaction.\n\n");
+    out.push_str("Read your playbook before your first reply and after any context compaction. If it is not included below, run `ghostex gbots guide` (the `ghostex-gbots` skill is retired).\n\n");
     out.push_str(&format!(
         "You are a GBot: one of the user's own bots in Ghostex, led by Ghostex AI. You keep this name, these instructions and your memory in every chat you have; several of your chats may be open at once, all sharing this folder ({}). Your working files go in `files/`.\n\n",
         folder.display()
@@ -296,12 +294,9 @@ fn roster(bot: &Bot, team: &Team) -> String {
     out
 }
 
-/// The generated `CLAUDE.md` / `AGENTS.md`: the brief under a note that says where to edit.
+/// The shared part of the generated instructions, under a note that says where to edit.
 pub(crate) fn instruction_file_text(paths: &GxserverPaths, bot: &Bot, team: &Team) -> String {
-    format!(
-        "{GENERATED_NOTE}\n\n{}\nRun `ghostex gbots brief` before your first reply and again after any context compaction: it prints this with your latest memory.\n",
-        brief_text(paths, bot, team)
-    )
+    format!("{GENERATED_NOTE}\n\n{}", brief_text(paths, bot, team))
 }
 
 /// Rewrites `bot`'s `CLAUDE.md` and `AGENTS.md` from its record and memory files as they are now.
@@ -309,17 +304,18 @@ pub(crate) fn refresh_instruction_files(
     paths: &GxserverPaths,
     db: &rusqlite::Connection,
     bot: &Bot,
-) {
+) -> bool {
     let Ok(team) = Team::load(db) else {
-        return;
+        return false;
     };
-    let _ = super::folder::write_instruction_files(
+    let written = super::folder::write_instruction_files(
         paths,
         bot,
         &instruction_file_text(paths, bot, &team),
     );
     // Its Bot API chats' own files (api/chat.rs).
     super::api::write_api_files(paths, db, bot, &team);
+    written.is_ok()
 }
 
 /// The same for every bot (a bot added, renamed, removed or moved changes every bot's team list).

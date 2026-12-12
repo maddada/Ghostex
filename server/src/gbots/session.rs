@@ -4,7 +4,7 @@
 //! the persona and memory they share are the record and the bot folder, not the chat.
 //!
 //! CDXC:GBots 2026-11-08 DECISION:
-//! User (Q-C A): memory reaches a bot through generated CLAUDE.md / AGENTS.md plus `ghostex gbots brief` at start and after compaction. So every chat starts with the locked first message (the `ghostex-gbots` skill line, who it is, and the order to run `ghostex gbots brief` before its first reply and after any compaction), and the instruction files are rewritten from the record and the memory files just before each chat starts.
+//! User (Q-C A): memory reaches a bot through generated CLAUDE.md / AGENTS.md plus `ghostex gbots brief` at start and after compaction. The instruction files are rewritten from the record and the memory files just before each chat starts. Local Claude reads both the playbook and brief in CLAUDE.md (folder.rs).
 //! CDXC:GBots 2026-11-08 WHY:
 //! `runtimeSettings.gbot = {botId, openedBy, purpose}` records who opened a chat (`user`, `chief`, later `bot:<id>`, `routine:<id>`, `room:<id>`, `api:<id>`): Chief of Staff closes only chats it opened, never the user's, and later steps send problems to whoever opened it.
 
@@ -45,7 +45,7 @@ pub(crate) fn chat_of(session: &Value) -> Option<(&str, &str)> {
 /// command, Native and terminal, custom agents included.
 ///
 /// CDXC:GBots 2026-11-30 DECISION:
-/// User, on a request to run GBots on agents other than Claude Code and Codex: "allow all please". So a GBot runs on any agent Ghostex can start, not only Chief of Staff's picker list (`chief_agent_rows`, the coordinator families). Its name, instructions and memory reach every agent the same way: the first message names it and has it run `ghostex gbots guide` and `ghostex gbots brief`, and the bot folder's CLAUDE.md and AGENTS.md hold the brief for agents that read them. Supersedes the 2026-11-06 "Claude Code or Codex" choice in New GBot (apps/desktop/src/app/window/new_gbot_modal.rs). The Bot API stays on Claude Code and Codex (api/chat.rs `check_agent`).
+/// User, on a request to run GBots on agents other than Claude Code and Codex: "allow all please". So a GBot runs on any agent Ghostex can start, not only Chief of Staff's picker list (`chief_agent_rows`, the coordinator families). Its name, instructions and memory reach every agent the same way: the first message names it and tells it where to read the playbook and brief, and the bot folder's CLAUDE.md and AGENTS.md hold the brief for agents that read them. Supersedes the 2026-11-06 "Claude Code or Codex" choice in New GBot (apps/desktop/src/app/window/new_gbot_modal.rs). The Bot API stays on Claude Code and Codex (api/chat.rs `check_agent`).
 /// SEE-ALSO: apps/desktop/src/app/window/new_gbot_modal.rs and gbot_settings_modal/ (the pickers), apps/mobile/app/src/contract/chief.ts (`parseGbotAgents`), server/src/chief/endpoint.rs (`gbotAgents` in the status).
 pub(crate) fn bot_agent_rows(
     repository: &DomainRepository<'_>,
@@ -169,20 +169,33 @@ pub(crate) fn check_agent(rows: &[Value], agent_id: &str) -> Result<(), DomainSt
     }))
 }
 
-/// The first message of every chat of `bot`: the playbook from `ghostex gbots guide` (the old skill
+const CLAUDE_INSTRUCTIONS: &str = "Use the brief and playbook already in this project's CLAUDE.md. If missing from context, or after compaction or a memory update, use Read on CLAUDE.md. Do not run shell commands to load them.";
+
+/// The first message for agents that need to fetch the brief: the playbook from `ghostex gbots guide` (the old skill
 /// in the agent's own spelling for an older computer), who it is, then the task.
 pub(super) fn first_message(bot: &Bot, family: Option<&str>, task: Option<&str>) -> String {
     let skill =
         ghostex_gx_chat_core::composer::skill_invocation::skill_invocation(GBOTS_SKILL, family);
+    message_with_instructions(
+        bot,
+        task,
+        &gbots_guide_line(&skill),
+        "Before your first reply, and again after any context compaction, run `ghostex gbots guide` and `ghostex gbots brief`.",
+    )
+}
+
+fn message_with_instructions(
+    bot: &Bot,
+    task: Option<&str>,
+    line: &str,
+    instructions: &str,
+) -> String {
     let who = if bot.title.is_empty() {
         bot.name.clone()
     } else {
         format!("{}, {}", bot.name, bot.title)
     };
-    let mut text = format!(
-        "{}\n\nYou are {who}. Before your first reply, and again after any context compaction, run `ghostex gbots guide` and `ghostex gbots brief`.",
-        gbots_guide_line(&skill)
-    );
+    let mut text = format!("{line}\n\nYou are {who}. {instructions}");
     match task.map(str::trim).filter(|task| !task.is_empty()) {
         Some(task) => {
             text.push_str("\n\n");
@@ -193,7 +206,7 @@ pub(super) fn first_message(bot: &Bot, family: Option<&str>, task: Option<&str>)
     text
 }
 
-/// The first line of every GBot chat: the playbook from `ghostex gbots guide`, naming the retired
+/// The first line for agents loading instructions over the CLI: the playbook from `ghostex gbots guide`, naming the retired
 /// skill (`skill`, in the agent's spelling) only for an older computer that predates the guide.
 ///
 /// CDXC:AgentSkills 2026-11-20 DECISION: User (Q4262 "B"): Ghostex's own skills are retired for CLI help, so the playbook comes from `ghostex gbots guide` (gbots/playbook.md) instead of the `ghostex-gbots` skill. A chat this computer opens on another computer runs that computer's `ghostex`, which is older when it predates the guide; such a computer still installs the skill for a visiting chat (gbots/skill.rs), so the line names it as the way back there.
@@ -421,8 +434,10 @@ pub(crate) fn create_bot_chat_with(
         .unwrap_or_default()
         .to_string();
     // A chat starts with the memory as it is now, edits made by hand included.
-    super::brief::refresh_instruction_files(&state.paths, db, bot);
+    let refreshed = super::brief::refresh_instruction_files(&state.paths, db, bot);
     let family = bot_agent_family(&agent_rows, &bot.agent_id);
+    // The Bot API has its own isolated working folder and reduced brief.
+    let local_claude = refreshed && opening.cwd.is_none() && family.as_deref() == Some("claude");
     let task = task.map(str::trim).filter(|task| !task.is_empty());
     let goal = if bot.title.is_empty() {
         format!("Be {}, one of the user's GBots.", bot.name)
@@ -461,7 +476,11 @@ pub(crate) fn create_bot_chat_with(
     if let Some(coordinator) = params.get_mut("coordinator").and_then(Value::as_object_mut) {
         coordinator.insert(
             "instructions".to_string(),
-            json!("Your standing instructions are in SOUL.md and your memory in MEMORY.md, in your folder. Run `ghostex gbots brief` to read them."),
+            if local_claude {
+                json!(CLAUDE_INSTRUCTIONS)
+            } else {
+                json!("Your standing instructions are in SOUL.md and your memory in MEMORY.md, in your folder. Run `ghostex gbots brief` to read them.")
+            },
         );
     }
     params.insert("surface".into(), json!("workspace"));
@@ -539,7 +558,17 @@ pub(crate) fn create_bot_chat_with(
     crate::session_chat_opencode::queue_start_model(db, &project, &session);
     let family = crate::agents::session_agent_family_id(&project, &session).or(family);
     let recalled = task.map(|task| super::memory::with_recall(&state.paths, bot, task, task));
-    let first = first_message(bot, family.as_deref(), recalled.as_deref());
+    let first = if local_claude {
+        let prefix = ghostex_gx_chat_core::composer::skill_invocation::SKILL_LINE_PREFIX;
+        message_with_instructions(
+            bot,
+            recalled.as_deref(),
+            &format!("{prefix}the GBot playbook in CLAUDE.md."),
+            CLAUDE_INSTRUCTIONS,
+        )
+    } else {
+        first_message(bot, family.as_deref(), recalled.as_deref())
+    };
     // On an agent Ghostex can't watch, the first message waits for the user's Start
     // (CDXC:GBots 2026-11-30 in user_start.rs).
     if super::chat_waits_for_user_start(&session) {

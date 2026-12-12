@@ -1950,7 +1950,7 @@ impl NativeChatView {
                                             .flex()
                                             .items_center()
                                             .gap(px(4.0 * s))
-                                            .text_size(px(TITLE_SIZE * 11.0 * s))
+                                            .text_size(px(TITLE_SIZE * 0.84 * s))
                                             .line_height(px(16.0 * s))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(green)

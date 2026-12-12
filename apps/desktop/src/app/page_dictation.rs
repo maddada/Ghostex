@@ -55,12 +55,17 @@ impl PageDictation {
     pub(crate) fn attach(
         surface: &Entity<CefSurface>,
         shown: PageShown,
+        page_url: String,
         cx: &mut App,
     ) -> Option<Self> {
         if !PAGE_DICTATION {
             return None;
         }
-        let mut bridge = CefSurface::install_page_bridge(surface, PAGE_DICTATION_SCRIPT, cx)?;
+        // The Files viewer shares its single queue with the same video host as the popup.
+        let (permit, video) = CefSurface::video_bridge();
+        let script = format!("{PAGE_DICTATION_SCRIPT}\n{video}");
+        let mut bridge = CefSurface::install_page_bridge(surface, &script, cx)?;
+        let page = surface.downgrade();
         let mut dictation = Self::without_bridge(surface, shown, cx)?;
         let dictate = dictation.dictate.downgrade();
         let shown = dictation.shown.clone();
@@ -70,6 +75,20 @@ impl PageDictation {
                     continue;
                 };
                 let _ = cx.update(|cx| {
+                    if message["permit"].as_str() == Some(&permit)
+                        && message["payload"]["type"] == "liveVideo"
+                    {
+                        if let Some(page) = page.upgrade()
+                            && let Some((handle, _)) = page.read(cx).video_bounds.get()
+                        {
+                            let _ = cx.update_window(handle, |_, window, cx| {
+                                page.update(cx, |view, cx| {
+                                    view.video_message(&page_url, &message["payload"], window, cx)
+                                });
+                            });
+                        }
+                        return;
+                    }
                     if let Some(dictate) = dictate.upgrade() {
                         take_message(&dictate, &shown, &message, cx);
                     }

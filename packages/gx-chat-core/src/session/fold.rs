@@ -380,6 +380,12 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
             .unwrap_or(Tri::Absent),
         present => present.clone(),
     };
+    folded.result.state.account_switch_queued = match &side.account_switch_queued {
+        Tri::Absent => previous_side
+            .map(|state| state.account_switch_queued.clone())
+            .unwrap_or(Tri::Absent),
+        present => present.clone(),
+    };
     folded.result.state.pending_model_selection = match &side.pending_model_selection {
         Tri::Absent => previous_side
             .map(|state| state.pending_model_selection.clone())

@@ -576,7 +576,16 @@ pub(crate) fn paint_page_frame(
         },
         cx,
     );
-    register_pointer(frame, target, bounds, hitbox, focus, hooks, window);
+    register_pointer(
+        frame,
+        target,
+        bounds,
+        hitbox,
+        focus,
+        hooks,
+        window.current_view(),
+        window,
+    );
 }
 
 /// The time between refreshes of the display `window` is on. GPUI knows it on macOS, Windows and
@@ -684,6 +693,7 @@ fn register_pointer(
     hitbox: &Hitbox,
     focus: &FocusHandle,
     hooks: PageFrameHooks,
+    view: gpui::EntityId,
     window: &mut Window,
 ) {
     {
@@ -704,7 +714,7 @@ fn register_pointer(
                 target.page_drag_move(&target.view, x, y, modifiers);
                 target.note_interaction();
                 if cef::external_begin_frame() {
-                    window.refresh();
+                    cx.notify(view);
                 }
                 return;
             }
@@ -720,13 +730,13 @@ fn register_pointer(
                     target.note_hover();
                 }
                 if cef::external_begin_frame() {
-                    window.refresh();
+                    cx.notify(view);
                 }
             } else if state.hovered {
                 target.mouse_move(x, y, modifiers, true);
                 target.note_hover();
                 if cef::external_begin_frame() {
-                    window.refresh();
+                    cx.notify(view);
                 }
             }
             state.hovered = hovered;
@@ -759,7 +769,7 @@ fn register_pointer(
                 target.mouse_click(x, y, button, false, event.click_count as i32, modifiers);
                 target.note_interaction();
                 if cef::external_begin_frame() {
-                    window.refresh();
+                    cx.notify(view);
                 }
                 state.pressed = Some(button);
                 state.click_count = event.click_count as i32;
@@ -773,7 +783,7 @@ fn register_pointer(
     {
         let frame = frame.clone();
         let target = target.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
@@ -791,14 +801,14 @@ fn register_pointer(
                 target.page_drag_end(&target.view, x, y, modifiers);
                 target.note_interaction();
                 if cef::external_begin_frame() {
-                    window.refresh();
+                    cx.notify(view);
                 }
                 return;
             }
             target.mouse_click(x, y, button, true, state.click_count, modifiers);
             target.note_interaction();
             if cef::external_begin_frame() {
-                window.refresh();
+                cx.notify(view);
             }
         });
     }
@@ -873,7 +883,7 @@ fn register_pointer(
             });
             target.note_interaction();
             if cef::external_begin_frame() {
-                window.refresh();
+                cx.notify(view);
             }
             cx.stop_propagation();
         });
@@ -896,7 +906,7 @@ where
     E: gpui::InteractiveElement,
 {
     let frame = frame.clone();
-    element.on_pinch(move |event, window, cx| {
+    element.on_pinch(move |event, _window, cx| {
         let state = frame.borrow();
         let Some(target) = state.target.as_ref() else {
             return;
@@ -923,7 +933,7 @@ where
         });
         target.note_interaction();
         if cef::external_begin_frame() {
-            window.refresh();
+            target.view.frames().wake();
         }
         cx.stop_propagation();
     })

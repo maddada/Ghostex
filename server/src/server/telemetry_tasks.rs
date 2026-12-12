@@ -169,5 +169,7 @@ pub(crate) fn collect_settings_snapshot_facts(
         accounts,
         store_extensions,
         custom_extensions_installed,
+        app_update_auto_install: crate::app_update::auto_update_on(&state.paths),
+        app_update: crate::app_update::last_known_app_update(),
     }
 }

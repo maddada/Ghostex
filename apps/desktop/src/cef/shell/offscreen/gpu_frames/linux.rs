@@ -1,34 +1,33 @@
-//! Linux GPU frames: Chromium (Ozone X11, ANGLE on Vulkan) hands each frame as a dmabuf that is
-//! only valid during `OnAcceleratedPaint`, so it is imported into GPUI's wgpu device and copied on
-//! the GPU into a `WgpuDynamicTexture` before the call returns (the copy is waited on). The startup
-//! probe and its fallback are described in mod.rs (CDXC:Extensions 2026-12-09).
+//! Linux GPU frames: Chromium (Ozone X11, ANGLE on EGL) hands each frame as a dmabuf that is
+//! only valid during `OnAcceleratedPaint`, so each frame is handed to a triple-buffered Vulkan
+//! transfer ring (`DmabufRing`) on a dedicated hardware DMA queue synchronized with `SYNC_FILE`
+//! fences (or copied synchronously on GPUI's wgpu queue as fallback). The startup probe and its
+//! fallback are described in mod.rs (CDXC:Extensions 2026-12-09).
 
 use anyhow::{Context as _, Result, bail};
 use cef::{AcceleratedPaintInfo, ColorType};
 use gpui::{Bounds, Corners, DevicePixels, Pixels, Window, point, size};
-use gpui_wgpu::{DmabufImport, WgpuContext, WgpuDynamicTexture, wgpu};
+use gpui_wgpu::{DmabufImport, DmabufRing, DmabufSourceKey, WgpuContext, WgpuDynamicTexture, wgpu};
 use std::ffi::{c_int, c_void};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 const UNTESTED: u8 = 0;
-/// GBM made a linear buffer before CEF started, and Chromium got the Vulkan switches.
+/// GBM made a linear buffer before CEF started, and Chromium got the ANGLE EGL switches.
 const BUFFER_OK: u8 = 1;
 const ENABLED: u8 = 2;
 const DISABLED: u8 = 3;
 
 static STATE: AtomicU8 = AtomicU8::new(UNTESTED);
-/// Frames need no second draw: the dmabuf's write fences are waited on and the GPU copy finished
-/// before `OnAcceleratedPaint` returns.
+/// Frames need no second draw: each ring slot carries an explicit GPU fence and is promoted before
+/// GPUI samples it (and the fallback path finishes its copy before `OnAcceleratedPaint` returns).
 pub(super) const SETTLE: Option<std::time::Duration> = None;
 /// The render node the startup buffer was made on.
 static RENDER_NODE: OnceLock<PathBuf> = OnceLock::new();
 
 const PROBE_SIZE: u32 = 16;
-/// CDXC:Browser 2026-12-09 WHY: on NVIDIA's own driver (checked on an RTX 4060 under a DRI3 Xwayland) every dmabuf Chromium hands from `OnAcceleratedPaint` reads back empty, both imported into Vulkan and mapped on the CPU, with ANGLE on Vulkan, Skia on native Vulkan and ANGLE on GL alike, while the same import of a GBM buffer works; opencode-rune ends up on CPU frames there too. NVK (Mesa) is not this driver and is probed normally. `GHOSTEX_CEF_GPU_FRAMES=force` skips this rule to re-check a newer driver.
-const NVIDIA_VENDOR_ID: u32 = 0x10de;
 /// DRM_FORMAT_ARGB8888 ('AR24'): BGRA bytes in memory, wgpu's `Bgra8Unorm`.
 const GBM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 const GBM_BO_USE_RENDERING: u32 = 1 << 2;
@@ -57,20 +56,23 @@ pub(super) fn append_command_line_switches(command_line: &mut cef::CommandLine) 
     if STATE.load(Ordering::Acquire) != BUFFER_OK {
         return;
     }
-    // Chromium's compositor and ANGLE share one Vulkan device (with two, WebGL canvases came out
-    // black in opencode-rune). `--disable-software-rasterizer` is left out on purpose: Ghostex's CEF
-    // ships SwiftShader, which keeps WebGL working when Chromium refuses the GPU.
+    // CDXC:Browser 2026-12-12 WHY: supersedes the 2026-12-09 NVIDIA blocklist and Vulkan switches.
+    // On NVIDIA's proprietary driver (RTX 4060, driver 620.73.04 under DRI3 Xwayland), enabling
+    // Chromium's `Vulkan` feature puts Skia on `GaneshVulkan` (`SkiaVkOzoneImageRepresentation`),
+    // whose exported `OnAcceleratedPaint` dmabufs arrive all zeros, while plain `--use-angle=gl`
+    // uses GLX so `OzoneImageBacking::ProduceSkiaGanesh` fails. `--use-gl=angle --use-angle=gl-egl`
+    // (CEF #3953 / #4237) keeps Skia (`GaneshGL`) and WebGL on one ANGLE EGL display that exports
+    // populated dmabufs on NVIDIA and Mesa (AMD/Intel/NVK) alike, while WebGPU keeps native Vulkan.
+    // `--disable-software-rasterizer` is left out on purpose so bundled SwiftShader remains a
+    // fallback if Chromium refuses the GPU.
     command_line.append_switch_with_value(
         Some(&cef::CefString::from("use-gl")),
         Some(&cef::CefString::from("angle")),
     );
     command_line.append_switch_with_value(
         Some(&cef::CefString::from("use-angle")),
-        Some(&cef::CefString::from("vulkan")),
+        Some(&cef::CefString::from("gl-egl")),
     );
-    for feature in ["Vulkan", "VulkanFromANGLE", "DefaultANGLEVulkan"] {
-        crate::cef::shell::append_chromium_feature(command_line, "enable-features", feature);
-    }
 }
 
 /// Before CEF starts: an X server with DRI3 (Chromium's Ozone X11 is the only backend whose
@@ -85,25 +87,6 @@ fn startup_buffer_check() -> Result<()> {
     }
     x_server_has_dri3()?;
     let node = first_render_node().context("no DRM render node")?;
-    // The NVIDIA rule (`NVIDIA_VENDOR_ID`), decided before Chromium gets its Vulkan switches.
-    let kernel_driver = node
-        .file_name()
-        .and_then(|name| {
-            std::fs::read_link(
-                PathBuf::from("/sys/class/drm")
-                    .join(name)
-                    .join("device/driver"),
-            )
-            .ok()
-        })
-        .and_then(|driver| {
-            driver
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        });
-    if kernel_driver.as_deref() == Some("nvidia") && !super::forced_by_environment() {
-        bail!("NVIDIA's driver: Chromium's shared frames come out empty there");
-    }
     ProbeBuffer::create(&node)?;
     let _ = RENDER_NODE.set(node);
     Ok(())
@@ -166,20 +149,10 @@ pub(super) fn available() -> bool {
     }
 }
 
-/// Imports a 16x16 linear ARGB buffer with a known pattern into GPUI's device and reads it back.
-/// All zeros or a different picture means the driver cannot share memory this way.
+/// Imports a 16x16 linear ARGB buffer with a known pattern into GPUI's device, copies it through
+/// the external-texture path into a dynamic texture, and reads it back. All zeros or a different
+/// picture means the driver cannot share memory this way.
 fn import_probe(context: &WgpuContext) -> Result<()> {
-    let adapter = context.adapter.get_info();
-    if adapter.vendor == NVIDIA_VENDOR_ID
-        && adapter.driver.to_ascii_lowercase().contains("nvidia")
-        && !super::forced_by_environment()
-    {
-        bail!(
-            "NVIDIA's driver ({} {}): Chromium's shared frames come out empty there",
-            adapter.driver,
-            adapter.driver_info
-        );
-    }
     if !context.supports_dmabuf_import() {
         bail!("GPUI's GPU device cannot import dmabufs");
     }
@@ -202,8 +175,17 @@ fn import_probe(context: &WgpuContext) -> Result<()> {
         offset: buffer.offset,
     };
     // SAFETY: the buffer is PROBE_SIZE² ARGB8888 with this layout, written and unmapped by the CPU.
-    let texture = unsafe { context.import_dmabuf(&import) }?;
-    let pixels = context.read_texture(&texture)?;
+    let imported = unsafe { context.import_dmabuf(&import) }?;
+    let probe_size = size(
+        DevicePixels(PROBE_SIZE as i32),
+        DevicePixels(PROBE_SIZE as i32),
+    );
+    let target = context.create_dynamic_texture(probe_size)?;
+    target.copy_from_external_textures(
+        &[(&imported, point(DevicePixels(0), DevicePixels(0)))],
+        true,
+    )?;
+    let pixels = target.read_back()?;
     if pixels.iter().all(|byte| *byte == 0) {
         bail!("the imported buffer read back as all zeros");
     }
@@ -350,31 +332,54 @@ impl ProbeBuffer {
     }
 }
 
+/// `struct dma_buf_export_sync_file` / `struct dma_buf_import_sync_file` from linux/dma-buf.h.
+#[repr(C)]
+struct DmaBufSyncFile {
+    flags: u32,
+    fd: i32,
+}
+
+/// `DMA_BUF_IOCTL_EXPORT_SYNC_FILE`: `_IOWR('b', 2, struct dma_buf_export_sync_file)`.
+const DMA_BUF_IOCTL_EXPORT_SYNC_FILE: libc::c_ulong = 0xC008_6202;
+/// `DMA_BUF_IOCTL_IMPORT_SYNC_FILE`: `_IOW('b', 3, struct dma_buf_import_sync_file)`.
+const DMA_BUF_IOCTL_IMPORT_SYNC_FILE: libc::c_ulong = 0x4008_6203;
+/// `DMA_BUF_SYNC_READ`: wait for writers on export, attach a reader fence on import.
+const DMA_BUF_SYNC_READ: u32 = 1;
+
+/// Exports the dmabuf's current writer fences as a `sync_file` fd (Linux 6.0+).
+fn export_read_sync_file(dmabuf_fd: c_int) -> Option<OwnedFd> {
+    let mut export = DmaBufSyncFile {
+        flags: DMA_BUF_SYNC_READ,
+        fd: -1,
+    };
+    // SAFETY: a valid dmabuf fd and a struct matching `dma_buf_export_sync_file`.
+    if unsafe { libc::ioctl(dmabuf_fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &mut export) } != 0
+        || export.fd < 0
+    {
+        return None;
+    }
+    // SAFETY: the ioctl returned a new fd owned by this caller.
+    Some(unsafe { OwnedFd::from_raw_fd(export.fd) })
+}
+
+/// Attaches a GPU reader completion `sync_file` fd back to `dmabuf_fd` so the producer waits on
+/// the GPU before reusing the buffer without stalling the CPU (Linux 6.0+).
+fn import_read_sync_file(dmabuf_fd: c_int, sync_file: &OwnedFd) -> bool {
+    let import = DmaBufSyncFile {
+        flags: DMA_BUF_SYNC_READ,
+        fd: sync_file.as_raw_fd(),
+    };
+    // SAFETY: valid dmabuf and sync_file fds and a struct matching `dma_buf_import_sync_file`.
+    unsafe { libc::ioctl(dmabuf_fd, DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &import) == 0 }
+}
+
 /// Waits (briefly) until whoever writes the dmabuf finished, through its implicit fences: CEF hands
 /// no fence of its own. Kernels before 6.0 and drivers without implicit sync have nothing to export,
 /// and then Chromium's own flush before the callback is all there is.
 fn wait_for_writers(fd: c_int) {
-    /// `struct dma_buf_export_sync_file` from linux/dma-buf.h.
-    #[repr(C)]
-    struct ExportSyncFile {
-        flags: u32,
-        fd: i32,
-    }
-    /// `DMA_BUF_IOCTL_EXPORT_SYNC_FILE`: `_IOWR('b', 2, struct dma_buf_export_sync_file)`.
-    const DMA_BUF_IOCTL_EXPORT_SYNC_FILE: libc::c_ulong = 0xC008_6202;
-    /// `DMA_BUF_SYNC_READ`: the fences a reader waits for.
-    const DMA_BUF_SYNC_READ: u32 = 1;
-    let mut export = ExportSyncFile {
-        flags: DMA_BUF_SYNC_READ,
-        fd: -1,
-    };
-    // SAFETY: a valid dmabuf fd and a struct of the ioctl's layout.
-    if unsafe { libc::ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &mut export) } != 0 || export.fd < 0
-    {
+    let Some(sync_file) = export_read_sync_file(fd) else {
         return;
-    }
-    // SAFETY: the ioctl returned a new fd that this function owns.
-    let sync_file = unsafe { OwnedFd::from_raw_fd(export.fd) };
+    };
     let mut poll = libc::pollfd {
         fd: sync_file.as_raw_fd(),
         events: libc::POLLIN,
@@ -384,17 +389,40 @@ fn wait_for_writers(fd: c_int) {
     unsafe { libc::poll(&mut poll, 1, 100) };
 }
 
-/// One texture per picture: the view, and a `<select>` popup drawn over it.
+/// Maximum number of pooled Chromium dmabuf imports cached per page target on the fallback path.
+const MAX_CACHED_IMPORTS: usize = 6;
+
+/// Set once creating a dedicated-queue `DmabufRing` fails so later targets skip retrying it.
+static ASYNC_RING_DISABLED: AtomicBool = AtomicBool::new(false);
+
+/// One texture target: either the dedicated-queue triple-buffered `DmabufRing` (zero CPU wait
+/// inside `OnAcceleratedPaint`) or the fallback single `WgpuDynamicTexture` on GPUI's queue.
 #[derive(Default)]
 struct Target {
+    ring: Option<DmabufRing>,
     texture: Option<WgpuDynamicTexture>,
-    /// The device the texture was made on (`Arc` address), to remake it after device recovery.
+    /// The device the target was made on (`Arc` address), to remake it after device recovery.
     device: usize,
-    /// Copied into since the last paint: the window must be told before it samples it.
+    /// Last coded buffer size imported into `import_cache`, cleared on resize.
+    coded_size: (u32, u32),
+    /// LRU cache of imported Chromium pool dmabufs for the fallback path (newest at the back).
+    import_cache: Vec<(DmabufSourceKey, wgpu::Texture)>,
+    /// Copied into since the last paint on the fallback path.
     dirty: bool,
 }
 
 impl Target {
+    fn size(&self) -> Option<(u32, u32)> {
+        if let Some(ring) = &self.ring {
+            Some(ring.size())
+        } else {
+            self.texture.as_ref().map(|texture| {
+                let size = texture.size();
+                (size.width.0 as u32, size.height.0 as u32)
+            })
+        }
+    }
+
     /// Copies the frame in; returns its size in pixels.
     fn accept(&mut self, info: &AcceleratedPaintInfo, check_visible: bool) -> Result<(u32, u32)> {
         anyhow::ensure!(
@@ -419,38 +447,192 @@ impl Target {
         };
         let context = WgpuContext::current().context("GPUI has no GPU device")?;
         let device = std::sync::Arc::as_ptr(&context.device) as usize;
-        let wanted = size(DevicePixels(width), DevicePixels(height));
+        let wanted = (width as u32, height as u32);
+        let plane = &info.planes[0];
+        anyhow::ensure!(plane.fd >= 0, "no dmabuf fd");
+
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let cache_key =
+            (unsafe { libc::fstat(plane.fd, &mut st) } == 0).then_some(DmabufSourceKey {
+                dev: st.st_dev as u64,
+                ino: st.st_ino as u64,
+                width: coded.width as u32,
+                height: coded.height as u32,
+                format,
+                modifier: info.modifier,
+                stride: plane.stride,
+                offset: plane.offset,
+            });
+
+        let trace = super::trace();
+        let t0 = trace.then(std::time::Instant::now);
+
+        // Prefer the dedicated Vulkan transfer-queue triple-buffered ring (off GPUI's graphics
+        // queue, zero CPU wait via SYNC_FILE). Fall back cleanly to GPUI's own queue if a driver
+        // cannot open the secondary transfer device.
+        if !ASYNC_RING_DISABLED.load(Ordering::Acquire) {
+            let needs_ring = self.device != device
+                || self
+                    .ring
+                    .as_ref()
+                    .is_none_or(|ring| ring.size() != wanted || ring.format() != format);
+            if needs_ring {
+                self.ring = None;
+                self.texture = None;
+                self.import_cache.clear();
+                match context.create_dmabuf_ring(wanted.0, wanted.1, format) {
+                    Ok(ring) => {
+                        self.ring = Some(ring);
+                        self.device = device;
+                    }
+                    Err(error) => {
+                        if !ASYNC_RING_DISABLED.swap(true, Ordering::AcqRel) {
+                            log::info!(
+                                "dmabuf async transfer ring unavailable, falling back to GPUI queue: {error:#}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(ring) = self.ring.as_mut() {
+            let coded_size = (coded.width as u32, coded.height as u32);
+            if self.coded_size != coded_size {
+                ring.clear_source_cache();
+                self.coded_size = coded_size;
+            }
+            let wait_sync_fd = if ring.supports_sync_file_import() {
+                export_read_sync_file(plane.fd)
+            } else {
+                wait_for_writers(plane.fd);
+                None
+            };
+            let t1 = trace.then(std::time::Instant::now);
+            let import = DmabufImport {
+                // SAFETY: CEF keeps the fd open for the whole callback; the ring duplicates it on miss.
+                fd: unsafe { BorrowedFd::borrow_raw(plane.fd) },
+                width: coded.width as u32,
+                height: coded.height as u32,
+                format,
+                modifier: info.modifier,
+                stride: plane.stride,
+                offset: plane.offset,
+            };
+            // SAFETY: CEF describes the buffer it hands; writer sync is attached via `wait_sync_fd`
+            // (or waited on above).
+            let (cache_hit, signal_sync_fd) =
+                unsafe { ring.copy_from_dmabuf(cache_key, &import, wait_sync_fd) }?;
+            let synced_async = signal_sync_fd
+                .as_ref()
+                .is_some_and(|fd| import_read_sync_file(plane.fd, fd));
+            if !synced_async {
+                ring.wait_pending_copy()?;
+            }
+            if let (Some(t0), Some(t1)) = (t0, t1) {
+                let t2 = std::time::Instant::now();
+                eprintln!(
+                    "[gpu-frames] ring hit={cache_hit} async_sync={synced_async} ino={} coded={}x{} visible={}x{} fmt={:?} modifier={:#x} prep_us={} submit_us={} total_us={} adapter={:?}",
+                    cache_key.map_or(0, |k| k.ino),
+                    coded.width,
+                    coded.height,
+                    width,
+                    height,
+                    format,
+                    info.modifier,
+                    t1.duration_since(t0).as_micros(),
+                    t2.duration_since(t1).as_micros(),
+                    t2.duration_since(t0).as_micros(),
+                    context.adapter.get_info().name
+                );
+            }
+            if check_visible {
+                let pixels = ring.read_back()?;
+                anyhow::ensure!(
+                    pixels.iter().any(|byte| *byte != 0),
+                    "Chromium's first GPU frame was empty"
+                );
+            }
+            return Ok(wanted);
+        }
+
+        // Fallback path: copy into a WgpuDynamicTexture on GPUI's graphics queue.
+        let wanted_size = size(DevicePixels(width), DevicePixels(height));
         if self.device != device
             || self
                 .texture
                 .as_ref()
-                .is_none_or(|texture| texture.size() != wanted)
+                .is_none_or(|texture| texture.size() != wanted_size)
         {
+            self.import_cache.clear();
             self.texture = None;
-            self.texture = Some(context.create_dynamic_texture(wanted)?);
+            self.texture = Some(context.create_dynamic_texture(wanted_size)?);
             self.device = device;
         }
-        let plane = &info.planes[0];
-        anyhow::ensure!(plane.fd >= 0, "no dmabuf fd");
+        let coded_size = (coded.width as u32, coded.height as u32);
+        if self.coded_size != coded_size {
+            self.import_cache.clear();
+            self.coded_size = coded_size;
+        }
         wait_for_writers(plane.fd);
-        let import = DmabufImport {
-            // SAFETY: CEF keeps the fd open for the whole callback; the import duplicates it.
-            fd: unsafe { BorrowedFd::borrow_raw(plane.fd) },
-            width: coded.width as u32,
-            height: coded.height as u32,
-            format,
-            modifier: info.modifier,
-            stride: plane.stride,
-            offset: plane.offset,
+        let t1 = trace.then(std::time::Instant::now);
+        let (cache_hit, uncached_texture) = if let Some(key) = cache_key {
+            if let Some(pos) = self.import_cache.iter().position(|(k, _)| *k == key) {
+                let entry = self.import_cache.remove(pos);
+                self.import_cache.push(entry);
+                (true, None)
+            } else {
+                let import = DmabufImport {
+                    // SAFETY: CEF keeps the fd open for the whole callback; the import duplicates it.
+                    fd: unsafe { BorrowedFd::borrow_raw(plane.fd) },
+                    width: coded.width as u32,
+                    height: coded.height as u32,
+                    format,
+                    modifier: info.modifier,
+                    stride: plane.stride,
+                    offset: plane.offset,
+                };
+                // SAFETY: CEF describes the buffer it hands; Chromium finished drawing before the call.
+                let imported = unsafe { context.import_dmabuf(&import) }?;
+                if self.import_cache.len() >= MAX_CACHED_IMPORTS {
+                    self.import_cache.remove(0);
+                }
+                self.import_cache.push((key, imported));
+                (false, None)
+            }
+        } else {
+            let import = DmabufImport {
+                // SAFETY: CEF keeps the fd open for the whole callback; the import duplicates it.
+                fd: unsafe { BorrowedFd::borrow_raw(plane.fd) },
+                width: coded.width as u32,
+                height: coded.height as u32,
+                format,
+                modifier: info.modifier,
+                stride: plane.stride,
+                offset: plane.offset,
+            };
+            // SAFETY: CEF describes the buffer it hands; Chromium finished drawing before the call.
+            (false, Some(unsafe { context.import_dmabuf(&import) }?))
         };
-        // SAFETY: CEF describes the buffer it hands; Chromium finished drawing before the call.
-        let imported = unsafe { context.import_dmabuf(&import) }?;
-        if super::trace() {
-            let nonzero = context
-                .read_texture(&imported)
-                .map(|px| px.iter().filter(|b| **b != 0).count());
+        let imported_ref: &wgpu::Texture = if let Some(tex) = uncached_texture.as_ref() {
+            tex
+        } else {
+            &self.import_cache.last().expect("inserted above").1
+        };
+        let t2 = trace.then(std::time::Instant::now);
+        let texture = self.texture.as_ref().expect("made above");
+        // Waited on: CEF gives the buffer back to Chromium's pool when the callback returns.
+        texture.copy_from_external_textures(
+            &[(imported_ref, point(DevicePixels(0), DevicePixels(0)))],
+            true,
+        )?;
+        let t3 = trace.then(std::time::Instant::now);
+        drop(uncached_texture);
+        if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (t0, t1, t2, t3) {
+            let t4 = std::time::Instant::now();
             eprintln!(
-                "[gpu-frames] frame coded={}x{} visible={}x{} fmt={:?} modifier={:#x} stride={} offset={} planes={} nonzero_bytes={:?} adapter={:?}",
+                "[gpu-frames] frame hit={cache_hit} ino={} coded={}x{} visible={}x{} fmt={:?} modifier={:#x} stride={} offset={} wait_us={} import_us={} copy_us={} drop_us={} total_us={} adapter={:?}",
+                cache_key.map_or(0, |k| k.ino),
                 coded.width,
                 coded.height,
                 width,
@@ -459,26 +641,23 @@ impl Target {
                 info.modifier,
                 plane.stride,
                 plane.offset,
-                info.plane_count,
-                nonzero,
+                t1.duration_since(t0).as_micros(),
+                t2.duration_since(t1).as_micros(),
+                t3.duration_since(t2).as_micros(),
+                t4.duration_since(t3).as_micros(),
+                t4.duration_since(t0).as_micros(),
                 context.adapter.get_info().name
             );
         }
         if check_visible {
-            let pixels = context.read_texture(&imported)?;
+            let pixels = texture.read_back()?;
             anyhow::ensure!(
                 pixels.iter().any(|byte| *byte != 0),
                 "Chromium's first GPU frame was empty"
             );
         }
-        let texture = self.texture.as_ref().expect("made above");
-        // Waited on: CEF gives the buffer back to Chromium's pool when the callback returns.
-        texture.copy_from_textures(
-            &[(&imported, point(DevicePixels(0), DevicePixels(0)))],
-            true,
-        )?;
         self.dirty = true;
-        Ok((width as u32, height as u32))
+        Ok(wanted)
     }
 
     fn paint(
@@ -487,6 +666,9 @@ impl Target {
         bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
     ) -> Result<bool> {
+        if let Some(ring) = self.ring.as_mut() {
+            return ring.paint(window, bounds, corner_radii);
+        }
         let Some(texture) = &self.texture else {
             return Ok(false);
         };
@@ -495,6 +677,24 @@ impl Target {
         }
         texture.paint_with_corners(window, bounds, corner_radii)?;
         Ok(true)
+    }
+
+    fn read_back(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        if let Some(ring) = self.ring.as_mut() {
+            let (width, height) = ring.size();
+            let pixels = ring
+                .read_back()
+                .inspect_err(|error| log::warn!("reading a GPU frame back failed: {error:#}"))
+                .ok()?;
+            return Some((width, height, pixels));
+        }
+        let texture = self.texture.as_ref()?;
+        let size = texture.size();
+        let pixels = texture
+            .read_back()
+            .inspect_err(|error| log::warn!("reading a GPU frame back failed: {error:#}"))
+            .ok()?;
+        Some((size.width.0 as u32, size.height.0 as u32, pixels))
     }
 }
 
@@ -515,12 +715,7 @@ impl Frames {
         if popup {
             self.popup.accept(info, false)?;
             self.view
-                .texture
-                .as_ref()
-                .map(|texture| {
-                    let size = texture.size();
-                    (size.width.0 as u32, size.height.0 as u32)
-                })
+                .size()
                 .context("a popup before the page's first frame")
         } else {
             self.view.accept(info, check_visible)
@@ -550,13 +745,7 @@ impl Frames {
     }
 
     /// The view's pixels (BGRA, top row first), for a picture of the page.
-    pub(super) fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
-        let texture = self.view.texture.as_ref()?;
-        let size = texture.size();
-        let pixels = texture
-            .read_back()
-            .inspect_err(|error| log::warn!("reading a GPU frame back failed: {error:#}"))
-            .ok()?;
-        Some((size.width.0 as u32, size.height.0 as u32, pixels))
+    pub(super) fn read_back(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        self.view.read_back()
     }
 }
