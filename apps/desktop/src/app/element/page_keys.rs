@@ -167,6 +167,12 @@ fn forward_key_down(frame: &SharedPageFrame, keystroke: &Keystroke, window: &Win
         return true;
     }
     let events = cef::offscreen_key_events(keystroke, true);
+    if let Some(text) = cef::offscreen_mac_text_command(keystroke)
+        && let Some(first) = events.first()
+    {
+        target.key_down_with_command(first, text);
+        return true;
+    }
     if could_be_shortcut(keystroke)
         && let Some(first) = events.first()
     {
