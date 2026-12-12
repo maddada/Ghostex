@@ -2,7 +2,7 @@
 //! picture as a GPU buffer, and GPUI draws it without copying pixels through CPU memory. Plugs into
 //! the frame slot (frame_slot.rs) as its `AcceleratedPaintHook`, pushing `GpuPageFrame`s.
 //!
-//! - Linux: a dmabuf (Chromium on Ozone X11 with ANGLE on Vulkan), imported into GPUI's own wgpu
+//! - Linux: a dmabuf (Chromium on Ozone X11 with ANGLE on EGL), imported into GPUI's own wgpu
 //!   (Vulkan) device and copied on the GPU into a `WgpuDynamicTexture` before the callback returns
 //!   (linux.rs).
 //! - macOS: an IOSurface, wrapped as a BGRA `CVPixelBuffer` and drawn with `paint_surface`, which
@@ -39,12 +39,6 @@ use linux as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-/// `GHOSTEX_CEF_GPU_FRAMES=force` skips the driver rules (Linux: NVIDIA) to re-check a driver.
-#[cfg(target_os = "linux")]
-fn forced_by_environment() -> bool {
-    std::env::var("GHOSTEX_CEF_GPU_FRAMES").is_ok_and(|value| value.trim() == "force")
-}
-
 /// `GHOSTEX_CEF_GPU_FRAMES=0` (or `off`/`false`/`no`) keeps every windowless page on CPU frames.
 fn turned_off_by_environment() -> bool {
     std::env::var("GHOSTEX_CEF_GPU_FRAMES").is_ok_and(|value| {
@@ -61,8 +55,8 @@ pub(super) fn trace() -> bool {
     *TRACE.get_or_init(|| std::env::var_os("GHOSTEX_CEF_GPU_FRAMES_TRACE").is_some())
 }
 
-/// Chromium switches the GPU frame path needs, added before CEF starts (Linux only: Vulkan through
-/// ANGLE). Nothing is added when the path cannot work here.
+/// Chromium switches the GPU frame path needs, added before CEF starts (Linux only: ANGLE on EGL).
+/// Nothing is added when the path cannot work here.
 pub(crate) fn append_command_line_switches(command_line: &mut cef::CommandLine) {
     // With Windowless web views off only the chat extension slots are windowless, and they keep
     // CPU frames: Chromium's GPU switches would change how every windowed page draws too.
@@ -206,8 +200,11 @@ fn accelerated_paint(
         return false;
     }
     let page = page_textures(slot);
-    // The first frame is read back once: a frame that arrives empty is as broken as none.
-    let check_visible = !popup && !PROVEN.load(std::sync::atomic::Ordering::Acquire);
+    // The first non-placeholder frame is read back once: a frame that arrives empty is as broken
+    // as none. Ignore transient 1x1 frames emitted before the page takes its real viewport size.
+    let placeholder =
+        info.extra.coded_size.width <= 1 && info.extra.coded_size.height <= 1;
+    let check_visible = !popup && !placeholder && !PROVEN.load(std::sync::atomic::Ordering::Acquire);
     let accepted = page.frames().accept(popup, info, check_visible);
     match accepted {
         Ok(size) => {
