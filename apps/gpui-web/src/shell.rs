@@ -438,14 +438,19 @@ impl GhostexGpuiApp {
     }
 
     /// Whether the work area draws `session`'s terminal: the page's Chat/Terminal choice, unless
-    /// gx-core rules Chat View out for the session (an agentbox box's), which always shows its
-    /// terminal.
+    /// gx-core rules Chat View out for the session.
     pub(crate) fn web_shows_terminal(&self, session: &ghostex_gx_core::SessionKey) -> bool {
         self.show_terminal
             || ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, session)
     }
 
     pub(crate) fn web_show_terminal(&mut self, terminal: bool, cx: &mut Context<Self>) {
+        // A terminal-only session has no choice to carry over to the next agent.
+        if self.open_session.as_ref().is_some_and(|session| {
+            ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, session)
+        }) {
+            return;
+        }
         self.show_terminal = terminal;
         if let Some(session) = self.web_visible_session().cloned() {
             if let Some((_, view)) = self.native_chats.get(&session).cloned() {
@@ -606,8 +611,12 @@ impl Render for GhostexGpuiApp {
         let changes = self.render_web_changes_panel(window, cx);
         let beads = self.render_web_beads_panel(window, cx);
         let side_chat = self.render_web_side_chat_panel(cx);
-        let terminal_bar =
-            (shows_terminal && surface.is_some()).then(|| self.render_terminal_action_bar(cx));
+        let terminal_bar = (shows_terminal
+            && surface.is_some()
+            && open.as_ref().is_some_and(|session| {
+                !ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, session)
+            }))
+        .then(|| self.render_terminal_action_bar(cx));
         // An art theme's artwork, under everything else on the page (helpers/window_art.rs).
         let art_backdrop = crate::app::helpers::window_art_backdrop(cx);
         let sidebar_shown = sidebar.is_some();
