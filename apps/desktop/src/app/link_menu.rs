@@ -53,13 +53,20 @@ pub(crate) fn show_link_menu(
         return false;
     }
     // A view drawn in a window of its own (Settings, a popped-out tab) reaches the app the menu
-    // draws through, as the modal kit's path links do (path_links.rs).
-    let Some(app) = crate::app::workspace_windows::active_workspace_window(cx)
-        .and_then(|(_, app)| app.upgrade())
-    else {
-        return false;
-    };
-    with_link_rows(GpuiContextMenu::new(), url).show_for_app(app, position, window, cx);
+    // draws through, as the modal kit's path links do (path_links.rs). Deferred: a right press
+    // handled inside the app's own update (Files' editor events) must not read the app there.
+    let url = url.to_string();
+    let source = window.window_handle();
+    cx.defer(move |cx| {
+        let Some(app) = crate::app::workspace_windows::active_workspace_window(cx)
+            .and_then(|(_, app)| app.upgrade())
+        else {
+            return;
+        };
+        let _ = source.update(cx, |_, window, cx| {
+            with_link_rows(GpuiContextMenu::new(), &url).show_for_app(app, position, window, cx);
+        });
+    });
     true
 }
 
