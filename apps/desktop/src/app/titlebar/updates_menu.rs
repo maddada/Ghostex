@@ -118,6 +118,15 @@ impl GhostexGpuiApp {
     ) {
         if update_all {
             let ids = self.titlebar_update_all_ids();
+            if ids.is_empty() {
+                // Nothing here can update with a click (another computer's password updates, a
+                // manual one): the Updates page says what to do instead of the click doing nothing.
+                self.defer_in_main_window(cx, |app, window, cx| {
+                    app.close_gpui_titlebar_popup(Some(GpuiTitlebarPopupKind::Updates), window, cx);
+                    app.run_gpui_titlebar_updates(false, Some(window), cx);
+                });
+                return;
+            }
             self.install_updates(ids, cx);
             return;
         }
