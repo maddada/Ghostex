@@ -876,7 +876,18 @@ fn ask_buttons(item: &Value, ask: &Value, key: &str, picked: Option<&str>) -> Ve
     }
     answers
         .iter()
-        .map(|choice| button(text(choice, "label"), choice["recommended"] == true))
+        .map(|choice| {
+            let mut answer = button(text(choice, "label"), choice["recommended"] == true);
+            // `item ask --answer-detail`: the answer's short description, behind an "i" on its
+            // button (CDXC:Coordinators 2026-12-12 in server/src/session_needs_you/answer_details.rs).
+            if let Some(description) = choice["detail"]
+                .as_str()
+                .filter(|description| !description.trim().is_empty())
+            {
+                answer["description"] = json!(description);
+            }
+            answer
+        })
         .collect()
 }
 

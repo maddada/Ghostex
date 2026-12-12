@@ -57,6 +57,7 @@ USAGE
   ghostex coordinator item now [<W7>] "<where it stands>" [--thread <thread-ref>]... [--json]
   ghostex coordinator item step [<W7>] ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
   ghostex coordinator item ask [<W7>] "<title>" --detail "<what and why>" [--answer "A" --answer "B"] [--recommended A]
+                              [--answer-detail "A=<short description>"]...
                               [--answers "A,B"] [--multiple [--recommended A,B]] [--free-text] [--holds]
                               [--command "<ghostex ...>"] [--steps <file|url>] [--tag Q12] [--json]
   ghostex coordinator item ask [<W7>] (--done <Q12> | --withdraw <Q12>) [--json]
@@ -486,8 +487,10 @@ WORK ITEMS
   or give each with --answer "Too small to read, simplify it"); at most 4
   answers of about 40 characters each (item ask refuses more or longer:
   explain each in --detail, or put choices that need a sentence each on a
-  Live page). A question with choices passes them as --answer, never only
-  in --detail: item ask refuses a description that lists choices ("Option
+  Live page). --answer-detail "<label>=<text>" (repeated, up to 200
+  characters each) adds a short description to one answer, shown behind a
+  small "i" on its button: use it when a short label needs explaining. A
+  question with choices passes them as --answer, never only in --detail: item ask refuses a description that lists choices ("Option
   A", "B:", "Ship now" or "Wait") with no answers; --free-text marks a
   question the user answers in their own words; --multiple
   lets the user tick several of them in its Choices menu and send them

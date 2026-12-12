@@ -281,6 +281,9 @@ pub struct BoardAnswer {
     /// What a click sends (`coordinatorBoardAnswer`), `null` once the card is answered.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub command: Value,
+    /// Its short description (`--answer-detail`), behind an "i" on the button; "" for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 /// One group.
@@ -640,6 +643,7 @@ fn board_row(row: &Value, now_ms: i64, picked: Option<&str>) -> BoardRow {
             let label = text(answer, "label");
             BoardAnswer {
                 label: label.to_string(),
+                description: text(answer, "detail").trim().to_string(),
                 recommended: answer["recommended"] == true,
                 picked: given == Some(label),
                 locked: given.is_some(),

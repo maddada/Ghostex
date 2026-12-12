@@ -318,6 +318,9 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
     if !item.recommended.is_empty() {
         value["recommended"] = json!(item.recommended);
     }
+    if !item.answer_details.is_empty() {
+        value["answerDetails"] = json!(item.answer_details);
+    }
     if store::is_snooze_active(item.snoozed_until.as_deref()) {
         if let Some(until) = &item.snoozed_until {
             value["snoozedUntil"] = json!(until);
@@ -362,6 +365,14 @@ pub(crate) fn handle_needs_you_request(
                     .map(str::to_string)
                     .collect(),
                 recommended: text(params, "recommended"),
+                answer_details: params
+                    .get("answerDetails")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
                 free_text: params.get("freeText").and_then(Value::as_bool) == Some(true),
                 holds: params.get("holds").and_then(Value::as_bool) == Some(true),
             }
@@ -815,6 +826,7 @@ fn add_ghostex_item_of_kind(
             command: String::new(),
             answers: Vec::new(),
             recommended: String::new(),
+            answer_details: Vec::new(),
             free_text: false,
             holds: false,
         },
@@ -853,6 +865,7 @@ pub(crate) fn add_question_item(
         command: String::new(),
         answers,
         recommended: recommended.to_string(),
+        answer_details: Vec::new(),
         free_text,
         holds: false,
     }

@@ -2609,7 +2609,7 @@ impl NativeChatView {
                         answer["recommended"] == true,
                         p,
                         cx,
-                    )
+                    ) + super::work_actions::answer_info_width(answer)
                 })
                 .collect();
             let reply_width: f32 = replies

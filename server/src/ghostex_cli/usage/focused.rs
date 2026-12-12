@@ -1024,7 +1024,7 @@ computer, any session but the agent's own. Each clear is in the activity log wit
 
 pub fn needs_you_usage() -> String {
     r#"Usage:
-  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--free-text] [--session <alias|id|title>]
+  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
   ghostex needs-you status "<what happened>" [--detail <markdown>] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
@@ -1049,8 +1049,11 @@ whose title starts with paste, post, copy, send, reply, run, type, enter, sign i
 refused until --detail holds a ``` block, a link or `code`, or --command is set.
 A decision gets buttons: --answer (repeated) puts each choice on its own button instead of a single
 Done ("Keep jump", "No jump"; "Works", "Something's off"), and --recommended "<label>" stars the
-one you recommend. Never type the choices into --detail, not even as ``` blocks to copy back:
---detail says what each choice does and why you recommend one. A to-do whose title asks a question
+one you recommend. Keep each label a short choice; when one needs explaining, --answer-detail
+"<label>=<one or two sentences>" (repeated, up to 200 characters each) puts it behind a small "i" on
+that button, which the user hovers (or taps on the phone) to read. Never type the choices into
+--detail, not even as ``` blocks to copy back: --detail says what each choice does and why you
+recommend one. A to-do whose title asks a question
 or a decision (ends with "?", or starts with Decide, Choose, Pick, Should, Which, Do you want,
 Want) is refused without --answer, and so is one whose --detail lists choices. --free-text: the
 user answers in their own words ("Tell me the tester count"), so no answers are needed. Also name it (its tag and title, never

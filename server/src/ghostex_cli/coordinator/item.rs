@@ -603,6 +603,12 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                                 "--recommended names one of the answers: pass each choice as --answer \"<label>\" too.",
                             ));
                         }
+                        // `--answer-detail "<label>=<text>"`, repeated: a short description per
+                        // answer, shown behind an "i" on its button (gxserver checks the labels).
+                        let details = repeated(args, "answer-detail");
+                        if !details.is_empty() {
+                            params.insert("answerDetails".into(), json!(details));
+                        }
                     }
                 }
                 "wait" => {

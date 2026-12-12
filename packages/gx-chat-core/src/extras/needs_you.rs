@@ -92,7 +92,7 @@ pub fn rows_split(
         // `needs-you add --recommended`: its answer is starred as an `item ask`'s is.
         let recommended = text(item, "recommended");
         let button = |label: &str| {
-            json!({
+            let mut button = json!({
                 "label": label,
                 "recommended": !recommended.is_empty() && label.eq_ignore_ascii_case(recommended),
                 "command": {
@@ -102,7 +102,16 @@ pub fn rows_split(
                     "label": label,
                     "text": format!("{tag}: {label}"),
                 },
-            })
+            });
+            // `needs-you add --answer-detail`: the answer's short description, behind an "i" on
+            // its button (CDXC:Coordinators 2026-12-12 in server/src/session_needs_you/answer_details.rs).
+            if let Some(description) = item["answerDetails"][label]
+                .as_str()
+                .filter(|description| !description.trim().is_empty())
+            {
+                button["description"] = json!(description);
+            }
+            button
         };
         let offered: Vec<&str> = item["answers"]
             .as_array()

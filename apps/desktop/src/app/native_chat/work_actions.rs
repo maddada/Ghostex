@@ -54,6 +54,10 @@ fn answer_menu_rows(answers: &[Value]) -> Vec<Value> {
             if answer["recommended"] == true {
                 row["detail"] = json!("★");
             }
+            // Its `--answer-detail` reads under it in the menu, where there is room for it.
+            if let Some(description) = answer_description(answer) {
+                row["description"] = json!(description);
+            }
             row
         })
         .collect()
@@ -173,6 +177,67 @@ pub(super) fn picked_tooltip(answer: &Value) -> String {
 /// Whether an answer button draws as the check alone (`picked_tooltip`): a picked one.
 pub(super) fn check_only(answer: &Value) -> bool {
     answer["picked"] == true
+}
+
+/// An answer's short description (`--answer-detail`, gx-chat-core `description` on its button),
+/// `None` when it has none or is drawn as its check alone.
+fn answer_description(answer: &Value) -> Option<String> {
+    answer["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|description| !description.is_empty() && !check_only(answer))
+        .map(str::to_string)
+}
+
+/// The room an answer's "i" takes on its button (unscaled), 0 without a description, for the
+/// width sums that decide when answers fold into Choices.
+pub(super) fn answer_info_width(answer: &Value) -> f32 {
+    if answer_description(answer).is_some() {
+        18.0
+    } else {
+        0.0
+    }
+}
+
+/// The small "i" at the right end of an answer button that has a description: hovering it shows
+/// the description in the app's tooltip (drawn inside the window); a click on it only stops there,
+/// so it never picks the answer, which the rest of the button still does.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User: "if agent wants to explain more an option it can show an i icon on the right side of that
+/// button so it can put a description there which i can hover to read more". The phone shows the
+/// same "i" and opens the description on a tap.
+/// SEE-ALSO: server/src/session_needs_you/answer_details.rs, apps/mobile/app/src/chat/native/cards/workItemParts.tsx.
+fn answer_info_icon(
+    id: gpui::SharedString,
+    label: &str,
+    description: String,
+    size: f32,
+    p: &ChatAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .group("answer-info")
+        .role(gpui::Role::Button)
+        .aria_label(format!("About {label}: {description}"))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px((size + 4.0) * p.scale))
+        .rounded_full()
+        .child(
+            svg()
+                .path("titlebar/info-circle.svg")
+                .size(px(size * p.scale))
+                .text_color(p.muted)
+                .group_hover("answer-info", |style| style.text_color(p.foreground)),
+        )
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(description.clone()).build(window, cx)
+        })
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
 }
 
 impl NativeChatView {
@@ -297,6 +362,15 @@ impl NativeChatView {
                                 .flex_shrink_0()
                                 .text_color(super::ask_card::ask_color(p).opacity(0.75)),
                         )
+                })
+                .when_some(answer_description(answer), |button, description| {
+                    button.child(answer_info_icon(
+                        gpui::SharedString::from(format!("work-answer-info:{key}:{index}")),
+                        &label,
+                        description,
+                        12.0,
+                        p,
+                    ))
                 })
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -826,6 +900,7 @@ impl NativeChatView {
                 if answer["recommended"] == true {
                     mark += 13.0;
                 }
+                mark += answer_info_width(answer);
                 compact_answer_width(&text(answer, "label"), mark, p, cx)
             })
             .collect();
@@ -982,6 +1057,17 @@ impl NativeChatView {
                         .tooltip(|window, cx| {
                             gpui_component::tooltip::Tooltip::new("Recommended").build(window, cx)
                         })
+                    })
+                    .when_some(answer_description(answer), |this, description| {
+                        this.child(answer_info_icon(
+                            gpui::SharedString::from(format!(
+                                "work-answer-compact-info:{key}:{index}"
+                            )),
+                            &label,
+                            description,
+                            11.0,
+                            p,
+                        ))
                     })
                     .when(!locked, |this| {
                         this.chat_cursor_pointer().on_click(cx.listener(

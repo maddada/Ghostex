@@ -2,6 +2,7 @@
 //! they outlive a cleared chat, a restart and a sleeping session, and every presentation of the
 //! session can count them without reading anything else.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,11 @@ pub(crate) struct NeedsYouItem {
     /// as an `item ask`'s is. Additive: older clients ignore it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) recommended: String,
+    /// A short description per answer (`--answer-detail`), keyed by its label; every Inbox shows
+    /// it behind an "i" on that answer's button (answer_details.rs). Additive: older clients
+    /// ignore it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) answer_details: BTreeMap<String, String>,
     pub(crate) asked_at: String,
     /// A turn end already alerted about it (`api::turn_ended`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -111,6 +117,8 @@ pub(crate) struct SettledItem {
     pub(crate) answers: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) recommended: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) answer_details: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) asked_at: String,
 }
@@ -422,6 +430,7 @@ impl NeedsYouRecord {
             command: item.command.clone(),
             answers: item.answers.clone(),
             recommended: item.recommended.clone(),
+            answer_details: item.answer_details.clone(),
             asked_at: item.asked_at.clone(),
         });
         let extra = self.settled.len().saturating_sub(SETTLED_KEEP);
@@ -467,6 +476,7 @@ impl NeedsYouRecord {
             command: settled.command,
             answers: settled.answers,
             recommended: settled.recommended,
+            answer_details: settled.answer_details,
             asked_at: if settled.asked_at.is_empty() {
                 settled.at
             } else {
@@ -554,6 +564,9 @@ pub(crate) struct NewItem {
     pub(crate) answers: Vec<String>,
     /// `--recommended`: one of `answers`, starred on its button.
     pub(crate) recommended: String,
+    /// `--answer-detail "<label>=<text>"` values; `checked` turns them into one per answer
+    /// (answer_details.rs) and `add` stores them.
+    pub(crate) answer_details: Vec<String>,
     /// `--free-text`: the user answers in their own words, so a question with no answers stands.
     pub(crate) free_text: bool,
     /// `--holds`: for a coordinator's thread, marks the work item as Blocked until answered.
@@ -617,8 +630,12 @@ impl NewItem {
                 answers.join(", ")
             )));
         };
+        let answer_details =
+            super::answer_details::checked_answer_details(&self.answer_details, &answers)
+                .map_err(DomainStateError::bad_request)?;
         Ok(Self {
             title,
+            answer_details: super::answer_details::answer_detail_params(&answer_details),
             detail: self.detail.trim().chars().take(MAX_DETAIL_CHARS).collect(),
             command: self
                 .command
@@ -648,12 +665,16 @@ pub(crate) fn add(
     }
     let number = record.last.max(floor) + 1;
     record.last = number;
+    let answer_details =
+        super::answer_details::checked_answer_details(&new.answer_details, &new.answers)
+            .unwrap_or_default();
     let item = NeedsYouItem {
         tag: format!("Q{number}"),
         title: new.title,
         detail: new.detail,
         command: new.command,
         answers: new.answers,
+        answer_details,
         recommended: new.recommended,
         asked_at: at.to_string(),
         notified: false,
@@ -772,6 +793,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             if !item.recommended.is_empty() {
                 value["recommended"] = json!(item.recommended);
             }
+            if !item.answer_details.is_empty() {
+                value["answerDetails"] = json!(item.answer_details);
+            }
             if is_snooze_active(item.snoozed_until.as_deref()) {
                 if let Some(until) = &item.snoozed_until {
                     value["snoozedUntil"] = json!(until);
@@ -800,6 +824,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             if !item.answers.is_empty() {
                 value["answers"] = json!(item.answers);
+            }
+            if !item.answer_details.is_empty() {
+                value["answerDetails"] = json!(item.answer_details);
             }
             value
         }).collect::<Vec<_>>(),

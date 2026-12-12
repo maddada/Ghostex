@@ -306,6 +306,10 @@ pub struct WorkAsk {
     /// it. An answer now settles only the question it answers (`settle_answered_items`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_question: Option<bool>,
+    /// A short description per answer (`--answer-detail`), keyed by its label, shown behind an
+    /// "i" on that answer's button (session_needs_you/answer_details.rs). Additive.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub answer_details: std::collections::BTreeMap<String, String>,
 }
 
 impl WorkAsk {
@@ -2072,10 +2076,21 @@ pub fn mark_answer_list(answers: &[String], recommended: &str) -> String {
 }
 
 fn ask_value(ask: &WorkAsk) -> Value {
+    // Each choice carries its `--answer-detail` as `detail` when it has one; older clients read
+    // only `label` and `recommended`.
+    let mut answers = parse_answers(&ask.answers);
+    for choice in &mut answers {
+        if let Some(detail) = choice["label"]
+            .as_str()
+            .and_then(|label| ask.answer_details.get(label))
+        {
+            choice["detail"] = json!(detail);
+        }
+    }
     let mut out = json!({
         "tag": ask.tag,
         "text": ask.text,
-        "answers": parse_answers(&ask.answers),
+        "answers": answers,
         "holds": ask.holds,
         "open": ask.is_open(),
         "askedAt": ask.asked_at,
@@ -4346,6 +4361,13 @@ pub fn handle_work_request(
             if item.asks.iter().any(|ask| ask.is_open() && ask.tag == tag) {
                 return Err(bad(format!("{name} already asks {tag}.")));
             }
+            // `--answer-detail "<label>=<text>"`: one short description per answer (the why is at
+            // session_needs_you/answer_details.rs).
+            let answer_details = crate::session_needs_you::checked_answer_details(
+                &param_list(params, "answerDetails"),
+                &split_answers(&param_text(params, "answers").unwrap_or_default()),
+            )
+            .map_err(bad)?;
             let multiple = params.get("multiple").and_then(Value::as_bool) == Some(true);
             if multiple
                 && parse_answers(&param_text(params, "answers").unwrap_or_default()).len() < 2
@@ -4370,6 +4392,7 @@ pub fn handle_work_request(
                     .get("fromThread")
                     .and_then(|thread| serde_json::from_value(thread.clone()).ok()),
                 chat_question: Some(chat_question),
+                answer_details,
                 ..WorkAsk::default()
             });
             // CDXC:Coordinators 2026-11-25 WHY:

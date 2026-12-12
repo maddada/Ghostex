@@ -62,6 +62,12 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if !answers.is_empty() {
                 params.insert("answers".into(), json!(answers));
             }
+            // `--answer-detail "<label>=<text>"`, repeated: a short description per answer, shown
+            // behind an "i" on its button (gxserver checks the labels).
+            let details = repeated(rest, "answer-detail");
+            if !details.is_empty() {
+                params.insert("answerDetails".into(), json!(details));
+            }
         }
         "status" | "suggest" => {
             let title = parsed

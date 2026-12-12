@@ -16,6 +16,7 @@
 //! (the rows' command chip), server/src/ghostex_cli/needs_you.rs (the verbs),
 //! server/src/agents/ghostex_note.rs (`NEEDS_YOU_NOTE`).
 
+mod answer_details;
 mod api;
 mod runner;
 mod store;
@@ -27,6 +28,7 @@ pub(crate) const ASKS_GROUP_NAME: &str = "Pings";
 /// Full name of the Inbox dock in tooltips and notifications.
 pub(crate) const INBOX_FULL_NAME: &str = "Session Inbox";
 
+pub(crate) use answer_details::checked_answer_details;
 pub(crate) use api::{
     add_auto_status_note, add_auto_status_note_with_extras, add_ghostex_item, add_question_item,
     changed as notify_changed, drop_ghostex_item, ghostex_item_open, handle_needs_you_request,

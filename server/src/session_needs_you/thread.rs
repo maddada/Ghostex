@@ -96,6 +96,10 @@ pub(crate) fn add_for_thread(
             json!(mark_answer_list(&new.answers, &new.recommended)),
         );
     }
+    // Already checked against these answers by `NewItem::checked`, as `item ask` takes them.
+    if !new.answer_details.is_empty() {
+        params.insert("answerDetails".into(), json!(new.answer_details));
+    }
     params.insert(
         "fromThread".into(),
         json!(WorkThread {

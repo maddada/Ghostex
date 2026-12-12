@@ -174,6 +174,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "cb9bf571be4ecc42",
         changes: "- **Slim context floor & no raw image reads:** v2 coordinators no longer preload project `CLAUDE.md`/`AGENTS.md` (workers load it automatically; `rg` on demand), unused coding/subagent tools, non-connector MCPs, or unrelated skill listings (while keeping `/compact` and Ghostex connectors). Never call `Read` on screenshot/image files (`.png`, `.jpg`, `.webp`, `.gif`) in the coordinator: pass image paths straight into the worker thread's brief.\n- **Quieter wakes & delegated rebuilds:** delegate local rebuilds (`cargo xtask rebuild`), builds, tests, and CI/TestFlight watchers to a reusable worker thread instead of running background shells in your own session. Worker self-actions now persist across `gxserver` restarts and keep short post-done wrap-up turns quiet; local and remote polling/in-between turns and round-1 remote stall nudges stay in your passive digest without waking you; and multi-item batch/release waiters (`--on W1 --on W2`) wake you only once their last open wait clears.\n- **No proactive `--check` & plain 1-3 sentence replies:** never run `item list --check` proactively at turn end (Ghostex pushes real problems automatically, and items waiting on open Live pages, open asks, or unfinished child items no longer false-positive as \"In progress on you\"). Write 1-3 plain sentences with no legacy v1 emoji handover sections; core playbook trimmed under a 1,200-word cap.",
     },
+    CoordinatorRelease {
+        version: "2.23",
+        instructions: "8fe9e9f7b3dc83ce",
+        changes: "- **Answer descriptions:** `item ask` and `needs-you add` take `--answer-detail \"<label>=<one or two sentences>\"` (repeatable, up to 200 characters each) to explain an answer whose short label needs it; the user reads it behind a small \"i\" on that answer's button (hover on the computer, tap on the phone). Keep labels short and use it only where a choice needs explaining.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
