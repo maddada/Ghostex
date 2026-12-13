@@ -69,6 +69,7 @@ fn simple(program: &str, operation: &str, name: &str) -> String {
     invocation(program, vec![operation.into(), name.into()], HashMap::new())
 }
 
+#[allow(dead_code)]
 pub(crate) fn list_command(program: &str, short: bool) -> String {
     invocation(
         program,
@@ -313,6 +314,7 @@ fn startup_from_environment(startup: &str, environment: &mut HashMap<String, Str
     )
 }
 
+#[allow(dead_code)]
 pub(crate) fn process_snapshot_command(program: &str) -> String {
     invocation(program, vec!["process-snapshot".into()], HashMap::new())
 }
