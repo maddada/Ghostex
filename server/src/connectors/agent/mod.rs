@@ -26,8 +26,9 @@ pub(crate) use cards::{
     release_waiting_card as release_waiting_connector_card,
 };
 pub(crate) use launch::{
-    acp_connector_mcp_servers, native_connector_tool_args, opencode_connector_config_content,
-    with_connector_tools, CONNECTORS_MCP_SERVER_NAME,
+    acp_connector_mcp_servers, cli_connector_tool_args, full_gbot_terminal,
+    native_connector_tool_args, opencode_connector_config_content, with_connector_tools,
+    CODEX_GBOT_CONNECTOR_APPROVAL, CONNECTORS_MCP_SERVER_NAME,
 };
 pub(crate) use revision::{bump_tools_revision, tools_revision};
 pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;

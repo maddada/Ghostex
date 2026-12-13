@@ -456,6 +456,7 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                 }
             }
             "--gbot-chat" => profile.gbot_chat = true,
+            "--full-gbot-connectors" => profile.full_gbot_connectors = true,
             "--gbot-api-chat" => profile.gbot_api_chat = true,
             "--gbot-computer-use-off" => profile.gbot_computer_use_off = true,
             "--lean-worker" => profile.lean_worker = true,

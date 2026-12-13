@@ -267,7 +267,7 @@ fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
     format!("- {name}: {}", parts.join(" — "))
 }
 
-/// The key of the new page's free note box, as the kit picks it (kit.rs `notesKey`).
+/// The key of the new page's free note box, as the kit picks it (kit/setup.js `notesKey`).
 fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
     if record.get("awaitsSeen").and_then(Value::as_bool) == Some(true) {
         return SEEN_REPLY.to_string();

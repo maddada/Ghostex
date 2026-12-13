@@ -236,7 +236,7 @@ pub(crate) const PAGE_STATE_MARKER: &str = "<!--gx-page-state-->";
 /// one, and `ghostex.submit(answers)` (the kit's Send, or a page's own script) shows the answers
 /// as JSON with Copy and Download .json instead of sending them (`ghostex.exported` tells a page
 /// it is one). The JSON carries the page's id and title, the time, the answers under the keys Send
-/// posts, and the kit's per-question detail (`__ghostexKit.describe`, kit.rs); import.rs reads it.
+/// posts, and the kit's per-question detail (`__ghostexKit.describe`, kit/setup.js); import.rs reads it.
 ///
 /// A page written without the v2 marker (version.rs) gets `oldLayout` in that state and shows a
 /// one-line notice at the top of the page saying an older visuals guide made it, until the
