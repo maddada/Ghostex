@@ -2,6 +2,7 @@ pub(crate) mod account_login;
 mod account_login_codex;
 mod accounts;
 mod accounts_hub;
+mod accounts_hub_setup;
 pub mod acp_agents;
 pub mod actions;
 mod agent_cli;

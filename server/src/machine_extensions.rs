@@ -57,7 +57,7 @@ pub(crate) fn may_switch(caller: &Principal) -> bool {
 /// connected computer's call counts only when the owner's app connected it here
 /// (`app_connected`), not only vouched for by its relay: a server link (`ghostex computers add`)
 /// was approved only to link the two computers' agents.
-fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -> bool {
+pub(crate) fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -> bool {
     match caller {
         Principal::Peer { server_id, .. } => {
             params.get(RELAYED_FROM_USER) == Some(&Value::Bool(true))
@@ -67,15 +67,22 @@ fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -> bool {
     }
 }
 
-/// Drops any `relayedFromUser` a caller put in a `/api/machineExtensions` body, then sets it for a
-/// connected computer's call that carries [`RELAYED_FROM_USER_HEADER`] (route_http/dispatch.rs).
+/// The routes a computer's relay vouches for when one of the user's own callers there sent the
+/// call: these switches, and setting up a CLIProxyAPI hub (accounts/hub/setup/).
+pub(crate) fn takes_relayed_user(path: &str) -> bool {
+    path == MACHINE_EXTENSIONS_ENDPOINT || path == crate::accounts::hub::setup::ENDPOINT
+}
+
+/// Drops any `relayedFromUser` a caller put in the body of a route [`takes_relayed_user`] names,
+/// then sets it for a connected computer's call that carries [`RELAYED_FROM_USER_HEADER`]
+/// (route_http/dispatch.rs).
 pub(crate) fn mark_relayed_from_user(
     caller: &Principal,
     path: &str,
     headers: &axum::http::HeaderMap,
     body: &mut Value,
 ) {
-    if path != MACHINE_EXTENSIONS_ENDPOINT {
+    if !takes_relayed_user(path) {
         return;
     }
     let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) else {
@@ -253,6 +260,14 @@ async fn set(
             message: REFUSAL.to_string(),
         });
     }
+    apply(state, &id, on).await?;
+    Ok(status(state))
+}
+
+/// Saves switch `id` as `on` and waits until the settings file says so, with a security-log
+/// entry. The caller has already checked who asked.
+pub(crate) async fn apply(state: &AppState, id: &str, on: bool) -> Result<(), DomainStateError> {
+    let id = id.to_string();
     let patch = switch_patch(&id, on)?;
     let mut payload = Map::new();
     payload.insert("patch".into(), Value::Object(patch.clone()));
@@ -294,7 +309,7 @@ async fn set(
         });
     }
     audit(&id, on, crate::audit::Outcome::Done);
-    Ok(status(state))
+    Ok(())
 }
 
 pub(crate) async fn dispatch(

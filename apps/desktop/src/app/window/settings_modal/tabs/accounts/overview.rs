@@ -206,7 +206,13 @@ impl AccountsTab {
     ) -> AnyElement {
         let card = matches!(
             self.pane,
-            Some(Pane::Hub(_) | Pane::HubAccount(_) | Pane::AddHub | Pane::AddUsage(_))
+            Some(
+                Pane::Hub(_)
+                    | Pane::HubAccount(_)
+                    | Pane::AddHub
+                    | Pane::SetUpHub
+                    | Pane::AddUsage(_)
+            )
         );
         let (label, target) = match back {
             Some((label, pane)) => (label, Some(pane)),
@@ -325,6 +331,7 @@ impl AccountsTab {
                 self.render_add_usage_pane(p, provider, window, cx)
             }
             Pane::AddHub => self.render_add_hub_pane(p, window, cx),
+            Pane::SetUpHub => self.render_hub_setup_pane(p, cx),
             Pane::Hub(id) => match data.hub(id) {
                 Some(hub) => self.render_hub_pane(p, &hub, window, cx),
                 None => div().into_any_element(),

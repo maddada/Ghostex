@@ -92,7 +92,7 @@ impl Hub {
     fn custom_label(&self) -> String {
         text(&self.raw, "customLabel")
     }
-    fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         text(&self.raw, "url")
     }
     fn host(&self) -> String {
@@ -478,6 +478,19 @@ impl AccountsTab {
             |page: &mut Self, window, cx| page.open_cliproxy_guide(window, cx),
             cx,
         );
+        let set_up_btn = settings_sized_button(
+            p,
+            "accounts-hub-add-set-up",
+            "Let Ghostex set it up",
+            Some("modals/settings/server.svg"),
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            |page: &mut Self, _window, cx| page.open_hub_setup(cx),
+            cx,
+        );
         v_flex()
             .id("accounts-hub-add-pane")
             .w_full()
@@ -498,6 +511,7 @@ impl AccountsTab {
                             .text_color(hsla(p.foreground))
                             .child(ghostex_i18n::tr("Add a CLIProxyAPI hub")),
                     )
+                    .child(set_up_btn)
                     .child(guide_btn),
             )
             .child(muted(p, "Point Ghostex at a CLIProxyAPI instance running on your always-on machine. With a management key, Ghostex enables session affinity by default (for prompt caching) and lets you sign in, check status/cooldowns, and remove Claude and Codex accounts here."))
@@ -1138,7 +1152,12 @@ impl AccountsTab {
         None
     }
 
-    fn start_hub_oauth(&mut self, hub_id: String, provider: &'static str, cx: &mut Context<Self>) {
+    pub(crate) fn start_hub_oauth(
+        &mut self,
+        hub_id: String,
+        provider: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         if !matches!(provider, "claude" | "codex") {
             return;
         }
