@@ -15,6 +15,7 @@ mod antigravity_sign_in;
 mod claude_ai_wait;
 pub(crate) mod client;
 mod cliproxy_guide;
+mod computers;
 mod connect;
 pub(crate) mod current_chat;
 pub(crate) mod data;
@@ -164,6 +165,9 @@ pub(crate) struct AccountsTab {
     pub(crate) rules_provider: &'static str,
     /// The agents whose Install & sign in waits for its install to open the browser.
     pub(crate) install_then_sign_in: HashSet<&'static str>,
+    /// Every other computer's accounts as an account's Computers list last read them, by
+    /// computer (`local` for this one), with when the read started (`computers.rs`).
+    pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
 }
 
 /// Where the page's machine pick stands.
@@ -299,6 +303,7 @@ impl AccountsTab {
             view: AccountsView::Overview,
             rules_provider: "claude",
             install_then_sign_in: HashSet::new(),
+            computer_reads: HashMap::new(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -330,6 +335,17 @@ impl AccountsTab {
         {
             page.pane = Some(Pane::Account(account_id.clone()));
             page.pending_reconnect = Some(account_id);
+        }
+        // A computer row's settings button in the usage pop-up opens that account's page on that
+        // computer, its usage there included.
+        if let Some(account_id) = page
+            .store
+            .read(cx)
+            .request()
+            .initial_accounts_account
+            .clone()
+        {
+            page.pane = Some(Pane::Account(account_id));
         }
         // Back to Settings after a claude.ai sign-in returns to that account.
         if let Some(account_id) = claude_ai_wait::take_reopen_account() {

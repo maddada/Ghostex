@@ -70,8 +70,24 @@ fn checked_host(host: &str) -> Result<String, String> {
     Ok(url.origin().ascii_serialization())
 }
 
+// Serialize starting a hosted login with the owner's choice. A hosted
+// request cannot pass its preflight while a local pin is being written.
+fn change_guard() -> std::sync::MutexGuard<'static, ()> {
+    static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    CHANGING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Starts `executor login` (to `host`, else hosted Executor) and returns its page and code.
 pub(crate) fn sign_in(host: Option<&str>) -> Result<Value, String> {
+    let _change = change_guard();
+    if matches!(
+        super::local::choice(),
+        super::local::Choice::Pinned | super::local::Choice::Unreadable
+    ) {
+        return Err("Local Executor is selected or its choice cannot be read. Only the owner can stop local use before a hosted login.".into());
+    }
     let found = cli::find()
         .filter(|found| found.usable())
         .ok_or("Install the Executor CLI first, then sign in.")?;
@@ -134,7 +150,12 @@ fn on_this_computer(host: &str) -> bool {
 /// Picks This computer (a Local Executor, no sign-in) for agents' Executor tools, or forgets it.
 /// The relay restarts, so the next call reaches the new place.
 pub(crate) fn use_this_computer(local: bool) -> Result<(), String> {
+    let _change = change_guard();
     if local {
+        if signing_in() {
+            return Err("Finish the pending Executor sign-in first.".into());
+        }
+        super::local::check_service(false)?;
         cli::find()
             .filter(|found| found.usable())
             .ok_or("Install the Executor CLI first, then pick This computer.")?;
@@ -153,9 +174,16 @@ pub(crate) fn cancel_sign_in() {
 
 /// `executor logout`: the CLI forgets its sign-in, for Ghostex and every other harness.
 pub(crate) fn sign_out() -> Result<(), String> {
+    let _change = change_guard();
     stop_login(&login_key());
     // This computer has nothing to sign out of: forgetting the choice is its Sign out.
-    if super::local::chosen() && status::snapshot().signed_in().is_none() {
+    let choice = super::local::choice();
+    if choice == super::local::Choice::Unreadable {
+        return Err("Cannot read the Executor choice. Nothing was signed out.".into());
+    }
+    if choice == super::local::Choice::Pinned
+        || (choice == super::local::Choice::Legacy && status::snapshot().signed_in().is_none())
+    {
         super::local::choose(false)?;
         super::relay::stop();
         status::refresh_now();

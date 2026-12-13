@@ -1416,7 +1416,7 @@ impl NativeChatView {
                 .map_or(recent.len(), |shown| shown as usize);
             for (idx, row) in recent.iter().take(shown).enumerate() {
                 if text(row, "kind") == "finished" {
-                    body = body.child(self.dock_group_row(row, p, cx));
+                    body = body.child(self.dock_group_row(&recent_row_look(row), p, cx));
                     continue;
                 }
                 let key = text(row, "key");
@@ -2249,6 +2249,11 @@ impl NativeChatView {
             } else {
                 (icon.into(), color)
             };
+        let color = if row[RECENT_ROW_FLAG] == true {
+            p.card_muted
+        } else {
+            color
+        };
         // An answered approval's row says so quietly for its few seconds (gx-chat-core
         // extras/dock_approvals.rs).
         let settled = row["settled"] == true;
@@ -5183,4 +5188,17 @@ pub(super) fn dock_header_end(
                 ),
         )
         .into_any_element()
+}
+
+/// Marks a row drawn under the Recent header, whose icon takes the Recent count's gray.
+///
+/// CDXC:Coordinators 2026-12-14 DECISION: User: "color icons under Recent as gray please" (they were green); Finished's row icons take its count's green instead (inbox_statuses.rs).
+const RECENT_ROW_FLAG: &str = "__recentRow";
+
+fn recent_row_look(row: &Value) -> Value {
+    let mut row = row.clone();
+    if let Some(map) = row.as_object_mut() {
+        map.insert(RECENT_ROW_FLAG.to_string(), Value::Bool(true));
+    }
+    row
 }

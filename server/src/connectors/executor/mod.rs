@@ -9,7 +9,11 @@ mod legacy;
 mod local;
 mod paths;
 mod relay;
+mod request;
+pub(crate) use request::request_setup;
+mod setup;
 mod signin;
+pub(crate) use setup::setup;
 mod status;
 
 pub(crate) use legacy::remove as remove_old_executor;

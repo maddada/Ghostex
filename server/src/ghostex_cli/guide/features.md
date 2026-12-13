@@ -2883,8 +2883,8 @@ box's More actions puts a Side Chat pill in the chat box (typing `/btw` or `/sid
 on its own and pressing Enter does the same); sending a message with the pill, or
 typing `/btw <question>` or `/side <question>`, forks the session into a side chat
 that starts with that question, even while the main agent is still working. The main agent never sees it. A side chat knows the conversation up to
-that point, works in the same folder, and starts in ask-before-edits (Manual for
-Claude, Ask for approval for Codex) whatever mode the main session runs in. It
+that point, works in the same folder, and runs with the main session's permissions (never
+more), so it asks about exactly what the main session would ask about. It
 opens as a tab in the side panel (its own chat screen on the phone), and you can
 keep talking in it. Side chats are not sessions in the sidebar: the main chat's
 **Side chats** pill, in the strip at the top of the chat box, lists them, and its
@@ -4456,6 +4456,16 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
+When an account saved on several computers is signed out on one of them, its
+meter gets an amber dot and its usage pop-up opens with a **Computers** card:
+one row per computer, with **Sign in** on each one where it is signed out, and
+a settings button on every row that opens Settings > Accounts on that account
+on that computer. If you don't use the account on a computer, open the account
+in Settings > Accounts and press **Don't use there** on that computer under
+**Computers**: it stops warning until the account signs in there again.
+**Use here again** undoes it. When new sessions of that agent start on a
+CLIProxyAPI hub, the pop-up shows no Computers card, since you sign in once in
+the hub for every computer.
 Choose **Paused** under **Use this account** to hide the account from the
 sidebar immediately. Ghostex keeps the login in Settings, stops checking usage
 and skips it for new chats and switches. Open chats keep running. If you pinned
@@ -5091,12 +5101,18 @@ agent, at the end of the list, adds your own command or a variant of a built-in
 agent: Works like gives it that agent's logo, chat view, resume hook and
 permission handling. A custom agent that works like OMP runs its own Command in
 Native mode too (`omp --profile work` starts `omp --profile work acp`), and it starts
-on the model its command picks, not the last one picked for OMP; other agents use
-their own Native start, so keep a custom agent with a wrapper or extra flags on
-Terminal-based. A custom Claude agent keeps the `CLAUDE_CONFIG_DIR` its command
+on the model its command picks, not the last one picked for OMP. A custom agent
+that works like Claude and whose command starts your own wrapper (a program not
+named `claude`, for example an account switcher, `~/bin/claude-work`) runs that whole command in
+Native mode too, with its variables and flags, followed by Claude's Native
+flags, so the wrapper must pass its arguments on to `claude` and print nothing
+of its own. A shell alias or function can't run there, so make it a script and
+give its full path. Other agents use their own Native start, which skips a
+custom agent's wrapper or extra flags. A custom Claude agent keeps the `CLAUDE_CONFIG_DIR` its command
 sets in Native mode too (`CLAUDE_CONFIG_DIR=~/.claude-profiles/work claude`), so a
 separate Claude profile, with its own login, rules, hooks, skills and memory, runs
-Native; other variables in front of the command are still skipped there. In a remote computer's project, a custom agent starts as
+Native; when the command starts `claude` itself, other variables in front of it
+are still skipped there. In a remote computer's project, a custom agent starts as
 the built-in agent it works like (or whose command it runs), with that
 computer's own command; a custom command that is no built-in agent runs only on
 this computer. Custom agents can be turned off, or deleted from their
@@ -10784,25 +10800,29 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   added in Settings › Connectors, and removing one is yours there too (or
   from a terminal outside Ghostex on a computer where the app holds no
   owner key yet). The map shows each connection by its name.
-- Executor is the second way Connectors links apps, next to Composio, through
-  the Executor CLI installed on this computer (Executor 2; Ghostex uses the
-  one on your PATH or in `~/.executor` and never downloads its own copy).
-  Its one sign-in is the computer's: every workspace's agents and every other
-  harness that uses the CLI share it. Install in Settings › Connectors runs
-  Executor's own installer, Sign in signs the CLI in to executor.sh (it shows
-  a code and opens your browser; Self-hosted… takes the https address of your
-  own Executor), and Sign out signs it out for everything on the computer.
-  For a Local Executor (Executor's own service running on this computer,
-  `executor serve`, which has no sign-in), pick This computer instead (or run
-  `ghostex connectors executor this-computer`): agents then use it without a
-  sign-in, and Stop using (or `sign-out`) stops that. Otherwise, until the CLI
-  is signed in, agents get no Executor tools. Apps and
-  their accounts are added in Executor itself (Manage in Executor in Settings
-  > Connectors opens it); agents reach them only through Ghostex's
+- Ask for Executor from a chat running on your main computer for connectors.
+  Check its name and ID with `ghostex connectors main`. For local apps run
+  `ghostex connectors executor setup --server-id <id> --local`. Confirm the
+  computer and all-workspace change with your device lock in the Ghostex app on
+  an owner computer (the phone can't approve this yet). Deny cancels. The
+  request expires in ten minutes.
+  If Executor 2 is missing, run setup without a mode for a separate signed
+  installation, then ask for Local. Only use `--hosted` for executor.sh.
+- Executor and Composio are separate ways to connect apps. Ghostex uses the
+  computer's Executor 2 CLI from PATH or its installer folder. Choosing Local
+  pins Ghostex to this hub's loopback service for all workspaces. It starts
+  when needed and may download dependencies. No hosted login is needed.
+  Existing hosted credentials stay in place for other CLI clients. Stopping
+  local use can restore the hosted account. Check `local`, `usable` and
+  `appsError` with `ghostex connectors executor status`. A local dashboard
+  address only works on the hub itself.
+- Hosted Executor uses the computer's shared CLI sign-in. Match the code on
+  executor.sh and select Model for approvals. Signing out of a hosted account
+  also signs out other users of this CLI. Local and hosted apps and provider
+  accounts are separate. Add them in Executor. Agents use Ghostex's
   `executor_*` tools, so Ghostex's cards and rules answer Executor's
   approvals. `ghostex connectors executor` shows the CLI's version, sign-in,
-  approval mode and apps; Ghostex needs Executor's model approval mode, the
-  default. Apps the old built-in Executor had are listed once, so you can add
+  approval mode and apps. Hosted accounts need Model approval mode. Apps the old built-in Executor had are listed once, so you can add
   them again in Executor; their data is deleted after 30 days or with Remove.
   Rules set for the old built-in Executor's tools were dropped when Ghostex
   moved to the CLI, so they don't carry over to an app of the same name.

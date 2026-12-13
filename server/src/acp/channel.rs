@@ -2596,7 +2596,6 @@ pub(crate) async fn execute_switch_to_acp(
             );
         }
         let force_ask = crate::coordinators::is_read_only_thread(Some(&runtime_settings))
-            || crate::side_chats::parent_of(&session).is_some()
             || crate::agents::is_gbot_api_chat(Some(&runtime_settings));
         let has_stored_level = runtime_settings
             .get(super::SESSION_ACP_APPROVAL_LEVEL_KEY)

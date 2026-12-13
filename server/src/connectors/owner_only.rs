@@ -47,7 +47,7 @@ pub(crate) fn refused_for_agents(path: &str, params: &Map<String, Value>) -> Opt
     }
     if path == "/api/signInExecutorCli" {
         if params.get("local").and_then(Value::as_bool) == Some(true) {
-            return Some("Only the user picks This computer for Executor. Open it for them with `ghostex connectors open executor`.".to_string());
+            return Some("Only the owner can pick This computer directly. Ask from a chat on the connectors hub with `ghostex connectors executor setup --server-id <id> --local`.".to_string());
         }
         if !text("host").is_empty() {
             return Some("Only the user signs Executor in to a self-hosted address. Open it for them with `ghostex connectors open executor`, or sign in to executor.sh with `ghostex connectors executor sign-in`.".to_string());
@@ -56,6 +56,9 @@ pub(crate) fn refused_for_agents(path: &str, params: &Map<String, Value>) -> Opt
     }
     if !OWNER_ONLY.contains(&path) {
         return None;
+    }
+    if path == "/api/installExecutorCli" {
+        return Some("Only the owner can install Executor directly. On the main computer for connectors, ask for a one-time approval with `ghostex connectors executor setup --server-id <id>`. Check the computer first with `ghostex connectors main`.".into());
     }
     let (what, section) = match path {
         "/api/setConnectorRule" => ("Ask / Allow / Never rules are", "rules"),
@@ -66,10 +69,7 @@ pub(crate) fn refused_for_agents(path: &str, params: &Map<String, Value>) -> Opt
         p if p == super::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT => {
             ("Adding a server to a Claude login is", "map")
         }
-        _ => (
-            "Installing, signing out and cleaning up Executor are",
-            "executor",
-        ),
+        _ => ("Signing out and cleaning up Executor are", "executor"),
     };
     Some(format!(
         "{what} the user's, in Settings > Connectors in the Ghostex app. Open it for them with `ghostex connectors open {section}`."

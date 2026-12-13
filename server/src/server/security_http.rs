@@ -8,6 +8,8 @@
 //! - `/api/listApproverKeys` → `{ keys }`; `/api/removeApproverKey` `{ keyId }` (owner's devices).
 //! - `/api/enrollApproverKey`: Phase 2.
 
+mod executor_approval;
+
 use axum::http::StatusCode;
 use ghostex_gx_protocol::approval::{
     ApproveApprovalParams, DenyApprovalParams, ReadApprovalParams, APPROVAL_DENIED_ERROR,
@@ -745,14 +747,13 @@ fn handle(
             Ok(answer)
         }
         security::APPROVALS_APPROVE_ENDPOINT => {
-            // Plain: the click of one of your devices (the route needs `DecideApprovals`). An
-            // older app's `keyId` and signature are accepted and not checked (CDXC:Security
-            // 2026-11-10 in security/policy.rs).
+            // Executor requires a signed decision even on a plain-approval server.
+            // Older clients keep the same approval flow for every other action.
             let ApproveApprovalParams {
                 id,
                 key_id,
                 understands,
-                ..
+                signature,
             } = parse(params)?;
             // A new device, a terminal's pairing code or another owner: only the door's keepers
             // (CDXC:Security 2026-11-16 in security/policy.rs).
@@ -787,11 +788,26 @@ fn handle(
                         asked.action
                             == ghostex_gx_protocol::approval::SensitiveAction::AddApproverKey
                     });
-            let request = security
+            let executor_setup = security
                 .approvals
-                .approve_plain_understanding(&id, caller, now, own_ok, &understands)
-                .map_err(|error| approval_error(&error))?;
-            let key_id = if key_id.is_empty() {
+                .read(&id, caller, now)
+                .filter(|asked| asked.action.is_executor_setup());
+            let request = if let Some(card) = &executor_setup {
+                executor_approval::verify(state, caller, card, &signature)?;
+                security
+                    .approvals
+                    .approve_executor(card, caller, security::now_ms())
+            } else {
+                security.approvals.approve_plain_understanding(
+                    &id,
+                    caller,
+                    now,
+                    own_ok,
+                    &understands,
+                )
+            }
+            .map_err(|error| approval_error(&error))?;
+            let key_id = if key_id.is_empty() || executor_setup.is_some() {
                 caller.kind().to_string()
             } else {
                 key_id

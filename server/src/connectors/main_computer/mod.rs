@@ -24,6 +24,12 @@ mod peer;
 mod pick;
 mod watch;
 
+/// Executor setup never follows a main-computer redirect.
+pub(super) fn other_main(state: &crate::server::AppState) -> Option<String> {
+    let main = pick::main_computer(state);
+    (!main.this_computer).then_some(main.name)
+}
+
 pub(crate) use forward::{finish_oauth_elsewhere, run_settings_action, source, workspace_tools};
 pub(crate) use peer::{handle_connectors_remote, CONNECTORS_REMOTE_ENDPOINT};
 pub(crate) use pick::{

@@ -712,8 +712,8 @@ pub fn usage() -> String {
             "What a workspace does when an agent's connector call would send, post, change or delete something: ask on a card in the session (the default), allow it, or never run it, for every call or one tool",
         ),
         format_help_command(
-            "connectors executor [status] | install | sign-in [--host <url>] [--no-open] | this-computer | sign-out | remove-old",
-            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, use a Local Executor on this computer without signing in (this-computer; sign-out stops using it), and remove what the old built-in Executor left. Add apps and their accounts in Executor itself. Agents may only sign in to executor.sh; the rest is the user's, in Settings > Connectors",
+            "connectors executor [status] | setup --server-id <id> [--local | --hosted] [--cancel <request-id>] | install | sign-in [--host <url>] [--no-open] | this-computer | sign-out | remove-old",
+            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, use a Local Executor on this computer without signing in (this-computer; sign-out stops using it), and remove what the old built-in Executor left. Add apps and their accounts in Executor itself. On the main computer for connectors, setup alone asks for installation only if missing. Use --local for a separate owner-approved switch to this hub’s local apps without signing out. Only --hosted offers executor.sh login. No custom host or command",
         ),
         format_help_command(
             "connectors main [auto|this|<computer>]",

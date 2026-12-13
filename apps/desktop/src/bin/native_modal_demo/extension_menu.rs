@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, Hsla, Image, ImageFormat, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, div, px, rgb, svg,
+    ParentElement as _, Render, Styled as _, Window, div, px, rgb,
 };
 use gpui_component::Side;
 use gpui_component::menu::{PopupMenu, PopupMenuAppearance, PopupMenuItem};
@@ -37,9 +37,8 @@ fn titlebar_button_hover_color() -> Hsla {
 fn titlebar_active_segment_color() -> Hsla {
     titlebar_overlay_base().opacity(0.11).into()
 }
-fn titlebar_svg_icon(path: &'static str, icon_size: f32, color: Hsla) -> impl IntoElement {
-    svg().size(px(icon_size)).path(path).text_color(color)
-}
+// The same stand-in every preview shares, so the row file's `super::*` and `crate::*` agree.
+use crate::app::helpers::titlebar_svg_icon;
 fn titlebar_tooltip(
     text: impl Into<gpui_component::text::Text>,
     window: &mut Window,

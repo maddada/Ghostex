@@ -215,12 +215,21 @@ fn cli_error(stdout: &str) -> Option<(String, String)> {
     ))
 }
 
-fn run_json(executable: &Path, args: &[&str]) -> Result<Value, (Option<String>, String)> {
+fn run_json(
+    executable: &Path,
+    args: &[&str],
+    local: bool,
+) -> Result<Value, (Option<String>, String)> {
     let host = args
         .windows(2)
         .find(|pair| pair[0] == "--host")
         .map(|pair| pair[1]);
     let mut command = command(executable, host);
+    let _client = if local {
+        Some(super::local::isolate(&mut command).map_err(|e| (None, e))?)
+    } else {
+        None
+    };
     command.args(args);
     let output = match output_within(command, NETWORK_TIMEOUT) {
         Ok(output) => output,
@@ -238,6 +247,9 @@ fn run_json(executable: &Path, args: &[&str]) -> Result<Value, (Option<String>, 
         }
     };
     if output.status.success() {
+        if local {
+            super::local::check_service(true).map_err(|e| (None, e))?;
+        }
         return serde_json::from_str(output.stdout.trim()).map_err(|_| {
             (
                 None,
@@ -259,7 +271,7 @@ fn run_json(executable: &Path, args: &[&str]) -> Result<Value, (Option<String>, 
 
 /// The CLI's sign-in: `Ok(None)` when it has none, an error when it couldn't be read.
 pub(super) fn whoami(executable: &Path) -> Result<Option<Whoami>, String> {
-    match run_json(executable, &["whoami"]) {
+    match run_json(executable, &["whoami"], false) {
         Ok(value) => Ok(Some(Whoami {
             host: value
                 .get("host")
@@ -299,7 +311,7 @@ pub(super) fn apps(executable: &Path, host: Option<&str>) -> Result<Vec<App>, St
     if let Some(host) = host {
         args.extend(["--host", host]);
     }
-    let value = run_json(executable, &args).map_err(|(_, m)| m)?;
+    let value = run_json(executable, &args, host.is_none()).map_err(|(_, m)| m)?;
     let list = match &value {
         Value::Array(items) => items.clone(),
         other => other

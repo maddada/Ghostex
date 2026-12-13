@@ -34,6 +34,7 @@ mod app_update;
 mod computer_icon;
 mod current_machine;
 mod easy_connect;
+mod machine_dialog_list;
 mod machines;
 mod model;
 mod pair_again;
