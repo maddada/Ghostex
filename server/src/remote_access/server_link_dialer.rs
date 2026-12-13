@@ -66,6 +66,14 @@ pub(crate) fn uses_live_tunnel(server_id: &str, base_url: &str) -> bool {
         .is_some_and(|tunnel| base_url == format!("http://127.0.0.1:{}", tunnel.local_port))
 }
 
+pub(crate) fn diagnostic_address(server_id: &str) -> Option<String> {
+    live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(server_id)
+        .map(|tunnel| format!("http://127.0.0.1:{}", tunnel.local_port))
+}
+
 fn polls() -> &'static Mutex<HashMap<String, Instant>> {
     static POLLS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     POLLS.get_or_init(|| Mutex::new(HashMap::new()))

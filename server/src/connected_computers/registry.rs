@@ -166,6 +166,8 @@ enum GrantIssuer {
 #[derive(Default)]
 struct Registry {
     computers: BTreeMap<String, ConnectedComputer>,
+    // Diagnostic addresses only. Never cache a second grant, or change relay selection.
+    tunnels: BTreeMap<String, (String, String, Instant)>,
     grants: BTreeMap<String, PeerGrant>,
     /// Computers this computer's own desktop app turned Agent access off for, until when (renewed
     /// while the app keeps renewing them).
@@ -335,6 +337,16 @@ pub(crate) fn register(registration: Registration) -> bool {
         (String::new(), String::new())
     };
     let (server_id, name) = (registration.server_id.clone(), registration.name.clone());
+    if !agent_access || waiting.is_some() {
+        registry.tunnels.retain(|_, (id, _, _)| id != &server_id);
+    } else if registration.owner && registration.direction == Direction::Outbound {
+        if let Some(mid) = registration.machine_id.as_ref() {
+            registry.tunnels.insert(
+                mid.clone(),
+                (server_id.clone(), base_url.clone(), now + registration.ttl),
+            );
+        }
+    }
     registry.computers.insert(
         registration.server_id.clone(),
         ConnectedComputer {
@@ -493,12 +505,14 @@ pub(crate) fn revoke_grant(server_id: &str, deny: bool, ttl: Duration) -> bool {
             Instant::now() + ttl.clamp(Duration::from_secs(10), MAX_REGISTRATION_TTL),
         );
     }
+    registry.tunnels.retain(|_, (id, _, _)| id != server_id);
     registry.grants.remove(server_id).is_some()
 }
 
 /// Forgets a computer and the token it was given, so its agents are refused from now on.
 pub(crate) fn unregister(server_id: &str) -> bool {
     let mut registry = registry();
+    registry.tunnels.retain(|_, (id, _, _)| id != server_id);
     let had_grant = registry.grants.remove(server_id).is_some();
     registry.computers.remove(server_id).is_some() || had_grant
 }
@@ -579,6 +593,7 @@ fn prune(registry: &mut Registry, now: Instant) {
         .computers
         .retain(|_, computer| computer.expires_at > now);
     registry.grants.retain(|_, grant| grant.expires_at > now);
+    registry.tunnels.retain(|_, (_, _, expires)| *expires > now);
     registry.denied.retain(|_, until| *until > now);
 }
 
@@ -591,7 +606,23 @@ fn new_peer_token() -> String {
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
     let mut registry = registry();
+    registry.tunnels.clear();
     registry.computers.clear();
     registry.grants.clear();
     registry.denied.clear();
+}
+
+// CDXC:RemoteMachines 2026-12-13 WHY: two saved machines may reach one server.
+// Give diagnostics its other live loopback address only while the current grant
+// permits it. Do not pass a token to this path, even if a port has been reused.
+pub(super) fn diagnostic_tunnel(mid: &str) -> Option<(String, String)> {
+    let mut r = registry();
+    prune(&mut r, Instant::now());
+    let (sid, url, _) = r.tunnels.get(mid)?;
+    let current = r.computers.get(sid)?;
+    (current.agent_access
+        && current.waiting.is_none()
+        && !r.denied.contains_key(sid)
+        && current.base_url != *url)
+        .then(|| (sid.clone(), url.clone()))
 }

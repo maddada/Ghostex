@@ -116,6 +116,16 @@ impl GhostexGpuiApp {
                 target,
                 key_installed,
             } => {
+                let existing = shared_settings::shared_sidebar_settings_snapshot()
+                    .object()
+                    .get("remoteMachines")
+                    .and_then(Value::as_array)
+                    .is_some_and(|saved| {
+                        saved.iter().any(|m| {
+                            m["transport"] == "easyConnect"
+                                && m["easyConnectAddress"] == target.address
+                        })
+                    });
                 let id = self.save_easy_connect_machine(
                     &EasyConnectMachine {
                         name: target.name,
@@ -126,6 +136,9 @@ impl GhostexGpuiApp {
                     cx,
                 );
                 self.update_connect_window_in(cx, |modal, window, cx| {
+                    if existing {
+                        modal.keep_saved_direction();
+                    }
                     modal.join_saved(id, key_installed, window, cx)
                 });
             }
@@ -424,13 +437,13 @@ impl GhostexGpuiApp {
                     .map_err(|error| error.to_string())?;
                     match answer.get("status").and_then(Value::as_str) {
                         Some("approved") => {
-                            return if answer.get("machineAdded").and_then(Value::as_bool)
-                                == Some(true)
-                            {
-                                Ok(())
-                            } else {
-                                Err(format!("Open Ghostex on {name}, then click Try again."))
-                            };
+                            if answer.get("machineAdded").and_then(Value::as_bool) != Some(true) {
+                                return Err(format!("Open Ghostex on {name}, then click Try again."));
+                            }
+                            if answer.get("sshKeyInstalled").and_then(Value::as_bool) != Some(true) {
+                                return Err(format!("{name} saved this computer but could not confirm its login key. Finish signing in on {name}, or update Ghostex and try again."));
+                            }
+                            return Ok(());
                         }
                         Some("pending") => {}
                         Some("denied") => {

@@ -1,6 +1,7 @@
 //! Connected computers: the computers this one's agents can start, message and read sessions on
 //! (and that can do the same here), reached over the desktop app's connection to them.
 
+pub(crate) mod agent_trial;
 pub(crate) mod checks;
 mod coordinator_calls;
 mod held_sends;

@@ -362,6 +362,11 @@ pub(crate) struct GpuiConnectDeviceWindow {
     code_error: Option<String>,
     /// The pairing this computer started by entering another computer's code.
     join: Option<JoinFlow>,
+    // Local to this pairing window. Never migrate a saved computer when opening Settings.
+    both_ways: bool,
+    pub(crate) pairing_more: bool,
+    pub(crate) pairing_info: bool,
+    start_return: bool,
     join_polling: Option<Task<()>>,
     join_poll_in_flight: bool,
     /// Asks left in which a failure is the attempt before the new one (computer_way.rs).
@@ -412,6 +417,10 @@ impl GpuiConnectDeviceWindow {
             computer_inputs,
             code_error: None,
             join: None,
+            both_ways: true,
+            pairing_more: false,
+            pairing_info: false,
+            start_return: false,
             join_polling: None,
             join_poll_in_flight: false,
             stale_failure_polls: 0,

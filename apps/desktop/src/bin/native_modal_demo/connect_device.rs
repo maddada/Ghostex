@@ -378,6 +378,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         "connected"
                     };
                     with_view(&slot, cx, |modal, cx| {
+                        // The existing Done preview represents a one-way connection.
+                        if state == "computer-done" {
+                            modal.keep_saved_direction();
+                        }
                         modal.sign_in_state(Some(signed_in.to_string()), None, cx)
                     });
                     if state == "computer-both" {

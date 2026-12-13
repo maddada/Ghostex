@@ -761,6 +761,7 @@ impl GhostexGpuiApp {
                     .items_center()
                     .overflow_y_scroll()
                     .children(top_buttons)
+                    .child(self.device_checks_entry(&appearance, cx))
                     .when_some(temporary, |column, temporary| {
                         column
                             .child(rail_dashed_line(appearance.muted))

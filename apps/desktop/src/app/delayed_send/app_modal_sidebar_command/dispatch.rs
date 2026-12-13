@@ -23,6 +23,10 @@ impl GhostexGpuiApp {
         };
 
         match command_type {
+            "openRemoteGraph" => {
+                self.close_app_modal_from_bridge(cx);
+                self.open_remote_graph(cx);
+            }
             "updateSettings"
             | "updateSettingsPatch"
             | "openExternalUrl"
@@ -227,7 +231,7 @@ impl GhostexGpuiApp {
                     .unwrap_or("phone")
                     .to_string();
                 self.open_app_modal_from_bridge(
-                    serde_json::json!({ "type": "open", "modal": "remoteSetup", "device": device }),
+                    serde_json::json!({ "type": "open", "modal": "remoteSetup", "device": device, "returnTo":command.get("returnTo").and_then(serde_json::Value::as_str) }),
                     cx,
                 );
             }

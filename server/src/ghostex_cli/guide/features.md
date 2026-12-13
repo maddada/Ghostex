@@ -8123,10 +8123,20 @@ agents, a connection from either side is enough.
   sent when it paired, so no password is asked; only when the other computer
   runs a Ghostex from before this release, which doesn't keep that key, does
   the window ask once for that computer's username and password, and a key
-  that stops working falls back to that saved password. Its Done screen offers
-  Connect both ways: one click makes the other computer connect back to this
-  one too, with no second code (the other computer must run this release as
-  well; an older one says to update it first). A failure says what happened in
+  that stops working falls back to that saved password.
+  Connect both ways starts on for new code pairings. Expand Advanced to see
+  the switch. Hover over or press its info icon for details. Turn it off before you
+  connect to keep only this direction. When the first login succeeds, the
+  return request uses this computer’s signed code. Each computer still enforces
+  its approvals. If this computer needs SSH, a code or owner approval first,
+  finish that step and choose Connect both ways. A return failure leaves the
+  first direction available. Update an older computer before trying again.
+  To add the return later, open Settings > Remote, select the saved computer
+  and choose Connect both ways. Confirm on the connection screen. Reconnect
+  an offline computer first. The other computer must recognize this pairing.
+  On a phone paired to both, use the first computer’s Connect to another
+  computer page. Choose one or both directions, or add just the return.
+  Existing Agent access switches stay as set. A failure says what happened in
   a line or two with one button that fixes it (Try another code, Reconnect,
   Try again). The window has three tabs: Code (the flow above, the one it opens
   on), Headless server and SSH details. Headless server is for a computer with
@@ -8185,20 +8195,35 @@ agents, a connection from either side is enough.
   in the Ghostex app (or on a paired phone) within a minute instead. In a
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
-  Open Device checks in the main sidebar and press Check all. Each computer
-  you can ask directly reports its own Tailscale address, Easy Connect and
-  SSH listener. Select a source to see its outgoing links. The browser shows
-  the server you opened with `ghostex web`. On a phone use Settings > Connection
-  > Device checks. On a server run `ghostex computers check` or
-  `ghostex computers check --json` from your own terminal.
-  Channel live means Ghostex verified session-list read access and a temporary
-  diagnostic inbox accepted a message and returned it. No model starts and
-  no chat receives a message. List verified means only the read succeeded.
-  Check unavailable means the peer needs an update for the read-only check.
-  A saved switch or a listening port alone proves neither access nor login.
-  Unknown means there is no current measurement. A phone's last contact
-  goes stale after five minutes. Expand a failed row for the reason, fix
-  the connection on the named computer and run Check all again.
+  Remote brings saved computers and Device checks together. Choose a node to
+  edit a machine or open its screen. Advanced opens the settings for this
+  computer. Settings > Remote > Open Remote leads back to the same graph.
+  Auto-mesh suggests missing links between reporting computers. Connect all
+  reviews those suggestions. Drag between two nodes to review just one pair.
+  On a phone paired to the computers, Check all, then Connect all. Review
+  the named pairs before confirming. Existing, disabled and uncertain links
+  are skipped. Auto-mesh suggests pairs in the current view. Turning it off
+  leaves existing access untouched. The desktop cannot approve for two other
+  computers. Remote screen has its own permission on the host.
+
+  Choose the Remote icon in the left rail (Tab, then Enter), or
+  Settings > Connection > Remote on your phone. The Connections sheet
+  has a shortcut to the same section. Check all asks each
+  directly connected computer for a report. Follow the graph from left to
+  right. Select an arrow or result to highlight a single direction. An arrow back needs
+  a separate report. A missing report leaves that direction untested.
+  Each computer checks its own services and eligible saved tunnels. A port
+  listening locally does not prove a login. An approved backup tunnel can
+  answer a Ghostex health request without verifying identity or agent access.
+  Disabled or unapproved paths are skipped. No fresh SSH login is made.
+  Channel live verifies session-list access and a temporary diagnostic
+  message and readback. Check all never starts a model or sends chat messages.
+  For a separate real test on a directly connected computer, choose Test
+  Codex and confirm Run once. This requests a fixed reply in a temporary
+  read-only Codex session there. It may use account quota and leave logs.
+  Older computers may need updating. Recheck after five minutes.
+  From one computer use `ghostex computers check [--json]` for the checks
+  without a model. A phone's last contact is historical evidence only.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.

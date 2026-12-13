@@ -424,7 +424,17 @@ impl GpuiConnectDeviceWindow {
                         cx,
                     );
                 }
+                // CDXC:RemotePairing 2026-12-13 DECISION: default on for new
+                // code pairings. Only continue after the first login really worked.
+                // A re-pair, a retry, or opening an old entry never grants a return.
+                let continue_pairing = std::mem::take(&mut self.start_return)
+                    && !flow.tunnel_only
+                    && !flow.looks_after;
                 flow.step = JoinStep::Connected { remote_machine_id };
+                if continue_pairing && !self.own_code_needs_ssh() && self.code.is_some() {
+                    self.connect_back(cx);
+                    return;
+                }
             }
             // The key didn't work and no password is saved: the other computer didn't keep it.
             Some("authFailed") => {
@@ -487,9 +497,11 @@ impl GpuiConnectDeviceWindow {
                 title: if message.starts_with("Update Ghostex on") {
                     format!("Update Ghostex on {name}")
                 } else {
-                    "Couldn't connect both ways".to_string()
+                    "Connected one way".to_string()
                 },
-                message,
+                message: format!(
+                    "You can still open {name}. The return connection needs attention. {message}"
+                ),
                 fix: JoinFix::ConnectBackAgain(remote_machine_id),
                 ssh_details: false,
             }),
@@ -536,6 +548,7 @@ impl GpuiConnectDeviceWindow {
             cx.notify();
             return;
         };
+        self.start_return = self.both_ways;
         self.join = Some(JoinFlow {
             computer_name: target.name.clone(),
             target: Some(target),
@@ -663,6 +676,112 @@ impl GpuiConnectDeviceWindow {
         );
     }
 
+    pub(crate) fn keep_saved_direction(&mut self) {
+        self.start_return = false;
+    }
+
+    /// A saved machine goes straight to the explicit return action, never the
+    /// original pairing call. Merely opening this window cannot sign a request.
+    pub(crate) fn show_return_action(&mut self, id: String, name: String) {
+        self.start_return = false;
+        self.join = Some(JoinFlow {
+            computer_name: name,
+            target: None,
+            step: JoinStep::Connected {
+                remote_machine_id: id,
+            },
+            looks_after: false,
+            manage_words: None,
+            manage_failure: None,
+            handover: None,
+            tunnel_only: false,
+        });
+    }
+
+    fn both_ways_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let on = self.both_ways;
+        let title = "Connect both ways";
+        let help = if on {
+            "Let the other computer open chats and terminals here too. Each side may ask for approval. New computers normally have Agent access on."
+        } else {
+            "Only open the other computer from here. Add the return later in Settings → Remote. Existing access stays as it is."
+        };
+        // Keep the direction visible on the action even with Advanced closed.
+        use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, Tooltip};
+        let more = self.pairing_more;
+        let header = h_flex()
+            .gap(px(6.))
+            .id("pair-disclosure")
+            .role(gpui::Role::Button)
+            .aria_label(if more {
+                "Collapse Advanced"
+            } else {
+                "Expand Advanced"
+            })
+            .cursor_pointer()
+            .on_press(cx, move |this: &mut Self, _, cx| {
+                this.pairing_more = !more;
+                this.pairing_info = false;
+                cx.notify();
+            })
+            .child(modal_icon(
+                if more {
+                    "modals/settings/chevron-down.svg"
+                } else {
+                    "modals/settings/chevron-right.svg"
+                },
+                14.,
+                p.muted,
+            ))
+            .child(self.label("Advanced"));
+        let mut body = v_flex().gap(px(6.)).w_full().child(header);
+        if more {
+            let info = modal_icon_button(
+                &p,
+                "pair-both-info",
+                "modals/settings/info-circle.svg",
+                17.,
+                |this: &mut Self, _, cx| {
+                    this.pairing_info = !this.pairing_info;
+                    cx.notify();
+                },
+                cx,
+            )
+            .aria_label("What Connect both ways does")
+            .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
+                Tooltip::new(help).build(window, cx)
+            });
+            let switch = h_flex()
+                .id("pair-both-ways")
+                .role(gpui::Role::Switch)
+                .aria_toggled(a11y_toggled(on))
+                .aria_label(title)
+                .switch_row_press(
+                    switch_row_wash(p.foreground),
+                    false,
+                    bind_press(cx, move |this: &mut Self, _window, cx| {
+                        this.both_ways = !on;
+                        cx.notify();
+                    }),
+                )
+                .child(modal_switch(&p, on, false));
+            body = body.child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .child(self.label(title))
+                    .child(info)
+                    .child(div().flex_1())
+                    .child(switch),
+            );
+            if self.pairing_info {
+                body = body.child(self.muted(help));
+            }
+        }
+        body.into_any_element()
+    }
+
     fn connect_back(&mut self, cx: &mut Context<Self>) {
         let Some(flow) = self.join.as_mut() else {
             return;
@@ -677,6 +796,9 @@ impl GpuiConnectDeviceWindow {
             _ => return,
         };
         let Some(code) = self.code.as_ref().map(|code| code.text.clone()) else {
+            // The code may have expired while the retry was on screen.
+            flow.step = JoinStep::Connected { remote_machine_id };
+            cx.notify();
             return;
         };
         flow.step = JoinStep::ConnectingBack {
@@ -852,7 +974,11 @@ impl GpuiConnectDeviceWindow {
                     .child(div().flex_shrink_0().child(modal_action_button(
                         &p,
                         "connect-computer-connect",
-                        "Connect",
+                        if self.both_ways {
+                            "Connect both ways"
+                        } else {
+                            "Connect one way"
+                        },
                         None,
                         ModalButtonTone::Primary,
                         !ready,
@@ -954,6 +1080,7 @@ impl GpuiConnectDeviceWindow {
             .child(own_code)
             .child(self.or_divider())
             .child(paste)
+            .child(self.both_ways_control(cx))
             .child(
                 self.muted(
                     "Copy one code to the other computer, or paste its code here. Either way works.",
@@ -1063,6 +1190,7 @@ impl GpuiConnectDeviceWindow {
             )
             .child(self.numbered_step(3, "Paste the code it prints:"))
             .child(paste)
+            .child(self.both_ways_control(cx))
             .child(self.numbered_step(
                 4,
                 "Compare the three words on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
@@ -1243,6 +1371,8 @@ impl GpuiConnectDeviceWindow {
                         Some(true),
                     ),
                 ]))
+                .child(self.muted(format!("Connect both ways lets {name} open this computer’s chats and terminals. Approvals still apply. It won’t change existing Agent access settings.")).text_size(px(12.5)))
+                .when(self.code.is_none() && !self.own_code_needs_ssh(), |v| v.child(self.muted("This computer needs its own pairing code to connect back. Check owner permissions if it doesn’t appear.")))
                 // The one ask to manage that computer, where its terminal let this one in
                 // (CDXC:Security 2026-11-17 DECISION at `terminal_may_approve`).
                 .children(manage_words.as_deref().map(|words| match words {

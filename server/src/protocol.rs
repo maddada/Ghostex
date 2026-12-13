@@ -1470,6 +1470,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/unregisterConnectedComputer"
         | "/api/listConnectedComputers"
         | crate::connected_computers::checks::ENDPOINT
+        | crate::connected_computers::agent_trial::ENDPOINT
         | "/api/issueComputerGrant"
         | "/api/revokeComputerGrant" => full_local(path),
         // CDXC:RemoteMachines 2026-11-08 WHY: a message held for a computer that is offline (connected_computers/held_sends.rs) is sent later with that computer's token, so only this computer's own clients (and a phone through its tunnel) may hold, list or cancel one.

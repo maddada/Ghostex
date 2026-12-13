@@ -36,6 +36,28 @@ pub(super) async fn route_control_http(
         crate::connected_computers::probe::ENDPOINT => {
             crate::connected_computers::probe::answer(&caller, &state, request_id, &body_json).await
         }
+        crate::connected_computers::agent_trial::ENDPOINT => {
+            // Only a fresh confirmation from the same direct user principal may start a turn.
+            if body_json["params"]["confirmedAgentTrial"].as_str()
+                != Some(state.metadata.server_id.as_str())
+                || !crate::connected_computers::agent_trial::consume(
+                    &caller,
+                    &body_json["params"]["confirmation"],
+                )
+            {
+                return Ok(crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Confirm on the connected owner device.".into(),
+                    request_id,
+                ));
+            }
+            let result = crate::connected_computers::agent_trial::once().await;
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({"trialResult":result})),
+            )
+        }
         crate::connected_computers::checks::ENDPOINT => {
             if !caller.is_users_own_caller() {
                 return Ok(crate::connected_computers::peer_refusal(
@@ -50,11 +72,19 @@ pub(super) async fn route_control_http(
             )
             .await
             {
-                Ok(report) => routed_json(
-                    Some(endpoint.path),
-                    StatusCode::OK,
-                    rpc_success(request_id, report),
-                ),
+                Ok(mut report) => {
+                    if report["checked"] == true && body_json["params"]["offerTrial"] == true {
+                        if let Some(key) = crate::connected_computers::agent_trial::offer(&caller) {
+                            report["agentTrial"] = json!(true);
+                            report["confirmation"] = json!(key);
+                        }
+                    }
+                    routed_json(
+                        Some(endpoint.path),
+                        StatusCode::OK,
+                        rpc_success(request_id, report),
+                    )
+                }
                 Err(message) => domain_error_response(
                     endpoint.path,
                     request_id,
