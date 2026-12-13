@@ -136,6 +136,7 @@ impl NativeChatView {
         let mark_all = value["markAllRead"]["command"].clone();
         let header = div()
             .id(kind.element)
+            .group(kind.element)
             .role(gpui::Role::Button)
             .aria_label(format!(
                 "{}, {}",
@@ -183,9 +184,19 @@ impl NativeChatView {
             // gx-chat-core extras/inbox_pings.rs).
             .child(super::work_cards::dock_header_end(
                 if mark_all.is_object() {
-                    vec![super::inbox_pings::dock_header_mark_read_button(
+                    let button = super::inbox_pings::dock_header_mark_read_button(
                         kind.mark, mark_all, p, cx,
-                    )]
+                    );
+                    // CDXC:Coordinators 2026-12-14 DECISION: User: Finished's Mark all as read shows only while the pointer is over the Finished header; the chevron stays. The phone, with no hover, keeps it shown.
+                    if kind.id == Some("finished") {
+                        vec![div()
+                            .opacity(0.0)
+                            .group_hover(kind.element, |style| style.opacity(1.0))
+                            .child(button)
+                            .into_any_element()]
+                    } else {
+                        vec![button]
+                    }
                 } else {
                     Vec::new()
                 },
@@ -216,7 +227,7 @@ impl NativeChatView {
                 .take(shown)
                 .enumerate()
             {
-                body = body.child(self.dock_status_row(row, index, p, cx));
+                body = body.child(self.dock_status_row(row, index, kind.green_count, p, cx));
             }
             if value["more"].is_object() {
                 let more = value["more"]["command"].clone();
@@ -259,6 +270,7 @@ impl NativeChatView {
         &self,
         row: &Value,
         index: usize,
+        green_icon: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -379,7 +391,12 @@ impl NativeChatView {
                     })
                     .flex_shrink_0()
                     .size(px(13.0 * s))
-                    .text_color(p.card_muted),
+                    // User: "color icons under finished with green pls": Finished's rows take its count's green.
+                    .text_color(if green_icon {
+                        super::work_cards::status_look("finished", p).1
+                    } else {
+                        p.card_muted
+                    }),
             )
             .child(
                 div()

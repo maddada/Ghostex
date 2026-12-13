@@ -1541,7 +1541,22 @@ fn rebuild_coordinator_panels(
                 continue;
             }
             let item_ref = item["ref"].as_str().unwrap_or_default();
-            let first_thread = item["threads"].as_array().and_then(|arr| arr.first());
+            // The row opens the thread doing the work: the latest one working (threads are listed
+            // in the order they joined), else the latest one still waiting, else the first.
+            //
+            // CDXC:Coordinators 2026-12-14 DECISION: User: clicking an In progress row jumps to the worker thread implementing it, the most recent working one when there are several; with no thread the row keeps opening the message.
+            let threads = item["threads"].as_array();
+            let first_thread = threads.and_then(|arr| {
+                arr.iter()
+                    .rev()
+                    .find(|t| t["state"] == "working")
+                    .or_else(|| {
+                        arr.iter()
+                            .rev()
+                            .find(|t| t["state"] == "waiting" && t["waitKind"] != "agentExited")
+                    })
+                    .or_else(|| arr.first())
+            });
             let mut builder = json!({ "kind": "coordinator" });
             let mut already_listed = false;
             if let Some(th) = first_thread {
