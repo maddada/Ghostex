@@ -54,7 +54,9 @@ USAGE
   ghostex coordinator item ready [--json] [--coordinator <ref>]
   ghostex coordinator item add "<line of work>" [--from <R12|last>]... [--thread <thread-ref>]... [--now "<line>"]
                               [--later next|held|parked|backlog] [--link <url|path>]...
-                              [--parent <W10>] [--release <name>] [--json]
+                              [--parent <W10>] [--release <name>] [--target "<device|dest>"]
+                              [--done-when "<outcome>"] [--json]
+  ghostex coordinator item scope <W7> "<updated requirements>" [--no-retire-reviews] [--json]
   ghostex coordinator item requests [--all] [--json]
   ghostex coordinator item skip <R12> "<why>" [--json]
   ghostex coordinator item link <W7> --from <R12|last>... [--json]
@@ -93,6 +95,10 @@ USAGE
   ghostex coordinator board restore <B7|thread-ref> [--json]
   ghostex coordinator remember [--replaces <n[,m]>] <note> [--coordinator <ref>]
   ghostex coordinator forget <number> [--coordinator <ref>]
+  ghostex coordinator rule list [--coordinator <ref>] [--json]
+  ghostex coordinator rule add [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
+                              "<rule text>" [--coordinator <ref>] [--json]
+  ghostex coordinator rule remove <SR1> [--coordinator <ref>] [--json]
   ghostex coordinator set-goal <text> [--coordinator <ref>]
   ghostex coordinator set-instructions (<text> | --body-file <path|->) [--coordinator <ref>]
   ghostex coordinator edit [--goal=<text>] [--instructions=<text>] [--notes-json=<json>]
@@ -553,19 +559,22 @@ WORK ITEMS
   PR is open/draft (pass --force to override), and `item edit --status finished`
   directs to `item done`.
   From a v2 coordinator's thread, done finishes silently (without waking the
-  coordinator); pass --wake to wake the coordinator with the turn-end report
-  instead (for example on a merge or blocker). On v2 coordinators, `--landed
-  main|app|release|phone` auto-posts an unread Done card under Finished, and so
-  does `--landed posted`: use it, with `--link <url of the post>`, whenever the
-  work posted, sent, emailed, uploaded or shared something for the user (a Slack
-  or Teams post, an email, a file, a ticket comment); the card reads Posted and
-  its button opens the link, even right after the user answered the ask. While
-  `--landed none` (triage, handoffs, coordination, answered-page wrap-ups) logs
-  quietly straight into Inbox > Recent (already seen, zero unread badge) unless
-  `--status` is passed for a genuine unseen finding; even `--status` stays quiet
-  in Recent when the user just answered that item's Live page or ask (within 30
-  minutes). `--no-status` skips posting any status record at all, and inside a
-  thread `--no-page` bypasses the unshown Live page check for draft-only tasks.
+  coordinator) unless a waiter unblocks, an open parent's last child finishes,
+  an outcome target or confirmed Standing Rule (`after-merge`/`after-done`)
+  triggers, or --wake is passed (for example on a merge or blocker). On v2
+  coordinators, `--landed main|app|release|phone` auto-posts an unread Done
+  card under Finished, and so does `--landed posted`: use it, with `--link <url
+  of the post>`, whenever the work posted, sent, emailed, uploaded or shared
+  something for the user (a Slack or Teams post, an email, a file, a ticket
+  comment); the card reads Posted and its button opens the link, even right
+  after the user answered the ask. When no active Live page covers the task,
+  completed non-code work (or any item with an external link or `--status`)
+  also posts unread in Finished by default; routine `--landed none` triage,
+  handoffs, and answered-page wrap-ups with no external link stay quiet in
+  Inbox > Recent when the user just answered that item's Live page or ask
+  (within 30 minutes). `--no-status` skips posting any status record at all,
+  and inside a thread `--no-page` bypasses the unshown Live page check for
+  draft-only tasks.
   Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
   Re-running done on an already-finished item is idempotent, and a follow-up thread
   that becomes active after done resurfaces the item as In progress (flagged in

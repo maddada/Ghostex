@@ -61,19 +61,106 @@ fn next_arrival_seq() -> u64 {
 }
 
 /// Which thread sent a compaction-queued note, so flush re-checks live ownership.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum QueuedNoteThread {
     Local(SessionKey),
     Remote(coordinators::RemoteThreadKey),
 }
 
 /// A thread note (`ghostex coordinator note`) that arrived while its coordinator was compacting.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct QueuedCoordinatorNote {
     pub(super) seq: u64,
     pub(super) thread: QueuedNoteThread,
     pub(super) message: String,
     pub(super) send_request_id: String,
+}
+
+const COMPACTION_NOTES_METADATA_KEY: &str = "coordinators.compactionQueuedNotes.v1";
+
+fn compaction_note_paths() -> &'static OnceLock<crate::paths::GxserverPaths> {
+    static PATHS: OnceLock<crate::paths::GxserverPaths> = OnceLock::new();
+    &PATHS
+}
+
+fn persist_queued_notes(notes: &HashMap<SessionKey, Vec<QueuedCoordinatorNote>>) {
+    let Some(paths) = compaction_note_paths().get() else {
+        return;
+    };
+    let Ok(db) = open_gxserver_database(paths) else {
+        return;
+    };
+    let mut rows: Vec<(SessionKey, Vec<QueuedCoordinatorNote>)> = notes
+        .iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    if rows.is_empty() {
+        let _ = db.execute(
+            "DELETE FROM metadata WHERE key = ?1",
+            [COMPACTION_NOTES_METADATA_KEY],
+        );
+        return;
+    }
+    let Ok(raw) = serde_json::to_string(&rows) else {
+        return;
+    };
+    let _ = db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        rusqlite::params![
+            COMPACTION_NOTES_METADATA_KEY,
+            raw,
+            chrono::Utc::now().to_rfc3339()
+        ],
+    );
+}
+
+/// Loads any compaction-queued coordinator notes that survived a `gxserver` restart so they are
+/// replayed on the next supervisor delivery round instead of being dropped (W181, Q1119
+/// `remote-recovery-parity`).
+pub(super) fn init_compaction_note_persistence(paths: &crate::paths::GxserverPaths) {
+    let _ = compaction_note_paths().set(paths.clone());
+    let Ok(db) = open_gxserver_database(paths) else {
+        return;
+    };
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = ?1",
+            [COMPACTION_NOTES_METADATA_KEY],
+            |row| row.get(0),
+        )
+        .ok();
+    let Some(raw) = raw else {
+        return;
+    };
+    let Ok(rows) = serde_json::from_str::<Vec<(SessionKey, Vec<QueuedCoordinatorNote>)>>(&raw)
+    else {
+        return;
+    };
+    if let Ok(mut gate) = compaction_gate().lock() {
+        for (coord, list) in rows {
+            if !list.is_empty() {
+                gate.queued_notes.entry(coord).or_default().extend(list);
+            }
+        }
+    }
+}
+
+/// Drains any orphaned notes restored from SQLite for a coordinator that is no longer compacting.
+pub(super) fn take_recovered_notes(coordinator: &SessionKey) -> Vec<QueuedCoordinatorNote> {
+    let Ok(mut gate) = compaction_gate().lock() else {
+        return Vec::new();
+    };
+    if gate.holding.contains(coordinator) {
+        return Vec::new();
+    }
+    let drained = gate.queued_notes.remove(coordinator).unwrap_or_default();
+    if !drained.is_empty() {
+        persist_queued_notes(&gate.queued_notes);
+    }
+    drained
 }
 
 /// Shared gate checked by remote thread delivery and `coordinator note` HTTP requests so nothing
@@ -137,6 +224,7 @@ pub(super) fn enqueue_note_if_holding(
         message,
         send_request_id,
     });
+    persist_queued_notes(&gate.queued_notes);
     NoteHold::Queued
 }
 
@@ -149,15 +237,23 @@ fn set_gate_holding(coordinator: &SessionKey, holding: bool) -> Vec<QueuedCoordi
         Vec::new()
     } else {
         gate.holding.remove(coordinator);
-        gate.queued_notes.remove(coordinator).unwrap_or_default()
+        let removed = gate.queued_notes.remove(coordinator).unwrap_or_default();
+        if !removed.is_empty() {
+            persist_queued_notes(&gate.queued_notes);
+        }
+        removed
     }
 }
 
 fn sync_gate_pruned(active_coordinators: &HashSet<SessionKey>) {
     if let Ok(mut gate) = compaction_gate().lock() {
         gate.holding.retain(|key| active_coordinators.contains(key));
+        let before = gate.queued_notes.len();
         gate.queued_notes
             .retain(|key, _| active_coordinators.contains(key));
+        if gate.queued_notes.len() != before {
+            persist_queued_notes(&gate.queued_notes);
+        }
     }
 }
 
@@ -406,6 +502,11 @@ impl CoordinatorCompactionTracker {
                                 ignore_external_until_cleared: false,
                             };
                             finish_release(&key, entry);
+                            if let Some(pinned) =
+                                coordinators::standing_rules::pinned_rules_block(db, &key)
+                            {
+                                coordinators::record_coordinator_digest(db, &key, &pinned);
+                            }
                             log_compact_finished(state, &key, before, tokens, queued_count, false);
                         } else {
                             entry.holding = true;
@@ -569,13 +670,16 @@ impl CoordinatorCompactionTracker {
         &mut self,
         coordinator: &SessionKey,
     ) -> (HashMap<SessionKey, u64>, Vec<QueuedCoordinatorNote>) {
+        let mut recovered = take_recovered_notes(coordinator);
         let Some(entry) = self.entries.get_mut(coordinator) else {
-            return (HashMap::new(), Vec::new());
+            return (HashMap::new(), recovered);
         };
-        (
-            std::mem::take(&mut entry.released_thread_seqs),
-            std::mem::take(&mut entry.released_notes),
-        )
+        let mut notes = std::mem::take(&mut entry.released_notes);
+        if !recovered.is_empty() {
+            recovered.extend(notes);
+            notes = recovered;
+        }
+        (std::mem::take(&mut entry.released_thread_seqs), notes)
     }
 
     /// Restores undelivered queued notes and thread arrival order when a delivery round did not

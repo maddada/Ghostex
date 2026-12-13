@@ -978,8 +978,13 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 &body_json,
                 |repository, db, params, _| {
-                    coordinator_runtime::handle_coordinator_http(
-                        &state, &path, db, repository, params,
+                    coordinator_runtime::handle_coordinator_http_with_caller(
+                        &state,
+                        &path,
+                        db,
+                        repository,
+                        params,
+                        caller.is_users_own_caller(),
                     )
                 },
             );

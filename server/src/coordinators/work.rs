@@ -1317,6 +1317,15 @@ impl<'a> WorkContext<'a> {
         } else if is_bare_item_ref(&wait.on) {
             out["kind"] = json!("item");
             out["label"] = json!("another item");
+            // CDXC:Coordinators 2026-12-13 FIX (W181, Q1119 `unowned-pipeline-wake`):
+            // Finished items are pruned after `PRUNE_FINISHED_DAYS` (14d). When a waited-on
+            // `W<n>` has a lower number than existing items (so it existed and was pruned after
+            // finishing), treat it as settled (`open: false`) instead of leaving waits stuck open.
+            let max_num = self.items.iter().map(|it| it.number).max().unwrap_or(0);
+            if item_number_of(&wait.on).is_some_and(|n| n > 0 && n < max_num) {
+                out["open"] = json!(false);
+                out["label"] = json!(format!("{} (pruned)", wait.on.trim()));
+            }
         } else if let Some(tag) = question_tag(&wait.on) {
             out["kind"] = json!("ask");
             out["label"] = json!("your answer");
@@ -1791,10 +1800,13 @@ pub fn ready_items(work: &Value) -> Vec<Value> {
             continue;
         }
         let status = row["status"].as_str().unwrap_or_default();
-        if matches!(
-            status,
-            "finished" | "dropped" | "needs" | "blocked" | "waiting"
-        ) {
+        let target_unmet = row["targetUnmet"] == true;
+        if !target_unmet
+            && matches!(
+                status,
+                "finished" | "dropped" | "needs" | "blocked" | "waiting"
+            )
+        {
             continue;
         }
         let has_open_ask = row["asks"]
@@ -1833,16 +1845,28 @@ pub fn ready_items(work: &Value) -> Vec<Value> {
             continue;
         }
         let delivered = text(row, "delivered");
-        let (rank, reason) = if !delivered.is_empty() {
+        let target_label = text(row, "target");
+        let (rank, reason) = if target_unmet {
+            (
+                0u8,
+                format!("merged to main, target {target_label} awaits rebuild/verification"),
+            )
+        } else if !delivered.is_empty() {
             (0u8, format!("delivered ({delivered})"))
         } else if status == "idle" {
-            (1u8, "not being worked on".to_string())
+            if !target_label.is_empty() {
+                (0u8, format!("not being worked on (target: {target_label})"))
+            } else {
+                (1u8, "not being worked on".to_string())
+            }
         } else if child_total > 0 && child_done == child_total {
             (2u8, format!("all {child_total} children done"))
         } else if status == "moving" {
             // Only cleared-wait or coordinator-owned items reach here (no active thread).
             if row["waits"].as_array().is_some_and(|w| !w.is_empty()) {
                 (2u8, "wait cleared".to_string())
+            } else if !target_label.is_empty() {
+                (1u8, format!("unowned outcome (target: {target_label})"))
             } else {
                 continue;
             }
@@ -3180,6 +3204,67 @@ pub fn waiters_after_item_done(
     (unblocked, still_waiting)
 }
 
+/// Items waiting on a `release|ota|rebuild` event whose waits are all clear after `kind` was
+/// delivered (`item delivered`). Returns `(ref, title)` pairs so the runtime can wake the
+/// coordinator immediately (CDXC:Coordinators 2026-12-13, W181 Q1119 `unowned-pipeline-wake`).
+pub fn waiters_after_delivered(
+    db: &Connection,
+    coordinator: &SessionKey,
+    threads: &[Value],
+    kind: &str,
+) -> Vec<(String, String)> {
+    load_deliveries(db);
+    let items = list_work_items(db, coordinator).unwrap_or_default();
+    let context = WorkContext::new(threads, &items).with_coordinator(Some(coordinator));
+    let mut unblocked = Vec::new();
+    for item in &items {
+        if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished" {
+            continue;
+        }
+        let waited_on_kind = item
+            .waits
+            .iter()
+            .any(|w| wait_event(&w.on).is_some_and(|k| k.eq_ignore_ascii_case(kind)));
+        if !waited_on_kind {
+            continue;
+        }
+        let remaining_open = item
+            .waits
+            .iter()
+            .filter(|w| context.wait(w)["open"] == true)
+            .count();
+        if remaining_open == 0 {
+            unblocked.push((item.reference(), item.title.clone()));
+        }
+    }
+    unblocked
+}
+
+/// Enriches every work item row inside `work["items"]` with additive outcome/target/scope fields.
+fn enrich_work_with_outcomes(
+    db: &Connection,
+    key: &SessionKey,
+    work: &mut Value,
+    items: &[WorkItem],
+    now_ms: i64,
+) {
+    let outcomes = super::active_pipeline::read_item_outcomes(db, key);
+    let by_num: HashMap<i64, &WorkItem> = items.iter().map(|it| (it.number, it)).collect();
+    if let Some(arr) = work.get_mut("items").and_then(Value::as_array_mut) {
+        for row in arr.iter_mut() {
+            if row["kind"] != "item" {
+                continue;
+            }
+            let Some(num) = row["number"].as_i64() else {
+                continue;
+            };
+            if let Some(item) = by_num.get(&num) {
+                super::active_pipeline::enrich_item_json(row, item, outcomes.get(&num), now_ms);
+            }
+        }
+    }
+}
+
 /// The next free `Q<n>` number for `key` across its work items, chat transcript, published pages
 /// and to-dos.
 pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkItem]) -> u64 {
@@ -3821,11 +3906,21 @@ fn coordinator_idle_floor(
 /// What a request for an item answers: the item as clients and the CLI read it.
 fn answer(item: &WorkItem, threads: &[Value], db: &Connection, key: &SessionKey) -> Value {
     let items = list_work_items(db, key).unwrap_or_default();
-    let floor = coordinator_idle_floor(db, key, Utc::now());
+    let now_utc = Utc::now();
+    let floor = coordinator_idle_floor(db, key, now_utc);
     let context = WorkContext::new(threads, &items)
+        .with_now(now_utc)
         .with_idle_floor(floor)
         .with_coordinator(Some(key));
-    item_value(item, &context, PANEL_HISTORY)
+    let mut out = item_value(item, &context, PANEL_HISTORY);
+    let meta = super::active_pipeline::read_item_outcome(db, key, item.number);
+    super::active_pipeline::enrich_item_json(
+        &mut out,
+        item,
+        Some(&meta),
+        now_utc.timestamp_millis(),
+    );
+    out
 }
 
 /// `op: delivered`: records that `kind` (release, ota or rebuild) happened now for the
@@ -3994,7 +4089,8 @@ pub fn handle_work_request(
         let items = list_work_items(db, key)?;
         let now_utc = Utc::now();
         let floor = coordinator_idle_floor(db, key, now_utc);
-        let work = work_value(threads, &items, false, now_utc, floor, Some(key));
+        let mut work = work_value(threads, &items, false, now_utc, floor, Some(key));
+        enrich_work_with_outcomes(db, key, &mut work, &items, now_utc.timestamp_millis());
         let ready = ready_items(&work);
         return Ok((
             json!({
@@ -4035,6 +4131,7 @@ pub fn handle_work_request(
         let now = Utc::now();
         let floor = coordinator_idle_floor(db, key, now);
         let mut work = work_value(threads, &items, all, now, floor, Some(key));
+        enrich_work_with_outcomes(db, key, &mut work, &items, now.timestamp_millis());
         let next_tag = next_free_question_tag(db, key, &items);
         work["nextFreeTag"] = json!(format!("Q{next_tag}"));
         // The notice is worded for a coordinator; an ordinary session's agent is not told it.
@@ -4148,6 +4245,29 @@ pub fn handle_work_request(
             Vec::new()
         };
         write_work_item(db, key, &item)?;
+        let earliest_req = item
+            .requests
+            .iter()
+            .filter_map(|r| (!r.at.trim().is_empty()).then_some(r.at.as_str()))
+            .min()
+            .unwrap_or(item.created_at.as_str());
+        let incoming_target = param_text(params, "target");
+        let incoming_done_when = param_text(params, "doneWhen");
+        super::active_pipeline::upsert_item_outcome(
+            db,
+            key,
+            item.number,
+            Some(earliest_req),
+            incoming_target.as_deref(),
+            incoming_done_when.as_deref(),
+        );
+        super::active_pipeline::record_item_milestone(
+            db,
+            key,
+            item.number,
+            "requested",
+            &item.title,
+        );
         prune(db, key)?;
         let mut out = answer(&item, threads, db, key);
         if !earlier.is_empty() {
@@ -4912,6 +5032,18 @@ pub fn handle_work_request(
             item.record("done", words, &now);
             super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
             write_work_item(db, key, &item)?;
+            let milestone_kind = if item.landed.eq_ignore_ascii_case("main") {
+                "merged"
+            } else {
+                "verified"
+            };
+            super::active_pipeline::record_item_milestone(
+                db,
+                key,
+                item.number,
+                milestone_kind,
+                &item.now,
+            );
             // CDXC:Coordinators 2026-12-12 DECISION (Q1102 `smart-match-auto-close`, Q1104
             // `retire-older-releases`):
             // Auto-close matching open threadless Later twins and superseded older `Release <ver>`
@@ -4993,9 +5125,55 @@ pub fn handle_work_request(
                 return Err(bad(format!("{name} was neither dropped nor finished.")));
             }
         }
+        "scope" => {
+            // CDXC:Coordinators 2026-12-13 DECISION (W181, Q1119 `scope-version-guard`):
+            // Bumping scope on an active work item increments `scopeVersion`, records the updated
+            // criteria + milestone, and returns active threads + open asks so `coordinator_runtime`
+            // can push the new scope immediately and retire superseded reviews before Inbox.
+            let criteria = param_text(params, "text")
+                .or_else(|| param_text(params, "scope"))
+                .ok_or_else(|| bad("Say what changed in the scope."))?;
+            let (new_ver, updated_at, clean) =
+                super::active_pipeline::bump_item_scope(db, key, item.number, &criteria);
+            let retire_reviews = params
+                .get("retireReviews")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let mut retired_asks: Vec<String> = Vec::new();
+            if retire_reviews {
+                for ask in &mut item.asks {
+                    if ask.is_open() && !ask.withdrawn {
+                        ask.withdrawn = true;
+                        ask.settled_at = Some(now.clone());
+                        if !ask.tag.is_empty() {
+                            retired_asks.push(ask.tag.clone());
+                        }
+                    }
+                }
+            }
+            item.updated_at = now.clone();
+            item.record("scope", format!("Scope v{new_ver}: {clean}"), &now);
+            write_work_item(db, key, &item)?;
+            prune(db, key)?;
+            let mut out = answer(&item, threads, db, key);
+            out["scopeBumped"] = json!(true);
+            out["scopeVersion"] = json!(new_ver);
+            out["scopeNote"] = json!(clean);
+            out["scopeUpdatedAt"] = json!(updated_at);
+            out["retireReviews"] = json!(retire_reviews);
+            if !retired_asks.is_empty() {
+                out["retiredAsks"] = json!(retired_asks);
+            }
+            return Ok((out, true));
+        }
         "edit" => {
             let explicit_status = param_text(params, "status").is_some();
             let was_later = item.status == "later";
+            let incoming_target = param_text(params, "target");
+            let incoming_done_when = param_text(params, "doneWhen");
+            let incoming_scope = param_text(params, "scope");
+            let outcome_changed =
+                incoming_target.is_some() || incoming_done_when.is_some() || incoming_scope.is_some();
             let snapshot_before = (
                 item.status.clone(),
                 item.reason.clone(),
@@ -5077,7 +5255,8 @@ pub fn handle_work_request(
                 item.threads.clone(),
                 item.requests.len(),
             );
-            let meaningfully_changed = snapshot_before != snapshot_after || explicit_nonempty_note;
+            let meaningfully_changed =
+                snapshot_before != snapshot_after || explicit_nonempty_note || outcome_changed;
             // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `close-snooze-loophole`):
             // A no-op `item edit W<n> --status later` with no real change or explicit `--note`
             // must NOT reset `updated_at` (which silently snoozed 16 stale Later items for 3 days).
@@ -5089,6 +5268,25 @@ pub fn handle_work_request(
                 ));
                 return Ok((out, false));
             }
+            if incoming_target.is_some() || incoming_done_when.is_some() {
+                super::active_pipeline::upsert_item_outcome(
+                    db,
+                    key,
+                    item.number,
+                    None,
+                    incoming_target.as_deref(),
+                    incoming_done_when.as_deref(),
+                );
+                if let Some(ref t) = incoming_target {
+                    item.record("edit", format!("Target: {t}"), &now);
+                }
+            }
+            let mut scope_bumped_info: Option<(u32, String, String)> = None;
+            if let Some(ref criteria) = incoming_scope {
+                let bumped = super::active_pipeline::bump_item_scope(db, key, item.number, criteria);
+                item.record("scope", format!("Scope v{}: {}", bumped.0, bumped.2), &now);
+                scope_bumped_info = Some(bumped);
+            }
             item.updated_at = now.clone();
             if !unmatched_detach.is_empty() {
                 write_work_item(db, key, &item)?;
@@ -5098,6 +5296,17 @@ pub fn handle_work_request(
                     "{name} has no attached thread matching {}.",
                     unmatched_detach.join(", ")
                 ));
+                return Ok((out, true));
+            }
+            if let Some((ver, updated_at, clean)) = scope_bumped_info {
+                write_work_item(db, key, &item)?;
+                prune(db, key)?;
+                let mut out = answer(&item, threads, db, key);
+                out["scopeBumped"] = json!(true);
+                out["scopeVersion"] = json!(ver);
+                out["scopeNote"] = json!(clean);
+                out["scopeUpdatedAt"] = json!(updated_at);
+                out["retireReviews"] = json!(true);
                 return Ok((out, true));
             }
         }

@@ -83,6 +83,10 @@ mod close_buttons_demo;
 mod connect_device_demo;
 #[path = "../app/window/connect_device_modal.rs"]
 mod connect_device_modal;
+#[path = "../app/window/coordinator_control.rs"]
+mod coordinator_control;
+#[path = "native_modal_demo/coordinator_control.rs"]
+mod coordinator_control_demo;
 #[path = "native_modal_demo/coordinator_details.rs"]
 mod coordinator_details_demo;
 #[path = "../app/window/coordinator_details_modal.rs"]
@@ -1022,6 +1026,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "missing-project-folder" => missing_project_folder_demo::open(&demo, cx),
         "rename-session" => rename_session_demo::open(&demo, cx),
         "new-orchestrator" => new_coordinator_demo::open(&demo, cx),
+        "coordinator-control" => coordinator_control_demo::open(&demo, cx),
         "orchestrator-memory" => coordinator_details_demo::open(&demo, cx),
         "gbot-settings" => gbot_settings_demo::open(&demo, cx),
         "gbot-team" => gbot_team_demo::open(&demo, cx),

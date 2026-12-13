@@ -48,10 +48,139 @@ pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
     }
     let mut reply = call_gxserver_rpc(ENDPOINT, &body, &flags)?;
     if op == "show" && !parsed.flags.truthy("json") {
-        reply = json!({"revision":reply["revision"],"cases":reply["draft"]["config"]["rules"],"fallback":reply["draft"]["config"]["fallback"],"sharedWork":reply["shared"]["work"],"computers":reply["computers"],"pending":reply["pending"]["id"]});
+        reply = json!({
+            "revision": reply["revision"],
+            "cases": reply["draft"]["config"]["rules"],
+            "fallback": reply["draft"]["config"]["fallback"],
+            "standingRules": reply["draft"]["standingRules"],
+            "hardGuards": reply["hardGuards"],
+            "sharedWork": reply["shared"]["work"],
+            "computers": reply["computers"],
+            "pending": reply["pending"]["id"],
+        });
     }
     print_json(&reply);
     Ok(())
+}
+
+/// Manages generic event-triggered standing rules for this coordinator (`ghostex coordinator rule`).
+pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
+    let (row, flags) = target_coordinator(parsed)?;
+    let op = parsed.rest.first().map(String::as_str).unwrap_or("list");
+    let wants_json = parsed.flags.truthy("json");
+    match op {
+        "list" => {
+            let reply = call_gxserver_rpc(
+                ENDPOINT,
+                &json!({
+                    "projectId": row["projectId"],
+                    "sessionId": row["sessionId"],
+                    "op": "ruleList",
+                }),
+                &flags,
+            )?;
+            if wants_json {
+                print_json(&reply);
+                return Ok(());
+            }
+            let rules = reply["rules"].as_array().cloned().unwrap_or_default();
+            if rules.is_empty() {
+                println!("Standing rules: none. Add one with: ghostex coordinator rule add --when <always|after-merge|after-done|after-approval|before-done|when-unowned> \"<rule>\"");
+                return Ok(());
+            }
+            for r in rules {
+                let id = r["id"].as_str().unwrap_or_default();
+                let when = r["when"].as_str().unwrap_or("always");
+                let text = r["text"].as_str().unwrap_or_default();
+                let status = if r["confirmed"] == true {
+                    "active".to_string()
+                } else {
+                    let tag = r["confirmTag"].as_str().unwrap_or_default();
+                    if tag.is_empty() {
+                        "pending confirmation".to_string()
+                    } else {
+                        format!("pending confirmation ({tag})")
+                    }
+                };
+                println!("  {id} [{when}] ({status}): {text}");
+            }
+            Ok(())
+        }
+        "add" => {
+            let when = flag_text(&parsed.flags, "when").unwrap_or_else(|| "always".to_string());
+            let text_arg = parsed
+                .rest
+                .get(1..)
+                .map(|parts| parts.join(" "))
+                .unwrap_or_default();
+            let text_val = flag_text(&parsed.flags, "text").unwrap_or(text_arg);
+            if text_val.trim().is_empty() {
+                return Err(CliError::Other(
+                    "Usage: ghostex coordinator rule add [--when <trigger>] \"<rule text>\"".into(),
+                ));
+            }
+            let reply = call_gxserver_rpc(
+                ENDPOINT,
+                &json!({
+                    "projectId": row["projectId"],
+                    "sessionId": row["sessionId"],
+                    "op": "ruleAdd",
+                    "when": when,
+                    "text": text_val.trim(),
+                }),
+                &flags,
+            )?;
+            if wants_json {
+                print_json(&reply);
+                return Ok(());
+            }
+            let id = reply["rule"]["id"].as_str().unwrap_or_default();
+            let trigger = reply["rule"]["when"].as_str().unwrap_or("always");
+            if reply["needsConfirm"] == true {
+                let tag = reply["confirmTag"].as_str().unwrap_or_default();
+                println!(
+                    "Saved {id} [{trigger}] as pending confirmation ({tag}). It activates once the user clicks Confirm rule."
+                );
+            } else {
+                println!("Activated standing rule {id} [{trigger}].");
+            }
+            Ok(())
+        }
+        "remove" | "delete" | "rm" => {
+            let selector = parsed
+                .rest
+                .get(1)
+                .cloned()
+                .or_else(|| flag_text(&parsed.flags, "id"))
+                .ok_or_else(|| {
+                    CliError::Other("Usage: ghostex coordinator rule remove <SR1>".into())
+                })?;
+            let reply = call_gxserver_rpc(
+                ENDPOINT,
+                &json!({
+                    "projectId": row["projectId"],
+                    "sessionId": row["sessionId"],
+                    "op": "ruleRemove",
+                    "id": selector,
+                }),
+                &flags,
+            )?;
+            if wants_json {
+                print_json(&reply);
+                return Ok(());
+            }
+            if reply["removed"].is_null() {
+                println!("No standing rule matching \"{selector}\".");
+            } else {
+                let id = reply["removed"]["id"].as_str().unwrap_or(&selector);
+                println!("Removed standing rule {id}.");
+            }
+            Ok(())
+        }
+        other => Err(CliError::Other(format!(
+            "Unknown rule subcommand: {other}. Use rule list, rule add, or rule remove."
+        ))),
+    }
 }
 pub(super) struct Launch {
     pub parsed: ParsedArgs,

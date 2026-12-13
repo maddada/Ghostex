@@ -1,6 +1,7 @@
 //! Coordinators: one agent session the user talks to, which starts, briefs and supervises thread
 //! sessions and reports back. The supervisor's clock is `server/coordinator_runtime.rs`.
 
+mod active_pipeline;
 mod ask_guard;
 mod auto_sleep;
 mod board;
@@ -63,6 +64,7 @@ mod sleep_threads;
 mod smoke_sessions;
 mod stale_report;
 mod stall;
+pub(crate) mod standing_rules;
 mod state;
 mod stop_guard;
 mod stopped_by_restart;
@@ -84,6 +86,7 @@ mod versions;
 mod work;
 mod work_requests;
 
+pub use active_pipeline::*;
 pub use ask_guard::*;
 pub use auto_sleep::*;
 pub use board::*;
@@ -160,6 +163,7 @@ pub use sleep_threads::*;
 pub use smoke_sessions::*;
 pub use stale_report::*;
 pub use stall::*;
+pub use standing_rules::*;
 pub use state::*;
 pub(crate) use stop_guard::*;
 pub use stopped_by_restart::*;

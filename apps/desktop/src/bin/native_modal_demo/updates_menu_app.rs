@@ -816,18 +816,37 @@ pub(crate) mod window {
 }
 
 /// gxserver's calls (app/gx_store): the demo has no gxserver. Only the onboarding's Import step
-/// asks, and gets the made-up count its drawing shows (24 Claude Code chats in 8 projects, 8 T3
-/// Code chats in 5); every other call goes unanswered.
+pub(crate) mod model {
+    #[derive(Clone, Debug)]
+    pub(crate) struct GpuiRemoteGxserverRequestTarget;
+}
+
+/// The import dialog (app/window/import_chats_modal.rs) and Control Panel
+/// (app/window/coordinator_control.rs) reach gxserver through `gx_rpc`.
 pub(crate) mod gx_store {
     pub(crate) struct GxRpcError {
         pub(crate) message: String,
     }
 
     pub(crate) async fn gx_rpc(
-        _machine_id: Option<&str>,
+        _remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
         path: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, GxRpcError> {
+        if path == "/api/coordinatorControlPanel" {
+            let op = params["op"].as_str().unwrap_or_default();
+            if op == "save" {
+                return Ok(serde_json::json!({ "saved": true }));
+            }
+            if let Ok(file_path) = std::env::var("GHOSTEX_DEMO_CONTROL_PANEL_JSON") {
+                if let Ok(raw) = std::fs::read_to_string(file_path.trim()) {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            return Ok(crate::coordinator_control_demo::demo_read_payload());
+        }
         if path != "/api/scanImportableChats" {
             return Err(GxRpcError {
                 message: format!("{path}: the demo has no gxserver"),

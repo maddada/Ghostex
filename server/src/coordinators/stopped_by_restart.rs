@@ -133,10 +133,23 @@ fn record(session: &Value) -> Option<&Value> {
         .filter(|record| record.is_object())
 }
 
+/// How long a "Not now" dismissal holds a restarted thread quiet before stall/recovery checks
+/// resume automatically (30 minutes, CDXC:Coordinators 2026-12-13 W181 Q1119).
+const NOT_NOW_SNOOZE_MS: i64 = 30 * 60 * 1_000;
+
 /// Whether the thread watch leaves this thread alone: a restart cut it off and it has not worked
-/// since (dismissed or not).
+/// since. A "Not now" dismissal acts as a timed snooze (`dismissedUntil`) instead of permanent
+/// exclusion so interrupted work never vanishes silently.
 pub fn held_by_restart(session: &Value) -> bool {
-    record(session).is_some()
+    let Some(rec) = record(session) else {
+        return false;
+    };
+    if rec["dismissed"] == true {
+        if let Some(until_ms) = rec["dismissedUntil"].as_str().and_then(iso_ms) {
+            return chrono::Utc::now().timestamp_millis() < until_ms;
+        }
+    }
+    true
 }
 
 /// Whether a held thread started working after the restart that cut it off (the user opened it and
@@ -503,6 +516,11 @@ pub fn dismiss_stopped_threads(repository: &DomainRepository<'_>, coordinator: &
             .and_then(Value::as_object_mut)
         {
             record.insert("dismissed".to_string(), json!(true));
+            let until = chrono::Utc::now() + chrono::Duration::milliseconds(NOT_NOW_SNOOZE_MS);
+            record.insert(
+                "dismissedUntil".to_string(),
+                json!(until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+            );
         }
         let _ = crate::accounts::endpoint::update_session_members(
             repository,
@@ -543,23 +561,25 @@ pub(crate) async fn answer_stopped_threads(
             let Ok(Some(session)) = repository.get_session(&thread.key.0, &thread.key.1) else {
                 continue;
             };
-            release_thread(&repository, &session);
             let command = compact
                 .then(|| crate::carry_on_compaction::compact_command(&session))
                 .flatten();
-            sends.push((thread.key, command));
+            sends.push((thread, command));
         }
-        republish_card(state, &repository, &coordinator);
         sends
     };
     let mut failed = Vec::new();
-    for (key, command) in sends {
+    let mut succeeded_keys: Vec<SessionKey> = Vec::new();
+    let mut failed_threads: Vec<StoppedThread> = Vec::new();
+    for (thread, command) in sends {
+        let key = thread.key.clone();
         if let Some(command) = command {
             if let Err(error) =
                 crate::carry_on_compaction::send_like_coordinator(state, &key.0, &key.1, command)
                     .await
             {
                 failed.push(error);
+                failed_threads.push(thread);
                 continue;
             }
         }
@@ -572,7 +592,36 @@ pub(crate) async fn answer_stopped_threads(
         .await
         {
             failed.push(error);
+            failed_threads.push(thread);
+        } else {
+            succeeded_keys.push(key);
         }
+    }
+    // Release holds only for threads whose wake/carry-on send succeeded; restore retryable card
+    // entries for any thread whose send failed so recovery is never silently lost (W181 Q1119).
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        for key in &succeeded_keys {
+            if let Ok(Some(session)) = repository.get_session(&key.0, &key.1) {
+                release_thread(&repository, &session);
+            }
+        }
+        if !failed_threads.is_empty() {
+            if let Ok(mut map) = held().lock() {
+                let entry = map
+                    .entry(coordinator.clone())
+                    .or_insert_with(|| HeldThreads {
+                        threads: Vec::new(),
+                        ticks: HashMap::new(),
+                    });
+                for thread in failed_threads {
+                    if !entry.threads.iter().any(|t| t.key == thread.key) {
+                        entry.threads.push(thread);
+                    }
+                }
+            }
+        }
+        republish_card(state, &repository, &coordinator);
     }
     match failed.first() {
         Some(error) => Err(crate::domain::DomainStateError::bad_request(format!(

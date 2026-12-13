@@ -300,12 +300,25 @@ async fn forward_remote_pages(
     .unwrap_or((text, None))
 }
 
+/// Idle-cue watch for a remote thread whose last turn ended with an unfinished cue
+/// (`classify_remote_idle_cue`, W181 Q1119 `remote-recovery-parity`).
+#[derive(Clone, Debug)]
+pub(super) struct RemoteIdleWatch {
+    pub(super) since: i64,
+    pub(super) cue: &'static str,
+    pub(super) reported_rounds: u32,
+}
+
 #[derive(Default)]
 pub(super) struct RemoteSupervisorMemory {
     pub(super) not_working_since: HashMap<RemoteThreadKey, i64>,
     pub(super) in_flight: HashSet<RemoteThreadKey>,
     /// Each working thread's output clock (coordinators/remote_stall.rs).
     pub(super) stalls: HashMap<RemoteThreadKey, RemoteStallWatch>,
+    /// Idle-cue watches for remote threads that stopped mid-task (parity with local `IdleWatch`).
+    pub(super) remote_idles: HashMap<RemoteThreadKey, RemoteIdleWatch>,
+    /// Per-coordinator backoff `(failures, retry_after_ms)` after failed remote report sends.
+    pub(super) retry_after: HashMap<(String, String), (u32, i64)>,
     /// When an idle thread's queue there was last read for messages it marked Not sent
     /// (coordinators/remote_undelivered.rs).
     pub(super) queue_checked_at: HashMap<RemoteThreadKey, i64>,
@@ -331,6 +344,13 @@ pub(super) enum RemoteReport {
     /// turn the other computer's hooks never reported (issue #475).
     TurnEnded {
         due: RemoteStallDue,
+    },
+    /// Idle after saying it was waiting or carrying on: round 1 nudges (if `auto_heal`), round 2+
+    /// wakes the coordinator.
+    IdleCue {
+        round: u32,
+        since: i64,
+        cue: &'static str,
     },
     /// One or more messages its coordinator sent that the other computer's queue marked Not sent,
     /// coalesced into a single report per thread.
@@ -801,6 +821,7 @@ fn tick_computer(
                 RemoteObservation::Working => {
                     observed_working = true;
                     guard.not_working_since.remove(&key);
+                    guard.remote_idles.remove(&key);
                     guard
                         .stalls
                         .get(&key)
@@ -815,6 +836,7 @@ fn tick_computer(
                 }
                 RemoteObservation::Waiting => {
                     guard.not_working_since.remove(&key);
+                    guard.remote_idles.remove(&key);
                     Some(RemoteReport::Waiting)
                 }
                 RemoteObservation::Idle
@@ -823,8 +845,25 @@ fn tick_computer(
                     let since = *guard.not_working_since.entry(key.clone()).or_insert(now);
                     (now - since >= FINISH_STABILITY_MS).then_some(RemoteReport::Finished)
                 }
-                RemoteObservation::Closed => Some(RemoteReport::Closed),
-                RemoteObservation::Idle | RemoteObservation::Sleeping => None,
+                RemoteObservation::Closed => {
+                    guard.remote_idles.remove(&key);
+                    Some(RemoteReport::Closed)
+                }
+                RemoteObservation::Idle => {
+                    let round_ms = crate::coordinators::idle_round_ms();
+                    guard.remote_idles.get(&key).and_then(|watch| {
+                        let next_round = watch.reported_rounds.saturating_add(1);
+                        let elapsed = now.saturating_sub(watch.since);
+                        (elapsed >= i64::from(next_round) * round_ms).then_some(
+                            RemoteReport::IdleCue {
+                                round: next_round,
+                                since: watch.since,
+                                cue: watch.cue,
+                            },
+                        )
+                    })
+                }
+                RemoteObservation::Sleeping => None,
             }
         };
         let report = if matches!(report, Some(RemoteReport::Finished))
@@ -972,6 +1011,38 @@ fn check_remote_stall(
 
 /// The message a quiet thread on another computer is nudged with, typed there under a send id
 /// that is the same for every try in one quiet stretch, so a retried report never types it twice.
+fn nudge_remote_idle_thread(
+    computer: &ConnectedComputer,
+    thread: &RemoteThreadRecord,
+    since: i64,
+) -> std::result::Result<(), String> {
+    let params = json!({
+        "projectId": thread.project_id,
+        "sessionId": thread.session_id,
+        "text": "You stopped before finishing your task. Carry on from where you left off.",
+        "sendRequestId": format!(
+            "remote-idle-nudge:{}:{}:{}:{}",
+            thread.server_id, thread.project_id, thread.session_id, since
+        ),
+    });
+    remote_rpc(computer, "/api/sendSessionChatMessage", params)
+        .map(|_| ())
+        .ok_or_else(|| format!("{} did not take the message.", computer.name))
+}
+
+fn coordinator_auto_heal_on(state: &AppState, coord_key: &(String, String)) -> bool {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return true;
+    };
+    if let Ok(cfg) = crate::coordinators::control::config(&db, coord_key) {
+        if let Some(enabled) = cfg.auto_heal {
+            return enabled;
+        }
+    }
+    let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::coordinators::coordinator_auto_heal_enabled(&state.paths, &repo, &coord_key.0)
+}
+
 fn nudge_remote_thread(
     computer: &ConnectedComputer,
     thread: &RemoteThreadRecord,
@@ -1081,8 +1152,19 @@ async fn deliver(
     report: PendingRemoteReport,
 ) {
     let key = report.thread.key();
-    let holding_now =
-        super::coordinator_compaction::is_holding_reports(&report.thread.coordinator_key());
+    let coord_key_for_backoff = report.thread.coordinator_key();
+    let backoff_active = memory
+        .lock()
+        .ok()
+        .and_then(|m| m.retry_after.get(&coord_key_for_backoff).copied())
+        .is_some_and(|(_, retry_at)| now_ms() < retry_at);
+    if backoff_active {
+        if let Ok(mut memory) = memory.lock() {
+            memory.in_flight.remove(&key);
+        }
+        return;
+    }
+    let holding_now = super::coordinator_compaction::is_holding_reports(&coord_key_for_backoff);
     if holding_now
         && !matches!(
             report.kind,
@@ -1107,7 +1189,7 @@ async fn deliver(
         },
     });
     let chat = match report.kind {
-        RemoteReport::Closed | RemoteReport::Undelivered(_) => None,
+        RemoteReport::Closed | RemoteReport::Undelivered(_) | RemoteReport::IdleCue { .. } => None,
         _ => tokio::task::spawn_blocking(move || {
             remote_rpc(&computer, "/api/readSessionChat", chat_params)
         })
@@ -1133,8 +1215,54 @@ async fn deliver(
     let mut remote_page_forwarded = false;
     let mut remote_earlier_has_real = false;
     let (body, prompt_key, excerpt) = match report.kind {
+        RemoteReport::IdleCue { round, since, cue } => {
+            let allow_heal = {
+                let s = state.clone();
+                let ck = coord_key_for_backoff.clone();
+                tokio::task::spawn_blocking(move || coordinator_auto_heal_on(&s, &ck))
+                    .await
+                    .unwrap_or(true)
+            };
+            let nudge = if round == 1 && allow_heal {
+                let (computer, thread) = (report.computer.clone(), report.thread.clone());
+                let sent = tokio::task::spawn_blocking(move || {
+                    nudge_remote_idle_thread(&computer, &thread, since)
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+                if sent.is_ok() {
+                    remote_stall_round1_nudged = true;
+                }
+                Some(sent)
+            } else {
+                None
+            };
+            let mins = crate::coordinators::minutes_of(
+                i64::from(round) * crate::coordinators::idle_round_ms(),
+            );
+            let nudge_line = match &nudge {
+                Some(Ok(())) => "Ghostex nudged it to carry on.",
+                Some(Err(_)) => "Ghostex could not nudge it.",
+                None if !allow_heal => "Auto-heal is off; wake coordinator.",
+                None => "Still idle after earlier nudge.",
+            };
+            (
+                format!(
+                    "Ghostex thread report: remote thread idle for {mins} minutes ({cue}). {nudge_line}\nThread ref: {thread_ref}"
+                ),
+                None,
+                String::new(),
+            )
+        }
         RemoteReport::Stalled { due } => {
-            let nudge = if due.round == 1 {
+            let allow_heal = {
+                let s = state.clone();
+                let ck = coord_key_for_backoff.clone();
+                tokio::task::spawn_blocking(move || coordinator_auto_heal_on(&s, &ck))
+                    .await
+                    .unwrap_or(true)
+            };
+            let nudge = if due.round == 1 && allow_heal {
                 let (computer, thread) = (report.computer.clone(), report.thread.clone());
                 let sent = tokio::task::spawn_blocking(move || {
                     nudge_remote_thread(&computer, &thread, &due)
@@ -1169,8 +1297,7 @@ async fn deliver(
                             Some(Err(error)) => StallNudge::Failed(error),
                             None => StallNudge::Earlier,
                         },
-                        // No red dot or notification here: its row is on the other computer.
-                        stuck: false,
+                        stuck: due.round >= crate::coordinators::THREAD_STUCK_ROUNDS,
                     },
                     &thread_ref,
                 ),
@@ -1430,6 +1557,10 @@ async fn deliver(
                     "Nudged quiet remote thread \"{}\" ({thread_ref}); will alert if still quiet next round",
                     sender.title
                 )),
+                RemoteReport::IdleCue { .. } if remote_stall_round1_nudged => Some(format!(
+                    "Nudged idle remote thread \"{}\" ({thread_ref}); will alert if still idle next round",
+                    sender.title
+                )),
                 RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
                     let has_page = remote_page_forwarded
                         || body.contains("could not publish a page")
@@ -1564,6 +1695,7 @@ async fn deliver(
             match (&report.kind, stall_due) {
                 (RemoteReport::Stalled { .. }, Some(due)) =>
                     format!("stall:{}:{}", due.quiet_since, due.round),
+                (RemoteReport::IdleCue { round, since, .. }, _) => format!("idle:{since}:{round}"),
                 (RemoteReport::Undelivered(rows), _) => format!("undelivered:{}", rows[0].row_id),
                 _ => prompt_key
                     .clone()
@@ -1572,17 +1704,61 @@ async fn deliver(
                     .unwrap_or_else(|| "first".to_string()),
             }
         );
-        super::coordinator_runtime::send_to_coordinator(
+        let ok = super::coordinator_runtime::send_to_coordinator(
             &state,
             &delivery_coordinator,
             &message,
             &request_id,
         )
         .await
-        .is_ok()
+        .is_ok();
+        if let Ok(mut memory) = memory.lock() {
+            if ok {
+                memory.retry_after.remove(&coord_key_for_backoff);
+            } else {
+                const BACKOFF_MS: [i64; 4] = [10_000, 20_000, 40_000, 60_000];
+                let entry = memory
+                    .retry_after
+                    .entry(coord_key_for_backoff.clone())
+                    .or_insert((0, 0));
+                let delay = BACKOFF_MS[(entry.0 as usize).min(BACKOFF_MS.len() - 1)];
+                entry.0 = entry.0.saturating_add(1);
+                entry.1 = now_ms() + delay;
+            }
+        }
+        ok
     };
     let closed = matches!(report.kind, RemoteReport::Closed);
-    let stalled = matches!(report.kind, RemoteReport::Stalled { .. });
+    let stalled = matches!(
+        report.kind,
+        RemoteReport::Stalled { .. } | RemoteReport::IdleCue { .. }
+    );
+    if sent {
+        if let Ok(mut memory) = memory.lock() {
+            match &report.kind {
+                RemoteReport::IdleCue { round, .. } => {
+                    if let Some(watch) = memory.remote_idles.get_mut(&key) {
+                        watch.reported_rounds = (*round).max(watch.reported_rounds);
+                    }
+                }
+                RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+                    if let Some(cue) = crate::coordinators::classify_remote_idle_cue(&excerpt) {
+                        memory.remote_idles.insert(
+                            key.clone(),
+                            RemoteIdleWatch {
+                                since: now_ms(),
+                                cue,
+                                reported_rounds: 0,
+                            },
+                        );
+                    } else {
+                        memory.remote_idles.remove(&key);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let undelivered_ids: Vec<String> = match &report.kind {
         RemoteReport::Undelivered(rows) => rows.iter().map(|row| row.row_id.clone()).collect(),
         _ => Vec::new(),

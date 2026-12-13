@@ -1204,6 +1204,7 @@ pub(crate) fn route_board_answer(
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
+    owner_caller: bool,
 ) -> Result<Option<Value>, DomainStateError> {
     if endpoint_path == "/api/coordinatorBoard" && store::is_status_reference(&text(params, "item"))
     {
@@ -1253,6 +1254,18 @@ pub(crate) fn route_board_answer(
             // Clear Inbox's Undo and Recent's Mark as unread: the to-do is open again. The agent
             // was going to be told of a Not needed with its next message; an undone one is never
             // told.
+            let settled_card = record
+                .settled_of(&tag)
+                .map(|s| (s.title.clone(), s.detail.clone()));
+            if !owner_caller
+                && settled_card
+                    .as_ref()
+                    .is_some_and(|(title, _)| title.trim() == "Save standing rule?")
+            {
+                return Err(bad(
+                    "Only the user can restore a standing-rule confirmation card.",
+                ));
+            }
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
             if restored {
@@ -1262,6 +1275,15 @@ pub(crate) fn route_board_answer(
             }
             drop(_lock);
             if restored {
+                if let Some((title, detail)) = settled_card {
+                    let _ = crate::coordinators::standing_rules::restore_rejected_rule(
+                        db,
+                        &(project_id.clone(), session_id.clone()),
+                        &tag,
+                        &title,
+                        &detail,
+                    );
+                }
                 crate::accounts::usage_warning::note_todo_restored(
                     state,
                     db,
@@ -1280,6 +1302,21 @@ pub(crate) fn route_board_answer(
         "answer" | "reply" => return Err(bad("Say the answer.")),
         other => return Err(bad(format!("A to-do takes no {other}."))),
     };
+    let coord_key = (project_id.clone(), session_id.clone());
+    if outcome == "answered"
+        && !owner_caller
+        && crate::coordinators::standing_rules::is_pending_confirm_tag(db, &coord_key, &tag)
+    {
+        return Err(bad(
+            "Only the user can confirm a pending standing rule. Tell them the confirmation card is waiting in chat and Inbox.",
+        ));
+    }
+    let open_title = record
+        .open
+        .iter()
+        .find(|item| item.tag.eq_ignore_ascii_case(&tag))
+        .map(|item| item.title.clone())
+        .unwrap_or_default();
     if record
         .settle(&tag, outcome, &words, &crate::coordinators::now_iso())
         .is_none()
@@ -1309,9 +1346,38 @@ pub(crate) fn route_board_answer(
     }
     drop(_lock);
     crate::accounts::usage_warning::note_todo_settled(state, db, &project_id, &session_id, &tag);
-    Ok(Some(
-        json!({ "item": tag, "answered": words, "settled": true }),
-    ))
+    if let Some((rule_id, activated)) = crate::coordinators::standing_rules::handle_confirm_answer(
+        db,
+        &coord_key,
+        &tag,
+        outcome,
+        &words,
+        owner_caller,
+    ) {
+        return Ok(Some(json!({
+            "item": tag,
+            "answered": words,
+            "settled": true,
+            "standingRuleId": rule_id,
+            "standingRuleActivated": activated,
+        })));
+    }
+    let mut after_approval_triggered = false;
+    if outcome == "answered" && owner_caller {
+        after_approval_triggered = crate::server::notify_after_approval_for_session(
+            state,
+            db,
+            &project_id,
+            &session_id,
+            &tag,
+            &open_title,
+        );
+    }
+    let mut reply = json!({ "item": tag, "answered": words, "settled": true });
+    if after_approval_triggered {
+        reply["afterApprovalTriggered"] = json!(true);
+    }
+    Ok(Some(reply))
 }
 
 /// Seen on a to-do style status (`op: "seen"`, from its row's check, its card's Seen, the Statuses
@@ -1413,7 +1479,7 @@ pub(crate) fn settle_chat_answers(
         };
         let mut record = NeedsYouRecord::of(&session);
         let now = crate::coordinators::now_iso();
-        let mut settled_tags = Vec::new();
+        let mut settled_tags: Vec<(String, String)> = Vec::new();
         for (tag, words) in answers {
             let answer = if !words.is_empty() {
                 words
@@ -1423,7 +1489,7 @@ pub(crate) fn settle_chat_answers(
                 "Answered in the chat".to_string()
             };
             if record.settle(&tag, "answered", &answer, &now).is_some() {
-                settled_tags.push(tag);
+                settled_tags.push((tag, answer));
             }
         }
         if !settled_tags.is_empty() {
@@ -1432,8 +1498,16 @@ pub(crate) fn settle_chat_answers(
         }
         settled_tags
     };
-    for tag in &settled_tags {
+    for (tag, words) in &settled_tags {
         crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
+        let _ = crate::coordinators::standing_rules::handle_confirm_answer(
+            db,
+            &(project_id.to_string(), session_id.to_string()),
+            tag,
+            "answered",
+            words,
+            true,
+        );
     }
     Ok(!settled_tags.is_empty())
 }

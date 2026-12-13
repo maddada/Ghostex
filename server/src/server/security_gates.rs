@@ -80,6 +80,10 @@ pub(crate) fn gate(
         {
             return Some(forbidden(endpoint_path, request_id, message));
         }
+        if let Some(message) = standing_rule_confirm_refusal(state, caller, endpoint_path, &params)
+        {
+            return Some(forbidden(endpoint_path, request_id, message));
+        }
     }
     // Defense-in-depth: enforce accept-all default gating before the early return for
     // Guest/Extension/Anonymous so future allow-list changes cannot accidentally bypass it.
@@ -609,6 +613,60 @@ CDXC:Coordinators 2026-11-11 DECISION:
 User (Q2272, on GitHub PR #548): gxserver itself refuses an agent that answers a thread's approval card relayed to its coordinator's chat. Until now only the CLI refused it (`refuse_relayed_answer`, and the `agentCaller` mark `coordinators::refuse_agent_answer` reads), so a raw HTTP call or `send-key`/`send-text` into the thread's terminal answered the card around it. The caller decides here, not a mark in the body: your own computer (its owner session, or the token file the desktop app, the GPUI web build and your own terminal use) and your paired phones pass, so your click on the card, in the thread or in the coordinator's chat, still answers it. An agent's session token, another computer's agents, extensions and Collab guests are refused: a relayed answer (`relayedFrom`) always, and while the thread's card waits on you, an approval answer to that thread and any typing or Enter into its terminal. Escape and Ctrl-C still go through (coordinators stop stuck threads that way; they cancel, they never approve). The token file stays allowed because it is how the user's own tools call; an agent that reads that file directly instead of using its session token is the one way left, as for every other owner route.
 SEE-ALSO: server/src/coordinators/relay.rs (`thread_card_waits_on_user`), server/src/ghostex_cli/rpc.rs (`refuse_relayed_answer`), server/src/session_chat_send/answer_http.rs.
 */
+const STANDING_RULE_CONFIRM_ONLY_YOU: &str = "Only the user can confirm a pending standing rule. Tell them the confirmation card is waiting in chat and Inbox.";
+
+/// Refuses non-owner callers (`Session`, `Peer`, `Guest`, `Extension`, `Anonymous`, or an agent
+/// reading the token file with a session header) from confirming or restoring a pending
+/// standing-rule confirmation card via `/api/coordinatorBoard` (W218 review B1).
+/// `op: "cancel"` (reject/dismiss) stays allowed so a coordinator can withdraw its own pending
+/// confirmation card.
+fn standing_rule_confirm_refusal(
+    state: &AppState,
+    caller: &Principal,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> Option<&'static str> {
+    if endpoint_path != "/api/coordinatorBoard" || caller.is_users_own_caller() {
+        return None;
+    }
+    let op = text(params, "op").unwrap_or_default();
+    if !matches!(op, "answer" | "reply" | "restore") {
+        return None;
+    }
+    let item = text(params, "item").unwrap_or_default();
+    if !item
+        .strip_prefix(['Q', 'q'])
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let project_id = text(params, "projectId").unwrap_or_default();
+    let session_id = text(params, "sessionId").unwrap_or_default();
+    if project_id.is_empty() || session_id.is_empty() {
+        return None;
+    }
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return None;
+    };
+    let coord = (project_id.to_string(), session_id.to_string());
+    if crate::coordinators::standing_rules::is_pending_confirm_tag(&db, &coord, item) {
+        return Some(STANDING_RULE_CONFIRM_ONLY_YOU);
+    }
+    if op == "restore" {
+        let repo = crate::domain::DomainRepository::new(&db, "");
+        if let Ok(Some(session)) = repo.get_session(project_id, session_id) {
+            let record = crate::session_needs_you::NeedsYouRecord::of(&session);
+            if record
+                .settled_of(item)
+                .is_some_and(|s| s.title.trim() == "Save standing rule?")
+            {
+                return Some(STANDING_RULE_CONFIRM_ONLY_YOU);
+            }
+        }
+    }
+    None
+}
+
 const RELAYED_CARD_ONLY_YOU: &str = "Only the user can answer this thread's approval: it is waiting on its card in the coordinator's chat. Tell the user it is there; never answer it for them.";
 
 /// Why this caller may not answer, type or press Enter for a thread whose approval card was

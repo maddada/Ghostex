@@ -5895,15 +5895,15 @@ version of the Projects features in Cursor and Claude Code.
   marks that section's statuses seen. Click a
   section's header (tap it on the phone) to fold it away; it stays folded while
   the app runs. When a finished piece of work already has a report page, only
-  the page shows: no separate Done card. Only landed code or builds (`--landed
-  main|app|release|phone`) and things posted for you (`--landed posted`: a Slack
+  the page shows: no separate Done card. Landed code or builds (`--landed
+  main|app|release|phone`), things posted for you (`--landed posted`: a Slack
   or Teams post, an email sent, a file uploaded or shared, a ticket comment,
-  shown as Posted with a button that opens it) auto-post an unread Done card
-  under **Finished**;
-  coordination, triage, and other `--landed none` finishes log quietly straight
-  into **Recent** (already seen, no unread badge) unless `--status` is passed
-  for an unseen background finding (and even `--status` stays quiet in Recent
-  when you just answered that item's Live page or ask). Opening a status page counts as
+  shown as Posted with a button that opens it), and completed non-code outcomes
+  (findings or items with an external link or `--status`) auto-post an unread
+  Done card under **Finished** by default; routine `--landed none` triage,
+  handoffs, and answered-page wrap-ups with no external link stay quiet in
+  **Recent** right after you answered that item's Live page or ask (and
+  `--no-status` skips posting a status card). Opening a status page counts as
   reading it, so it moves to Recent, as one marked Seen or read with Read, Catch
   up or Mark all as read does. Agents send a to-do style status with `ghostex
   needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's

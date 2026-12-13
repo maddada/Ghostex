@@ -187,6 +187,9 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         ("request", "request"),
         ("search", "search"),
         ("parent", "parent"),
+        ("target", "target"),
+        ("doneWhen", "doneWhen"),
+        ("scope", "scope"),
     ] {
         if let Some(value) = flag_text(&parsed.flags, flag) {
             params.insert(key.into(), json!(value));
@@ -495,7 +498,8 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                 params.insert("reminder".into(), json!(true));
             }
         }
-        "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" | "link" => {
+        "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" | "link"
+        | "scope" => {
             let done = switch(parsed, "done", &mut words);
             let holds = switch(parsed, "holds", &mut words);
             let chore = switch(parsed, "chore", &mut words);
@@ -689,6 +693,16 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     }
                     if !purposes.is_empty() {
                         params.insert("linkPurposes".into(), json!(purposes));
+                    }
+                    let line = words.get(rest_idx).cloned().or(line);
+                    if let Some(line) = line {
+                        params.insert("text".into(), json!(line));
+                    }
+                }
+                "scope" => {
+                    let keep_reviews = switch(parsed, "noRetireReviews", &mut words);
+                    if keep_reviews {
+                        params.insert("retireReviews".into(), json!(false));
                     }
                     let line = words.get(rest_idx).cloned().or(line);
                     if let Some(line) = line {

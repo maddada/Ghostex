@@ -128,12 +128,12 @@ fn persist_given_up(keys: &HashSet<SessionKey>) {
     );
 }
 
-/// Loads persisted give-up episodes at coordinator supervisor startup so restarts do not re-fire
-/// duplicate "Coordinator stopped getting reports" alerts for the same stuck episode. Prunes
-/// entries whose sessions no longer exist or are stopped.
+/// Clears any persisted give-up episodes at coordinator supervisor startup so a fresh gxserver
+/// restart retries delivery automatically (CDXC:Coordinators 2026-12-13, W181 Q1119
+/// `remote-recovery-parity`), matching the recovery contract at the top of this module.
 pub(super) fn init_report_retry(
     paths: crate::paths::GxserverPaths,
-    server_id: &str,
+    _server_id: &str,
     retry: &mut HashMap<SessionKey, FailureStreak>,
 ) {
     let _ = retry_paths().set(paths.clone());
@@ -141,54 +141,14 @@ pub(super) fn init_report_retry(
     if persisted.is_empty() {
         return;
     }
-    let active: HashSet<SessionKey> = match open_gxserver_database(&paths) {
-        Ok(db) => {
-            let repo = DomainRepository::new(&db, server_id);
-            let mut kept = HashSet::new();
-            for key in &persisted {
-                let keep = repo
-                    .get_session(&key.0, &key.1)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|session| session["lifecycleState"].as_str() != Some("stopped"));
-                if keep {
-                    kept.insert(key.clone());
-                }
-            }
-            if kept.len() != persisted.len() {
-                persist_given_up(&kept);
-            }
-            kept
-        }
-        Err(_) => persisted,
-    };
-    if active.is_empty() {
-        return;
-    }
-    let now = now_ms();
     if let Ok(mut set) = given_up().lock() {
-        for key in &active {
-            set.insert(key.clone());
-        }
+        set.clear();
     }
     if let Ok(mut tracked) = retry_tracked().lock() {
-        for key in &active {
-            tracked.insert(key.clone());
-        }
+        tracked.clear();
     }
-    for key in active {
-        retry.insert(
-            key,
-            FailureStreak {
-                failures: MIN_FAILED_ATTEMPTS_TO_GIVE_UP,
-                retry_at: now,
-                failing_since: now,
-                attempts: MIN_FAILED_ATTEMPTS_TO_GIVE_UP,
-                last_failed_at: now,
-                gave_up: true,
-            },
-        );
-    }
+    retry.clear();
+    persist_given_up(&HashSet::new());
 }
 
 /// Removes a coordinator's retry streak (after a clean round) and updates `retry_tracked()`.

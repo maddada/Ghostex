@@ -557,12 +557,119 @@ struct Delivery {
     limit_resume_threads: Vec<ResumedThreadNotice>,
 }
 
+/// One pending async wake or worker scope-update message enqueued synchronously from an HTTP
+/// handler (`item delivered`, `item drop`, non-worker `item done`, `item scope`) and dispatched
+/// on the supervisor loop's next tick.
+#[derive(Clone, Debug)]
+struct PendingActiveSend {
+    target: SessionKey,
+    remote_server_id: Option<String>,
+    message: String,
+    request_id: String,
+    /// Optional `(coord, item_number, thread_key, scope_version)` recorded once delivered.
+    scope_sync: Option<(SessionKey, i64, String, u32)>,
+}
+
+fn pending_active_sends() -> &'static Mutex<Vec<PendingActiveSend>> {
+    static QUEUE: std::sync::OnceLock<Mutex<Vec<PendingActiveSend>>> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn enqueue_active_send(item: PendingActiveSend) {
+    if let Ok(mut q) = pending_active_sends().lock() {
+        if q.len() < 128
+            && !q
+                .iter()
+                .any(|existing| existing.request_id == item.request_id)
+        {
+            q.push(item);
+        }
+    }
+}
+
+/// Fires any confirmed `AfterApproval` standing rules for the v2 coordinator owning
+/// `(project_id, session_id)` (either directly or as a linked worker thread), used when the owner
+/// answers a Live page (`visual_pages/answers.rs`) or an Inbox/needs-you question
+/// (`session_needs_you/api.rs`, W218 review M1).
+pub(crate) fn notify_after_approval_for_session(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    subject_ref: &str,
+    subject_title: &str,
+) -> bool {
+    let coord_key = if coordinators::read_coordinator(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        (project_id.to_string(), session_id.to_string())
+    } else if let Ok(Some(thread)) = coordinators::read_thread(db, project_id, session_id) {
+        thread.coordinator_key()
+    } else {
+        return false;
+    };
+    if !coordinators::is_coordinator_v2(db, &coord_key) {
+        return false;
+    }
+    let Some(live_target) = resolve_live_report_target_with_db(state, db, &coord_key) else {
+        return false;
+    };
+    let clean_ref = subject_ref.trim();
+    let clean_title = subject_title.trim();
+    let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+        db,
+        &coord_key,
+        coordinators::RuleTrigger::AfterApproval,
+        (!clean_ref.is_empty()).then_some(clean_ref),
+        (!clean_title.is_empty()).then_some(clean_title),
+        None,
+    ) else {
+        return false;
+    };
+    let req_suffix = if clean_ref.is_empty() {
+        now_ms().to_string()
+    } else {
+        clean_ref.to_string()
+    };
+    enqueue_active_send(PendingActiveSend {
+        target: live_target,
+        remote_server_id: None,
+        message: block,
+        request_id: format!("rule-after-approval:{req_suffix}"),
+        scope_sync: None,
+    });
+    true
+}
+
+fn take_pending_active_sends() -> Vec<PendingActiveSend> {
+    pending_active_sends()
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
+}
+
+fn active_pipeline_sweep_due(now: i64) -> bool {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST_SWEEP_MS: AtomicI64 = AtomicI64::new(0);
+    let interval_ms = (coordinators::unowned_pipeline_wake_ms() / 4).clamp(1_000, 30_000);
+    let prev = LAST_SWEEP_MS.load(Ordering::Relaxed);
+    if prev != 0 && now.saturating_sub(prev) < interval_ms {
+        return false;
+    }
+    LAST_SWEEP_MS
+        .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+}
+
 #[derive(Default)]
 struct TickOutput {
     deliveries: Vec<Delivery>,
     compactions: Vec<CompactionStart>,
     version_notes: Vec<coordinators::VersionNote>,
     conversion_followups: Vec<coordinators::ConversionFollowup>,
+    active_sends: Vec<PendingActiveSend>,
 }
 
 pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
@@ -570,6 +677,7 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
     let mut initial_memory = SupervisorMemory::default();
     initial_memory.held_reports = coordinators::load_held_reports(&state.paths);
     coordinators::load_thread_self_actions(&state.paths);
+    super::coordinator_compaction::init_compaction_note_persistence(&state.paths);
     init_report_retry(
         state.paths.clone(),
         state.metadata.server_id.as_str(),
@@ -608,8 +716,59 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
                     deliver_conversion_followup(&followup_state, followup, None).await;
                 });
             }
+            for active in output.active_sends {
+                let send_state = state.clone();
+                tokio::spawn(async move {
+                    deliver_active_send(&send_state, active).await;
+                });
+            }
         }
     });
+}
+
+async fn deliver_active_send(state: &Arc<AppState>, active: PendingActiveSend) {
+    let ok = if let Some(ref server_id) = active.remote_server_id {
+        let server_id = server_id.clone();
+        let pid = active.target.0.clone();
+        let sid = active.target.1.clone();
+        let text = active.message.clone();
+        let req_id = active.request_id.clone();
+        tokio::task::spawn_blocking(move || {
+            let Some(computer) = crate::connected_computers::find(&server_id)
+                .filter(|c| c.agent_access && c.waiting.is_none())
+            else {
+                return false;
+            };
+            crate::gbots::call_computer(
+                &computer,
+                "/api/sendSessionChatMessage",
+                json!({
+                    "projectId": pid,
+                    "sessionId": sid,
+                    "text": text,
+                    "sendRequestId": req_id,
+                }),
+            )
+            .is_ok()
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        send_to_coordinator(state, &active.target, &active.message, &active.request_id)
+            .await
+            .is_ok()
+    };
+    if ok {
+        if let Some((coord, item_num, thread_key, ver)) = active.scope_sync {
+            let sync_state = state.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(db) = open_gxserver_database(&sync_state.paths) {
+                    coordinators::mark_thread_scope_synced(&db, &coord, item_num, &thread_key, ver);
+                }
+            })
+            .await;
+        }
+    }
 }
 
 pub(super) fn now_ms() -> i64 {
@@ -867,6 +1026,18 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             .collect();
     // Coordinators on an older minor get its "What changed" note once idle (version_upgrades.rs).
     output.version_notes = crate::coordinators::due_version_notes(&db, &repository);
+    // Active coordinator pipeline sweep (W181, Q1119 `unowned-pipeline-wake`): wake idle v2
+    // coordinators when an open Outcome Item sits unowned for >=2m or a `--until` date is due.
+    output.active_sends.extend(take_pending_active_sends());
+    let sweep_now = now_ms();
+    if active_pipeline_sweep_due(sweep_now) {
+        output.active_sends.extend(collect_active_pipeline_wakes(
+            state,
+            &db,
+            &repository,
+            sweep_now,
+        ));
+    }
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.
@@ -2705,6 +2876,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
         let coord_is_v2 = open_gxserver_database(&state.paths)
             .map(|db| coordinators::is_coordinator_v2(&db, &coordinator))
             .unwrap_or(false);
+        let mut extra_wake_notes: Vec<String> = Vec::new();
         let (suppress_wake, auto_resolve_thread, suppress_digest): (bool, bool, Option<String>) =
             if !coord_is_v2 {
                 (false, false, None)
@@ -2773,6 +2945,9 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     still_waiting,
                                     has_unshown_page,
                                     open_ask_tags,
+                                    unblocked_details,
+                                    parent_ready_note,
+                                    post_merge_note,
                                 ) = {
                                     let wait_state = state.clone();
                                     let coord_key = coordinator.clone();
@@ -2781,7 +2956,15 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     tokio::task::spawn_blocking(move || {
                                         let Ok(db) = open_gxserver_database(&wait_state.paths)
                                         else {
-                                            return (Vec::new(), Vec::new(), false, Vec::new());
+                                            return (
+                                                Vec::new(),
+                                                Vec::new(),
+                                                false,
+                                                Vec::new(),
+                                                Vec::new(),
+                                                None,
+                                                None,
+                                            );
                                         };
                                         let thread_rows =
                                             coordinators::cached_thread_rows(&coord_key);
@@ -2794,6 +2977,97 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                             );
                                         let items = coordinators::list_work_items(&db, &coord_key)
                                             .unwrap_or_default();
+                                        let unblocked_details: Vec<String> = unblocked
+                                            .iter()
+                                            .map(|wref| {
+                                                items
+                                                    .iter()
+                                                    .find(|it| {
+                                                        it.reference().eq_ignore_ascii_case(wref)
+                                                    })
+                                                    .map(|it| format!("{wref} (\"{}\")", it.title))
+                                                    .unwrap_or_else(|| wref.clone())
+                                            })
+                                            .collect();
+                                        // CDXC:Coordinators 2026-12-13 DECISION (W181, Q1119
+                                        // `unowned-pipeline-wake` + Q1120 `control-panel-workflows`):
+                                        // (1) If closing `done_ref` left an open parent with 0
+                                        //     remaining open children, wake the coordinator to
+                                        //     advance/close that parent.
+                                        // (2) If `done_ref` landed on `main` while its Outcome
+                                        //     Target requires an app/device rebuild OR an
+                                        //     owner-enabled Authorized Workflow enables post-merge
+                                        //     rebuilds, wake the coordinator immediately so there
+                                        //     is zero unowned gap after merge.
+                                        let done_item = items.iter().find(|it| {
+                                            it.reference().eq_ignore_ascii_case(&target_ref)
+                                        });
+                                        let parent_ready_note = done_item.and_then(|di| {
+                                            let pnum = di.parent_number?;
+                                            let parent = items.iter().find(|p| {
+                                                p.number == pnum
+                                                    && p.dropped_at.is_none()
+                                                    && p.finished_at.is_none()
+                                                    && p.status != "finished"
+                                            })?;
+                                            let open_sibs = items.iter().any(|s| {
+                                                s.parent_number == Some(pnum)
+                                                    && s.dropped_at.is_none()
+                                                    && s.finished_at.is_none()
+                                                    && s.status != "finished"
+                                            });
+                                            (!open_sibs).then(|| {
+                                                format!(
+                                                    "All sub-items of {} (\"{}\") are finished; advance or close {} to complete the task.",
+                                                    parent.reference(),
+                                                    parent.title,
+                                                    parent.reference()
+                                                )
+                                            })
+                                        });
+                                        let post_merge_note = done_item.and_then(|di| {
+                                            let mut blocks: Vec<String> = Vec::new();
+                                            if di.landed.eq_ignore_ascii_case("main") {
+                                                let meta = coordinators::read_item_outcome(
+                                                    &db, &coord_key, di.number,
+                                                );
+                                                let parent_target =
+                                                    di.parent_number.and_then(|pnum| {
+                                                        let pm = coordinators::read_item_outcome(
+                                                            &db, &coord_key, pnum,
+                                                        );
+                                                        (!pm.target.trim().is_empty())
+                                                            .then_some(pm.target)
+                                                    });
+                                                let requested_target =
+                                                    if !meta.target.trim().is_empty() {
+                                                        Some(meta.target.as_str())
+                                                    } else {
+                                                        parent_target.as_deref()
+                                                    };
+                                                if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                                                    &db,
+                                                    &coord_key,
+                                                    coordinators::RuleTrigger::AfterMerge,
+                                                    Some(&di.reference()),
+                                                    Some(&di.title),
+                                                    requested_target,
+                                                ) {
+                                                    blocks.push(block);
+                                                }
+                                            }
+                                            if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                                                &db,
+                                                &coord_key,
+                                                coordinators::RuleTrigger::AfterDone,
+                                                Some(&di.reference()),
+                                                Some(&di.title),
+                                                None,
+                                            ) {
+                                                blocks.push(block);
+                                            }
+                                            (!blocks.is_empty()).then(|| blocks.join("\n\n"))
+                                        });
                                         // GitHub #1499 (Q1064): keep a worker thread open while an
                                         // ask it posted (`needs-you add`) is still unanswered,
                                         // including on the work item it just finished.
@@ -2815,7 +3089,15 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                             &db, &coord_key, &th_key,
                                         )
                                         .is_some();
-                                        (unblocked, waiting, unshown, open_asks)
+                                        (
+                                            unblocked,
+                                            waiting,
+                                            unshown,
+                                            open_asks,
+                                            unblocked_details,
+                                            parent_ready_note,
+                                            post_merge_note,
+                                        )
                                     })
                                     .await
                                     .unwrap_or((
@@ -2823,11 +3105,29 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                         Vec::new(),
                                         false,
                                         Vec::new(),
+                                        Vec::new(),
+                                        None,
+                                        None,
                                     ))
                                 };
+                                if !unblocked_details.is_empty() {
+                                    extra_wake_notes.push(format!(
+                                        "Unblocked items ready to start: {}.",
+                                        unblocked_details.join(", ")
+                                    ));
+                                }
+                                if let Some(ref pnote) = parent_ready_note {
+                                    extra_wake_notes.push(pnote.clone());
+                                }
+                                if let Some(ref mnote) = post_merge_note {
+                                    extra_wake_notes.push(mnote.clone());
+                                }
                                 let has_waiter = !unblocked_waiters.is_empty();
+                                let needs_pipeline_wake =
+                                    parent_ready_note.is_some() || post_merge_note.is_some();
                                 let quiet_done = !action.wake_requested
                                     && !has_waiter
+                                    && !needs_pipeline_wake
                                     && !has_unshown_page
                                     && !needs_coord
                                     && !had_page_failure;
@@ -2958,25 +3258,62 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
         let Some(send_target) = live_target else {
             continue;
         };
+        let final_message = if !suppress_wake && !extra_wake_notes.is_empty() {
+            let enriched_body = format!("{body}\n\n{}", extra_wake_notes.join("\n"));
+            agent_message(&report.sender, &enriched_body)
+        } else {
+            message
+        };
         let send_outcome = if suppress_wake {
+            let mut digest_lines: Vec<String> = Vec::new();
             if let Some(line) = suppress_digest {
+                digest_lines.push(line);
+            }
+            // Never silently discard buffered held/compaction turns when wake is suppressed
+            // (W181, Q1119 `remote-recovery-parity`): fold brief headlines into passive digest.
+            for queued in &earlier_turns {
+                let excerpt = coordinators::report_headline(queued, 140);
+                if !excerpt.is_empty() {
+                    digest_lines.push(format!(
+                        "Earlier turn from \"{}\": {excerpt}",
+                        report.sender.title
+                    ));
+                }
+            }
+            for held in &held_for_thread {
+                let excerpt = coordinators::report_headline(&held.text, 140);
+                if !excerpt.is_empty() {
+                    digest_lines.push(format!(
+                        "Earlier update from \"{}\": {excerpt}",
+                        report.sender.title
+                    ));
+                }
+            }
+            if !digest_lines.is_empty() {
                 let d_state = state.clone();
                 let d_coord = send_target.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     if let Ok(db) = open_gxserver_database(&d_state.paths) {
-                        coordinators::record_coordinator_digest(&db, &d_coord, &line);
+                        for line in digest_lines {
+                            coordinators::record_coordinator_digest(&db, &d_coord, &line);
+                        }
                     }
                 })
                 .await;
             }
             Ok(())
         } else {
-            send_to_coordinator(&state, &send_target, &message, &send_request_id).await
+            send_to_coordinator(&state, &send_target, &final_message, &send_request_id).await
         };
         match send_outcome {
             Ok(()) => {
-                delivered_any = true;
-                failed_in_a_row = 0;
+                // Only real deliveries prove the coordinator is reachable; silent v2 digest
+                // completions must never reset broken-coordinator retry failure streaks
+                // (W181, Q1119 `remote-recovery-parity`).
+                if !suppress_wake {
+                    delivered_any = true;
+                    failed_in_a_row = 0;
+                }
                 let mut idle_progress = None;
                 let mut held_snapshot_to_save = None;
                 if let Ok(mut memory) = memory.lock() {
@@ -3203,16 +3540,24 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 delivered_any,
                 round_started,
             )
-        } else {
+        } else if delivered_any {
             clear_retry(&mut memory.retry, &coordinator);
             memory
                 .report_send_ids
                 .retain(|(owner, _), _| owner != &coordinator);
             None
+        } else {
+            None
         }
     });
-    // A round that reached an open coordinator with no failure ends what the row reports.
-    announce_round(&state, &coordinator, gave_up, !failed && coordinator_open).await;
+    // A round that actually reached an open coordinator with no failure ends what the row reports.
+    announce_round(
+        &state,
+        &coordinator,
+        gave_up,
+        !failed && delivered_any && coordinator_open,
+    )
+    .await;
 }
 
 /// The send ledger key of a quiet stretch's nudge, so a report retried after a failure does not
@@ -3986,6 +4331,17 @@ pub(crate) fn handle_coordinator_http(
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> std::result::Result<Value, DomainStateError> {
+    handle_coordinator_http_with_caller(state, endpoint_path, db, repository, params, false)
+}
+
+pub(crate) fn handle_coordinator_http_with_caller(
+    state: &AppState,
+    endpoint_path: &str,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+    owner_caller: bool,
+) -> std::result::Result<Value, DomainStateError> {
     // A GBot's chat keeps what it remembers in its bot's memory (server/src/gbots/memory/ops.rs).
     if let Some(answer) = crate::gbots::gbot_coordinator_remember(state, endpoint_path, db, params)?
     {
@@ -3993,9 +4349,14 @@ pub(crate) fn handle_coordinator_http(
     }
     // A Needs you to-do's Done, answer, Reply or Dismiss (session_needs_you/), which its dock row
     // sends as a coordinator ask's answer naming the to-do's tag.
-    if let Some(answer) =
-        crate::session_needs_you::route_board_answer(state, endpoint_path, db, repository, params)?
-    {
+    if let Some(answer) = crate::session_needs_you::route_board_answer(
+        state,
+        endpoint_path,
+        db,
+        repository,
+        params,
+        owner_caller,
+    )? {
         return Ok(answer);
     }
     // An ask a thread made with `ghostex needs-you add`: once the user answers it here, the
@@ -4339,7 +4700,27 @@ pub(crate) fn handle_coordinator_http(
                             // CDXC:Coordinators 2026-12-13 DECISION: after a thread posted four videos to Slack for the user and closed with `--landed none`, the finish was filed quietly in Recent and the user had to ask whether it was posted. The user approved: an outward action done for the user (a Slack or Teams post, an email sent, a file uploaded or shared, a ticket comment) finishes with `--landed posted`, which counts as a real result and posts an unread Finished card labelled "Posted" with the post's link as its button, even right after the user answered the item's ask. Triage, handoffs and answered-page wrap-ups stay `--landed none` and quiet in Recent.
                             let is_landed_none = effective_landed.is_empty()
                                 || effective_landed.eq_ignore_ascii_case("none");
+                            let explicit_status = params.get("postStatus").and_then(Value::as_bool)
+                                == Some(true)
+                                || params.get("status").and_then(Value::as_bool) == Some(true);
+                            let has_external_link = links.iter().any(|u| {
+                                let t = u.trim();
+                                (t.starts_with("http://") || t.starts_with("https://"))
+                                    && !t.contains("/visual/")
+                            });
+                            // CDXC:Coordinators 2026-12-13 DECISION (W181, Q1119 `non-code-finished`):
+                            // User: "i want to be able to see please when work finishes even if not
+                            // code related. i ask for something. i want to see it in finished
+                            // please."
+                            // Preserve W25 (`--landed posted` always posts unread with Posted pill
+                            // and URL priority, while routine `--landed none` triage/handoff/wrap-up
+                            // closures with no external link stay quiet in Recent right after the
+                            // user answered the item's ask/page). Any outward link or explicit
+                            // `--status` always reaches unread Finished even if `--landed none` was
+                            // passed.
                             let recently_answered = is_landed_none
+                                && !explicit_status
+                                && !has_external_link
                                 && item_recently_answered_by_user(
                                     state,
                                     db,
@@ -4350,9 +4731,6 @@ pub(crate) fn handle_coordinator_http(
                                     summary,
                                     &output.result,
                                 );
-                            // Open question page in Pings -> side fix logs quietly in Recent
-                            // (`Q1112`). No Live page -> unread in Finished by default, except
-                            // post-answer wrap-ups (`recently_answered`, `Q1093`/`Q1113`).
                             let pre_seen =
                                 has_open_question_page || (recently_answered && !checkpoint);
                             if let Some(status_id) =
@@ -4456,6 +4834,278 @@ pub(crate) fn handle_coordinator_http(
                         pre_seen: true,
                     },
                 );
+            }
+        }
+    }
+    // Active coordinator hooks after `/api/coordinatorWork` (`W181`, Q1119):
+    // 1. Scope-version update push + stale review Live page retirement (`scope-version-guard`).
+    // 2. Wake coordinator when `delivered`, `drop`, or non-worker `done` unblocks waiting items
+    //    (`unowned-pipeline-wake`).
+    if endpoint_path == "/api/coordinatorWork" {
+        let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
+        let worker_scoped = output.result.get("workerScoped") == Some(&Value::Bool(true));
+        let (coord_pid, coord_sid) = if worker_scoped {
+            (
+                output.result["coordinatorProjectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                output.result["coordinatorSessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        } else {
+            (
+                params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        };
+        let coord_key = (coord_pid.clone(), coord_sid.clone());
+        let coord_is_v2 = !coord_pid.is_empty()
+            && !coord_sid.is_empty()
+            && crate::coordinators::is_coordinator_v2(db, &coord_key);
+        if coord_is_v2 && output.result.get("scopeBumped") == Some(&Value::Bool(true)) {
+            let item_ref = output.result["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let item_num = output.result["number"].as_i64().unwrap_or(0);
+            let title = output.result["title"]
+                .as_str()
+                .unwrap_or(&item_ref)
+                .to_string();
+            let scope_ver = output.result["scopeVersion"].as_u64().unwrap_or(2) as u32;
+            let scope_note = output.result["scopeNote"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let retire_reviews = output.result["retireReviews"].as_bool().unwrap_or(true);
+            let updated_ms = output.result["scopeUpdatedAt"]
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|d| d.timestamp_millis())
+                .unwrap_or_else(now_ms);
+            let mut item_threads: Vec<(Option<String>, String, String)> = Vec::new();
+            for t in output.result["threads"].as_array().into_iter().flatten() {
+                let pid = t["projectId"].as_str().unwrap_or_default().to_string();
+                let sid = t["sessionId"].as_str().unwrap_or_default().to_string();
+                let srv = t["serverId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                if !pid.is_empty() && !sid.is_empty() {
+                    item_threads.push((srv, pid, sid));
+                }
+            }
+            if retire_reviews && !item_threads.is_empty() {
+                let published = crate::session_chat_open_questions::read_published_page_ids(
+                    db, &coord_pid, &coord_sid,
+                );
+                let mut stale_ids: Vec<String> = Vec::new();
+                for id in published.into_iter().rev().take(40) {
+                    let Some(page) = crate::visual_pages::published_page_summary(
+                        &state.paths.root_dir,
+                        &id,
+                        &coord_pid,
+                        &coord_sid,
+                    ) else {
+                        continue;
+                    };
+                    if page.retired || page.answered {
+                        continue;
+                    }
+                    let before_scope = page.created_ms.is_none_or(|ms| ms <= updated_ms);
+                    let from_item_thread = item_threads.iter().any(|(_, pid, sid)| {
+                        coordinators::from_thread_matches(page.from_thread.as_ref(), pid, sid)
+                    });
+                    if before_scope && from_item_thread {
+                        stale_ids.push(id);
+                    }
+                }
+                if !stale_ids.is_empty() {
+                    let _ = crate::visual_pages::retire_pages(state, &stale_ids);
+                    if let Some(obj) = output.result.as_object_mut() {
+                        obj.insert("retiredPages".to_string(), json!(stale_ids));
+                    }
+                }
+            }
+            let pushed_msg = format!(
+                "<ghostex-system>\nScope updated (v{scope_ver}) for {item_ref} (\"{title}\"):\n{scope_note}\n\nStop work on superseded parts immediately, follow the updated criteria, and replace any outdated review before asking the user for approval.\n</ghostex-system>"
+            );
+            let mut pushed_refs: Vec<String> = Vec::new();
+            for (srv, pid, sid) in item_threads {
+                let tkey = match &srv {
+                    Some(s) => format!("{s}:{pid}:{sid}"),
+                    None => format!("{pid}:{sid}"),
+                };
+                pushed_refs.push(tkey.clone());
+                enqueue_active_send(PendingActiveSend {
+                    target: (pid, sid),
+                    remote_server_id: srv,
+                    message: pushed_msg.clone(),
+                    request_id: format!("scope-update:{item_ref}:v{scope_ver}:{tkey}"),
+                    scope_sync: (item_num > 0).then_some((
+                        coord_key.clone(),
+                        item_num,
+                        tkey,
+                        scope_ver,
+                    )),
+                });
+            }
+            if !pushed_refs.is_empty() {
+                if let Some(obj) = output.result.as_object_mut() {
+                    obj.insert("scopePushedTo".to_string(), json!(pushed_refs));
+                }
+            }
+        }
+        if coord_is_v2 && op == "delivered" {
+            let kind = output.result["event"].as_str().unwrap_or_default();
+            let event_name = output.result["name"].as_str().unwrap_or_default();
+            let thread_rows = coordinators::cached_thread_rows(&coord_key);
+            let unblocked =
+                coordinators::waiters_after_delivered(db, &coord_key, &thread_rows, kind);
+            if !unblocked.is_empty() {
+                let labels: Vec<String> = unblocked
+                    .iter()
+                    .map(|(r, t)| format!("{r} (\"{t}\")"))
+                    .collect();
+                let label = if event_name.is_empty() {
+                    kind.to_string()
+                } else {
+                    format!("{kind} ({event_name})")
+                };
+                enqueue_active_send(PendingActiveSend {
+                    target: coord_key.clone(),
+                    remote_server_id: None,
+                    message: format!(
+                        "Ghostex active trigger: {label} delivered. Unblocked items ready to start: {}.",
+                        labels.join(", ")
+                    ),
+                    request_id: format!("delivered-wake:{kind}:{}", now_ms()),
+                    scope_sync: None,
+                });
+            }
+        } else if coord_is_v2 && op == "answer" && owner_caller {
+            let item_ref = output.result["ref"].as_str().unwrap_or_default();
+            let title = output.result["title"].as_str().unwrap_or(item_ref);
+            let live_target = resolve_live_report_target_with_db(state, db, &coord_key)
+                .unwrap_or_else(|| coord_key.clone());
+            if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                db,
+                &coord_key,
+                coordinators::RuleTrigger::AfterApproval,
+                (!item_ref.is_empty()).then_some(item_ref),
+                (!title.is_empty()).then_some(title),
+                None,
+            ) {
+                enqueue_active_send(PendingActiveSend {
+                    target: live_target,
+                    remote_server_id: None,
+                    message: block,
+                    request_id: format!("rule-after-approval:{item_ref}:{}", now_ms()),
+                    scope_sync: None,
+                });
+                if let Some(obj) = output.result.as_object_mut() {
+                    obj.insert("afterApprovalTriggered".to_string(), json!(true));
+                }
+            }
+        } else if coord_is_v2
+            && (op == "drop" || (op == "done" && !worker_scoped))
+            && output.result.get("alreadyDone") != Some(&Value::Bool(true))
+        {
+            let item_ref = output.result["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let item_title = output.result["title"]
+                .as_str()
+                .unwrap_or(&item_ref)
+                .to_string();
+            let item_landed = output.result["landed"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let item_target = output.result["target"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if !item_ref.is_empty() {
+                let thread_rows = coordinators::cached_thread_rows(&coord_key);
+                let (unblocked, _) =
+                    coordinators::waiters_after_item_done(db, &coord_key, &thread_rows, &item_ref);
+                if !unblocked.is_empty() {
+                    let all_items =
+                        coordinators::list_work_items(db, &coord_key).unwrap_or_default();
+                    let labels: Vec<String> = unblocked
+                        .iter()
+                        .map(|wref| {
+                            all_items
+                                .iter()
+                                .find(|it| it.reference().eq_ignore_ascii_case(wref))
+                                .map(|it| format!("{wref} (\"{}\")", it.title))
+                                .unwrap_or_else(|| wref.clone())
+                        })
+                        .collect();
+                    enqueue_active_send(PendingActiveSend {
+                        target: coord_key.clone(),
+                        remote_server_id: None,
+                        message: format!(
+                            "Ghostex active trigger: {item_ref} settled ({op}). Unblocked items ready to start: {}.",
+                            labels.join(", ")
+                        ),
+                        request_id: format!("item-wake:{op}:{item_ref}:{}", now_ms()),
+                        scope_sync: None,
+                    });
+                }
+                if op == "done" {
+                    let mut triggered: Vec<String> = Vec::new();
+                    if item_landed.eq_ignore_ascii_case("main") {
+                        if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                            db,
+                            &coord_key,
+                            coordinators::RuleTrigger::AfterMerge,
+                            Some(&item_ref),
+                            Some(&item_title),
+                            item_target.as_deref(),
+                        ) {
+                            triggered.push(block);
+                        }
+                    }
+                    if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                        db,
+                        &coord_key,
+                        coordinators::RuleTrigger::AfterDone,
+                        Some(&item_ref),
+                        Some(&item_title),
+                        None,
+                    ) {
+                        triggered.push(block);
+                    }
+                    if !triggered.is_empty() {
+                        if let Some(obj) = output.result.as_object_mut() {
+                            obj.insert("triggeredRules".to_string(), json!(triggered));
+                        }
+                    }
+                }
+            }
+        }
+        if coord_is_v2 && op == "done" {
+            let checklist = coordinators::standing_rules::before_done_checklist(db, &coord_key);
+            if !checklist.is_empty() {
+                if let Some(obj) = output.result.as_object_mut() {
+                    obj.insert("beforeDoneRules".to_string(), json!(checklist));
+                }
             }
         }
     }
@@ -5417,11 +6067,13 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         _ => None,
     };
     if peer_server.is_none() {
+        let forward_wake = params.get("wake").and_then(Value::as_bool) == Some(true);
         if let Some(outcome) = super::coordinator_remote_note::forward_to_remote_coordinator(
             state,
             &project_id,
             &session_id,
             &note,
+            forward_wake,
         )
         .await
         {
@@ -5649,6 +6301,11 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
 
 /// Returns true when a worker thread's final reply signals an unhandled blocker or failure
 /// that should still wake the coordinator even if the thread marked its item done.
+///
+/// CDXC:Coordinators 2026-12-13 FIX (W181, Q1119 `unowned-pipeline-wake`):
+/// v2 workers are instructed to write plain headings (`Blocked`, `## Blocked`) without decorative
+/// emojis (`brief.rs`). Recognize plain `Blocked` / `## Blocked` headings alongside bold/emoji
+/// forms so real blockers always wake the coordinator.
 pub(super) fn reply_needs_coordinator_attention(
     reply: &str,
     already_opened_holding_ask: bool,
@@ -5656,8 +6313,14 @@ pub(super) fn reply_needs_coordinator_attention(
     let lower = reply.to_ascii_lowercase();
     for line in lower.lines() {
         let trimmed = line.trim();
+        let heading_body = trimmed.trim_start_matches('#').trim();
+        let is_plain_blocked_heading = heading_body == "blocked"
+            || heading_body.starts_with("blocked:")
+            || heading_body.starts_with("blocked -");
         if !already_opened_holding_ask
-            && (trimmed.starts_with("🛑") || trimmed.contains("**blocked"))
+            && (trimmed.starts_with("🛑")
+                || trimmed.contains("**blocked")
+                || is_plain_blocked_heading)
         {
             return true;
         }
@@ -5666,6 +6329,165 @@ pub(super) fn reply_needs_coordinator_attention(
         }
     }
     false
+}
+
+/// Scans idle running v2 coordinators for open Outcome Items with zero active owner (`>= 2m`) or
+/// due `--until` waits, returning one-shot wake messages (deduplicated in SQLite metadata).
+fn collect_active_pipeline_wakes(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    now: i64,
+) -> Vec<PendingActiveSend> {
+    let Ok(coords) = coordinators::list_coordinators(db) else {
+        return Vec::new();
+    };
+    let now_utc = chrono::Utc::now();
+    let now_iso_str = crate::presentation::now_iso();
+    let mut sends = Vec::new();
+    for coord in coords {
+        let coord_key = (coord.project_id.clone(), coord.session_id.clone());
+        if !coordinators::is_coordinator_v2(db, &coord_key) {
+            continue;
+        }
+        if super::coordinator_compaction::is_holding_reports(&coord_key) {
+            continue;
+        }
+        let Ok(Some(session)) = repository.get_session(&coord_key.0, &coord_key.1) else {
+            continue;
+        };
+        if effective_lifecycle_state(&session) != "running" {
+            continue;
+        }
+        if crate::accounts::reset_used::waits_at_usage_limit(state, &session) {
+            continue;
+        }
+        // Only sweep idle coordinators (skip while actively working on a turn).
+        let activity = session
+            .pointer("/runtimeSettings/agentActivity/activity")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if activity == "working" {
+            continue;
+        }
+        let Ok(items) = coordinators::list_work_items(db, &coord_key) else {
+            continue;
+        };
+        if items.is_empty() {
+            continue;
+        }
+        let mut active_local: HashSet<SessionKey> = HashSet::new();
+        if let Ok(threads) = coordinators::list_threads_for(db, &coord_key.0, &coord_key.1) {
+            for th in threads {
+                if th.is_resolved() || th.key() == coord_key {
+                    continue;
+                }
+                let th_sess = repository
+                    .get_session(&th.project_id, &th.session_id)
+                    .ok()
+                    .flatten();
+                let st = coordinators::classify_thread_live(
+                    th_sess.as_ref(),
+                    coordinators::ThreadProgress::of(&th),
+                    &now_iso_str,
+                );
+                if matches!(
+                    st,
+                    coordinators::ThreadState::Working | coordinators::ThreadState::Waiting
+                ) {
+                    active_local.insert(th.key());
+                }
+            }
+        }
+        let mut active_remote: HashSet<(String, String, String)> = HashSet::new();
+        if let Ok(rthreads) = coordinators::list_remote_threads_for(db, &coord_key) {
+            for rt in rthreads {
+                if rt.resolved_at.is_none()
+                    && rt.last_state.as_deref().is_some_and(|s| {
+                        s == coordinators::ThreadState::Working.as_str()
+                            || s == coordinators::ThreadState::Waiting.as_str()
+                    })
+                {
+                    active_remote.insert(rt.key());
+                }
+            }
+        }
+        let alerts = coordinators::find_unowned_pipeline_alerts(
+            db,
+            &coord_key,
+            &items,
+            &active_local,
+            &active_remote,
+            now,
+        );
+        if !alerts.is_empty() {
+            let lines: Vec<String> = alerts
+                .iter()
+                .map(|a| {
+                    let target_part = if a.target.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [target: {}]", a.target)
+                    };
+                    format!(
+                        "- {} (\"{}\"){} : {}",
+                        a.item_ref, a.title, target_part, a.reason
+                    )
+                })
+                .collect();
+            let sig = alerts
+                .iter()
+                .map(|a| a.signature.as_str())
+                .collect::<Vec<_>>()
+                .join("|");
+            let unowned_rules = coordinators::standing_rules::matching_wakeup_block(
+                db,
+                &coord_key,
+                coordinators::RuleTrigger::WhenUnowned,
+                None,
+                None,
+                None,
+            );
+            let mut msg = format!(
+                "Ghostex active pipeline check: open item(s) have no active owner:\n{}\nAssign the next thread (prioritizing any requested target first), close the item, or park/wait it explicitly.",
+                lines.join("\n")
+            );
+            if let Some(block) = unowned_rules {
+                msg.push_str("\n\n");
+                msg.push_str(&block);
+            }
+            sends.push(PendingActiveSend {
+                target: coord_key.clone(),
+                remote_server_id: None,
+                message: msg,
+                request_id: format!("pipeline-unowned:{}:{}", coord_key.1, sig),
+                scope_sync: None,
+            });
+        }
+        let due = coordinators::find_due_date_wait_alerts(db, &coord_key, &items, now_utc);
+        if !due.is_empty() {
+            let lines: Vec<String> = due
+                .iter()
+                .map(|(r, t, until)| format!("- {r} (\"{t}\") due {until}"))
+                .collect();
+            let sig = due
+                .iter()
+                .map(|(r, _, u)| format!("{r}:{u}"))
+                .collect::<Vec<_>>()
+                .join("|");
+            sends.push(PendingActiveSend {
+                target: coord_key.clone(),
+                remote_server_id: None,
+                message: format!(
+                    "Ghostex active pipeline check: scheduled wait(s) are now due:\n{}\nResume, finish, or reschedule each item.",
+                    lines.join("\n")
+                ),
+                request_id: format!("pipeline-due:{}:{}", coord_key.1, sig),
+                scope_sync: None,
+            });
+        }
+    }
+    sends
 }
 
 #[cfg(test)]

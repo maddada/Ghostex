@@ -535,13 +535,9 @@ pub fn handle_remote_thread_endpoint(
                     previous_coordinator = Some(existing_coord);
                 }
             }
-            link_remote_thread(
-                db,
-                &key,
-                &coordinator,
-                &text(params, "task").unwrap_or_default(),
-                &text(params, "title").unwrap_or_default(),
-            )?;
+            let task_text = text(params, "task").unwrap_or_default();
+            let title_text = text(params, "title").unwrap_or_default();
+            link_remote_thread(db, &key, &coordinator, &task_text, &title_text)?;
             // A thread started for a Live page puts it on the user's Being built list
             // (coming_pages.rs), as a thread on this computer does.
             super::coming_pages::note_thread_page(
@@ -549,21 +545,48 @@ pub fn handle_remote_thread_endpoint(
                 &coordinator,
                 Some(&key.0),
                 &(key.1.clone(), key.2.clone()),
-                &text(params, "task").unwrap_or_default(),
+                &task_text,
                 text(params, "page").as_deref(),
                 text(params, "pageAsk").as_deref(),
-                &text(params, "title").unwrap_or_default(),
+                &title_text,
             );
+            // CDXC:Coordinators 2026-12-13 DECISION (W181, Q1119 `remote-recovery-parity`):
+            // Remote threads started by a v2 coordinator auto-attach or auto-create a work item
+            // (reusing matching Later items and forwarding target/parent/doneWhen), matching local
+            // `linkCoordinatorThread`.
+            let started = params
+                .get("startedByCoordinator")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let no_item = params.get("noItem").and_then(Value::as_bool) == Some(true);
+            let auto_item_ref =
+                if started && !no_item && super::v2_rollout::is_coordinator_v2(db, &coordinator) {
+                    super::endpoint::auto_attach_thread_work_item(
+                        db,
+                        &coordinator,
+                        Some(&key.0),
+                        &(key.1.clone(), key.2.clone()),
+                        &title_text,
+                        &task_text,
+                        params,
+                    )
+                } else {
+                    None
+                };
             let moved_remote = previous_coordinator.as_ref().map(|prev| MovedRemoteThread {
                 key: key.clone(),
                 previous_coordinator: prev.clone(),
                 coordinator: coordinator.clone(),
             });
+            let mut result = json!({
+                "linked": true,
+                "globalRef": crate::ids::create_global_session_ref(&key.0, &key.1, &key.2),
+            });
+            if let Some(item_ref) = auto_item_ref {
+                result["itemRef"] = json!(item_ref);
+            }
             Ok(RemoteThreadEndpointOutput {
-                result: json!({
-                    "linked": true,
-                    "globalRef": crate::ids::create_global_session_ref(&key.0, &key.1, &key.2),
-                }),
+                result,
                 changed_coordinator: Some(coordinator),
                 previous_coordinator,
                 moved_remote,

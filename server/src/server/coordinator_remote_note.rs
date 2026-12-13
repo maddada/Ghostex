@@ -46,6 +46,7 @@ pub(super) async fn forward_to_remote_coordinator(
     project_id: &str,
     session_id: &str,
     note: &str,
+    wake: bool,
 ) -> Option<std::result::Result<Value, DomainStateError>> {
     let state = state.clone();
     let (project_id, session_id, note) = (
@@ -64,10 +65,14 @@ pub(super) async fn forward_to_remote_coordinator(
                 message: "Your coordinator is on another computer that this one can't reach now, so the note was not sent. Put it in your final report instead: Ghostex passes that on.".to_string(),
             }));
         };
+        let mut body = json!({ "projectId": project_id, "sessionId": session_id, "note": note });
+        if wake {
+            body["wake"] = json!(true);
+        }
         Some(crate::gbots::call_computer(
             &computer,
             coordinators::THREAD_NOTE_ENDPOINT,
-            json!({ "projectId": project_id, "sessionId": session_id, "note": note }),
+            body,
         ))
     })
     .await

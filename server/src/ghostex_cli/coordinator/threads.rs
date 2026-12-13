@@ -476,11 +476,13 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     };
     let explicit_item = flag_text(&parsed.flags, "item");
     let explicit_from = flag_text(&parsed.flags, "from");
+    let explicit_parent = flag_text(&parsed.flags, "parent");
+    let explicit_target = flag_text(&parsed.flags, "target");
+    let explicit_done_when = flag_text(&parsed.flags, "doneWhen");
     let no_item = parsed.flags.truthy("noItem");
     let linked = match &remote_server_id {
-        Some(server_id) => call_gxserver_rpc(
-            "/api/linkRemoteCoordinatorThread",
-            &json!({
+        Some(server_id) => {
+            let mut body = json!({
                 "coordinatorProjectId": coordinator["projectId"],
                 "coordinatorSessionId": coordinator["sessionId"],
                 "serverId": server_id,
@@ -491,9 +493,31 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 // The Live page it makes, for the user's Being built list (coming_pages.rs).
                 "page": flag_text(&parsed.flags, "page"),
                 "pageAsk": flag_text(&parsed.flags, "pageAsk"),
-            }),
-            &local_flags,
-        )?,
+            });
+            body[crate::coordinators::STARTED_BY_COORDINATOR_KEY] = json!(true);
+            if let Some(ref item_ref) = explicit_item {
+                body["item"] = json!(item_ref);
+            }
+            if let Some(ref from_ref) = explicit_from {
+                body["from"] = json!(from_ref);
+            }
+            if let Some(ref parent_ref) = explicit_parent {
+                body["parent"] = json!(parent_ref);
+            }
+            if let Some(ref target_val) = explicit_target {
+                body["target"] = json!(target_val);
+            }
+            if let Some(ref done_when_val) = explicit_done_when {
+                body["doneWhen"] = json!(done_when_val);
+            }
+            if !explicit_links.is_empty() {
+                body["links"] = json!(explicit_links);
+            }
+            if no_item {
+                body["noItem"] = json!(true);
+            }
+            call_gxserver_rpc("/api/linkRemoteCoordinatorThread", &body, &local_flags)?
+        }
         None => {
             let mut body = json!({
                 "coordinatorProjectId": coordinator["projectId"],
@@ -515,6 +539,15 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             }
             if let Some(ref from_ref) = explicit_from {
                 body["from"] = json!(from_ref);
+            }
+            if let Some(ref parent_ref) = explicit_parent {
+                body["parent"] = json!(parent_ref);
+            }
+            if let Some(ref target_val) = explicit_target {
+                body["target"] = json!(target_val);
+            }
+            if let Some(ref done_when_val) = explicit_done_when {
+                body["doneWhen"] = json!(done_when_val);
             }
             if !explicit_links.is_empty() {
                 body["links"] = json!(explicit_links);

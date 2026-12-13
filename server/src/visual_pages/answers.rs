@@ -278,6 +278,38 @@ async fn submit_inner(
                    "delivered": true, "deliveryPending": false}),
         );
     }
+    let is_owner_live_answer = !origin.is_autopilot();
+    let after_approval_triggered = if is_owner_live_answer {
+        let state_ref = state.clone();
+        let record_ref = record.clone();
+        let id_ref = id.clone();
+        tokio::task::spawn_blocking(move || {
+            let reference = record_ref["replyToSessionRef"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| record_ref["sessionRef"].as_str())
+                .unwrap_or_default();
+            if !reference.starts_with(&format!("{}:", state_ref.metadata.server_id.as_str())) {
+                return false;
+            }
+            let (Some(project), Some(session)) =
+                crate::agent_hooks::probing::parse_global_session_ref(reference)
+            else {
+                return false;
+            };
+            let Ok(db) = crate::storage::open_gxserver_database(&state_ref.paths) else {
+                return false;
+            };
+            let title = record_ref["title"].as_str().unwrap_or("Live page");
+            crate::server::notify_after_approval_for_session(
+                &state_ref, &db, &project, &session, &id_ref, title,
+            )
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        false
+    };
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
@@ -295,8 +327,11 @@ async fn submit_inner(
     });
     // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
     // "delivered" is an acceptance acknowledgement for those clients.
-    let response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
+    let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
            "delivered": true, "deliveryPending": true});
+    if after_approval_triggered {
+        response["afterApprovalTriggered"] = json!(true);
+    }
     reply(StatusCode::OK, response)
 }
 
