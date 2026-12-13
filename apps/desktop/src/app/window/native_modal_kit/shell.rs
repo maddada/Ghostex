@@ -539,6 +539,11 @@ pub(crate) trait ModalCornerClose: Render {
     /// Closes the modal the way its Escape key does.
     fn close_from_corner(&mut self, window: &mut Window, cx: &mut Context<Self>);
 
+    /// Most dialogs treat an allowed click outside the same as an explicit close.
+    fn close_on_click_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_from_corner(window, cx);
+    }
+
     /// False while the modal must stay open (first-run onboarding before a project exists) or when
     /// it draws its own close button in that corner.
     fn shows_corner_close(&self, _cx: &App) -> bool {
