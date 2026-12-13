@@ -71,18 +71,45 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let window = window.window_handle();
+        let waker: std::rc::Rc<std::cell::RefCell<Option<futures::channel::oneshot::Sender<()>>>> =
+            std::rc::Rc::default();
+        let parked_slot = std::rc::Rc::downgrade(&waker);
+        cx.observe_self(move |this, _cx| {
+            if this.command_pane.is_expanded()
+                && let Some(sender) = waker.borrow_mut().take()
+            {
+                let _ = sender.send(());
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
+            let mut parked = !this
+                .read_with(cx, |this, _| this.command_pane.is_expanded())
+                .unwrap_or(false);
             loop {
+                if parked {
+                    let Some(slot) = parked_slot.upgrade() else {
+                        break;
+                    };
+                    let (sender, receiver) = futures::channel::oneshot::channel();
+                    *slot.borrow_mut() = Some(sender);
+                    drop(slot);
+                    if receiver.await.is_err() {
+                        break;
+                    }
+                }
                 cx.background_executor()
                     .timer(Duration::from_millis(500))
                     .await;
                 let result = window.update(cx, |_, window, cx| {
                     this.update(cx, |this, cx| {
-                        this.poll_command_pane_auto_minimize(window, cx)
+                        this.poll_command_pane_auto_minimize(window, cx);
+                        !this.command_pane.is_expanded()
                     })
                 });
-                if !matches!(result, Ok(Ok(()))) {
-                    break;
+                match result {
+                    Ok(Ok(should_park)) => parked = should_park,
+                    _ => break,
                 }
             }
         })

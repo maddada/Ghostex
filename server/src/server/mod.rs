@@ -22,11 +22,9 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    process::Command,
-    sync::broadcast,
-};
+#[cfg(not(unix))]
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::{process::Command, sync::broadcast};
 use uuid::Uuid;
 
 use crate::{
@@ -82,7 +80,7 @@ use crate::{
     source_control::{dispatch_source_control_endpoint, SourceControlError},
     storage::{open_gxserver_database, open_gxserver_database_with_busy_timeout},
     terminal_ws::{handle_terminal_socket, TerminalWsState},
-    toolchain::{get_gxserver_tool_statuses, require_bundled_zmx, require_system_bd},
+    toolchain::{get_gxserver_tool_statuses, require_system_bd},
     typed_operations::{
         create_pull_request_for_project, dispatch_typed_operation_endpoint,
         dispatch_worktree_path_operation, typed_operation_log_details, typed_operation_log_level,

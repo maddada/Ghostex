@@ -223,6 +223,7 @@ fn configure_and_init(conn: &mut Connection) -> Result<(), InitError> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
     }
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "journal_size_limit", 524_288)?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     let _ = conn.pragma_update(None, "cache_size", -16000);
     let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;

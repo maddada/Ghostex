@@ -132,6 +132,7 @@ impl ScanCacheDb {
             conn.pragma_update(None, "journal_mode", "WAL")?;
         }
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "journal_size_limit", 524_288)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         let ver: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if ver == SCAN_CACHE_SCHEMA_VERSION {

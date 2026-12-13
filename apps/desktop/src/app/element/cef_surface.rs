@@ -89,6 +89,8 @@ pub(crate) struct CefSurface {
     page_pointer_down: std::cell::RefCell<Option<Rc<dyn Fn()>>>,
     /// Redraws a windowless page's surface when the page has a new frame.
     _frame_wake: Option<gpui::Task<()>>,
+    /// Wakes `_frame_wake` when a hidden windowless surface becomes visible again.
+    frame_wake_tx: Option<futures::channel::mpsc::UnboundedSender<()>>,
 }
 
 impl CefSurface {
@@ -195,8 +197,9 @@ impl CefSurface {
         // A windowless page paints on CEF's thread; each new frame (or cursor) redraws this
         // surface.
         let frame = PageFrame::shared();
-        let frame_wake = windowless.then(|| {
+        let (frame_wake, frame_wake_tx) = if windowless {
             let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
+            let wake_tx = wake.clone();
             browser.set_frame_waker(Arc::new(move || {
                 let _ = wake.unbounded_send(());
             }));
@@ -204,11 +207,14 @@ impl CefSurface {
                 browser.cef_browser(),
                 browser.offscreen_view().clone(),
             )));
-            cx.spawn(async move |surface, cx| {
+            let task = cx.spawn(async move |surface, cx| {
                 use futures::StreamExt as _;
                 let external_bf = crate::cef::external_begin_frame();
                 loop {
-                    let woke = if external_bf {
+                    let is_visible = surface
+                        .read_with(cx, |surface, _| surface.visible)
+                        .unwrap_or(false);
+                    let woke = if external_bf && is_visible {
                         let next_wake = woken.next();
                         let idle_timer = cx
                             .background_executor()
@@ -245,8 +251,11 @@ impl CefSurface {
                         break;
                     }
                 }
-            })
-        });
+            });
+            (Some(task), Some(wake_tx))
+        } else {
+            (None, None)
+        };
         #[cfg(target_os = "linux")]
         if !windowless {
             // CDXC:FocusRouting 2026-09-19 WHY:
@@ -344,6 +353,7 @@ impl CefSurface {
             dev_tools_focus: cx.focus_handle().tab_stop(false),
             page_pointer_down: std::cell::RefCell::new(None),
             _frame_wake: frame_wake,
+            frame_wake_tx,
         }
     }
 
@@ -845,7 +855,14 @@ impl CefSurface {
         } else if self.visible || self.hidden_since.is_none() {
             self.hidden_since = Some(std::time::Instant::now());
         }
+        let was_visible = self.visible;
         self.visible = visible;
+        if visible
+            && !was_visible
+            && let Some(tx) = &self.frame_wake_tx
+        {
+            let _ = tx.unbounded_send(());
+        }
         if visible
             && self.show_when_placed
             && !self.browser.is_windowless()

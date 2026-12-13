@@ -15,6 +15,51 @@ use crate::app::helpers::{
     WORK_AREA_FRAME_RADIUS, sidebar_glass_tint, window_glass_active, workspace_column_background,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BoundsBits(u32, u32, u32, u32);
+
+impl BoundsBits {
+    fn from_bounds(b: Bounds<Pixels>) -> Self {
+        Self(
+            b.origin.x.as_f32().to_bits(),
+            b.origin.y.as_f32().to_bits(),
+            b.size.width.as_f32().to_bits(),
+            b.size.height.as_f32().to_bits(),
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotchBits(u32, u32);
+
+impl NotchBits {
+    fn from_notch(n: WorkAreaCardNotch) -> Self {
+        Self(n.width.to_bits(), n.height.to_bits())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GlassGutterPathKey {
+    bounds: BoundsBits,
+    card: BoundsBits,
+    side: u32,
+    strip: u32,
+    notch: Option<NotchBits>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotchedCardPathKey {
+    bounds: BoundsBits,
+    notch: NotchBits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotchBandSpacerPathKey {
+    bounds: BoundsBits,
+    card: BoundsBits,
+    notch: NotchBits,
+}
+
 thread_local! {
     /// Each window's card this frame (its outer edge, border included), by window id. The card
     /// records itself in prepaint, before any element inside it prepaints, so the panes and web
@@ -24,6 +69,25 @@ thread_local! {
     /// ends, as layout snapped it. Taken by the glass gutter when it paints.
     static SIDEBAR_DIVIDER_BOUNDS: RefCell<HashMap<u64, Bounds<Pixels>>> =
         RefCell::new(HashMap::new());
+    /// Cached Lyon-tessellated frame paths per window so idle/30 FPS indicator repaints skip
+    /// re-tessellating unchanged window chrome geometry.
+    static GLASS_GUTTER_PATHS: RefCell<HashMap<u64, (GlassGutterPathKey, gpui::Path<Pixels>)>> =
+        RefCell::new(HashMap::new());
+    static NOTCHED_FILL_PATHS: RefCell<HashMap<u64, (NotchedCardPathKey, gpui::Path<Pixels>)>> =
+        RefCell::new(HashMap::new());
+    static NOTCH_OVERLAY_PATHS: RefCell<
+        HashMap<
+            u64,
+            (
+                NotchedCardPathKey,
+                Option<gpui::Path<Pixels>>,
+                Option<gpui::Path<Pixels>>,
+            ),
+        >,
+    > = RefCell::new(HashMap::new());
+    static NOTCH_BAND_SPACER_PATHS: RefCell<
+        HashMap<u64, (NotchBandSpacerPathKey, gpui::Path<Pixels>)>,
+    > = RefCell::new(HashMap::new());
 }
 
 fn window_key(window: &Window) -> u64 {
@@ -297,9 +361,25 @@ pub(crate) fn work_area_card_notched_fill(notch: WorkAreaCardNotch) -> impl Into
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _cx| {
-            let mut fill = PathBuilder::fill();
-            add_notched_card(&mut fill, bounds, notch, 0.0);
-            if let Ok(path) = fill.build() {
+            let win_key = window_key(window);
+            let cache_key = NotchedCardPathKey {
+                bounds: BoundsBits::from_bounds(bounds),
+                notch: NotchBits::from_notch(notch),
+            };
+            let path = NOTCHED_FILL_PATHS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some((key, cached)) = cache.get(&win_key)
+                    && *key == cache_key
+                {
+                    return Some(cached.clone());
+                }
+                let mut fill = PathBuilder::fill();
+                add_notched_card(&mut fill, bounds, notch, 0.0);
+                let built = fill.build().ok()?;
+                cache.insert(win_key, (cache_key, built.clone()));
+                Some(built)
+            });
+            if let Some(path) = path {
                 window.paint_path(path, workspace_column_background());
             }
         },
@@ -357,23 +437,40 @@ pub(crate) fn work_area_card_notch_overlay(
             let Some(card) = work_area_frame_card_bounds(window) else {
                 return;
             };
-            let mut fill = PathBuilder::fill();
-            add_card_notch_tab(&mut fill, card, notch);
-            // The rail's cover runs up through the body row's top gutter to the window's top, so
-            // the tab does too: under glass the gutter ring alone left a lighter strip above it.
-            add_rect(
-                &mut fill,
-                Bounds::from_corners(
-                    point(card.left(), card.top() - px(WORK_AREA_FRAME_MARGIN)),
-                    point(card.left() + px(notch.width), card.top()),
-                ),
-            );
-            if let Ok(path) = fill.build() {
+            let win_key = window_key(window);
+            let cache_key = NotchedCardPathKey {
+                bounds: BoundsBits::from_bounds(card),
+                notch: NotchBits::from_notch(notch),
+            };
+            let (fill_path, line_path) = NOTCH_OVERLAY_PATHS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some((key, fill, line)) = cache.get(&win_key)
+                    && *key == cache_key
+                {
+                    return (fill.clone(), line.clone());
+                }
+                let mut fill = PathBuilder::fill();
+                add_card_notch_tab(&mut fill, card, notch);
+                // The rail's cover runs up through the body row's top gutter to the window's top, so
+                // the tab does too: under glass the gutter ring alone left a lighter strip above it.
+                add_rect(
+                    &mut fill,
+                    Bounds::from_corners(
+                        point(card.left(), card.top() - px(WORK_AREA_FRAME_MARGIN)),
+                        point(card.left() + px(notch.width), card.top()),
+                    ),
+                );
+                let built_fill = fill.build().ok();
+                let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
+                add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
+                let built_line = line.build().ok();
+                cache.insert(win_key, (cache_key, built_fill.clone(), built_line.clone()));
+                (built_fill, built_line)
+            });
+            if let Some(path) = fill_path {
                 window.paint_path(path, tab);
             }
-            let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
-            add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
-            if let Ok(path) = line.build() {
+            if let Some(path) = line_path {
                 window.paint_path(path, border);
             }
         },
@@ -397,11 +494,28 @@ pub(crate) fn work_area_card_notch_band_spacer(
             let Some(card) = work_area_frame_card_bounds(window) else {
                 return;
             };
-            let mut fill = PathBuilder::fill()
-                .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
-            add_rect(&mut fill, bounds);
-            add_card_notch_tab(&mut fill, card, notch);
-            if let Ok(path) = fill.build() {
+            let win_key = window_key(window);
+            let cache_key = NotchBandSpacerPathKey {
+                bounds: BoundsBits::from_bounds(bounds),
+                card: BoundsBits::from_bounds(card),
+                notch: NotchBits::from_notch(notch),
+            };
+            let path = NOTCH_BAND_SPACER_PATHS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some((key, cached)) = cache.get(&win_key)
+                    && *key == cache_key
+                {
+                    return Some(cached.clone());
+                }
+                let mut fill = PathBuilder::fill()
+                    .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
+                add_rect(&mut fill, bounds);
+                add_card_notch_tab(&mut fill, card, notch);
+                let built = fill.build().ok()?;
+                cache.insert(win_key, (cache_key, built.clone()));
+                Some(built)
+            });
+            if let Some(path) = path {
                 window.paint_path(path, header);
             }
         },
@@ -436,8 +550,9 @@ pub(crate) fn work_area_frame_glass_gutter(
             // The gutter: the strip above the sidebar and the card, then everything right of the
             // sidebar down to the window's bottom edge.
             let margin = px(WORK_AREA_FRAME_MARGIN);
-            let divider = SIDEBAR_DIVIDER_BOUNDS
-                .with(|dividers| dividers.borrow_mut().remove(&window_key(window)));
+            let win_key = window_key(window);
+            let divider =
+                SIDEBAR_DIVIDER_BOUNDS.with(|dividers| dividers.borrow_mut().remove(&win_key));
             // A divider recorded in an earlier frame (glass turned on with the sidebar since
             // hidden) no longer sits left of the card and is ignored.
             let (side, strip) = match divider {
@@ -447,20 +562,38 @@ pub(crate) fn work_area_frame_glass_gutter(
                 _ if card_beside_rail => (card.left(), bounds.top() + margin),
                 _ => (card.left() - margin, bounds.top() + margin),
             };
-            let mut ring = PathBuilder::fill()
-                .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
-            ring.move_to(bounds.origin);
-            ring.line_to(point(bounds.right(), bounds.top()));
-            ring.line_to(point(bounds.right(), bounds.bottom()));
-            ring.line_to(point(side, bounds.bottom()));
-            ring.line_to(point(side, strip));
-            ring.line_to(point(bounds.left(), strip));
-            ring.close();
-            match notch {
-                Some(notch) => add_notched_card(&mut ring, card, notch, 0.0),
-                None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
-            }
-            if let Ok(path) = ring.build() {
+            let cache_key = GlassGutterPathKey {
+                bounds: BoundsBits::from_bounds(bounds),
+                card: BoundsBits::from_bounds(card),
+                side: side.as_f32().to_bits(),
+                strip: strip.as_f32().to_bits(),
+                notch: notch.map(NotchBits::from_notch),
+            };
+            let path = GLASS_GUTTER_PATHS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some((key, cached)) = cache.get(&win_key)
+                    && *key == cache_key
+                {
+                    return Some(cached.clone());
+                }
+                let mut ring = PathBuilder::fill()
+                    .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
+                ring.move_to(bounds.origin);
+                ring.line_to(point(bounds.right(), bounds.top()));
+                ring.line_to(point(bounds.right(), bounds.bottom()));
+                ring.line_to(point(side, bounds.bottom()));
+                ring.line_to(point(side, strip));
+                ring.line_to(point(bounds.left(), strip));
+                ring.close();
+                match notch {
+                    Some(notch) => add_notched_card(&mut ring, card, notch, 0.0),
+                    None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
+                }
+                let built = ring.build().ok()?;
+                cache.insert(win_key, (cache_key, built.clone()));
+                Some(built)
+            });
+            if let Some(path) = path {
                 window.paint_path(path, sidebar_glass_tint());
             }
         },
@@ -551,4 +684,8 @@ pub(crate) fn forget_work_area_frame_window(window_id: gpui::WindowId) {
     let key = window_id.as_u64();
     CARD_BOUNDS.with(|cards| cards.borrow_mut().remove(&key));
     SIDEBAR_DIVIDER_BOUNDS.with(|dividers| dividers.borrow_mut().remove(&key));
+    GLASS_GUTTER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
+    NOTCHED_FILL_PATHS.with(|cache| cache.borrow_mut().remove(&key));
+    NOTCH_OVERLAY_PATHS.with(|cache| cache.borrow_mut().remove(&key));
+    NOTCH_BAND_SPACER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
 }
