@@ -33,7 +33,7 @@ pub(crate) use cli::{
 };
 pub(crate) use composio::{serve_oauth_redirect, OAUTH_REDIRECT_PATH};
 pub(crate) use events::*;
-pub(crate) use executor::setup as executor_setup;
+pub(crate) use executor::{request_setup as request_executor_setup, setup as executor_setup};
 pub(crate) use executor_api::*;
 pub(crate) use gate::*;
 pub(crate) use main_computer::{

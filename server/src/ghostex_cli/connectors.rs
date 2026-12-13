@@ -314,7 +314,7 @@ fn print_help() {
         .collect();
     println!("{}", lines.join("\n"));
     println!(
-        "\nEvery command takes --workspace name|id (inside a chat, the chat's own workspace without it; else the default one). Which way to connect each service, and why: ghostex connectors guide."
+        "\nFor workspace commands, --workspace name|id selects a workspace. The default is the chat’s own workspace or Personal outside a chat. Executor setup applies to every workspace on the selected computer. See ghostex connectors guide for details."
     );
 }
 

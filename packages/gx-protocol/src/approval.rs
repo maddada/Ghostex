@@ -77,6 +77,10 @@ open_string_enum! {
         /// Let a GBot run its chats on another computer or a Cloud Box, in a new folder there, or
         /// use the screen and apps (the target is the GBot's id).
         GbotsSetComputer => "gbotsSetComputer",
+        /// One per-user installation on the named connectors computer.
+        InstallExecutor => "installExecutor",
+        /// Route this hub's workspaces to its local Executor, keeping hosted credentials.
+        UseLocalExecutor => "useLocalExecutor",
         // Settings
         /// Change a setting marked security-relaxing (the target is the setting key).
         SettingsWeakenSecurity => "settingsWeakenSecurity",
@@ -134,6 +138,16 @@ User (Q2140 = B, then Q2173 for Settings > Permissions' "What still asks"): only
 /// Every action that still asks for an Approve under option B, with when it asks and the line
 /// Settings > Permissions shows for it.
 pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
+    (
+        SensitiveAction::UseLocalExecutor,
+        AsksWhen::Always,
+        "A request to use this computer’s local Executor for all workspaces",
+    ),
+    (
+        SensitiveAction::InstallExecutor,
+        AsksWhen::Always,
+        "A request to install Executor for your account on this computer",
+    ),
     (
         SensitiveAction::PairingApproveDevice,
         AsksWhen::Always,
@@ -418,6 +432,43 @@ pub fn approval_signing_payload(
     }
     payload.push_str("\napprove");
     Ok(payload.into_bytes())
+}
+
+impl SensitiveAction {
+    /// Both actions require a live, single-use card signed after device authentication.
+    pub fn is_executor_setup(&self) -> bool {
+        matches!(self, Self::InstallExecutor | Self::UseLocalExecutor)
+    }
+}
+
+/// CDXC:Connectors 2026-12-13 DECISION:
+/// The user wants to ask from chat and approve one installation on the trusted device. Sign the card text too, in a separate domain so a pre-update client's ordinary approval can never authorize the install.
+/// SEE-ALSO: phone src/security/approvalPayload.ts.
+pub fn executor_setup_payload(
+    server_id: &str,
+    request: &ApprovalRequest,
+) -> Result<Vec<u8>, SigningPayloadError> {
+    if !request.action.is_executor_setup() || request.target.as_deref() != Some(server_id) {
+        return Err(SigningPayloadError { field: "target" });
+    }
+    // A signed installation must never authorize changing where tool calls go.
+    let mut payload = match request.action {
+        SensitiveAction::InstallExecutor => b"ghostex-executor-install-v1\n".to_vec(),
+        SensitiveAction::UseLocalExecutor => b"ghostex-executor-local-v1\n".to_vec(),
+        _ => return Err(SigningPayloadError { field: "action" }),
+    };
+    payload.extend(approval_signing_payload(server_id, request)?);
+    for line in [
+        request.summary.as_str(),
+        request.detail.as_deref().unwrap_or_default(),
+    ] {
+        if line.is_empty() || line.contains(['\n', '\r']) {
+            return Err(SigningPayloadError { field: "card" });
+        }
+        payload.push(b'\n');
+        payload.extend_from_slice(line.as_bytes());
+    }
+    Ok(payload)
 }
 
 /// First line of the payload the desktop's owner key signs to open an owner session.

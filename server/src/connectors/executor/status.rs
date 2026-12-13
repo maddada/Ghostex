@@ -40,13 +40,16 @@ impl Snapshot {
     /// Agents get Executor's tools: an Executor 2 CLI, signed in, with approvals in model mode
     /// (Ghostex answers each pause with its card, which only model mode hands to the client), with
     /// the host to name; or, when the user picked This computer, the CLI with no host named
-    /// (CDXC:Connectors 2026-12-11 in relay.rs). A signed-in CLI wins over that choice.
+    /// (CDXC:Connectors 2026-12-13 in local.rs). A pin never consults hosted sign-in.
     pub(super) fn usable(&self) -> Option<(&Found, Option<&str>)> {
         let found = self.found.as_ref().filter(|found| found.usable())?;
+        if self.local {
+            return matches!(self.apps, Some(Ok(_))).then_some((found, None));
+        }
         if let Some(whoami) = self.signed_in().filter(|whoami| whoami.mode == "model") {
             return Some((found, Some(whoami.host.as_str())));
         }
-        (self.local && self.signed_in().is_none()).then_some((found, None))
+        None
     }
 
     /// An app's slug and name, by its id.
@@ -73,12 +76,14 @@ struct Cache {
     snapshot: Option<Snapshot>,
     read_at: Option<Instant>,
     reading: bool,
+    generation: u64,
 }
 
 static CACHE: Mutex<Cache> = Mutex::new(Cache {
     snapshot: None,
     read_at: None,
     reading: false,
+    generation: 0,
 });
 
 fn cache() -> std::sync::MutexGuard<'static, Cache> {
@@ -110,13 +115,22 @@ pub(super) fn notify_changed() {
 fn read() -> Snapshot {
     let found = cli::find();
     let usable = found.as_ref().filter(|found| found.usable());
-    let whoami = usable.map(|found| cli::whoami(&found.executable));
-    let local = super::local::chosen();
+    use super::local::Choice;
+    let choice = super::local::choice();
+    let whoami = match choice {
+        Choice::Pinned => None,
+        Choice::Unreadable => Some(Err(
+            "Cannot read the Executor choice. Check it on this computer.".to_string(),
+        )),
+        _ => usable.map(|found| cli::whoami(&found.executable)),
+    };
+    let local =
+        choice == Choice::Pinned || (choice == Choice::Legacy && matches!(whoami, Some(Ok(None))));
     let apps = match (usable, whoami.as_ref()) {
+        (Some(found), _) if local => Some(cli::apps(&found.executable, None)),
         (Some(found), Some(Ok(Some(whoami)))) => {
             Some(cli::apps(&found.executable, Some(&whoami.host)))
         }
-        (Some(found), Some(Ok(None))) if local => Some(cli::apps(&found.executable, None)),
         _ => None,
     };
     Snapshot {
@@ -130,17 +144,21 @@ fn read() -> Snapshot {
 /// Reads the CLI on a background thread; `notify` tells clients when it finishes.
 fn refresh_in_background(notify: bool) -> std::sync::mpsc::Receiver<()> {
     let (done, finished) = std::sync::mpsc::channel();
-    {
+    let generation = {
         let mut cache = cache();
         if cache.reading {
             return finished;
         }
         cache.reading = true;
-    }
+        cache.generation
+    };
     std::thread::spawn(move || {
         let snapshot = read();
         let changed = {
             let mut cache = cache();
+            if cache.generation != generation {
+                return;
+            }
             let changed = cache.snapshot.as_ref().map(describe) != Some(describe(&snapshot));
             cache.snapshot = Some(snapshot);
             cache.read_at = Some(Instant::now());
@@ -157,6 +175,14 @@ fn refresh_in_background(notify: bool) -> std::sync::mpsc::Receiver<()> {
 
 /// Reads the CLI again now (after a sign-in, sign-out or install) and tells clients.
 pub(super) fn refresh_now() {
+    // Discard in-flight results for the old target before exposing the new choice.
+    {
+        let mut cache = cache();
+        cache.generation = cache.generation.wrapping_add(1);
+        cache.snapshot = None;
+        cache.read_at = None;
+        cache.reading = false;
+    }
     let finished = refresh_in_background(false);
     let _ = finished.recv_timeout(Duration::from_secs(60));
     notify_changed();
@@ -204,7 +230,7 @@ fn describe(snapshot: &Snapshot) -> Value {
     let error = match (&snapshot.whoami, whoami) {
         (Some(Err(error)), _) => Some(error.clone()),
         (_, Some(whoami)) if whoami.mode != "model" => Some(format!(
-            "Its approvals are in {} mode, and Ghostex's cards need model mode. Sign out, then sign in again and pick Model on the approval page.",
+            "Hosted approvals use {} mode. Ghostex needs Model for hosted apps. For local apps ask for --local on the connectors computer. Keep your hosted sign-in.",
             whoami.mode
         )),
         _ => None,
@@ -216,8 +242,7 @@ fn describe(snapshot: &Snapshot) -> Value {
             .collect(),
         _ => Vec::new(),
     };
-    // This computer, picked and in use (a signed-in CLI wins over it).
-    let local = snapshot.local && whoami.is_none();
+    let local = snapshot.local;
     json!({
         "installed": usable_cli.is_some(),
         "local": local,
@@ -225,7 +250,7 @@ fn describe(snapshot: &Snapshot) -> Value {
         "version": found.and_then(|found| found.version.clone()),
         "problem": problem,
         "signedIn": whoami.is_some(),
-        "host": whoami.map(|whoami| whoami.host.clone()),
+        "host": if local {Some(super::local::LOCAL_DASHBOARD.to_string())} else {whoami.map(|whoami| whoami.host.clone())},
         "hostLabel": match whoami {
             Some(whoami) => Some(whoami.host_label()),
             None if local => Some("this computer".to_string()),
@@ -243,7 +268,7 @@ fn describe(snapshot: &Snapshot) -> Value {
         },
         "manageUrl": match whoami {
             Some(whoami) => Some(whoami.manage_url()),
-            None if local => Some(super::local::LOCAL_DASHBOARD.to_string()),
+            // A browser on the reviewing Mac would open its own localhost.
             None => None,
         },
     })
@@ -267,9 +292,9 @@ pub(crate) fn status(paths: &GxserverPaths) -> Value {
 /// CDXC:Connectors 2026-11-27 DECISION:
 /// User (Executor CLI page, PLACEHOLDER-3): use the user's own `executor`, never a copy Ghostex pins or downloads itself; Install runs Executor's own installer, and Executor updates itself with `executor upgrade`. The command it runs is shown first in the job's log.
 pub(crate) fn install() -> Result<Value, String> {
-    if jobs::begin(INSTALL_JOB, "install").is_err() {
+    let Ok(job_id) = jobs::begin(INSTALL_JOB, "install") else {
         return Ok(json!({ "started": false }));
-    }
+    };
     std::thread::spawn(|| {
         let _turn = jobs::INSTALL_LOCK.blocking_lock();
         jobs::set_status(INSTALL_JOB, "running");
@@ -308,5 +333,5 @@ pub(crate) fn install() -> Result<Value, String> {
         refresh_now();
     });
     notify_changed();
-    Ok(json!({ "started": true }))
+    Ok(json!({ "started": true, "jobId": job_id }))
 }

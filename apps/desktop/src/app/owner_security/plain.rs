@@ -181,7 +181,9 @@ pub(crate) fn opens_door(action: &ghostex_gx_protocol::approval::SensitiveAction
     use ghostex_gx_protocol::approval::SensitiveAction;
     matches!(
         action,
-        SensitiveAction::PairingApproveDevice
+        SensitiveAction::InstallExecutor
+            | SensitiveAction::UseLocalExecutor
+            | SensitiveAction::PairingApproveDevice
             | SensitiveAction::PairingShowCode
             | SensitiveAction::AddApproverKey
     )

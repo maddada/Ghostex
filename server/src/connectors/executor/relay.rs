@@ -33,6 +33,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 struct Relay {
     /// The signed-in host it names; `None` for This computer.
     host: Option<String>,
+    _local_client: Option<tempfile::TempDir>,
     child: Mutex<Child>,
     /// Set by the first `stop`, which signals the process group while its leader is not yet
     /// reaped; later calls signal nothing, as the pid may belong to another process by then.
@@ -160,6 +161,11 @@ fn answer_server_request(relay_stdin: &Mutex<ChildStdin>, message: &Value) {
 
 fn start(executable: &Path, host: Option<&str>) -> Result<Arc<Relay>, String> {
     let mut command = cli::command(executable, host);
+    let local_client = if host.is_none() {
+        Some(super::local::isolate(&mut command)?)
+    } else {
+        None
+    };
     command.arg("mcp");
     if let Some(host) = host {
         command.args(["--host", host]);
@@ -181,6 +187,7 @@ fn start(executable: &Path, host: Option<&str>) -> Result<Arc<Relay>, String> {
     let stderr = child.stderr.take();
     let relay = Arc::new(Relay {
         host: host.map(str::to_string),
+        _local_client: local_client,
         child: Mutex::new(child),
         stopped: AtomicBool::new(false),
         stdin: Mutex::new(stdin),
@@ -255,6 +262,16 @@ fn start(executable: &Path, host: Option<&str>) -> Result<Arc<Relay>, String> {
 /// One that stopped is forgotten before the new one starts, so a start that fails leaves none
 /// behind to signal again.
 fn ensure(executable: &Path, host: Option<&str>) -> Result<Arc<Relay>, String> {
+    // A queued call may still hold a snapshot from before the owner switched.
+    let check = || -> Result<(), String> {
+        use super::local::Choice;
+        match (super::local::choice(), host) {
+            (Choice::Pinned | Choice::Legacy, None) => super::local::check_service(true),
+            (Choice::Default | Choice::Legacy, Some(_)) => Ok(()),
+            _ => Err("The Executor choice changed. Check its status again.".to_string()),
+        }
+    };
+    check()?;
     let current = lock(&RELAY).clone();
     if let Some(relay) =
         current.filter(|relay| relay.alive.load(Ordering::Relaxed) && relay.host.as_deref() == host)
@@ -262,6 +279,7 @@ fn ensure(executable: &Path, host: Option<&str>) -> Result<Arc<Relay>, String> {
         return Ok(relay);
     }
     let _start = lock(&START);
+    check()?;
     let current = lock(&RELAY).take();
     if let Some(relay) = current {
         if relay.alive.load(Ordering::Relaxed) && relay.host.as_deref() == host {
@@ -309,6 +327,7 @@ pub(super) fn request(
 
 /// Stops the relay (a sign-in or sign-out changed what it would reach, or gxserver exits).
 pub(crate) fn stop() {
+    let _start = lock(&START);
     let relay = lock(&RELAY).take();
     if let Some(relay) = relay {
         relay.stop();
