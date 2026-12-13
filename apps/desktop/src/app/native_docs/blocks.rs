@@ -470,6 +470,7 @@ fn highlight(
         "md" => "markdown",
         other => other,
     };
+    super::grammars::register();
     let mut highlighter = gpui_component::highlighter::SyntaxHighlighter::new(lang_name);
     let rope = gpui_component::Rope::from(text);
     highlighter.update(None, &rope, None);

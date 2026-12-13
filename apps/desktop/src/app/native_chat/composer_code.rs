@@ -318,6 +318,7 @@ fn build_decorations(
 /// plain, rather than asking the highlighter for one (it logs a warning every time it falls back).
 #[cfg(not(ghostex_web))]
 fn syntax_styles(language: &str, code: &str, light: bool) -> Vec<(Range<usize>, HighlightStyle)> {
+    crate::app::native_docs::grammars::register();
     if gpui_component::highlighter::LanguageRegistry::singleton()
         .language(language)
         .is_none()

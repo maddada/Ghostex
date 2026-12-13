@@ -39,6 +39,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         super::fonts::register(cx);
+        crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
         bind_editor_keys(cx);
         let p = self
             .native_docs
