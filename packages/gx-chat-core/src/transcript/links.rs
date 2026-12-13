@@ -38,7 +38,7 @@ fn has_uri_scheme(value: &str) -> bool {
 }
 
 /// `^[a-z]:[\\/]` case-insensitively: a Windows drive path, which also matches a one-letter scheme.
-fn is_windows_drive_path(value: &str) -> bool {
+pub(super) fn is_windows_drive_path(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.first().is_some_and(u8::is_ascii_alphabetic)
         && bytes.get(1) == Some(&b':')
