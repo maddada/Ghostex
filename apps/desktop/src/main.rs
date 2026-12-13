@@ -223,7 +223,30 @@ fn raise_open_file_limit() {
     }
 }
 
+/// Caps glibc's malloc arenas before any thread starts.
+///
+/// CDXC:Memory 2026-12-14 WHY: glibc gives each thread that meets a busy arena a new 64 MiB one, up
+/// to eight per core, and freed memory mostly stays in the arena it came from. With GPUI, Tokio,
+/// rayon, CEF and terminal threads on a many-core Linux host, the Ghostex desktop process built up
+/// over 1.1 GB in glibc arenas, matching the pattern already fixed in `server/src/main.rs`. Capping
+/// at 4 arenas bounds arena fragmentation while leaving `MALLOC_ARENA_MAX` in the environment able
+/// to override it without a rebuild.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn cap_malloc_arenas() {
+    const DESKTOP_MALLOC_ARENAS: libc::c_int = 4;
+    if env::var_os("MALLOC_ARENA_MAX").is_none() {
+        // SAFETY: mallopt only changes glibc's allocator settings; called once, before other threads exist.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, DESKTOP_MALLOC_ARENAS);
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn cap_malloc_arenas() {}
+
 fn main() {
+    cap_malloc_arenas();
     support_logs::note_launch();
     #[cfg(unix)]
     raise_open_file_limit();
