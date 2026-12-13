@@ -137,7 +137,11 @@ impl GhostexGpuiApp {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(popup_bounds)),
             display_id,
-            focus: !cfg!(any(target_os = "macos", target_os = "windows")),
+            // The usage popup has an X11 owner (below), and an owned popup that takes focus on map
+            // deactivates the main window, which dismisses it at once. It needs no focus: the
+            // main window forwards its keys (`forward_account_usage_key`).
+            focus: !cfg!(any(target_os = "macos", target_os = "windows"))
+                && !matches!(kind, GpuiTitlebarPopupKind::AccountUsage(_)),
             show: true,
             kind: WindowKind::PopUp,
             is_movable: false,
