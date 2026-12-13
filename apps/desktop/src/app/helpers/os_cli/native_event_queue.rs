@@ -190,6 +190,7 @@ unsafe extern "C" {
     pub(crate) fn GhostexGpuiDeliverSessionAttentionNotification(
         session_id: *const std::ffi::c_char,
         title: *const std::ffi::c_char,
+        subtitle: *const std::ffi::c_char,
         body: *const std::ffi::c_char,
         icon_data_url: *const std::ffi::c_char,
     ) -> i32;

@@ -101,6 +101,7 @@ impl GhostexGpuiApp {
                 let candidate = GpuiSessionAttentionNotificationCandidate {
                     session_id: format!("{ACCOUNT_RESET_BANNER_PREFIX}{account_id}"),
                     title: item.title.clone(),
+                    subtitle: None,
                     body: if item.subtitle.is_empty() {
                         item.body.clone()
                     } else {

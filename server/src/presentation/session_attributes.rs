@@ -259,6 +259,17 @@ pub(crate) fn attention_state(session: &Value, generated_at: &str) -> Value {
             output.insert("handoverNeedsYou".to_string(), Value::Bool(true));
         }
     }
+    let is_turn_complete =
+        attention_source == Some(crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE);
+    if let Some(event) = finished_event.filter(|_| {
+        is_turn_complete
+            && card.is_none()
+            && !crate::session_approval::session_awaits_reported_approval(session, generated_at)
+    }) {
+        if let Some(preview) = super::handover_asks::reply_preview(session, event) {
+            output.insert("replyPreview".to_string(), Value::String(preview));
+        }
+    }
     // A connector card can put an idle session in attention; its stored start belongs to an
     // acknowledged stint, so only a working or attention state lends its start
     // (`ended_stint_start` in server/src/session_status/model.rs).
