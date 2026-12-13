@@ -233,7 +233,6 @@ pub(crate) struct RemoteTab {
     easy_connect_qr: Option<(String, Option<QrGrid>)>,
     tailscale_qr: Option<(String, Option<QrGrid>)>,
     targeted_section: Option<String>,
-    show_remote_settings: bool,
     targeted_machine: Option<String>,
     was_active: bool,
     preview_applied: bool,
@@ -409,7 +408,6 @@ impl RemoteTab {
             easy_connect_qr: None,
             tailscale_qr: None,
             targeted_section: None,
-            show_remote_settings: false,
             targeted_machine: None,
             was_active: false,
             preview_applied: false,
@@ -1114,8 +1112,15 @@ impl RemoteTab {
             }
             self.pending_scroll = Some(ScrollTarget::Machines);
         }
-        if section.as_deref() == Some("remoteScreen") && self.targeted_section != section {
-            self.open_fold = Some(RemoteFold::RemoteScreen);
+        if let Some(fold) = section.as_deref().and_then(|s| {
+            RemoteFold::from_anchor(if s == "advancedRemote" {
+                "remoteAdvanced"
+            } else {
+                s
+            })
+        }) && self.targeted_section != section
+        {
+            self.open_fold = Some(fold);
             self.targeted_section = section.clone();
             self.pending_scroll = Some(ScrollTarget::Folds);
         }
@@ -1232,66 +1237,43 @@ impl Render for RemoteTab {
             let mut layout = v_flex().w_full().min_w_0().gap(px(SECTION_GAP));
             // CDXC:RemoteMachines 2026-12-13: one main Remote destination.
             // Keep exact search hits, the existing dialogs and advanced paths reachable.
-            let advanced = self.show_remote_settings || searching || {
-                let request = self.store.read(cx).request();
-                request.initial_remote_section.is_some()
-                    || request.initial_remote_machine_id.is_some()
-            };
-            if !searching {
-                layout = layout.child(style::compact_button(
-                    &t.p,
-                    "open-remote-graph",
-                    "Open Remote",
-                    None,
-                    style::Look::Filled,
-                    36.,
-                    14.,
-                    None,
-                    false,
-                    None,
-                    |tab: &mut RemoteTab, _, cx| tab.post(json!({"type":"openRemoteGraph"}), cx),
-                    cx,
-                ));
-                if !advanced {
-                    layout=layout.child(div().text_color(super::super::super::native_modal_kit::hsla(t.p.foreground))
-                      .child("Select a computer on the graph to check its connections, open its screen or edit it."));
-                    let screen = [(
-                        RemoteFold::RemoteScreen,
-                        self.open_fold == Some(RemoteFold::RemoteScreen),
-                    )];
-                    layout = layout.child(self.folds_frame(&t, rpc, &screen, window, cx));
-                    layout = layout.child(style::compact_button(
-                        &t.p,
-                        "more-remote-controls",
-                        "Advanced settings",
-                        None,
-                        style::Look::Filled,
-                        32.,
-                        13.,
-                        None,
-                        false,
-                        None,
-                        |tab: &mut RemoteTab, _, cx| {
-                            tab.show_remote_settings = true;
-                            cx.notify();
-                        },
-                        cx,
-                    ));
-                }
-            }
-            if advanced {
+            let selected = self
+                .store
+                .read(cx)
+                .request()
+                .initial_remote_section
+                .as_deref()
+                .unwrap_or("manage")
+                .to_owned();
+            let full = searching || selected == "manage";
+            {
                 if self.pair_again_waiting > 0 {
                     layout =
                         layout.child(pair_again::pair_again_line(&t, self.pair_again_waiting, cx));
                 }
-                if !searching || shows("easyConnect") {
+                if (full || selected == "easyConnect") && (!searching || shows("easyConnect")) {
                     layout = layout.child(if rpc {
                         reach::reach_card(self, &t, rpc, cx)
                     } else {
                         no_server_line(&t)
                     });
                 }
-                if !searching || shows("remoteMachines") {
+                if (full
+                    || matches!(
+                        selected.as_str(),
+                        "remoteMachines" | "addComputer" | "addComputerSsh"
+                    )
+                    || self
+                        .store
+                        .read(cx)
+                        .request()
+                        .initial_remote_machine_id
+                        .is_some())
+                    && (!searching || shows("remoteMachines"))
+                {
+                    if cfg!(ghostex_web) {
+                        layout=layout.child(div().child("Saved connections belong to the desktop host. Add, edit or remove them there under Remote → Saved computers."));
+                    }
                     let card = machines::machines_section(self, &t, window, cx);
                     layout = layout.child(
                         div()
@@ -1324,12 +1306,19 @@ impl Render for RemoteTab {
                     .read(cx)
                     .power_user_flags_shown(SettingsTabId::Remote)
                     || !(relay_mode.is_empty() || relay_mode == "ghostex");
+                if !flags_shown && matches!(selected.as_str(), "advancedRemote" | "remoteAdvanced")
+                {
+                    layout=layout.child(div().p(px(16.)).child("Enable Advanced in Settings → Experience to manage relay, ports and allowed keys."));
+                }
                 let folds: Vec<(RemoteFold, bool)> = RemoteFold::ALL
                     .into_iter()
                     .filter(|fold| flags_shown || *fold != RemoteFold::Advanced)
                     .filter_map(|fold| {
                         if !searching {
-                            return Some((fold, self.open_fold == Some(fold)));
+                            return (full
+                                || fold.anchor() == selected
+                                || (selected == "advancedRemote" && fold == RemoteFold::Advanced))
+                                .then_some((fold, self.open_fold == Some(fold)));
                         }
                         let matches =
                             shows(fold.anchor()) || (fold == RemoteFold::Advanced && relay_matches);

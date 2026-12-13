@@ -16,6 +16,34 @@ use crate::app::window::settings_modal::{
 const ONLY_IN_THE_APP: &str = "Open Settings in the Ghostex app for this.";
 
 impl GhostexGpuiApp {
+    pub(crate) fn make_remote_store(
+        &self,
+        mut request: SettingsOpenRequest,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Entity<crate::app::window::settings_modal::store::SettingsStore> {
+        use crate::app::window::settings_modal::{
+            palette::SettingsPalette, restore::OpenFormMemory, store::SettingsStore,
+        };
+        use gpui::AppContext as _;
+        let kind = GpuiAppModalKind::Settings;
+        request.gxserver_rpc_available = true;
+        let state = self.web_settings_sidebar_state();
+        let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
+
+        let host = self.native_app_modal_host(cx, move |app, command, cx| {
+            app.handle_web_settings_modal_command(kind, command, cx)
+        });
+        cx.new(|_| {
+            SettingsStore::new(
+                host,
+                palette,
+                request,
+                state,
+                OpenFormMemory::from_stored(&serde_json::Value::Null),
+            )
+        })
+    }
+
     /// The page's sidebar state in the shape Settings reads (`hud.settings` holds the saved settings).
     fn web_settings_sidebar_state(&self) -> Value {
         let mut hud = (*self.gx_store_sidebar_hud_value()).clone();
@@ -88,6 +116,27 @@ impl GhostexGpuiApp {
             crate::app::helpers::theme_role_defaults::theme_role_default_rgba,
         );
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        if request.preview_state.is_none()
+            && (request.initial_tab
+                == Some(crate::app::window::settings_modal::model::SettingsTabId::Remote)
+                || request.initial_remote_section.is_some()
+                || request.initial_remote_machine_id.is_some()
+                || (request.initial_tab.is_none()
+                    && request.initial_section.as_deref().is_some_and(|section| {
+                        matches!(
+                            section,
+                            "remoteMachines"
+                                | "easyConnect"
+                                | "currentMachine"
+                                | "remoteAdvanced"
+                                | "remoteScreen"
+                                | "tailscale"
+                        )
+                    })))
+        {
+            self.route_remote(request, cx);
+            return;
+        }
         request.account_launch_group = self.local_account_launch_group();
         if !self.show_terminal
             && let Some(key) = self.open_session.as_ref()
@@ -149,6 +198,7 @@ impl GhostexGpuiApp {
     /// `refresh_native_settings_modal_sidebar_state` does after a save anywhere.
     pub(crate) fn refresh_web_settings_window(&mut self, cx: &mut Context<Self>) {
         let state = self.web_settings_sidebar_state();
+        self.remote_state_changed(&state, cx);
         let palette = self.gpui_native_panel_palette();
         let Some(kind) = self.settings_window.as_ref().map(|modal| modal.kind) else {
             return;
@@ -171,6 +221,16 @@ impl GhostexGpuiApp {
         source: String,
         cx: &mut Context<Self>,
     ) {
+        if patch.contains_key("remoteMachines") {
+            self.dispatch_gpui_workspace_action_toast(
+                "warning",
+                "Manage saved computers on desktop",
+                "On the host, open Remote → Saved computers to make this change.",
+                cx,
+            );
+            self.refresh_web_settings_window(cx);
+            return;
+        }
         let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
             .object()
             .clone();

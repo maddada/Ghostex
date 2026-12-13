@@ -104,6 +104,34 @@ fn settings_modal_http_get(url: &str) -> Result<Vec<u8>, String> {
 }
 
 impl GhostexGpuiApp {
+    pub(crate) fn make_remote_store(
+        &mut self,
+        mut request: SettingsOpenRequest,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Entity<crate::app::window::settings_modal::store::SettingsStore> {
+        use crate::app::window::settings_modal::{
+            palette::SettingsPalette, restore::OpenFormMemory, store::SettingsStore,
+        };
+        use gpui::AppContext as _;
+        let kind = GpuiAppModalKind::Settings;
+        request.gxserver_rpc_available = read_gpui_gxserver_auth_token().is_ok();
+        let state = self.gpui_app_modal_sidebar_state_message_for_open(kind, cx);
+        let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
+        let bridge = self.app_modal_host_bridge_event_handler(cx);
+        let host = self.native_app_modal_host(cx, move |app, command, cx| {
+            app.handle_gpui_settings_modal_command(kind, command, &bridge, cx)
+        });
+        cx.new(|_| {
+            SettingsStore::new(
+                host,
+                palette,
+                request,
+                state,
+                OpenFormMemory::from_stored(&serde_json::Value::Null),
+            )
+        })
+    }
+
     /// Opens the native Settings modal on the page `kind` (or the `open` message) names. The
     /// message carries the same deep links the React host read (`initialTab`, `initialSection`,
     /// `initialSearchQuery`, ...), and its `latestSidebarStateMessage` when the launcher attached one.
@@ -124,6 +152,27 @@ impl GhostexGpuiApp {
             .cloned()
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        if request.preview_state.is_none()
+            && (request.initial_tab
+                == Some(crate::app::window::settings_modal::model::SettingsTabId::Remote)
+                || request.initial_remote_section.is_some()
+                || request.initial_remote_machine_id.is_some()
+                || (request.initial_tab.is_none()
+                    && request.initial_section.as_deref().is_some_and(|section| {
+                        matches!(
+                            section,
+                            "remoteMachines"
+                                | "easyConnect"
+                                | "currentMachine"
+                                | "remoteAdvanced"
+                                | "remoteScreen"
+                                | "tailscale"
+                        )
+                    })))
+        {
+            self.route_remote(request, cx);
+            return;
+        }
         request.account_launch_group = self.local_account_launch_group();
         if let Some(id) = self.focused_agents_or_companion_shell_session_id()
             && self.agents_chat_mode_sessions.contains(&id)
@@ -535,6 +584,7 @@ impl GhostexGpuiApp {
         message: serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.remote_state_changed(&message, cx);
         let theme_editor = self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor) && {
             let message = message.clone();
             self.update_native_app_modal(
@@ -596,6 +646,9 @@ impl GhostexGpuiApp {
         payload: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if let Some(store) = self.remote_store() {
+            store.update(cx, |s, cx| s.receive_host_payload(payload.clone(), cx));
+        }
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor) {
             let payload = payload.clone();
             return self

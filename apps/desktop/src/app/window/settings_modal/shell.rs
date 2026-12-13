@@ -228,6 +228,12 @@ impl GpuiSettingsModalWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if tab == SettingsTabId::Remote && self.store.read(cx).request().preview_state.is_none() {
+            self.save_open_forms(cx);
+            self.store
+                .update(cx, |store, cx| store.forward_remote(tab, None, cx));
+            return;
+        }
         let prev_tier = self.store.read(cx).active_tab().tier();
         self.ensure_tab_view(tab, window, cx);
         let store = self.store.clone();
@@ -247,6 +253,12 @@ impl GpuiSettingsModalWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if tab == SettingsTabId::Remote && self.store.read(cx).request().preview_state.is_none() {
+            self.save_open_forms(cx);
+            self.store
+                .update(cx, |store, cx| store.forward_remote(tab, None, cx));
+            return;
+        }
         let prev_tier = self.store.read(cx).active_tab().tier();
         self.ensure_tab_view(tab, window, cx);
         let store = self.store.clone();
@@ -276,6 +288,12 @@ impl GpuiSettingsModalWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if tab == SettingsTabId::Remote && self.store.read(cx).request().preview_state.is_none() {
+            self.save_open_forms(cx);
+            self.store
+                .update(cx, |store, cx| store.forward_remote(tab, Some(section), cx));
+            return;
+        }
         self.ensure_tab_view(tab, window, cx);
         let store = self.store.clone();
         store.update(cx, |store, cx| store.scroll_to_section(tab, section, cx));

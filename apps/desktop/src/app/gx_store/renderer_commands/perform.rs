@@ -279,6 +279,15 @@ impl GhostexGpuiApp {
                 if let Some(query) = &search_query {
                     message["initialSearchQuery"] = json!(query);
                 }
+                if tab == "remote"
+                    && let Some(id) = command
+                        .payload
+                        .get("remoteMachineId")
+                        .and_then(Value::as_str)
+                {
+                    message["initialRemoteMachineId"] = json!(id);
+                    message["initialRemoteSection"] = json!("remoteMachines");
+                }
                 self.open_app_modal_from_bridge(message, cx);
                 Ok(json!({ "ok": true, "searchQuery": search_query, "tab": tab }))
             }

@@ -7969,20 +7969,18 @@ agents, a connection from either side is enough.
   shows its checklist as it stands (Tailscale running on this computer, SSH
   access, Tailscale on the phone, the code), with a button to Settings >
   Remote > Tailscale, where its code and its switch are; while Tailscale is
-  off it says so, and the button leads to where it is turned on. Remote, at
-  the bottom left of the window, opens Settings > Remote, where the paired
-  devices are.
-  Settings > Remote shows, on one screen: Phones and computers that can reach
-  this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
+  off it says so, and the button leads to where it is turned on.
+  Settings > Remote and the rail open the same Remote view. Pairing & access
+  shows phones and computers that can reach this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
   every paired or waiting device, whether Easy Connect is on or off; while SSH
   access is off it says so with Turn on, and while the Easy Connect helper
   isn't installed it says so with Install, the install's step while it runs,
-  and Try again when it failed), Computers this machine connects to
-  (the saved computers and Add a computer, which opens Connect a Computer), and three rows that open in place:
+  and Try again when it failed). Saved computers shows this machine's
+  outgoing connections and Add a computer. Remote also includes
   This computer (its name, set by the system, its icon and SSH access,
   with the macOS, Windows or Linux steps to turn SSH on by hand), Tailscale
   (another way in for tailnets; its code sits behind a click-to-show QR with
-  Copy as text) and Power User Flags (Relay, ports, allowed keys, the pairing address,
+  Copy as text), Screen sharing and Advanced (Relay, ports, allowed keys, the pairing address,
   raw status; listed on Experience > Advanced, or while the relay is not Ghostex's own). The page reopens with the row you left open.
   The phone's own camera can scan the code too: the QR is a ghostex.dev link,
   so with an up-to-date Ghostex app installed the camera opens the app straight
@@ -8215,9 +8213,14 @@ agents, a connection from either side is enough.
   in the Ghostex app (or on a paired phone) within a minute instead. In a
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
-  Remote brings saved computers and Device checks together. Choose a node to
-  edit a machine or open its screen. Advanced opens the settings for this
-  computer. Settings > Remote > Open Remote leads back to the same graph.
+  Remote brings connection checks and controls together. Choose a computer
+  to edit it, open its screen or remove it. Remove computer asks first.
+  It forgets the outgoing connection here, even if the computer is offline.
+  It leaves the other direction, files and sessions alone. To revoke incoming
+  access separately, use Pairing & access on the receiving computer.
+  Browser removal opens the desktop for owner confirmation. On a phone,
+  removal also clears local saved keys and cached lists.
+  Settings search and existing Remote links lead to the same controls.
   Click Remote on the left rail. On desktop, drag it to either group, above
   or below a separator. If you unpin it, open it or pin it again from the
   rail's ⋯ menu. On a phone, choose Settings > Connection > Remote.
@@ -8234,7 +8237,8 @@ agents, a connection from either side is enough.
   Review missing connections shows confirmed gaps without pairing anything.
   Display options > Show suggestions changes only the hint in this view.
   Screen sharing and Agent access have separate permissions. The info
-  button explains the arrows. Technical details shows service checks.
+  button explains the arrows. Connection details shows checks for the
+  selection. Copy check results leaves out names, addresses and keys.
   Each computer checks its own services and eligible saved tunnels. A port
   listening locally does not prove a login. An approved backup tunnel can
   answer a Ghostex health request without verifying identity or agent access.

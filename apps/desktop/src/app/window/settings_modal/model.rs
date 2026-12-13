@@ -698,6 +698,10 @@ impl SettingsOpenRequest {
                             | "addComputerSsh"
                             | "remoteScreen"
                             | "advancedRemote"
+                            | "remoteMachines"
+                            | "currentMachine"
+                            | "remoteAdvanced"
+                            | "manage"
                     )
                 },
             ),

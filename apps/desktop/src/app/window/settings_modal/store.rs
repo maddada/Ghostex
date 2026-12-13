@@ -479,7 +479,10 @@ impl SettingsStore {
             .to_string();
         store.search_query = query;
         store.refresh_search();
-        REMEMBERED_TAB.with(|tab| tab.set(Some(store.active_tab)));
+        // The embedded Remote view must not change where ordinary Settings reopens.
+        if store.active_tab != SettingsTabId::Remote {
+            REMEMBERED_TAB.with(|tab| tab.set(Some(store.active_tab)));
+        }
         store
     }
 
@@ -707,7 +710,7 @@ impl SettingsStore {
         }));
     }
 
-    fn flush_pending_patch(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn flush_pending_patch(&mut self, cx: &mut Context<Self>) {
         self.pending_patch_task = None;
         let Some(patch) = self.pending_patch.take() else {
             return;
@@ -1218,7 +1221,11 @@ impl SettingsStore {
                 .and_then(Value::as_str)
                 .and_then(SettingsTabId::from_id)
         });
-        self.resolve_tab(remembered.unwrap_or(requested))
+        self.resolve_tab(
+            remembered
+                .filter(|tab| *tab != SettingsTabId::Remote)
+                .unwrap_or(requested),
+        )
     }
 
     /// The page last open in icon-rail group `tier` during this Settings window visit, if any.
@@ -1244,12 +1251,35 @@ impl SettingsStore {
         self.set_active_tab_inner(tab, start_at_top, cx);
     }
 
+    pub(crate) fn forward_remote(
+        &mut self,
+        tab: SettingsTabId,
+        section: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if tab != SettingsTabId::Remote || self.request.preview_state.is_some() {
+            return false;
+        }
+        self.persist_navigation(cx);
+        self.post_message(
+            serde_json::json!({
+                "type":"openRemoteGraph", "initialTab":"remote",
+                "initialSection":section, "initialSearchQuery":self.search_query,
+            }),
+            cx,
+        );
+        true
+    }
+
     fn set_active_tab_inner(
         &mut self,
         tab: SettingsTabId,
         start_at_top: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.forward_remote(tab, None, cx) {
+            return;
+        }
         let tab = self.resolve_tab(tab);
         // The other setup's preview lasts while the Themes page shows it.
         if tab != SettingsTabId::Theme {
@@ -1355,6 +1385,9 @@ impl SettingsStore {
         section: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.forward_remote(tab, Some(section), cx) {
+            return;
+        }
         let tracker = self.tracker(tab);
         let anchor = if tab.is_general_page() {
             super::search::general_scroll_anchor(section)

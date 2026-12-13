@@ -313,7 +313,8 @@ pub(super) fn network(
                     .border_1()
                     .border_color(titlebar_popup_menu_border_color())
                     .rounded_full()
-                    .hover(move |s| s.bg(titlebar_popup_menu_hover_color()))
+                    .bg(card_fill())
+                    .hover(move |s| s.border_color(ink))
                     .child(titlebar_svg_icon("titlebar/plus.svg", 18., ink))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.review_mesh_pair(a.clone(), b.clone(), cx)
@@ -375,7 +376,7 @@ pub(super) fn network(
         .child(graph)
         .when(ids > 0, |v| v.child(pairs))
         .when_some(caption.filter(|_| checks.pair.is_none()), |v, c| {
-            v.child(muted(c))
+            v.child(muted(c).bg(card_fill()).p(px(9.)).rounded(px(9.)))
         })
         .into_any_element()
 }

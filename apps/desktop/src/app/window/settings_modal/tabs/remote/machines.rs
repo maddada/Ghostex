@@ -3,7 +3,7 @@
 //!
 //! CDXC:RemotePairing 2026-09-03 DECISION:
 //! User: "simplify the machines area here like we simplified it in the mobile app exactly. It has too much info here. No need to show all available machines and a card for creating a new machine. just make it show 4 compact cards with ability to hide a machine from sidebar (disable toggle). and when i click on one of the machines then show that machine's details as a pop up in settings so i can edit it. First compact card needs to be 'Add a machine'".
-//! The grid mirrors the mobile MachineCard: icon tile, name, one `user@host` (or "Easy Connect") line, and a Show-in-sidebar switch where the phone has its chevron. The switch is a sibling of the tile's button, so flipping it never opens the editor; a hidden machine renders dimmed. Every saved machine is listed; "4" is the column count, not a cap.
+//! The grid mirrors the mobile MachineCard: icon tile, name, one `user@host` (or "Easy Connect") line, and a Show-in-sidebar switch where the phone has its chevron. The switch is a sibling of the tile's button, so flipping it never opens the editor; a hidden machine renders dimmed. Every saved machine is listed.
 //!
 //! CDXC:RemotePairing 2026-09-03 DECISION:
 //! User: clicking a machine card shows "that machine's details as a pop up in settings so i can edit it", with "a dark overlay on the settings main area and sidebar (fully)" that closes the pop-up when clicked.
@@ -507,15 +507,11 @@ impl RemoteTab {
     }
 
     fn remove_machine(&mut self, machine_id: String, cx: &mut Context<Self>) {
-        let machines: Vec<Value> = self
-            .remote_machines(cx)
-            .into_iter()
-            .filter(|machine| {
-                machine.get("id").and_then(Value::as_str) != Some(machine_id.as_str())
-            })
-            .collect();
-        self.save_remote_machines(machines, cx);
-        self.close_machine_dialog(cx);
+        super::post_store_message(
+            &self.store,
+            serde_json::json!({"type":"reviewRemoteRemoval","machineId":machine_id}),
+            cx,
+        );
     }
 
     /// `setMachineVisible`: the tile switch writes `disabled`.
@@ -640,12 +636,12 @@ pub(super) fn machines_section(
     window: &Window,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    // Three tiles to a row in a narrow Settings window, so a name and its status stay readable
-    // (four truncated both to "Macbo…" and "Setu…"; the same width as the section tabs' switch).
-    let per_row = if window.viewport_size().width < px(1060.0) {
-        3
+    // The Remote pane shares the viewport with the sidebar. Leave room for the
+    // name, status, update, removal and visibility controls on every saved tile.
+    let per_row = if window.viewport_size().width < px(1320.) {
+        1
     } else {
-        4
+        2
     };
     let machines = tab.remote_machines(cx);
     // An edited machine that went away closes its dialog.
@@ -839,6 +835,7 @@ fn machine_tile(
     let hover = t.card(0.58);
     let open_machine = machine.clone();
     let switch_id = id.clone();
+    let forget = id.clone();
     h_flex()
         .id(SharedString::from(format!("remote-machine-tile-{id}")))
         .w_full()
@@ -893,6 +890,23 @@ fn machine_tile(
                 )),
         )
         .children(super::app_update::tile_update_button(tab, t, &id, cx))
+        .when(
+            !tab.this_computer.contains(&id) && id != ghostex_gx_core::LOCAL_MACHINE_ID,
+            |tile| {
+                tile.child(settings_button_sized(
+                    &t.p,
+                    SharedString::from(format!("remote-remove-{id}")),
+                    "Remove",
+                    Some(icon::TRASH),
+                    ButtonVariant::Outline,
+                    ButtonSize::Sm,
+                    false,
+                    None,
+                    move |tab: &mut RemoteTab, _, cx| tab.remove_machine(forget.clone(), cx),
+                    cx,
+                ))
+            },
+        )
         .child(
             div()
                 .id(SharedString::from(format!("remote-machine-switch-{id}")))
@@ -1449,11 +1463,13 @@ pub(super) fn machine_dialog(
     });
 
     let mut footer = h_flex().w_full().items_center().justify_end().gap(px(8.0));
-    if let Some(machine_id) = dialog_machine_id(tab) {
+    if let Some(machine_id) = dialog_machine_id(tab)
+        .filter(|id| !tab.this_computer.contains(id) && id != ghostex_gx_core::LOCAL_MACHINE_ID)
+    {
         footer = footer.child(div().mr_auto().child(settings_button_sized(
             &p,
             "remote-machine-remove",
-            "Remove",
+            "Remove computer",
             Some(icon::TRASH),
             ButtonVariant::DestructiveDialog,
             ButtonSize::Default,
