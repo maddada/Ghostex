@@ -584,9 +584,56 @@ async fn route_http_unboxed(
         json!({})
     };
     let mut body_json = body_json;
+    // CDXC:Coordinators 2026-12-13 FIX: a connected computer can relay ordinary workers.
+    // Require the sending relay's own user mark for management, never a body flag.
+    if let Some(params) = body_json.get_mut("params").and_then(Value::as_object_mut) {
+        params.remove("allowWakeRetired");
+    }
+    let op = body_json
+        .pointer("/params/op")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let manages = match endpoint.path.as_str() {
+        "/api/roleAddresses" => !matches!(op, "resolve" | "list" | ""),
+        "/api/roleHandoff" | "/api/cleanup" | "/api/cleanupGrants" => true,
+        "/api/importCoordinatorWork" => ["carryNotes", "carryNotesRef", "handoffId"]
+            .iter()
+            .any(|key| body_json["params"].get(key).is_some()),
+        _ => false,
+    };
+    if manages {
+        if let Principal::Peer { server_id, .. } = &caller {
+            if !crate::connected_computers::owner_issued(server_id)
+                || parts
+                    .headers
+                    .get(crate::coordinators::RELAYED_MANAGEMENT_HEADER)
+                    .is_none_or(|v| v.as_bytes() != b"1")
+            {
+                return crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Run this from your own device on a connected computer.".into(),
+                    request_id,
+                );
+            }
+        }
+        if matches!(caller, Principal::LocalAgent) && !caller.is_users_own_caller() {
+            return crate::connected_computers::peer_refusal(
+                "forbidden",
+                "Use the chat's own credentials.".into(),
+                request_id,
+            );
+        }
+    }
     drop_unrelayed_user_send(&caller, &parts.headers, &mut body_json);
     drop_unrelayed_card_answer(&caller, &parts.headers, &mut body_json);
     crate::machine_extensions::mark_relayed_from_user(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
+    crate::coordinators::mark_relayed_rename_authority(
         &caller,
         &endpoint.path,
         &parts.headers,
@@ -906,6 +953,7 @@ fn peer_foreign_ref_keys(caller: &Principal, path: &str) -> &'static [&'static s
     match path {
         crate::coordinators::THREAD_NOTE_ENDPOINT => &["projectId"],
         crate::coordinators::RENAME_THREAD_ENDPOINT
+        | crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT
         | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT => &["coordinatorProjectId"],
         crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT => {
             &["coordinatorProjectId", "previousCoordinatorProjectId"]

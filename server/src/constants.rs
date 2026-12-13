@@ -235,4 +235,6 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0099_agent_reminders",
     "0100_automation_report_to",
     "0101_gbots_face",
+    "0102_session_chat_queue_paused",
+    "0103_role_handoffs_and_cleanup",
 ];

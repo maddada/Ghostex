@@ -31,6 +31,9 @@ pub(crate) fn refusal(
     if endpoint == crate::coordinators::RENAME_THREAD_ENDPOINT {
         return rename_refusal(db, caller, server_id, body);
     }
+    if endpoint == crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT {
+        return remote_session_rename_refusal(db, caller, server_id, body);
+    }
     if !THREAD_LINK_ENDPOINTS.contains(&endpoint) {
         return None;
     }
@@ -172,6 +175,29 @@ fn rename_refusal(
         other if other.has(Capability::ManageAnyThreads) => None,
         _ => Some("Only a coordinator can rename its own threads."),
     }
+}
+
+/// Explicit remote session rename (`/api/renameRemoteSession`, GitHub #1604): allowed for the
+/// owner (`is_users_own_caller`), Chief (`SessionRole::Head`), or the coordinator that owns the
+/// remote thread on `server_id`. Ordinary agents and worker threads are refused.
+fn remote_session_rename_refusal(
+    db: Option<&Connection>,
+    caller: &Principal,
+    server_id: &str,
+    body: &[u8],
+) -> Option<&'static str> {
+    if caller.is_users_own_caller()
+        || matches!(
+            caller,
+            Principal::Session {
+                role: crate::security::SessionRole::Head,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    rename_refusal(db, caller, server_id, body)
 }
 
 /// Standing role relay rule: owner devices and the user's own terminal (`LocalAgent`) may reach

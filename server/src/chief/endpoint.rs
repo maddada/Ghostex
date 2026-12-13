@@ -17,7 +17,7 @@ use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
 use super::record::read_record;
-use super::session::{chief_agent_rows, open_chief, replace_chief};
+use super::session::{chief_agent_rows, handoff_chief, open_chief, replace_chief};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::{rpc_error, rpc_success};
 use crate::security::Principal;
@@ -52,15 +52,20 @@ pub(crate) async fn handle_chief_http(
         .to_string();
     let changes = matches!(
         op.as_str(),
-        "open" | "newChat" | "setAgent" | "prompt" | "designTheme"
+        "open" | "newChat" | "setAgent" | "prompt" | "designTheme" | "handoff"
     );
-    if changes && !may_change_chief(caller) {
+    if changes && (!may_change_chief(caller) || (op == "handoff" && !caller.is_users_own_caller()))
+    {
         return error_response(
             endpoint_path,
             request_id,
             DomainStateError {
                 code: "forbidden",
-                message: "Only you can open Ghostex AI, start a new chat with it or change its agent, from its row in the sidebar.".to_string(),
+                message: if op == "handoff" {
+                    "Only you at your own device can run a pinned Chief handoff.".to_string()
+                } else {
+                    "Only you can open Ghostex AI, start a new chat with it or change its agent, from its row in the sidebar.".to_string()
+                },
             },
         );
     }
@@ -153,8 +158,12 @@ fn run(state: &AppState, op: &str, params: &Map<String, Value>) -> Result<Value,
             }
             replace_chief(state, agent_id)
         }
+        "handoff" => {
+            let dry_run = params.get("dryRun").and_then(Value::as_bool) == Some(true);
+            handoff_chief(state, agent_id, dry_run)
+        }
         other => Err(DomainStateError::bad_request(format!(
-            "Unknown Ghostex AI op {other}: use status, guide, open, newChat, setAgent, prompt, designTheme or themeArtist."
+            "Unknown Ghostex AI op {other}: use status, guide, open, newChat, setAgent, handoff, prompt, designTheme or themeArtist."
         ))),
     }
 }

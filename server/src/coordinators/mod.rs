@@ -8,6 +8,7 @@ mod brief;
 mod brief_import;
 mod close;
 mod coming_pages;
+mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
 mod create;
@@ -19,6 +20,7 @@ mod drift;
 mod earlier_turns;
 mod endpoint;
 mod guide_changes;
+mod handoff;
 mod held_reports;
 mod idle_compaction;
 mod idle_progress;
@@ -50,6 +52,7 @@ mod reopen;
 mod report_page;
 mod restore;
 mod role;
+mod role_addresses;
 mod seen_threads;
 mod session_work;
 mod settings;
@@ -87,6 +90,7 @@ pub use board::*;
 pub use brief::*;
 pub use close::*;
 pub use coming_pages::*;
+pub use compaction_policy::*;
 pub(crate) use completion_gate::*;
 pub use create::*;
 pub use customize::*;
@@ -96,6 +100,12 @@ pub(crate) use done_guard::*;
 pub use drift::*;
 pub(crate) use earlier_turns::*;
 pub use endpoint::*;
+pub(crate) use handoff::handle_role_handoff_http;
+pub use handoff::{
+    find_imported_item, handoff_item_fingerprint, list_handoffs, read_handoff,
+    record_imported_item, session_in_active_handoff, ReceiptEntry, RoleHandoffRecord,
+    TransferReceipt, ROLE_HANDOFF_ENDPOINT,
+};
 pub use held_reports::*;
 pub use idle_compaction::*;
 pub use idle_progress::*;
@@ -129,6 +139,14 @@ pub use rename::*;
 pub use reopen::*;
 pub use restore::*;
 pub use role::*;
+pub(crate) use role_addresses::handle_role_addresses_http;
+pub use role_addresses::{
+    carry_role_addresses_on_restore, is_role_address_ref, is_session_retired_owner,
+    is_verified_successor_of, list_role_addresses, read_role_by_id, read_role_by_scope_slug,
+    repoint_roles_for_handoff, resolve_role_query, resolve_verified_successor,
+    roles_pointing_at_target, slugify_role, sync_chief_role_address, PreviousRoleTarget,
+    RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
+};
 pub(crate) use seen_threads::*;
 pub use session_work::{
     carry_session_work, forget_remote_threads, insert_session_work, read_topic,

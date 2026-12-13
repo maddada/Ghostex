@@ -1015,18 +1015,75 @@ fn close_chat(
             "That chat isn't a GBot's. Close it from the sidebar or with `ghostex agents close`.",
         ));
     };
-    let allowed = asker.is_user() || (asker == Asker::Chief && opened_by == "chief");
+    let mut matched_grant_id: Option<String> = None;
+    let allowed = if asker.is_user() || (asker == Asker::Chief && opened_by == "chief") {
+        true
+    } else if asker == Asker::Chief && opened_by.starts_with("routine:") {
+        // CDXC:GBots 2026-12-13 WHY:
+        // GitHub #1604: Chief could not archive old GBot routine chats left behind when bots
+        // switched scheduled runs to fresh chats because `openedBy` is `routine:<id>`. Chief may
+        // now archive a completed routine chat ONLY when the owner granted a matching scoped
+        // archive grant (`cleanup_scope_grants`) AND fresh live-dependency guards confirm the
+        // chat is no longer an active standing chat or holding open work/approvals. User-opened
+        // chats and GBot API chats remain strictly closed to Chief.
+        let targets = vec![format!("bot:{bot_id}"), format!("project:{project_id}")];
+        if let Some(grant) =
+            crate::cleanup::find_matching_archive_grant(db, "chief", "gbot_routine_chats", &targets)
+        {
+            let now = crate::coordinators::now_iso();
+            let guard =
+                crate::cleanup::inspect_session_protection(state, db, repository, &session, &now);
+            if !guard.eligible {
+                return Err(forbidden(&format!(
+                    "Cannot archive this routine chat because live work or dependencies protect it ({}).",
+                    guard.reasons.join(", ")
+                )));
+            }
+            matched_grant_id = Some(grant.grant_id);
+            true
+        } else {
+            return Err(forbidden(&format!(
+                "Ghostex AI needs an owner-granted archive scope to close routine GBot chats. Ask the owner to run `ghostex cleanup grant --to chief --scope gbot_routine_chats --target bot:{bot_id}`."
+            )));
+        }
+    } else {
+        false
+    };
     if !allowed {
         return Err(forbidden(if asker == Asker::Chief {
-            "Ghostex AI closes only the GBot chats it opened, never yours."
+            "Ghostex AI closes only the GBot chats it opened (or completed routine chats under an owner-granted cleanup scope), never yours."
         } else {
-            "Only you, and Ghostex AI for the chats it opened, can close a GBot's chat."
+            "Only you, and Ghostex AI for the chats it opened or under an owner-granted scope, can close a GBot's chat."
         }));
+    }
+    if let Some(ref gid) = matched_grant_id {
+        let mut runtime = session
+            .get("runtimeSettings")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        runtime.insert(
+            crate::cleanup::ARCHIVED_META_KEY.to_string(),
+            json!({
+                "archivedAt": crate::coordinators::now_iso(),
+                "archivedBy": "chief",
+                "category": "gbot_routine_chats",
+                "grantId": gid,
+                "restorable": true,
+            }),
+        );
+        let mut upd = Map::new();
+        upd.insert("projectId".into(), json!(project_id));
+        upd.insert("sessionId".into(), json!(session_id));
+        upd.insert("runtimeSettings".into(), Value::Object(runtime));
+        let _ = repository.update_session(&upd);
     }
     let bot = read_bot(db, bot_id)?;
     super::session::close_chat(state, &project_id, &session_id)?;
     Ok(json!({
         "closed": super::session::chat_summary(&state.metadata.server_id, &session),
         "bot": bot.as_ref().map(bot_summary),
+        "archived": matched_grant_id.is_some(),
+        "grantId": matched_grant_id,
     }))
 }

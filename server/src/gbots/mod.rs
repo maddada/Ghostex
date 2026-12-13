@@ -117,14 +117,15 @@ pub(crate) use project::{
     add_create_project_path, gbots_bot_id as gbots_project_bot_id, refuse_bot_project_create,
     BOT_PROJECT_KEY,
 };
-pub(crate) use record::read_bot;
+pub(crate) use record::{find_bot, read_bot};
 pub(crate) use retire::retire_previous_gbots;
 pub(crate) use routine_runs::{
     routine_folder, routine_gate, routine_run_settled, start_routine_run, RoutineGate,
     SettledRoutineRun,
 };
 pub(crate) use session::{
-    bot_agent_family, bot_agent_rows_from_projects, rewrite_queued_gbots_first_lines, CHAT_KEY,
+    bot_agent_family, bot_agent_rows_from_projects, chat_of, rewrite_queued_gbots_first_lines,
+    CHAT_KEY,
 };
 pub(crate) use skill::install_for_visiting_chat as install_gbots_skill_for_visiting_chat;
 pub(crate) use skill::{is_gbots_skill_openai_yaml, is_unedited_gbots_skill_md};

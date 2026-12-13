@@ -67,6 +67,13 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     "/api/openCoordinatorsV2NumbersPage",
     "/api/convertCoordinatorToV2",
     "/api/importCoordinatorWork",
+    // GitHub #1604: stable role addresses, verified resumable handoffs, explicit title-only
+    // remote session rename (authorized via relay headers/thread scope), and safe cleanup preview
+    // (cleanupGrants stays strictly local-only so remote peers never mint owner grants).
+    "/api/roleAddresses",
+    "/api/roleHandoff",
+    "/api/renameRemoteSession",
+    "/api/cleanup",
     // `ghostex agent-hooks status|install|uninstall --computer <name>`: Ghostex's own session
     // resume hooks on that computer, which a headless one has no other way to get (issue #431,
     // CDXC:AgentHooks 2026-11-07 FIX in agent_hooks/peer_start.rs).

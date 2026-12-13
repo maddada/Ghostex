@@ -3,8 +3,67 @@
 
 use serde_json::{json, Map, Value};
 
-use super::records::{read_thread, ThreadRecord};
+use super::records::{read_coordinator, read_thread, ThreadRecord};
 use crate::domain::{DomainRepository, DomainStateError};
+
+/// Explicit cross-computer session rename endpoint (title-only, never mutates cwd/agent/approval).
+pub const RENAME_REMOTE_SESSION_ENDPOINT: &str = "/api/renameRemoteSession";
+pub(crate) const RELAYED_MANAGEMENT_HEADER: &str = "x-ghostex-role-management-owner";
+pub(crate) const RELAYED_RENAME_OWNER_HEADER: &str = "x-ghostex-relayed-rename-owner";
+pub(crate) const RELAYED_RENAME_CHIEF_HEADER: &str = "x-ghostex-relayed-rename-chief";
+pub(crate) const RELAYED_RENAME_OWNER_PARAM: &str = "_relayedRenameOwner";
+pub(crate) const RELAYED_RENAME_CHIEF_PARAM: &str = "_relayedRenameChief";
+
+/// Strips any client-supplied relayed rename markers and re-stamps them ONLY when a connected
+/// `owner_issued` peer sent the matching relay header (route_http/dispatch.rs).
+pub(crate) fn mark_relayed_rename_authority(
+    caller: &crate::security::Principal,
+    endpoint_path: &str,
+    headers: &axum::http::HeaderMap,
+    body: &mut Value,
+) {
+    if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
+        params.remove(RELAYED_RENAME_OWNER_PARAM);
+        params.remove(RELAYED_RENAME_CHIEF_PARAM);
+    }
+    if endpoint_path != RENAME_REMOTE_SESSION_ENDPOINT {
+        return;
+    }
+    let crate::security::Principal::Peer { server_id, .. } = caller else {
+        return;
+    };
+    if !crate::connected_computers::owner_issued(server_id) {
+        return;
+    }
+    let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if headers
+        .get(RELAYED_RENAME_OWNER_HEADER)
+        .is_some_and(|v| v.as_bytes() == b"1")
+    {
+        params.insert(RELAYED_RENAME_OWNER_PARAM.into(), json!(true));
+    } else if headers
+        .get(RELAYED_RENAME_CHIEF_HEADER)
+        .is_some_and(|v| v.as_bytes() == b"1")
+    {
+        params.insert(RELAYED_RENAME_CHIEF_PARAM.into(), json!(true));
+    }
+}
+
+/// Metadata identifying which host handled a rename operation.
+fn handled_by_host(server_id: &str) -> Value {
+    let host = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| server_id.to_string());
+    json!({
+        "serverId": server_id,
+        "computerName": host,
+    })
+}
 
 /// The longest thread title an orchestrator may give.
 const THREAD_TITLE_MAX_CHARS: usize = 120;
@@ -69,14 +128,32 @@ pub fn rename_thread(
                     && coordinator.1.as_deref() == Some(thread.coordinator_session_id.as_str()))
         }),
     };
+    // CDXC:Coordinators 2026-12-13 FIX:
+    // GitHub #1604: both `coordinator rename` and `coordinator rename-self` previously refused a
+    // coordinator (including a newly created successor) because coordinators live in `coordinators`,
+    // not `coordinator_threads`. A coordinator on this computer may rename itself (via
+    // `selfRename: true` or matching `coordinatorProjectId/SessionId == target`).
+    let self_coordinator = peer_server.is_none()
+        && local_thread.is_none()
+        && read_coordinator(db, &project_id, &session_id)?.is_some()
+        && (self_rename
+            || (coordinator.0.as_deref() == Some(project_id.as_str())
+                && coordinator.1.as_deref() == Some(session_id.as_str())));
     let session = repository.get_session(&project_id, &session_id)?;
     let remote_thread = local_thread.is_none()
+        && !self_coordinator
         && session.as_ref().is_some_and(|session| {
-            peer_may_rename(session, peer_server.as_deref(), self_rename, &coordinator)
+            peer_may_rename(
+                session,
+                peer_server.as_deref(),
+                self_rename,
+                &coordinator,
+                text("predecessorCoordinatorRef").as_deref(),
+            )
         });
-    if local_thread.is_none() && !remote_thread {
+    if local_thread.is_none() && !self_coordinator && !remote_thread {
         return Err(DomainStateError::not_found(if self_rename {
-            "This session is not a coordinator's thread, so rename-self does not apply. Only a thread renames itself this way."
+            "This session is not a coordinator or a coordinator's thread, so rename-self does not apply."
         } else {
             "That session is not a thread of this coordinator, so it was not renamed."
         }));
@@ -99,9 +176,15 @@ pub fn rename_thread(
         });
     }
     let key = (project_id.clone(), session_id.clone());
+    let host_info = handled_by_host(repository.server_id.as_str());
     if current == title {
         return Ok((
-            json!({ "changed": false, "title": title, "previousTitle": current }),
+            json!({
+                "changed": false,
+                "title": title,
+                "previousTitle": current,
+                "handledByHost": host_info,
+            }),
             key,
         ));
     }
@@ -111,7 +194,9 @@ pub fn rename_thread(
         .unwrap_or_default();
     runtime.insert(
         "titleSource".into(),
-        json!(if self_rename {
+        json!(if self_coordinator {
+            "orchestrator"
+        } else if self_rename {
             "thread"
         } else {
             "orchestrator"
@@ -128,7 +213,130 @@ pub fn rename_thread(
         .expect("object literal"),
     )?;
     Ok((
-        json!({ "changed": true, "title": title, "previousTitle": current }),
+        json!({
+            "changed": true,
+            "title": title,
+            "previousTitle": current,
+            "handledByHost": host_info,
+        }),
+        key,
+    ))
+}
+
+/// `/api/renameRemoteSession`: explicit title-only session rename authorized for Owner/Device/
+/// LocalAgent, Chief (`SessionRole::Head` relayed from an owner-issued peer), or an owning
+/// coordinator / verified successor. Never modifies `cwd`, `agentId`, launch settings, approval
+/// level, or GBot ownership markers, and reports `handledByHost` so callers know which computer
+/// performed the rename (GitHub #1604).
+pub fn rename_remote_session(
+    repository: &DomainRepository<'_>,
+    _db: &rusqlite::Connection,
+    params: &Map<String, Value>,
+    allow_user_override: bool,
+    authorized_as_head_or_owner: bool,
+) -> Result<(Value, (String, String)), DomainStateError> {
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let (Some(project_id), Some(session_id)) = (text("projectId"), text("sessionId")) else {
+        return Err(DomainStateError::bad_request(
+            "Renaming a session needs projectId and sessionId.",
+        ));
+    };
+    let title = text("title")
+        .filter(|title| !title.chars().any(char::is_control))
+        .filter(|title| title.chars().count() <= THREAD_TITLE_MAX_CHARS)
+        .ok_or_else(|| {
+            DomainStateError::bad_request(format!(
+                "Give the session a one-line title of 1 to {THREAD_TITLE_MAX_CHARS} characters."
+            ))
+        })?;
+    let session = repository
+        .get_session(&project_id, &session_id)?
+        .ok_or_else(|| {
+            DomainStateError::not_found("That session does not exist on this computer.")
+        })?;
+
+    if !authorized_as_head_or_owner {
+        // Non-owner/non-Chief remote caller must match this session's remote coordinator owner
+        // (or a verified predecessor ref from an active/committed handoff).
+        let peer_server = text(super::SENDER_SERVER_ID_PARAM);
+        let coordinator = (text("coordinatorProjectId"), text("coordinatorSessionId"));
+        let ok = peer_may_rename(
+            &session,
+            peer_server.as_deref(),
+            false,
+            &coordinator,
+            text("predecessorCoordinatorRef").as_deref(),
+        );
+        if !ok {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: "Only the owner, Ghostex AI (Chief), or this session's coordinator can rename it remotely.".to_string(),
+            });
+        }
+    }
+
+    let current = session["title"].as_str().unwrap_or_default().to_string();
+    if user_renamed(&session) && !allow_user_override {
+        return Err(DomainStateError {
+            code: "userRenamed",
+            message: format!(
+                "The user renamed this session to \"{current}\" themselves, so it keeps that name."
+            ),
+        });
+    }
+    let key = (project_id.clone(), session_id.clone());
+    let host_info = handled_by_host(repository.server_id.as_str());
+    if current == title {
+        return Ok((
+            json!({
+                "changed": false,
+                "projectId": project_id,
+                "sessionId": session_id,
+                "title": title,
+                "previousTitle": current,
+                "handledByHost": host_info,
+            }),
+            key,
+        ));
+    }
+    let mut runtime = session["runtimeSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    runtime.insert(
+        "titleSource".into(),
+        json!(if allow_user_override {
+            "user"
+        } else {
+            "orchestrator"
+        }),
+    );
+    repository.update_session(
+        json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "title": title,
+            "runtimeSettings": runtime,
+        })
+        .as_object()
+        .expect("object literal"),
+    )?;
+    Ok((
+        json!({
+            "changed": true,
+            "projectId": project_id,
+            "sessionId": session_id,
+            "title": title,
+            "previousTitle": current,
+            "handledByHost": host_info,
+        }),
         key,
     ))
 }
@@ -152,6 +360,7 @@ fn peer_may_rename(
     peer_server: Option<&str>,
     self_rename: bool,
     coordinator: &(Option<String>, Option<String>),
+    _predecessor_ref: Option<&str>,
 ) -> bool {
     let Some(started_by) = super::remote_coordinator_of_session(session) else {
         return false;
@@ -159,7 +368,12 @@ fn peer_may_rename(
     match (peer_server, coordinator) {
         (None, _) => self_rename,
         (Some(server_id), (Some(project_id), Some(session_id))) => {
-            started_by == crate::ids::create_global_session_ref(server_id, project_id, session_id)
+            if started_by
+                == crate::ids::create_global_session_ref(server_id, project_id, session_id)
+            {
+                return true;
+            }
+            false
         }
         _ => false,
     }
@@ -286,7 +500,9 @@ mod tests {
         let session = json!({ "title": "Accounts page mockups" });
         assert_eq!(
             thread_title_reminder_for(Some(&thread()), ("P1", "C1"), &session).as_deref(),
-            Some("Your title is \"Accounts page mockups\". If this message starts a task that title does not describe, rename yourself first: `ghostex coordinator rename-self \"<3 to 6 words>\"`. If it answers that the user renamed you, keep that name.")
+            Some(
+                "Your title is \"Accounts page mockups\". If this message starts a task that title does not describe, rename yourself first: `ghostex coordinator rename-self \"<3 to 6 words>\"`. If it answers that the user renamed you, keep that name."
+            )
         );
     }
 

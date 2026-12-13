@@ -215,8 +215,16 @@ async fn handle_session_transcript_http(
                 message: "The session no longer exists.".to_string(),
             })?;
         // A failed read fails the export: answering without `coordinator` would read as "not an
-        // orchestrator" and hand it off as a plain session.
-        let coordinator = crate::coordinators::read_coordinator(&db, &project_id, &session_id)?;
+        // orchestrator" and hand it off as a plain session. For the pinned Chief chat, mark
+        // `isChief` instead of emitting `coordinator` so clients cannot accidentally hand off
+        // Chief into a duplicate unpinned coordinator (GitHub #1604).
+        let is_chief = crate::chief::read_record(&db)
+            .is_some_and(|c| c.project_id == project_id && c.session_id == session_id);
+        let coordinator = if is_chief {
+            None
+        } else {
+            crate::coordinators::read_coordinator(&db, &project_id, &session_id)?
+        };
         let project_path = repository.get_project(&project_id)?.and_then(|project| {
             project
                 .get("path")
@@ -231,10 +239,11 @@ async fn handle_session_transcript_http(
             read_runtime_text(&session, "agentSessionPath"),
             read_session_text(&session, "title"),
             coordinator,
+            is_chief,
             project_path,
         ))
     })();
-    let (agent, agent_session_id, agent_session_path, title, coordinator, project_path) =
+    let (agent, agent_session_id, agent_session_path, title, coordinator, is_chief, project_path) =
         match resolved {
             Ok(resolved) => resolved,
             Err(error) => return domain_error_response(endpoint_path, request_id, error),
@@ -369,6 +378,10 @@ async fn handle_session_transcript_http(
     result.insert("keptTurns".to_string(), json!(outcome.kept_turns));
     if let Some(agent) = response_agent.as_deref() {
         result.insert("agent".to_string(), json!(agent));
+    }
+    if is_chief {
+        result.insert("isChief".to_string(), json!(true));
+        result.insert("chiefTransitionRequired".to_string(), json!(true));
     }
     if let Some(coordinator) = coordinator {
         result.insert(

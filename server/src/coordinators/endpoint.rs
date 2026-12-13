@@ -79,6 +79,16 @@ pub fn handle_coordinator_endpoint(
             let key = required_ids(params, "projectId", "sessionId")?;
             let coordinator = resolve_coordinator(db, &key)?;
             let mut result = coordinator_view(db, repository, &coordinator)?;
+            result["compactionPolicy"] =
+                super::compaction_policy::compaction_handoff_status(db, repository, &key);
+            if let Ok(roles) = super::role_addresses::roles_pointing_at_target(db, &key) {
+                if !roles.is_empty() {
+                    result["roleAddresses"] = json!(roles
+                        .iter()
+                        .map(|r| r.canonical_address())
+                        .collect::<Vec<_>>());
+                }
+            }
             // `ghostex coordinator status` asks for a new coordinator's first reply line, once
             // (settings.rs `take_first_reply_line`).
             if params.get("firstReply").and_then(Value::as_bool) == Some(true) {

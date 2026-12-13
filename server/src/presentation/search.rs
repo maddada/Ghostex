@@ -259,6 +259,12 @@ pub(crate) fn is_previous_session_history_candidate(session: &Value) -> bool {
         .pointer("/runtimeSettings/externalSession")
         .and_then(Value::as_bool)
         == Some(true)
+        || session
+            .pointer(&format!(
+                "/runtimeSettings/{}",
+                crate::cleanup::ARCHIVED_META_KEY
+            ))
+            .is_some_and(|v| !v.is_null())
     {
         return true;
     }

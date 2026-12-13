@@ -89,6 +89,28 @@ pub fn coordinator_create_request(
     }))
 }
 
+/// Refuses creating an ordinary coordinator via `/api/createAgentSession` that attempts to clone
+/// Chief's goal outside `chief::session::create_chief_session` (preventing duplicate unpinned
+/// Chiefs during handoff/export, GitHub #1604).
+pub fn refuse_duplicate_chief_create(
+    db: &Connection,
+    params: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let Some(request) = coordinator_create_request(params)? else {
+        return Ok(());
+    };
+    if request.goal.trim() == crate::chief::CHIEF_GOAL {
+        if crate::chief::read_record(db).is_some() {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: "Cannot create a duplicate Chief outside its pinned chat. Use the owner-controlled Chief transition (`ghostex chief handoff` or New Chat on Ghostex AI's row)."
+                    .to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Stores the coordinator row for a session `/api/createAgentSession` just created.
 pub fn register_created_coordinator(
     db: &Connection,

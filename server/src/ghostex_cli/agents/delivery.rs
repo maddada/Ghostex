@@ -94,13 +94,69 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
         identity::Sender::Agent(sender) => (Some(sender), None),
         identity::Sender::User { via } => (None, Some(via)),
     };
-    let reference = &args.positional[0];
-    let flags = identity::inventory_flags(&args.flags, reference)?;
-    let recipient = selector::resolve_live_or_closed_session(reference, &flags)?;
+    let raw_reference = &args.positional[0];
+    let mut resolved_role_address: Option<String> = None;
+    let effective_reference = if crate::coordinators::is_role_address_ref(raw_reference) {
+        let role_res = call_gxserver_rpc(
+            crate::coordinators::ROLE_ADDRESSES_ENDPOINT,
+            &json!({ "op": "resolve", "address": raw_reference }),
+            &args.flags,
+        )?;
+        let target_ref = text(&role_res, "targetGlobalRef").to_string();
+        if target_ref.is_empty() || role_res["targetReady"] != true {
+            return Err(CliError::Other(format!(
+                "Role address `{raw_reference}` did not resolve to a target session."
+            )));
+        }
+        resolved_role_address = Some(text(&role_res, "address").to_string());
+        target_ref
+    } else {
+        raw_reference.clone()
+    };
+    let reference = &effective_reference;
+    let mut flags = identity::inventory_flags(&args.flags, reference)?;
+    let mut recipient = selector::resolve_live_or_closed_session(reference, &flags)?;
     if !identity::is_agent(&recipient) {
         return Err(CliError::Other(
             "The recipient is not an agent session. Run ghostex agents list --all.".into(),
         ));
+    }
+    // Check if the resolved recipient is a retired owner with a verified committed successor so
+    // late messages route directly to the successor (including cross-computer successors) before
+    // sending, keeping one stable delivery with duplicate protection.
+    if let Ok(lookup) = call_gxserver_rpc(
+        crate::coordinators::ROLE_ADDRESSES_ENDPOINT,
+        &json!({
+            "op": "resolve",
+            "targetProjectId": recipient["projectId"],
+            "targetSessionId": recipient["sessionId"],
+        }),
+        &flags,
+    ) {
+        if lookup["retired"] == true && lookup["successor"].is_null() {
+            return Err(CliError::Other(
+                "The previous chat has no verified successor. Check the handoff.".into(),
+            ));
+        }
+        if let Some(succ_ref) = lookup
+            .pointer("/successor/globalRef")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            let next_flags = identity::inventory_flags(&args.flags, succ_ref)?;
+            let next_recipient = selector::resolve_live_or_closed_session(succ_ref, &next_flags)?;
+            if !identity::is_agent(&next_recipient) {
+                return Err(CliError::Other("The successor is unavailable.".into()));
+            }
+            if resolved_role_address.is_none() {
+                resolved_role_address = lookup
+                    .pointer("/successor/roleAddress")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+            }
+            flags = next_flags;
+            recipient = next_recipient;
+        }
     }
     let message = match &sender {
         Some(sender) => {
@@ -249,9 +305,15 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
         if read_chat(&read_payload, DELIVERY_ROWS_BEFORE, &flags)
             .is_some_and(|chat| chat_shows(&chat, &body, &TranscriptRows::Known(HashSet::new())))
         {
-            ("delivered", "This request id was already sent and the recipient's transcript shows the message; Ghostex did not type it again.")
+            (
+                "delivered",
+                "This request id was already sent and the recipient's transcript shows the message; Ghostex did not type it again.",
+            )
         } else {
-            ("accepted", "This request id was already sent; Ghostex did not type it again. The recipient's transcript does not show it yet. Read its chat before sending a new message.")
+            (
+                "accepted",
+                "This request id was already sent; Ghostex did not type it again. The recipient's transcript does not show it yet. Read its chat before sending a new message.",
+            )
         }
     } else if result["alreadyHeld"] == json!(true) {
         match queued_reason {
@@ -288,7 +350,10 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
             ),
         }
     } else {
-        ("accepted", "Ghostex sent the message, but the recipient's transcript does not show it yet; a busy agent takes it at its next step. Read its chat before sending it again.")
+        (
+            "accepted",
+            "Ghostex sent the message, but the recipient's transcript does not show it yet; a busy agent takes it at its next step. Read its chat before sending it again.",
+        )
     };
     if let Some(sender) = &sender {
         if status == "delivered" {
@@ -326,6 +391,23 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
     });
     if let Some(reason) = queued_reason {
         out["queuedReason"] = json!(reason);
+    }
+    if let Some(addr) = resolved_role_address.or_else(|| {
+        result
+            .get("roleAddress")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    }) {
+        out["roleAddress"] = json!(addr);
+    }
+    if let Some(from) = result.get("routedFrom").and_then(Value::as_str) {
+        out["routedFrom"] = json!(from);
+    }
+    if let Some(to) = result.get("routedTo").and_then(Value::as_str) {
+        out["routedTo"] = json!(to);
+    }
+    if let Some(hid) = result.get("handoffId").and_then(Value::as_str) {
+        out["handoffId"] = json!(hid);
     }
     Ok(out)
 }
