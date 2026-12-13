@@ -6557,8 +6557,12 @@ shows **Custom** beside the heading. A computer updated from before levels gets
 the level its Agent approvals switch meant (Full permissions is Skip
 permissions, Keep default is Ask for everything) and keeps every other switch as
 it was. On the phone, **Settings › Permissions** shows the same three levels for
-the computer picked at the top: lowering takes one tap, and Skip permissions
-shows the same notice and then asks for Face ID or your fingerprint. Pairing a
+the computer picked at the top. For a separate server running without the app
+in WSL, pair the phone directly with that server and pick it here. Give it
+a distinct name on the phone if it shares the Windows computer's name.
+The Windows app's Permissions page changes its own server. Agent defaults
+sync leaves each computer's level alone. Lowering takes one tap, and Skip
+permissions shows the same notice and asks for Face ID or your fingerprint. Pairing a
 computer that has no level yet asks for one once. An agent, the CLI or another
 computer can lower the level but never raise it. Settings:
 `agentPermissionLevel`, `agentPermissionLevelProjects`,
@@ -8659,7 +8663,7 @@ agents, a connection from either side is enough.
   Appearance
   (theme, colours, fonts, the chat's look and the glass; the glass picture or
   video, the interface scale and zoom stay on each computer), Agent defaults
-  (the default agent, how new sessions open, the title agent, Agent approvals, each
+  (the default agent, how new sessions open, the title agent, each
   agent's default model and effort), Sounds and notifications, Keybindings
   (between computers of the same system), Coordinator (coordinator settings
   and your playbook overrides), Agents, Skills

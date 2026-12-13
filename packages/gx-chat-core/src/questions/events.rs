@@ -143,6 +143,13 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
     let mut effects = Vec::new();
     match outcome {
+        RpcOutcome::Ok { .. } if request.answer_kind == "compactFirst" => {
+            if request.notice_key == state.questions.active_notice_key {
+                if let Some(card) = state.session.terminal_notice.as_mut() {
+                    crate::questions::notice_checkboxes::compact_saved(card, &request.params);
+                }
+            }
+        }
         RpcOutcome::Ok { .. } => {
             let permission_prompt = notice
                 .as_ref()

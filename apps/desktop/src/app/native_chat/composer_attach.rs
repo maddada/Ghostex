@@ -406,11 +406,21 @@ impl NativeChatView {
         }
     }
 
-    /// Saves pasted pictures, or copies pasted, dropped or picked files, onto the session's
-    /// machine and writes their references into the chat box, or into the message a send took
-    /// them with. Each picture or file is its own upload with its own tile, so one that fails
-    /// stays in the chat box on its own while the others land. The uploading tiles show on this
-    /// frame.
+    pub(super) fn drop_composer_files(
+        &mut self,
+        paths: &gpui::ExternalPaths,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = paths
+            .paths()
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        self.attach_to_composer(Vec::new(), paths, cx);
+        cx.stop_propagation();
+    }
+
     /// Files dropped on this chat's row in the sidebar (native_sidebar/file_drop.rs), attached as a
     /// drop on the chat box attaches them.
     #[cfg(not(ghostex_web))]
@@ -418,6 +428,11 @@ impl NativeChatView {
         self.attach_to_composer(Vec::new(), paths, cx);
     }
 
+    /// Saves pasted pictures, or copies pasted, dropped or picked files, onto the session's
+    /// machine and writes their references into the chat box, or into the message a send took
+    /// them with. Each picture or file is its own upload with its own tile, so one that fails
+    /// stays in the chat box on its own while the others land. The uploading tiles show on this
+    /// frame.
     pub(super) fn attach_to_composer(
         &mut self,
         images: Vec<gpui::Image>,

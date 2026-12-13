@@ -136,6 +136,27 @@ fn single_setting_key(key: &str, playbook_prefix: &str, repos: &[(String, String
     }
 }
 
+/// CDXC:Permissions 2026-12-12 WHY:
+/// A paired phone sets a single computer's level, even when that computer is a headless WSL server next to a Windows host. Older Agent defaults entries carry the Full permissions switch, which can change the level on another computer. Ignore the entire preset in stored and incoming sync data, including entries relayed by a phone.
+pub(super) fn is_permission_setting(key: &str) -> bool {
+    use ghostex_settings_catalog::{
+        folder_trust::{TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING, TRUST_PROJECT_FOLDERS_SETTING},
+        never_stop::{NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING},
+        permission_level::{ACCEPT_ALL_SETTING, LEVEL_KEYS},
+    };
+    setting_of_sync_key(key).is_some_and(|setting| {
+        LEVEL_KEYS.contains(&setting)
+            || matches!(
+                setting,
+                ACCEPT_ALL_SETTING
+                    | NEVER_STOP_SETTING
+                    | NEVER_STOP_CONFIRMED_SETTING
+                    | TRUST_PROJECT_FOLDERS_SETTING
+                    | TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING
+            )
+    })
+}
+
 /// "No choice" on the Claude and Codex sign-ins (`{}`, the default), which never replaces a saved
 /// choice: a file reset to its defaults or an older copy says it, and as an edit it would turn
 /// reading back on for every computer (CDXC:AgentDataAccess 2026-11-29 in

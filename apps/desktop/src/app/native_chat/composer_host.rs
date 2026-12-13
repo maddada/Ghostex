@@ -176,7 +176,10 @@ impl Render for ComposerHost {
                                 .w_full()
                                 .flex_shrink_0()
                                 .overflow_hidden()
+                                // CDXC:Clipboard 2026-12-12 WHY:
+                                // This band occludes the chat's hitbox along with the rows behind it. GPUI only delivers file drops to hovered hitboxes, so the band needs the same handler as the chat.
                                 .occlude()
+                                .on_drop(cx.listener(NativeChatView::drop_composer_files))
                                 .when(!glass, |band| band.bg(p.background))
                                 .children(composer_backdrop)
                                 .children(composer_art_panel)

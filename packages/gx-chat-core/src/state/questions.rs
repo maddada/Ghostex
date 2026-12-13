@@ -231,6 +231,8 @@ pub struct FormSend {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnswerRequest {
     pub request_id: u64,
+    /// The card that sent the answer. A late tick must not change a replacement card.
+    pub notice_key: Option<String>,
     /// The prompt key to dismiss when this succeeds.
     pub prompt_key: Option<String>,
     /// `question`, `approval`, `terminalChoice`, `terminalDialog`, …

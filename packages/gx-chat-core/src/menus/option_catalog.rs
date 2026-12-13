@@ -1292,7 +1292,7 @@ fn build_pi_family_catalog(
 
 /// CDXC:AgentProviders 2026-11-29 DECISION:
 /// User (Q5530): Kiro's own agents (Default, Spec, Plan and the ones in `~/.kiro/agents`) are picked per chat with "the picker button in the model picker", next to Effort, opening a side list like Effort does. The Native Kiro host lists them (`agentChoices`), and a pick is a queued `agent` option the host writes as Kiro's `mode` config option.
-/// SEE-ALSO: server/src/acp/family_options.rs `model_catalog_json`, server/src/session_chat_codex_picker.rs (the `agent` option), menus/option_dispatch.rs `queue_session_chat_option`.
+/// SEE-ALSO: server/src/acp/family_options.rs `model_catalog_json`, server/src/session_chat_codex_picker_http.rs (the `agent` option), menus/option_dispatch.rs `queue_session_chat_option`.
 fn kiro_agent_picker(agent: &CatalogAgent) -> Option<OptionDescriptor> {
     if agent.agent_choices.is_empty() {
         return None;

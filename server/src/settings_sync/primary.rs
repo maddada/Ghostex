@@ -71,6 +71,7 @@ impl Engine<'_> {
         );
         incoming
             .into_iter()
+            .filter(|entry| !super::categories::is_permission_setting(&entry.key))
             .filter(|entry| syncs_with(key_category(&entry.key), &deciding, self.settings()))
             .collect()
     }

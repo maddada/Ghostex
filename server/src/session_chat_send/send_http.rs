@@ -480,11 +480,25 @@ pub(super) async fn send_session_chat_message_attempt(
     // the queue, which applies the change first. A sleeping session keeps the wake path, which
     // queues behind it too.
     if crate::presentation::effective_lifecycle_state(&target.session) == "running" {
-        if let Some(pending) = crate::session_chat_model_selection::read_pending_for_state(
+        let pending = crate::session_chat_model_selection::read_pending_for_state(
             state,
             &target.project_id,
             &target.session_id,
-        ) {
+        );
+        let pending = match pending {
+            Some(failed) if failed.can_confirm_from_codex(&target.session) => {
+                crate::session_chat_codex_picker::confirm_failed_pick(state, &target, &failed)
+                    .await;
+                // Another device may have picked again while the terminal was being read.
+                crate::session_chat_model_selection::read_pending_for_state(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                )
+            }
+            other => other,
+        };
+        if let Some(pending) = pending {
             if pending.state == "failed" {
                 if pending.model.is_empty() {
                     // An options/mode-only failure should never block sending messages.

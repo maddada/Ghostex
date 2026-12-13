@@ -28,7 +28,7 @@ pub const DELETE_CHECK_SETTING: &str = "agentCheckDeletesWithSupervisor";
 pub const ACCEPT_ALL_SETTING: &str = "agentAcceptAllEnabled";
 
 /// What a write through gxserver's API that would raise the level is told.
-pub const RAISE_REFUSAL: &str = "The permission level goes up only in Ghostex's Settings > Permissions on that computer or on your paired phone (Skip permissions also asks for Touch ID, Windows Hello, Face ID or your password there). It can be lowered from anywhere.";
+pub const RAISE_REFUSAL: &str = "To raise the level, open Settings > Permissions on that computer or on a phone paired directly with it. On the phone, pick the computer at the top and confirm Skip permissions with Face ID or your fingerprint. You can lower the level from anywhere.";
 
 /// The three levels, from strictest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

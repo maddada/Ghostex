@@ -16065,7 +16065,7 @@
     {
       "key": "syncAgentDefaults",
       "title": "Agent defaults",
-      "subtitle": "Keep the default agent, how new sessions open, the title agent, Agent approvals, and each agent's default model and effort the same on your computers. Off by default.",
+      "subtitle": "Keep the default agent, how new sessions open, the title agent, and each agent's default model and effort the same on your computers. Permission levels stay on each computer. Off by default.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
