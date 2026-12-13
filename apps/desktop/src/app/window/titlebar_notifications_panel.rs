@@ -3,7 +3,7 @@
 //! `crate::notification_feed`), edits its own copy optimistically so clicks
 //! feel instant, and sends one command per click back through the main app.
 //! The rows are every online computer's (gx-core `notification_feeds.rs`): while more than one
-//! computer is in the sidebar every row ends its title with its computer's icon, and the list
+//! computer is in the sidebar each card shows its computer's icon by the kind, and the list
 //! shows one dimmed line when an offline computer has rows waiting to come back.
 //!
 //! CDXC:Notifications 2026-11-12 DECISION:
@@ -115,6 +115,8 @@ impl GpuiTitlebarReadingPanel {
             state: GpuiTitlebarReadingPanelState::Notifications {
                 feed,
                 hovered_id: None,
+                expanded_keys: Default::default(),
+                keyboard_key: None,
                 list_state,
                 rows,
             },
@@ -342,6 +344,7 @@ impl GpuiTitlebarReadingPanel {
     fn render_notification_list_row(
         &self,
         row_index: usize,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         use super::titlebar_panels::NotificationListRow;
@@ -379,8 +382,9 @@ impl GpuiTitlebarReadingPanel {
                     .px(px(10.0))
                     .when(spaced, |this| this.pt(px(7.0)))
                     .child(self.render_notification_row(
-                        item_index,
+                        row_index,
                         item,
+                        window,
                         hovered_id.as_deref() == Some(item.key().as_str()),
                         cx,
                     ))
@@ -440,8 +444,8 @@ impl GpuiTitlebarReadingPanel {
                     } else {
                         gpui::list(
                             list_state.clone(),
-                            cx.processor(|this, row_index, _window, cx| {
-                                this.render_notification_list_row(row_index, cx)
+                            cx.processor(|this, row_index, window, cx| {
+                                this.render_notification_list_row(row_index, window, cx)
                             }),
                         )
                         .flex_1()
@@ -595,6 +599,141 @@ impl GpuiTitlebarReadingPanel {
             .into_any_element()
     }
 
+    /// CDXC:Notifications 2026-12-13 DECISION:
+    /// User (Q1582): layout A with a bounded title and description. Hovering a
+    /// truncated field shows that field in full. Compare GPUI's laid-out text
+    /// after wrapping and ellipsizing, so font and width changes count too.
+    fn notification_field(id: String, text: String, expanded: bool, lines: usize) -> gpui::Div {
+        let field = div().min_w_0().w_full().whitespace_normal();
+        if expanded {
+            return field.child(text);
+        }
+        let styled = gpui::StyledText::new(text.clone());
+        let layout = styled.layout().clone();
+        field.line_clamp(lines).text_ellipsis().child(
+            gpui::InteractiveText::new(id, styled).tooltip(move |_, window, cx| {
+                if layout.text() == text {
+                    return None;
+                }
+                let text = text.clone();
+                Some(
+                    gpui_component::tooltip::Tooltip::element(move |window, _| {
+                        div()
+                            .min_w_0()
+                            .w(px(
+                                (f32::from(window.viewport_size().width) - 48.).clamp(1., 360.)
+                            ))
+                            .whitespace_normal()
+                            .text_size(px(13.))
+                            .line_height(px(18.))
+                            .child(text.clone())
+                    })
+                    .px(px(10.))
+                    .py(px(8.))
+                    .build(window, cx),
+                )
+            }),
+        )
+    }
+
+    /// This popup can be non-activating. Only take Enter or Space after Tab
+    /// has selected a disclosure, never to open or acknowledge a notification.
+    pub(super) fn notification_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        use super::titlebar_panels::NotificationListRow;
+        let GpuiTitlebarReadingPanelState::Notifications {
+            feed,
+            list_state,
+            rows,
+            keyboard_key,
+            ..
+        } = &mut self.state
+        else {
+            return false;
+        };
+        let mut modifiers = key.modifiers;
+        modifiers.shift = false;
+        let tab = key.key == "tab" && !modifiers.modified();
+        if !tab && keyboard_key.is_none() {
+            return false;
+        }
+        let mut cards = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(row, item)| match item {
+                NotificationListRow::Item { item_index, .. } => {
+                    Some((row, &feed.items[*item_index]))
+                }
+                _ => None,
+            });
+        let selected = keyboard_key
+            .as_ref()
+            .and_then(|id| cards.clone().find(|(_, item)| item.key() == *id));
+        if tab {
+            let next = if key.modifiers.shift {
+                cards
+                    .clone()
+                    .rfind(|(i, _)| selected.is_none_or(|(row, _)| *i < row))
+                    .or_else(|| cards.next_back())
+            } else {
+                cards
+                    .clone()
+                    .find(|(i, _)| selected.is_none_or(|(row, _)| *i > row))
+                    .or_else(|| cards.next())
+            };
+            if let Some((row, item)) = next {
+                *keyboard_key = Some(item.key());
+                list_state.scroll_to_reveal_item(row);
+                cx.notify();
+                return true;
+            }
+        } else if !key.modifiers.modified()
+            && matches!(key.key.as_str(), "enter" | "space")
+            && let Some((row, item)) = selected
+        {
+            let id = item.key();
+            if list_state
+                .bounds_for_item(row)
+                .is_some_and(|bounds| bounds.bottom() > list_state.viewport_bounds().center().y)
+            {
+                list_state.scroll_to(gpui::ListOffset {
+                    item_ix: row,
+                    offset_in_item: px(0.),
+                });
+            }
+            self.toggle_notification_details(row, &id, cx);
+            return true;
+        }
+        if keyboard_key.take().is_some() {
+            cx.notify();
+        }
+        false
+    }
+
+    fn toggle_notification_details(
+        &mut self,
+        row_index: usize,
+        key: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let GpuiTitlebarReadingPanelState::Notifications {
+            expanded_keys,
+            list_state,
+            ..
+        } = &mut self.state
+        else {
+            return;
+        };
+        if !expanded_keys.remove(key) {
+            expanded_keys.insert(key.to_owned());
+        }
+        list_state.remeasure_items(row_index..row_index + 1);
+        cx.notify();
+    }
+
     /// CDXC:Notifications 2026-09-11 DECISION:
     /// User: notification cards look like the Tips dropdown cards (square icon tile, bold title, muted body, check mark bottom right, UNREAD and READ groups), keeping the blue accents for ordinary unread cards. The 2026-11-02 approval decision in server/src/notification_feed/store.rs supersedes blue for an approval card, which uses the sidebar's approval red. Superseded for the blue on 2026-11-17 (Q183): the user chose that a theme's own accent (its Accent role, else a tinted preset's accent) replaces it, and the Danger role replaces the red (CDXC:Theming 2026-11-17 in notification_feed/mod.rs).
     /// User: no dismiss gutter; the X floats where the time is and, while the card is hovered, replaces the time in that same right-aligned slot.
@@ -602,16 +741,24 @@ impl GpuiTitlebarReadingPanel {
         &self,
         index: usize,
         item: &GpuiNotificationFeedItem,
+        window: &Window,
         hovered: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let key = item.key();
+        // GPUI keeps an open tooltip by element ID. Invalidate it on reflow
+        // even when the pointer stays over the same text during a resize.
+        let field_id = format!(
+            "{key}-{:?}-{}",
+            window.content_mask().bounds.size.width,
+            window.text_system().font_generation()
+        );
         let hover_id = key.clone();
         let open_id = key.clone();
         let toggle_id = key.clone();
         let read_id = key.clone();
         let remove_id = key.clone();
-        let dismiss_id = key;
+        let dismiss_id = key.clone();
         let time_label = notification_feed_relative_time(item.created_at_epoch_secs);
         let unread = !item.read;
         let accent = if item.awaiting_approval {
@@ -630,11 +777,26 @@ impl GpuiTitlebarReadingPanel {
         } else {
             item.title.clone()
         };
-        // "Project · Finished" as the card footer; the kind alone when the project name is unknown.
-        let meta_line = if item.subtitle.is_empty() {
-            item.kind.label().to_string()
+        let expanded = matches!(&self.state,
+            GpuiTitlebarReadingPanelState::Notifications { expanded_keys, .. }
+                if expanded_keys.contains(&key));
+        let keyboard_selected = matches!(&self.state,
+            GpuiTitlebarReadingPanelState::Notifications { keyboard_key: Some(id), .. } if *id == key);
+        let security = item.kind == crate::notification_feed::GpuiNotificationFeedKind::Security;
+        let device_id = security
+            && item.subtitle.len() == 32
+            && item.subtitle.bytes().all(|c| c.is_ascii_hexdigit());
+        let disclosure = if device_id {
+            ghostex_i18n::tr("Device ID").to_string()
+        } else if item.subtitle.is_empty() || (security && item.subtitle == item.kind.label()) {
+            ghostex_i18n::tr(if expanded {
+                "Show less"
+            } else {
+                "Show full text"
+            })
+            .to_string()
         } else {
-            format!("{} · {}", item.subtitle, item.kind.label())
+            item.subtitle.clone()
         };
         // CDXC:Notifications 2026-09-11 DECISION:
         // User: one square check button per card in the bottom-right corner, shown on hover only, no X and no separate column for it.
@@ -749,24 +911,22 @@ impl GpuiTitlebarReadingPanel {
                 v_flex()
                     .min_w_0()
                     .flex_1()
-                    .gap(px(7.0))
+                    .gap(px(5.0))
                     .child(
                         h_flex()
                             .w_full()
                             .min_w_0()
-                            .h(px(NOTIFICATION_CARD_TITLE_LINE_HEIGHT))
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
                             .child(
                                 div()
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(chrome_ink().opacity(0.94))
-                                    .child(title),
+                                    .whitespace_normal()
+                                    .text_size(px(11.0))
+                                    .line_height(px(16.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(chrome_ink().opacity(0.62))
+                                    .child(item.kind.label()),
                             )
                             .when_some(item.computer_icon, |this, asset| {
                                 this.child(Self::render_notification_computer_icon(asset))
@@ -774,17 +934,30 @@ impl GpuiTitlebarReadingPanel {
                             .child(div().flex_1())
                             .child(time_slot),
                     )
+                    .child(
+                        Self::notification_field(
+                            format!("notification-title-{field_id}"),
+                            title,
+                            expanded,
+                            2,
+                        )
+                        .text_size(px(13.0))
+                        .line_height(px(NOTIFICATION_CARD_TITLE_LINE_HEIGHT))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(chrome_ink().opacity(0.94)),
+                    )
                     .when(!item.body.is_empty(), |this| {
                         this.child(
-                            div()
-                                .max_h(px(33.0))
-                                .overflow_hidden()
-                                .line_clamp(2)
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .line_height(px(16.2))
-                                .text_color(chrome_ink().opacity(0.58))
-                                .child(item.body.clone()),
+                            Self::notification_field(
+                                format!("notification-body-{field_id}"),
+                                item.body.clone(),
+                                expanded,
+                                2,
+                            )
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .line_height(px(17.0))
+                            .text_color(chrome_ink().opacity(0.62)),
                         )
                     })
                     .when(item.remove_device.is_some(), |this| {
@@ -798,12 +971,25 @@ impl GpuiTitlebarReadingPanel {
                         ))
                     })
                     .child(
-                        div()
-                            .w_full()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
+                        h_flex()
+                            .id(format!("notification-details-{key}"))
+                            .role(gpui::Role::Button)
+                            .aria_label(disclosure.clone())
+                            .aria_expanded(expanded)
+                            .focusable()
+                            .tab_stop(true)
+                            .rounded(px(4.0))
+                            .when(keyboard_selected, |button| {
+                                button.bg(chrome_ink().opacity(0.16))
+                            })
+                            .hover(|style| style.bg(chrome_ink().opacity(0.08)))
+                            .mr(px(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
+                            .min_w_0()
+                            .min_h(px(20.0))
+                            .gap(px(4.0))
+                            .cursor_pointer()
                             .text_size(px(11.0))
+                            .line_height(px(16.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if unread {
                                 if CHROME_LIGHT_APPEARANCE
@@ -814,10 +1000,43 @@ impl GpuiTitlebarReadingPanel {
                                     rgb(accent).opacity(0.85)
                                 }
                             } else {
-                                chrome_ink().opacity(0.45)
+                                chrome_ink().opacity(0.65)
                             })
-                            .child(meta_line),
-                    ),
+                            .child(titlebar_svg_icon(
+                                if expanded {
+                                    "titlebar/chevron-down.svg"
+                                } else {
+                                    "titlebar/chevron-right.svg"
+                                },
+                                12.0,
+                                chrome_ink().opacity(0.72).into(),
+                            ))
+                            .child(
+                                Self::notification_field(
+                                    format!("notification-target-{field_id}"),
+                                    disclosure,
+                                    expanded,
+                                    1,
+                                )
+                                .flex_1(),
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_notification_details(index, &key, cx);
+                            })),
+                    )
+                    .when(expanded && device_id, |this| {
+                        this.child(
+                            div()
+                                .mr(px(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
+                                .whitespace_normal()
+                                .text_size(px(11.0))
+                                .line_height(px(16.0))
+                                .text_color(chrome_ink().opacity(0.72))
+                                .child(item.subtitle.clone()),
+                        )
+                    }),
             );
         h_flex()
             .id(format!("ghostex-gpui-titlebar-notification-row-{index}"))
