@@ -795,13 +795,13 @@ function showTip(target,confirmation){
   var rows=[[label,""]];
   if(!confirmation){
     var keys=(target.getAttribute("data-gx-tip-keys")||"").trim();
-    /* CDXC:Tooltips 2026-12-12 DECISION: Keep the keys without repeating a visible button label. Seen and Send share a button, with only one state visible. */
-    if(target.matches("button,[role=button]")){
+    var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
+    /* CDXC:Tooltips 2026-12-13 DECISION: "doesn't have an action next to the hotkey" — name both actions in a two-row tooltip. Keep the 2026-12-12 shortcut-only rule for a single visible button label. */
+    if(!(more&&moreKeys)&&target.matches("button,[role=button]")){
       var face=target.querySelector('.gx-btn-state[aria-hidden="false"]>span')||target;
       if(face.innerText&&face.innerText.trim()===label.trim()&&face.scrollWidth<=face.clientWidth)label="";
     }
     rows=label||keys?[[label,keys]]:[];
-    var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
     if(more&&moreKeys)rows.push([more,moreKeys]);
     if(!rows.length){hideTip();return;}
   }
@@ -1278,7 +1278,21 @@ function setup(root){
   function syncOptions(){options.forEach(function(o){o.sync();});}
   /* Before the reader touches anything: the picks the agent marked `picked`, else each question's recommended choices (one for pick one; none with `preselect="false"`), and each menu's `selected` option, so a page can be sent as it opens. */
   function prefill(){questions.forEach(function(q){q.prefill();});}
-  function syncSeenButton(){if(!seen||exported||!archiveState||!sendState||button.disabled)return;var sending=hasReply();button.setAttribute("data-gx-mode",sending?"send":"archive");archiveState.setAttribute("aria-hidden",sending?"true":"false");sendState.setAttribute("aria-hidden",sending?"false":"true");button.setAttribute("data-gx-tip",sending?"Send to agent":"Seen");button.setAttribute("aria-label",sending?"Send to agent":"Seen");}
+  function syncSeenButton(){
+    if(!seen||exported||!archiveState||!sendState||button.disabled)return;
+    var sending=hasReply(),mode=sending?"send":"archive",changed=button.getAttribute("data-gx-mode")!==mode;
+    button.setAttribute("data-gx-mode",mode);
+    archiveState.setAttribute("aria-hidden",sending?"true":"false");sendState.setAttribute("aria-hidden",sending?"false":"true");
+    button.setAttribute("aria-label",sending?"Send to agent":"Seen");
+    if(changed)syncSendTip();
+  }
+  function syncSendTip(){
+    if(seen&&!exported&&!button.disabled){
+      var sending=button.getAttribute("data-gx-mode")==="send";
+      button.setAttribute("data-gx-tip",sending?"Send to agent":button.hasAttribute("data-gx-tip-more")?"Mark as seen":"Seen");
+    }
+    if(tipFor===button)showTip(button);
+  }
   /* The reader's picks so far are kept on the host (PAGE_API's draft), so closing and reopening the page loses nothing. */
   var userTouched=false;
   function changed(){userTouched=true;hideSkipConfirm();hideSendConfirm();syncOptions();syncSeenButton();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
@@ -1755,7 +1769,12 @@ function setup(root){
     else if(kind==="note")stepBox(slot.send&&notes?{notes:true}:slot);
     stepPaint(true);return true;
   };
-  window.__ghostexKit.stepKeys=function(keys){keys=keys||{};if(keys.pick){button.setAttribute("data-gx-tip-more","Pick");button.setAttribute("data-gx-tip-more-keys",keys.pick);}else{button.removeAttribute("data-gx-tip-more");button.removeAttribute("data-gx-tip-more-keys");}};
+  window.__ghostexKit.stepKeys=function(keys){
+    var pick=(keys&&keys.pick||"").trim();
+    if(pick){button.setAttribute("data-gx-tip-more","Pick");button.setAttribute("data-gx-tip-more-keys",pick);}
+    else{button.removeAttribute("data-gx-tip-more");button.removeAttribute("data-gx-tip-more-keys");}
+    syncSendTip();
+  };
 }
 /* The page's theme: the attribute PAGE_BOOTSTRAP set (Ghostex's theme, else the system's). A page that paints its own background in the other theme decides instead ("follow paint"), so the kit's cards always match what the page shows; the reader's Dark / Light switch, which a v2 page gets, wins over both. */
 var html=document.documentElement,picked=false,themeSwitch=null;
