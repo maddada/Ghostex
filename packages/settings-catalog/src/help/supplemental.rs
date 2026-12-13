@@ -591,6 +591,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "hermesWebHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Built-in",
+        title: "Turn off Hermes Web",
+        subtitle: "Hide Hermes Web and its sidebar rail button. The extension starts off. Turning it off leaves Hermes bots and the Hermes gateway running.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "grokWebHidden",
         tab: EXTENSIONS,
         group: None,

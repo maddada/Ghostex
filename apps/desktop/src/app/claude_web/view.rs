@@ -83,3 +83,18 @@ pub(crate) fn codex_web_view() -> GpuiCustomView {
         definition: json!({"id": CODEX_WEB_VIEW_ID, "name": place.title(), "availability": "all"}),
     }
 }
+
+/// CDXC:Extensions 2026-12-13 DECISION:
+/// User: add the Hermes Desktop web app the same way as Codex Web. Hermes serves the workspace on the local gateway and handles profile selection inside the page.
+pub(crate) const HERMES_WEB_URL: &str = "http://127.0.0.1:9120/";
+
+pub(crate) fn hermes_web_view() -> GpuiCustomView {
+    let place = super::place::WebPlace::Hermes;
+    GpuiCustomView {
+        id: place.view_id(),
+        title: place.title().into(),
+        enabled: place.enabled(),
+        url: HERMES_WEB_URL.into(),
+        definition: json!({"id": HERMES_WEB_VIEW_ID, "name": place.title(), "availability": "all"}),
+    }
+}

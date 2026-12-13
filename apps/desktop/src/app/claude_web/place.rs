@@ -1,6 +1,6 @@
 //! The built-in web pages that take the sessions column's place (claude_web/takeover.rs): Claude
-//! (claude.ai on the saved Claude accounts' sign-ins, claude_web/accounts.rs) and Grok (grok.com on
-//! Ghostex's own Grok logins, claude_web/grok.rs), and Codex Web.
+//! (claude.ai on the saved Claude accounts' sign-ins, claude_web/accounts.rs), Grok (grok.com on
+//! Ghostex's own Grok logins, claude_web/grok.rs), Codex Web and Hermes Web.
 //!
 //! CDXC:Extensions 2026-11-09 DECISION:
 //! User: "let's please add an extension to the app like the claude one ... but this one is to open different grok bot logins". Grok is built the way Claude is, so it reuses Claude's takeover instead of copying it: one of them is on at a time, its sidebar button shows as on, and clicking the other one's button switches to it in place (the layout from before either of them is kept, so turning it off goes back there). Everything else Claude's takeover decided (the hidden panels, the header, opened sessions, showing the sidebar) holds for Grok unchanged.
@@ -12,18 +12,26 @@ pub(crate) enum WebPlace {
     Claude,
     Grok,
     Codex,
+    Hermes,
     /// A link of the sidebar's ⋯ menu (app/custom_links/): one page for whichever link was opened.
     Link,
 }
 
 impl WebPlace {
-    pub(crate) const ALL: [Self; 4] = [Self::Claude, Self::Grok, Self::Codex, Self::Link];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Claude,
+        Self::Grok,
+        Self::Codex,
+        Self::Hermes,
+        Self::Link,
+    ];
 
     pub(crate) fn view_id_str(self) -> &'static str {
         match self {
             Self::Claude => CLAUDE_WEB_VIEW_ID,
             Self::Grok => GROK_WEB_VIEW_ID,
             Self::Codex => CODEX_WEB_VIEW_ID,
+            Self::Hermes => HERMES_WEB_VIEW_ID,
             Self::Link => LINK_WEB_VIEW_ID,
         }
     }
@@ -41,6 +49,7 @@ impl WebPlace {
             Self::Claude => "Claude",
             Self::Grok => "Grok Bot",
             Self::Codex => "Codex Web",
+            Self::Hermes => "Hermes Web",
             Self::Link => "The link",
         }
     }
@@ -50,6 +59,7 @@ impl WebPlace {
             Self::Claude => "agent-icons/claude.svg",
             Self::Grok => "agent-icons/grok-build.svg",
             Self::Codex => "agent-icons/codex.svg",
+            Self::Hermes => "agent-icons/hermes-agent.svg",
             Self::Link => TITLEBAR_ICON_WORLD,
         }
     }
@@ -61,6 +71,7 @@ impl WebPlace {
             Self::Claude => settings.claude_web_enabled(),
             Self::Grok => settings.grok_web_enabled(),
             Self::Codex => settings.codex_web_enabled(),
+            Self::Hermes => settings.hermes_web_enabled(),
             // Needs no extension: it is on while a link is picked (app/custom_links/).
             Self::Link => crate::app::custom_links::custom_link_page_link().is_some(),
         }
@@ -85,6 +96,7 @@ impl WebPlace {
             Self::Claude => "claude",
             Self::Grok => "grok",
             Self::Codex => "codex",
+            Self::Hermes => "hermes",
             Self::Link => "link",
         }
     }

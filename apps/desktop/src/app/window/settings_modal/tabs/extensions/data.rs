@@ -182,6 +182,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "claudeWeb" => "agent-icons/claude.svg",
         "grokWeb" => "agent-icons/grok-build.svg",
         "codexWeb" => "agent-icons/codex.svg",
+        "hermesWeb" => "agent-icons/hermes-agent.svg",
         "grokBot" => "agent-icons/grok-build.svg",
         "code" => "modals/space-editor/brand-vscode.svg",
         "storybook" => "modals/settings/code-dots.svg",

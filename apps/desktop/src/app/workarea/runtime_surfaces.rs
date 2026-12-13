@@ -321,6 +321,8 @@ impl GhostexGpuiApp {
                         Some(self.grok_web_profile())
                     } else if slot_key.titlebar_mode().is_codex_web() {
                         Some(self.codex_web_profile(cx)?)
+                    } else if slot_key.titlebar_mode().is_hermes_web() {
+                        Some("workspace-hermes-web".to_owned())
                     } else if slot_key.titlebar_mode().is_link_web() {
                         // The links' own profile, or the Browser profile picked from the link
                         // page's toolbar (app/custom_links/page.rs).
