@@ -168,6 +168,8 @@ pub(crate) fn gpui_chat_owned_hotkey_action_id(action_id: &str) -> bool {
             | "inboxPreviousItem"
             | "inboxOpenItem"
             | "inboxSnooze"
+            | "replyAddToPrompt"
+            | "replySend"
             | "newChatPickProject"
             | "newChatPickComputer"
             | "newChatPickWhere"
@@ -361,6 +363,8 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("inboxPreviousItem", "up"),
     ("inboxOpenItem", "enter"),
     ("inboxSnooze", "s"),
+    ("replyAddToPrompt", "alt+enter"),
+    ("replySend", "enter"),
     // CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs.
     ("nextWaitingQuestion", "ctrl+alt+n"),
     ("previousWaitingQuestion", "ctrl+alt+b"),
@@ -777,7 +781,14 @@ pub(crate) fn gpui_configured_hotkey_key_in(
         .unwrap_or(default_key);
     let key = gpui_migrated_hotkey_for_action(action_id, key, default_key);
     let key = gpui_platform_hotkey_for_action(action_id, key);
-    gpui_keystroke_from_shared_hotkey(key)?;
+    if ghostex_settings_catalog::hotkeys::is_reply_hotkey(action_id) {
+        ghostex_settings_catalog::hotkeys::reply_keystroke(
+            key,
+            ghostex_settings_catalog::Platform::current(),
+        )?;
+    } else {
+        gpui_keystroke_from_shared_hotkey(key)?;
+    }
     Some(key.to_string())
 }
 

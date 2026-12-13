@@ -2828,9 +2828,14 @@ Live page's file and its open questions. Up to 5 are quoted per message, as with
 messages. Agents read a whole question with `ghostex question show Q12`.
 Select words in the chat and right-click them for Copy, Add to Chat (puts
 them in the chat box as a quote pill) and Reply, which opens a small box for your answer:
-Enter sends the reply right away, as it does in the chat box, and Add to prompt
-(Option+Enter, Alt+Enter on Windows and Linux) adds the quote pill with your reply after it to
-the end of the chat box instead. Shift+Enter starts a new line and Escape closes it.
+By default, **Add to prompt** (Option+Enter on Mac, Alt+Enter on Windows and Linux)
+appends the quote and your reply to the chat box. **Send reply** (Enter, also
+Cmd+Enter on Mac or Ctrl+Enter elsewhere) sends the combined draft.
+In Settings > Hotkeys, search for “inline Reply” to change either shortcut.
+For example, set Send reply to Cmd+Enter (Ctrl+Enter on Windows and Linux),
+then Add to prompt to Enter. These shortcuts apply only while typing a quoted reply.
+If both have the same key, it adds to the prompt until you choose separate keys.
+Shift+Enter starts a new line and Escape closes the box.
 On the phone there is no hover. Hold a message's words to select them (drag
 the handles to change the selection); the menu that appears offers Copy, Add to
 Chat, which quotes the selected words into the chat box, and More, which opens
