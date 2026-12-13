@@ -25,6 +25,8 @@ const PAGE_SUBMIT_SCRIPT: &str = include_str!("page_submit.js");
 impl GpuiVisualPageModalWindow {
     /// Installs the page's one bridge, for Dictate (where the app dictates) and for Send and
     /// Archive, and reads it while the page lives.
+    ///
+    /// CDXC:Dictate 2026-12-13 WHY: Toggle and Restore check PageShown, which reads this modal. Dispatch them in bridge order outside the modal update to avoid a second borrow (#1607).
     pub(super) fn install_page_bridge(
         &mut self,
         surface: &Entity<CefSurface>,
@@ -43,12 +45,21 @@ impl GpuiVisualPageModalWindow {
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, &script, cx) else {
             return;
         };
+        let handle_dictation = dictation.as_ref().map(PageDictation::message_handler);
         self.dictation = dictation;
         self._page_bridge = Some(cx.spawn_in(window, async move |this, cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<Value>(&message) else {
                     continue;
                 };
+                if message["type"] == "dictate" {
+                    if let Some(handle) = &handle_dictation
+                        && cx.update(|_, cx| handle(&message, cx)).is_err()
+                    {
+                        return;
+                    }
+                    continue;
+                }
                 let alive = this.update_in(cx, |this, window, cx| match message["type"].as_str() {
                     None if message["permit"].as_str() == Some(&permit)
                         && message["payload"]["type"] == "liveVideo" =>
@@ -63,11 +74,6 @@ impl GpuiVisualPageModalWindow {
                     }
                     Some("submit") => this.hand_off_answers(&message, window, cx),
                     Some("htmlReady") => this.html_arrived(message["path"].as_str(), cx),
-                    Some("dictate") => {
-                        if let Some(dictation) = &this.dictation {
-                            dictation.take_message(&message, cx);
-                        }
-                    }
                     _ => {}
                 });
                 if alive.is_err() {
