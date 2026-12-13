@@ -314,6 +314,7 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
         connector_envs,
         append_system_prompt_file,
         developer_instructions,
+        full_gbot_connectors: false,
         gbot_chat: plan.get("acpGbotChat").and_then(Value::as_bool) == Some(true),
         gbot_api_chat: plan.get("acpGbotApiChat").and_then(Value::as_bool) == Some(true),
         gbot_computer_use_off: plan.get("acpGbotComputerUseOff").and_then(Value::as_bool)
@@ -485,7 +486,12 @@ pub(crate) fn build_agent_fork_plan(
     session: &Value,
     settings: &Map<String, Value>,
 ) -> Value {
-    let resume_plan = build_agent_resume_plan(project, session, settings);
+    let resume_plan = super::resume_plan::resume_plan_for(
+        project,
+        session,
+        settings,
+        super::resume_plan::ResumeTarget::Fork,
+    );
     let agent_id = resume_plan.get("agentId").and_then(Value::as_str);
     let runtime_command = resume_plan.get("runtimeCommand").and_then(Value::as_str);
     let exact_reference = object_field(session, "runtimeSettings")
@@ -561,6 +567,7 @@ pub(crate) fn build_agent_fork_plan(
             connector_envs: crate::connectors::project_cli_env_for_acp_resume(project),
             append_system_prompt_file,
             developer_instructions,
+            full_gbot_connectors: false,
             gbot_chat: is_gbot_chat(source_runtime),
             gbot_api_chat: is_gbot_api_chat(source_runtime),
             gbot_computer_use_off: super::gbot_computer_use(source_runtime) == Some(false),

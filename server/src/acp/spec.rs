@@ -314,6 +314,8 @@ pub struct AcpLaunchProfile {
     pub append_system_prompt_file: Option<String>,
     pub developer_instructions: Option<String>,
     pub gbot_chat: bool,
+    /// The source session qualifies for the bundled gateway on a switch to Terminal.
+    pub full_gbot_connectors: bool,
     pub gbot_api_chat: bool,
     pub gbot_computer_use_off: bool,
     pub lean_worker: bool,
@@ -479,6 +481,9 @@ fn build_acp_host_launch_command_for_platform(
     }
     if profile.gbot_chat {
         parts.push("--gbot-chat".to_string());
+    }
+    if profile.full_gbot_connectors {
+        parts.push("--full-gbot-connectors".to_string());
     }
     if profile.gbot_api_chat {
         parts.push("--gbot-api-chat".to_string());
@@ -1875,7 +1880,8 @@ pub fn build_cli_switch_argv_with_options(
         );
     }
 
-    let full_gbot_terminal = profile.gbot_chat
+    let full_gbot_terminal = profile.full_gbot_connectors
+        && profile.gbot_chat
         && !profile.gbot_api_chat
         && accept_all
         && !read_only

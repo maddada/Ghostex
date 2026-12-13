@@ -21,6 +21,22 @@ pub(crate) fn build_agent_resume_plan(
     session: &Value,
     settings: &Map<String, Value>,
 ) -> Value {
+    resume_plan_for(project, session, settings, ResumeTarget::SameSession)
+}
+
+/// CDXC:Connectors 2026-12-13 WHY:
+/// A fork reuses the source command and its secret-folder restrictions, but the new session has no GBot identity. Only the original chat may carry its connector approval into a terminal or a Native-to-Terminal switch.
+pub(super) enum ResumeTarget {
+    SameSession,
+    Fork,
+}
+
+pub(super) fn resume_plan_for(
+    project: &Value,
+    session: &Value,
+    settings: &Map<String, Value>,
+    target: ResumeTarget,
+) -> Value {
     if let Some(plan) = crate::agentbox::box_resume_plan(session) {
         return plan;
     }
@@ -29,7 +45,7 @@ pub(crate) fn build_agent_resume_plan(
     {
         return hub_refused_resume_plan(read_text_value(session, "agentId"), &reason);
     }
-    let input = to_agent_resume_input(project, session, settings);
+    let input = resume_input_for(project, session, settings, target);
     if input.agent_command.is_none()
         && super::is_gbot_api_chat(session.get("runtimeSettings").and_then(Value::as_object))
     {
@@ -373,6 +389,15 @@ pub(crate) fn to_agent_resume_input(
     session: &Value,
     settings: &Map<String, Value>,
 ) -> AgentResumeInput {
+    resume_input_for(project, session, settings, ResumeTarget::SameSession)
+}
+
+fn resume_input_for(
+    project: &Value,
+    session: &Value,
+    settings: &Map<String, Value>,
+    target: ResumeTarget,
+) -> AgentResumeInput {
     // CDXC:NativeApprovals 2026-11-25 WHY: GitHub #750, a session in a project added after the
     // last agent edit (an empty agent list) resumed without its agent's Full permissions or
     // bypass flag and came back in Ask; it resumes from the global list a new session starts from.
@@ -480,6 +505,8 @@ pub(crate) fn to_agent_resume_input(
             })
     };
     let launch_level = super::permission_level::launch_level(settings, project);
+    let full_gbot = matches!(target, ResumeTarget::SameSession)
+        && crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
     let runtime_command = agent_id
         .as_ref()
         .and_then(|agent_id| {
@@ -512,11 +539,7 @@ pub(crate) fn to_agent_resume_input(
                     read_text_from_map(&agent_config, "icon")
                         .or_else(|| read_text_from_map(&launch_settings, "icon"))
                         .as_deref(),
-                    crate::connectors::full_gbot_terminal(
-                        project,
-                        &runtime_settings,
-                        &launch_settings,
-                    ),
+                    full_gbot,
                     session_is_coordinator(&runtime_settings),
                     workspace_note.as_ref(),
                 )
@@ -752,6 +775,7 @@ pub(crate) fn to_agent_resume_input(
                     connector_envs: crate::connectors::project_cli_env_for_acp_resume(project),
                     append_system_prompt_file,
                     developer_instructions,
+                    full_gbot_connectors: full_gbot,
                     gbot_chat: is_gbot_chat(Some(&runtime_settings)),
                     gbot_api_chat: is_gbot_api_chat(Some(&runtime_settings)),
                     gbot_computer_use_off: super::gbot_computer_use(Some(&runtime_settings))

@@ -518,6 +518,8 @@ pub(crate) fn create_agent_session_params_for_project(
             // says (`gbot_asks_first`).
             let gbot_asks = gbot_asks_first(&runtime_settings, &launch_settings);
             let launch_level = super::permission_level::launch_level(&settings, project);
+            let full_gbot =
+                crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
             let mut plan = build_session_launch_plan_for_workspace(
                 AgentLaunchInput {
                     // Autopilot's supervisor runs without asking whatever its agent's own
@@ -535,11 +537,7 @@ pub(crate) fn create_agent_session_params_for_project(
                                 launch_level,
                             )
                         }),
-                    full_gbot: crate::connectors::full_gbot_terminal(
-                        project,
-                        &runtime_settings,
-                        &launch_settings,
-                    ),
+                    full_gbot,
                     agent_id: agent_id.clone(),
                     command: account_command.or(configured_command),
                     delayed_send_deadline_at: read_text_from_map(
@@ -992,6 +990,7 @@ pub(crate) fn create_agent_session_params_for_project(
                             append_system_prompt_file,
                             developer_instructions,
                             gbot_chat: is_gbot_chat(Some(&runtime_settings)),
+                            full_gbot_connectors: full_gbot,
                             gbot_api_chat: api_chat,
                             gbot_computer_use_off: super::gbot_computer_use(Some(
                                 &runtime_settings,
