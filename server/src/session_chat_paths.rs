@@ -89,15 +89,12 @@ pub fn resolve_session_chat_transcript_path(
     }
     if let Some(expanded) = supplied_path {
         if agent == SessionChatTranscriptAgent::Codex {
-            if let Some(id) = agent_session_id.filter(|id| !id.trim().is_empty()) {
-                return crate::agent_transcripts::codex_lookup::from_saved_path(
-                    id.trim(),
-                    &expanded,
-                );
-            }
-            if let Some(readable) = crate::codex_rollout_archive::readable_rollout(&expanded) {
-                return Some(readable);
-            }
+            let id = agent_session_id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .or_else(|| crate::agent_transcripts::codex_lookup::saved_identity(&expanded))?;
+            return crate::agent_transcripts::codex_lookup::from_saved_path(&id, &expanded);
         }
         // CDXC:AgentScreenDetection 2026-09-15 WHY:
         // Claude's startup hook names its future transcript before the first prompt creates it. Searching every account's history for that same id on each screen probe delayed the model pills even after the terminal was ready.
@@ -130,7 +127,7 @@ pub fn resolve_session_chat_transcript_path(
         }
         SessionChatTranscriptAgent::Claude => find_claude_chat_transcript(session_id),
         SessionChatTranscriptAgent::Codex => {
-            crate::agent_transcripts::find_codex_transcript(session_id)
+            crate::agent_transcripts::codex_lookup::in_current_home(session_id)
         }
         SessionChatTranscriptAgent::Cursor => {
             crate::session_chat_cursor_mirror::resolve_cursor_chat_transcript_path(

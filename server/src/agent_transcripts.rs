@@ -79,9 +79,12 @@ pub(crate) fn resolve_session_transcript_path(
     {
         let expanded = expand_home(path);
         if agent == "codex" {
-            if let Some(id) = agent_session_id.filter(|id| !id.trim().is_empty()) {
-                return codex_lookup::from_saved_path(id.trim(), &expanded);
-            }
+            let id = agent_session_id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .or_else(|| codex_lookup::saved_identity(&expanded))?;
+            return codex_lookup::from_saved_path(&id, &expanded);
         }
         if expanded.is_file() {
             return Some(expanded);
@@ -95,7 +98,7 @@ pub(crate) fn resolve_session_transcript_path(
             crate::session_chat_antigravity_mirror::find_antigravity_transcript(session_id)
         }
         "claude" => find_claude_transcript(session_id),
-        "codex" => find_codex_transcript(session_id),
+        "codex" => codex_lookup::in_current_home(session_id),
         "cursor" => find_cursor_transcript(session_id),
         "pi" => crate::session_chat_paths::find_pi_family_chat_transcript(session_id),
         // The hook-reported `agentSessionPath` names a project's log; only a session started

@@ -48,13 +48,78 @@ pub(crate) fn from_saved_path(session_id: &str, path: &Path) -> Option<PathBuf> 
     lookup(session_id, vec![root.parent()?.to_owned()], true)
 }
 
+fn filename_id(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name
+        .strip_suffix(".jsonl.zst")
+        .or_else(|| name.strip_suffix(".jsonl"))?;
+    crate::session_chat_successor::codex_rollout_session_id(stem)
+}
+
+pub(crate) fn saved_identity(path: &Path) -> Option<String> {
+    let id = filename_id(path)?;
+    from_saved_path(&id, path)?;
+    Some(id)
+}
+
+// A pathless chat has no authority to search another profile's archive.
+pub(crate) fn in_current_home(session_id: &str) -> Option<PathBuf> {
+    let home = ghostex_paths::agent_homes::codex_home(&crate::resume_lookup::home_dir(), true);
+    lookup(session_id, vec![home], true)
+}
+
+/// A long base_instructions can extend past the successor scan's 128 KiB head.
+/// Deserialize only the identity fields, skipping instructions. Cache successful
+/// checks by file version so a replaced file at the same path is verified again.
 fn matches_session(path: &Path, session_id: &str) -> bool {
-    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+    use crate::session_chat::{read_transcript_file_version, TranscriptFileVersion};
+    use std::io::{BufReader, Read};
+
+    #[derive(serde::Deserialize)]
+    struct Header {
+        r#type: String,
+        payload: Identity,
+    }
+    #[derive(serde::Deserialize)]
+    struct Identity {
+        session_id: Option<String>,
+        id: Option<String>,
+    }
+    static VERIFIED: Mutex<VecDeque<(TranscriptFileVersion, String)>> = Mutex::new(VecDeque::new());
+    if filename_id(path).as_deref() != Some(session_id) {
+        return false;
+    }
+    let Ok(version) = read_transcript_file_version(path) else {
         return false;
     };
-    crate::session_chat_successor::codex_rollout_session_id(stem).as_deref() == Some(session_id)
-        && crate::session_chat_successor::read_codex_session_meta(path)
-            .is_some_and(|meta| meta.session_id == session_id)
+    if VERIFIED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .any(|(stamp, id)| stamp == &version && id == session_id)
+    {
+        return true;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut records =
+        serde_json::Deserializer::from_reader(BufReader::new(file.take(16 * 1024 * 1024)))
+            .into_iter::<Header>();
+    let Some(Ok(header)) = records.next() else {
+        return false;
+    };
+    if header.r#type != "session_meta"
+        || header.payload.session_id.or(header.payload.id).as_deref() != Some(session_id)
+    {
+        return false;
+    }
+    let mut cache = VERIFIED.lock().unwrap_or_else(|p| p.into_inner());
+    if cache.len() >= MAX_LOOKUPS {
+        cache.pop_front();
+    }
+    cache.push_back((version, session_id.to_owned()));
+    true
 }
 
 fn lookup(session_id: &str, homes: Vec<PathBuf>, scoped: bool) -> Option<PathBuf> {
@@ -119,15 +184,7 @@ fn lookup(session_id: &str, homes: Vec<PathBuf>, scoped: bool) -> Option<PathBuf
             };
             for entry in entries.flatten() {
                 let path = entry.path();
-                let name = entry.file_name();
-                let Some(stem) = name.to_str().and_then(|n| {
-                    n.strip_suffix(".jsonl.zst")
-                        .or_else(|| n.strip_suffix(".jsonl"))
-                }) else {
-                    continue;
-                };
-                if crate::session_chat_successor::codex_rollout_session_id(stem).as_deref()
-                    == Some(session_id)
+                if filename_id(&path).as_deref() == Some(session_id)
                     && entry.file_type().is_ok_and(|t| t.is_file())
                 {
                     candidates.extend(
