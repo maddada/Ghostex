@@ -157,11 +157,7 @@ fn collect_list_item(node: &Node, prefix: &str, out: &mut Vec<String>) {
     }
 }
 
-fn collect_list_item_inner(
-    item: &markdown::mdast::ListItem,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
+fn collect_list_item_inner(item: &markdown::mdast::ListItem, prefix: &str, out: &mut Vec<String>) {
     let mut inner = Vec::new();
     collect_blocks(&item.children, &mut inner);
     if let Some(first) = inner.first_mut() {
@@ -297,7 +293,10 @@ fn cap_preview_chars(text: &str, more_lines_follow: bool) -> String {
 
     slice = slice.trim_end();
     // Avoid doubling up trailing ellipsis or trailing punctuation right before `…`.
-    while let Some(stripped) = slice.strip_suffix('…').or_else(|| slice.strip_suffix("...")) {
+    while let Some(stripped) = slice
+        .strip_suffix('…')
+        .or_else(|| slice.strip_suffix("..."))
+    {
         slice = stripped.trim_end();
     }
     slice = slice.trim_end_matches([',', ';', ':']);
