@@ -499,87 +499,7 @@ pub(crate) fn preview_disk_cleanup(
         }
     }
 
-    // 2. Use the same grants as the thread. The stored envelope includes
-    // the coordinator that handed over each path, which can change on transfer.
-    let mut scratch = std::collections::BTreeMap::<PathBuf, Vec<String>>::new();
-    let mut in_scope = HashSet::new();
-    for thread in crate::coordinators::list_threads(db)? {
-        let thread_ref =
-            create_global_session_ref(server_id, &thread.project_id, &thread.session_id);
-        for grant in crate::coordinators::read_grants(db, &thread.project_id, &thread.session_id) {
-            // Only show this project's grant paths, but protect a worktree
-            // referenced by a different project's thread too.
-            if project_filter
-                .as_ref()
-                .is_none_or(|id| id == &thread.project_id)
-            {
-                in_scope.insert(grant.path.clone());
-            }
-            let owners = scratch.entry(grant.path).or_default();
-            if !owners.contains(&thread_ref) {
-                owners.push(thread_ref.clone());
-            }
-        }
-    }
-    let scan_started = Instant::now();
-    for (p, owners) in &scratch {
-        if !in_scope.contains(p) {
-            continue;
-        }
-        let norm = p.to_string_lossy().to_string();
-        if !seen_paths.insert(norm.clone()) {
-            continue;
-        }
-        // Never traverse a replacement link, or classify files handed to a
-        // thread as disposable just because its scratch retention has elapsed.
-        let mut reasons = vec!["requiresScratchOwnershipEvidence".to_string()];
-        let mut deps = Vec::new();
-        let mut bytes = 0;
-        let mut trunc = true;
-        let mut retention = None;
-        if scan_started.elapsed() > Duration::from_secs(5) {
-            reasons.push("scratchScanTimedOut".into());
-        } else if p.ancestors().any(|part| part.is_symlink()) {
-            reasons.push("symbolicLink".into());
-        } else if !p.exists() {
-            reasons.push("pathMissingOrOfflineMount".into());
-        } else {
-            let (guards, links) = inspect_path_cloud_and_process_guards(p);
-            reasons.extend(guards);
-            deps.extend(links);
-            let pages = live_page_dependencies_in_path(&state.paths.root_dir, p);
-            if !pages.is_empty() {
-                reasons.push("livePageDependency".into());
-                deps.extend(pages);
-            }
-            if !reasons.iter().any(|r| r.contains("cloud")) {
-                (bytes, trunc) = estimate_dir_bytes(p, Duration::from_millis(250));
-                if trunc {
-                    reasons.push("incompleteScan".into());
-                }
-            }
-            if mtime_age_days(p).unwrap_or(0) < policy.scratch_retention_days as u64 {
-                reasons.push("withinRetentionWindow".into());
-            }
-            retention = Some(retention_date_from_mtime(p, policy.scratch_retention_days));
-        }
-        items.push(json!({
-            "id": format!("scratch:{norm}"),
-            "category": "expired_scratch",
-            "path": norm,
-            "linkedThreads": owners,
-            "status": "protected",
-            "reasons": reasons,
-            "dependencies": deps,
-            "estimatedBytes": bytes,
-            "sizeEstimateTruncated": trunc,
-            "retentionUntil": retention,
-            "requiresExplicitApproval": true,
-            "autoCleanupOptIn": false,
-        }));
-    }
-
-    // 3. Authoritative database & backups (always preserve live DB + at least one verified restore copy).
+    // 2. Authoritative database & backups (always preserve live DB + at least one verified restore copy).
     if include_backups {
         let db_path = &state.paths.state_db_file;
         let db_bytes = std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
@@ -680,6 +600,93 @@ pub(crate) fn preview_disk_cleanup(
         }
     }
 
+    // 3. Use the same grants as the thread. The stored envelope includes
+    // the coordinator that handed over each path, which can change on transfer.
+    let mut scratch = std::collections::BTreeMap::<PathBuf, Vec<String>>::new();
+    let mut in_scope = HashSet::new();
+    for thread in crate::coordinators::list_threads(db)? {
+        let thread_ref =
+            create_global_session_ref(server_id, &thread.project_id, &thread.session_id);
+        for grant in crate::coordinators::read_grants(db, &thread.project_id, &thread.session_id) {
+            // Only show this project's grant paths, but protect a worktree
+            // referenced by a different project's thread too.
+            if project_filter
+                .as_ref()
+                .is_none_or(|id| id == &thread.project_id)
+            {
+                in_scope.insert(grant.path.clone());
+            }
+            let owners = scratch.entry(grant.path).or_default();
+            if !owners.contains(&thread_ref) {
+                owners.push(thread_ref.clone());
+            }
+        }
+    }
+    // A database or backup already has a more specific row. Attach the
+    // read-grant dependency below without adding a second scratch estimate.
+    seen_paths.extend(
+        items
+            .iter()
+            .filter_map(|item| item["path"].as_str().map(str::to_owned)),
+    );
+    let scan_started = Instant::now();
+    for (p, owners) in &scratch {
+        if !in_scope.contains(p) {
+            continue;
+        }
+        let norm = p.to_string_lossy().to_string();
+        if !seen_paths.insert(norm.clone()) {
+            continue;
+        }
+        // Never traverse a replacement link, or classify files handed to a
+        // thread as disposable just because its scratch retention has elapsed.
+        let mut reasons = vec!["requiresScratchOwnershipEvidence".to_string()];
+        let mut deps = Vec::new();
+        let mut bytes = 0;
+        let mut trunc = true;
+        let mut retention = None;
+        if scan_started.elapsed() > Duration::from_secs(5) {
+            reasons.push("scratchScanTimedOut".into());
+        } else if p.ancestors().any(|part| part.is_symlink()) {
+            reasons.push("symbolicLink".into());
+        } else if !p.exists() {
+            reasons.push("pathMissingOrOfflineMount".into());
+        } else {
+            let (guards, links) = inspect_path_cloud_and_process_guards(p);
+            reasons.extend(guards);
+            deps.extend(links);
+            let pages = live_page_dependencies_in_path(&state.paths.root_dir, p);
+            if !pages.is_empty() {
+                reasons.push("livePageDependency".into());
+                deps.extend(pages);
+            }
+            if !reasons.iter().any(|r| r.contains("cloud")) {
+                (bytes, trunc) = estimate_dir_bytes(p, Duration::from_millis(250));
+                if trunc {
+                    reasons.push("incompleteScan".into());
+                }
+            }
+            if mtime_age_days(p).unwrap_or(0) < policy.scratch_retention_days as u64 {
+                reasons.push("withinRetentionWindow".into());
+            }
+            retention = Some(retention_date_from_mtime(p, policy.scratch_retention_days));
+        }
+        items.push(json!({
+            "id": format!("scratch:{norm}"),
+            "category": "expired_scratch",
+            "path": norm,
+            "linkedThreads": owners,
+            "status": "protected",
+            "reasons": reasons,
+            "dependencies": deps,
+            "estimatedBytes": bytes,
+            "sizeEstimateTruncated": trunc,
+            "retentionUntil": retention,
+            "requiresExplicitApproval": true,
+            "autoCleanupOptIn": false,
+        }));
+    }
+
     // 4. Surface offline remote peers' threads as `held` (`offlineHost`) so they are never misclassified.
     {
         let mut stmt = db
@@ -752,17 +759,35 @@ pub(crate) fn preview_disk_cleanup(
         }
     }
 
+    // A brief and its containing folder can both be granted. Keep their
+    // dependency rows but count each complete directory estimate only once.
+    let complete: HashSet<PathBuf> = items
+        .iter()
+        .filter(|item| {
+            item["sizeEstimateTruncated"] == false
+                && item["estimatedBytes"].as_u64().unwrap_or(0) > 0
+        })
+        .filter_map(|item| item["path"].as_str().map(PathBuf::from))
+        .collect();
     let mut eligible_bytes = 0u64;
     let mut held_bytes = 0u64;
     let mut protected_bytes = 0u64;
     let mut eligible_count = 0usize;
     let mut held_count = 0usize;
     let mut protected_count = 0usize;
-    for item in &items {
-        let b = item
-            .get("estimatedBytes")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+    for item in &mut items {
+        let covered = item["path"].as_str().is_some_and(|raw| {
+            Path::new(raw)
+                .ancestors()
+                .skip(1)
+                .any(|parent| complete.contains(parent))
+        });
+        let b = if covered {
+            item["includedInParentEstimate"] = json!(true);
+            0
+        } else {
+            item["estimatedBytes"].as_u64().unwrap_or(0)
+        };
         match item
             .get("status")
             .and_then(Value::as_str)
