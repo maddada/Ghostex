@@ -6,7 +6,7 @@
 //! `error` shows what an address it cannot read says.
 //!
 //! `GHOSTEX_NATIVE_MODAL_DEMO=custom-links` draws a 1650x962 window. Its states:
-//! - `rail-menu` (default): the rail's ⋯ menu with its Links group (each link row's pin, as every
+//! - `rail-menu` (default): the rail's ⋯ menu with its links (each link row's pin, as every
 //!   rail row has) and an unpinned link's own menu open with Pin to rail.
 //! - `page`: the rail with two pinned links, the first one's page open, under the side panel
 //!   Browser's toolbar (Back, Forward, Reload, Home, the address, Page Size, Annotate, History,
@@ -177,7 +177,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
 
 struct CustomLinksDemo {
     state: String,
-    /// The rail's ⋯ menu, its Links group, and the unpinned link's own menu.
+    /// The rail's ⋯ menu, its links, and the unpinned link's own menu.
     rail_menu: Vec<Value>,
     rail_row_menu: Vec<Value>,
     address: Entity<InputState>,
@@ -202,8 +202,7 @@ impl CustomLinksDemo {
             (link.id == "wiki").then(|| WIKI_ICON.to_string())
         });
         let address = cx.new(|cx| InputState::new(window, cx).default_value(PAGE_ADDRESS));
-        // The rail's ⋯ menu as app/sidebar_rail/menu.rs builds it: Go to, Agents, Links (with
-        // each link row's pin and Pin to rail / Pin to bottom in its own menu), and Layout.
+        // Match the rail menu in app/sidebar_rail/menu.rs, including the divider after Agents.
         let pins: Vec<String> = RAIL_TOP_PINS
             .iter()
             .chain(RAIL_BOTTOM_PINS.iter())
@@ -216,7 +215,6 @@ impl CustomLinksDemo {
         let item = |label: &str, icon: &str, key: &str| json!({ "label": label, "icon": icon, "secondary": pin(key) });
         let heading = |label: &str| json!({ "label": label, "heading": true });
         let mut rail_menu = vec![
-            heading("Go to"),
             item("Search", "search", "search"),
             item("Ask Ghostex AI", "ghostex", "mainHub"),
             item("Agents Hub", "users-group", "agentsHub"),
@@ -226,7 +224,7 @@ impl CustomLinksDemo {
             item("Hermes bots", "robot", "hermes"),
             item("Claude", "robot", "claude"),
             item("Grok Bot", "robot", "grok"),
-            heading("Links"),
+            json!({ "separator": true }),
         ];
         let mut rail_row_menu = Vec::new();
         for mut row in rows {
@@ -243,9 +241,7 @@ impl CustomLinksDemo {
             }
             rail_menu.push(row);
         }
-        rail_menu.push(heading("Layout"));
         rail_menu.push(json!({ "label": "Add separator", "icon": "plus" }));
-        rail_menu.push(json!({ "label": "Add separator at bottom", "icon": "plus" }));
         Self {
             state,
             rail_menu,
@@ -861,9 +857,7 @@ impl CustomLinksDemo {
     /// Bottom-section separator's right-click menu on the rail.
     fn render_bottom_separator_menu(&self) -> AnyElement {
         let rows = vec![
-            json!({ "label": "Move down", "icon": "arrow-down" }),
             json!({ "label": "Move to top", "icon": "chevron-up" }),
-            json!({ "label": "Add separator", "icon": "plus" }),
             json!({ "separator": true }),
             json!({ "label": "Remove", "icon": "trash", "danger": true }),
         ];
@@ -882,12 +876,12 @@ impl CustomLinksDemo {
                     .absolute()
                     .left(px(RAIL_WIDTH - 8.0))
                     .bottom(px(196.0))
-                    .child(menu_panel(&rows, Some(1))),
+                    .child(menu_panel(&rows, Some(0))),
             )
             .into_any_element()
     }
 
-    /// The rail's ⋯ menu beside its button with the Links group, and the unpinned link's menu.
+    /// The rail's ⋯ menu beside its button with the links, and the unpinned link's menu.
     fn render_rail_menu(&self) -> AnyElement {
         let unpinned = self
             .rail_menu
@@ -898,7 +892,15 @@ impl CustomLinksDemo {
         let row_top = unpinned.map_or(0.0, |index| {
             6.0 + self.rail_menu[..index]
                 .iter()
-                .map(|row| if row["heading"] == true { 24.0 } else { 34.0 })
+                .map(|row| {
+                    if row["heading"] == true {
+                        24.0
+                    } else if row["separator"] == true {
+                        13.0
+                    } else {
+                        34.0
+                    }
+                })
                 .sum::<f32>()
         });
         div()

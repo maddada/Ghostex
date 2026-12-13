@@ -17,8 +17,8 @@
 //! A mockup can stand for one choice: an element with `data-question` (the question's `name`,
 //! title or tag) and `data-choice` (the choice's value, label or letter), usually the element
 //! holding the variant's title and its mockup, gets a Pick button at the right end of its first
-//! heading's row that picks that choice (and shows it picked, both there and in the question). It
-//! gets no note box (the reader's notes go in the question's own note / custom-answer box).
+//! heading's row. Clicking the card's background or plain text toggles the same choice and
+//! updates both the card and the question. Notes stay in the question's own note box.
 //!
 //! ```html
 //! <section data-question="Q1" data-choice="tabs"><h3>A. Tabs</h3>…mockup…</section>
@@ -972,12 +972,29 @@ function question(qe,index,used,changed){
     lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(has());qe.classList.add("gx-outside-preview");choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;note.hidden=!note.value.trim();},
     unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");choices.forEach(function(c){c.button.disabled=false;});note.readOnly=false;note.hidden=false;live();}};
 }
+/* CDXC:LivePages 2026-12-13 DECISION:
+   The user wants the whole option card, including the heading, to pick and unpick. Use the
+   native click so a touch scroll stays a scroll. The button remains the keyboard target. */
+function bindCardPick(node,pick,choose){
+  node.addEventListener("click",function(e){
+    if(e.defaultPrevented||pick.disabled||e.target.closest(CARD_SEL)!==node)return;
+    for(var t=e.target;t!==node;t=t.parentElement){
+      if(t.matches(ROW_SEL+",gx-question,.gx-row,.gx-row-note,.gx-field,.gx-more,a,button,input,textarea,select,label,summary,[contenteditable],[tabindex],[onclick]"))return;
+      if(t.matches("[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=slider],[role=tab],[role=option],[role^=menuitem]"))return;
+      if(t.matches("img,picture,svg,video,[data-gx-player],audio,canvas,iframe,pre,code,table,figure,.gx-frame,gx-tabs,details"))return;
+    }
+    var s=window.getSelection();if(s&&!s.isCollapsed&&s.containsNode(node,true))return;
+    choose();
+  });
+}
 /* The Pick button of one variant: at the right end of its heading's row (or a small head the kit adds when the variant has no heading), it clicks that choice, and shows it picked, here and in the question. `node` carries the picked ring. */
 function attachPick(node,heading,c,q){
   var pick=el("button","gx-pick");pick.type="button";
   if(heading){heading.classList.add("gx-has-pick");heading.append(pick);}
   else{var head=el("div","gx-option-head");head.append(el("span","gx-option-label",c.label),pick);node.insertBefore(head,node.firstChild);}
-  pick.addEventListener("click",function(){c.button.click();});
+  function choose(){if(!node.closest('[disabled],[aria-disabled="true"]'))c.button.click();}
+  pick.addEventListener("click",choose);
+  if(node.matches(CARD_SEL))bindCardPick(node,pick,choose);
   return{q:q,c:c,node:node,
     sync:function(){var on=c.on();node.classList.toggle("gx-picked",on);pick.setAttribute("aria-pressed",on?"true":"false");pick.textContent=on?"\u2713 Picked":"Pick";pick.setAttribute("data-gx-tip",on?"Click again to clear":"Pick \u201c"+c.label+"\u201d");pick.disabled=c.button.disabled;}};
 }
@@ -994,8 +1011,7 @@ function bindOptions(questions,orphans){
       orphans.push({question:asked,choice:wanted,label:cardLabel(node),found:!!q,tag:q?q.tag:"",title:q?q.title:"",choices:q?q.choices.map(function(x){return x.value;}):[]});
       return;
     }
-    var heading=/^H[1-6]$/.test(node.tagName)?node:node.querySelector("h1,h2,h3,h4,h5,h6");
-    var option=attachPick(node,heading,c,q);found.push(option);
+    var option=attachPick(node,cardHeading(node),c,q);found.push(option);
   });
   return found;
 }
@@ -1072,7 +1088,11 @@ function addRowChoices(root){
    User, on a page whose two option cards (tied with `data-question` / `data-choice`, one marked Recommended) sat above a `gx-question` that listed no `gx-choice`, so the reader saw the cards with no Pick button and a question offering only "Other / none of these": "You sent me this question with 2 choices but without the ability to pick :( please fix this so it never happens again". So a question with no choices of its own takes them from the cards tied to it (value `data-choice`, label the card's heading, Recommended when the card has a `.gx-ribbon` or `recommended`), the same way rows become choices, and every card then gets its Pick button. `ghostex visual check` (server/src/ghostex_cli/visual_page_check.rs `card_findings`) still refuses such a page, as it refuses a question left with only "Other", a tied card naming a question or choice that does not exist, and an option card (a `.gx-options` child or a card with a `.gx-ribbon`) with no Pick, each with the markup that fixes it: older Ghostex versions make no choices from cards, and a card that looks pickable must be. */
 var CARD_SEL="[data-question][data-choice]";
 function cardNodes(){return Array.prototype.filter.call(document.querySelectorAll(CARD_SEL),function(n){return !n.closest("gx-question")&&!n.matches(ROW_SEL);});}
-function cardHeading(n){return /^H[1-6]$/.test(n.tagName)?n:n.querySelector("h1,h2,h3,h4,h5,h6");}
+function cardHeading(n){
+  if(/^H[1-6]$/.test(n.tagName))return n;
+  var owner=n.closest(CARD_SEL);
+  return Array.prototype.find.call(n.querySelectorAll("h1,h2,h3,h4,h5,h6"),function(h){return h.closest(CARD_SEL)===owner;});
+}
 function cardLabel(n){var h=cardHeading(n),t="";if(h){var c=h.cloneNode(true);c.querySelectorAll("small,.gx-ribbon,.gx-pick").forEach(function(s){s.remove();});t=c.textContent.replace(/\s+/g," ").trim();}return t||(n.getAttribute("data-choice")||"").trim();}
 function cardRecommended(n){return n.hasAttribute("recommended")||n.hasAttribute("data-recommended")||!!n.querySelector(".gx-ribbon");}
 /* Before the questions are built: a choice question that lists no choice and no row takes one choice per card tied to it, in the cards' order. */

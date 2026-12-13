@@ -870,10 +870,10 @@ while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
 projects. It gets a small red dot while one of those chats needs you. The rail is for agents, hubs and your own links:
-its ⋯ menu, which opens right beside ⋯, lists those, Commands, Settings, Voice Call,
-Links, Layout (Add separator / Add separator at bottom, and Remove separators while
-the rail has any) and, last, Appearance
-with Theme. Theme opens the compact Floating Editor right beside ⋯ (beside its own
+its ⋯ menu lists unpinned items, including Commands, Settings, Voice Call and
+saved links. **Add link…** and **Add separator** follow the links. Appearance
+comes last when Theme is unpinned. Theme opens the compact Floating Editor
+right beside ⋯ (beside its own
 icon when you pin Theme to the rail); drag it anywhere from there. The side panel views (Files, Changes, Browser, Project
 Board, Dev servers, Resources, Extensions) are not on the rail, not even while
 one is open, and Notifications is not either: the bell is in the sidebar's top
@@ -884,8 +884,10 @@ pin shows at its right: click it to put the item on the rail. Drag any pinned
 icon, link or separator into any order in either the top group or the bottom
 group of the rail (a straight horizontal drop line shows where it will land).
 Right-click a pinned icon (its menu opens right beside it) to add a separator
-below it or unpin it (a link's menu also has Edit… and Change icon…); a
-separator's menu can also move it up, down, to the top or to the bottom. An unpinned item is back in ⋯. Right-clicking empty space on the rail (or ⋯) also lets you add a separator
+below it or unpin it (a link's menu also has Edit… and Change icon…).
+An unpinned item is back in ⋯. Right-click a separator to remove it.
+A separator in the bottom group also offers **Move to top**.
+Right-clicking empty space on the rail (or ⋯) lets you add a separator
 to the top or bottom group or add a link. Clicking a
 row you have not pinned opens it at once. When that row opens a page (Hermes,
 Claude, Grok Bot, the Hubs or Voice Call), its icon shows on the rail under a
@@ -1317,7 +1319,7 @@ sidebar is too narrow for that button. On another computer's tab the menu also
 has Edit Machine. The menu leaves out what the rail already
 opens, pinned or under its ⋯: Commands, Agents Hub, All Automations and Ask Ghostex
 AI (use their rail icons, or the rail's ⋯).
-**Links in the rail menu** (desktop app). Add link… under the Links heading in
+**Links in the rail menu** (desktop app). **Add link…** in
 the rail's ⋯ menu (not in the sidebar's ☰ menu) saves any web page there, such
 as a local dashboard. The address can be a full address or just a host and port:
 `localhost:8317` opens `http://localhost:8317/`, and a name without a port such
@@ -1338,14 +1340,11 @@ on its row in the rail's ⋯ menu, and then leaves that menu until you unpin it.
 site's icon (the globe until the page has been opened) with its name as the
 tooltip, opens its page on a click, drags into any order among the other pins,
 and its right-click menu has Edit…, Change icon…, Add separator and Unpin from
-rail. You can add a
-separator from the rail's ⋯ menu (under Layout: **Add separator** / **Add
-separator at bottom**), by right-clicking empty space on the rail (or ⋯), or by
-right-clicking any pinned rail icon or separator. Separators are thin
-non-clickable divider lines that can live at the top or bottom of the rail, drag
-to reorder like icons, have their own right-click menu (Move up, Move down, Move
-to top / Move to bottom, Add separator and Remove; **Remove separators** under
-Layout in ⋯ takes them all off at once), and are saved in the rail
+rail. Choose **Add separator** in the rail's ⋯ menu to add a divider to the
+top group. Right-click empty rail space or ⋯ to add a divider to either group,
+or right-click a pinned icon to add one below it. Drag separators like icons
+to reorder them or move them between groups. Right-click a separator and
+choose **Remove** to remove it. Separators are saved in the rail
 order (`sep:<id>` in `sidebarRailPins`, with `slot:bottom` marking bottom-group
 entries when any are present). Removing a link removes its pin. Links belong to no project,
 and they and their pins stay on this computer: they are in no Sync category,
