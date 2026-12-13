@@ -12,7 +12,7 @@ use super::ipc_frame::{parse_zmx_ipc_header, zmx_ipc_header, ZMX_IPC_HEADER_BYTE
 #[cfg(all(not(unix), not(windows)))]
 use crate::toolchain::require_bundled_zmx;
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), not(windows)))]
 use super::*;
 
 /// Terminal text for one zmx session, read by name.
@@ -199,34 +199,28 @@ pub(crate) fn wmx_lock_held(session_name: &str) -> bool {
     use sha2::{Digest, Sha256};
     let key = hex::encode(Sha256::digest(session_name.as_bytes()));
     let path = std::path::Path::new(&super::session_directory()).join(format!("{key}.lock"));
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-    else {
-        return false;
-    };
-    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    super::wmx_client::lock_held_at(&path)
+}
+
+#[cfg(windows)]
+pub(crate) fn wmx_endpoint_owner_pid(session_name: &str) -> Option<u32> {
+    super::wmx_client::endpoint_owner_pid(
+        std::path::Path::new(&super::session_directory()),
+        session_name,
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn prune_stale_wmx_session_files() -> usize {
+    super::wmx_client::prune_stale_session_files(std::path::Path::new(&super::session_directory()))
 }
 
 #[cfg(windows)]
 pub(crate) fn zmx_session_daemon_socket_present(session_name: &str) -> Option<bool> {
-    let zmx = require_zmx().ok()?;
-    let result = run_zmx_probe_script(
-        super::scripts_windows::inspect_command(&zmx.executable_path, session_name),
-        ZmxCommandOptions {
-            timeout_ms: Some(2_000),
-            ..ZmxCommandOptions::default()
-        },
-    )
-    .ok()?;
-    if result.exit_code != 0 {
-        return None;
-    }
-    serde_json::from_str::<serde_json::Value>(&result.stdout)
-        .ok()?
-        .get("exists")?
-        .as_bool()
+    Some(super::wmx_client::endpoint_owner_alive(
+        std::path::Path::new(&super::session_directory()),
+        session_name,
+    ))
 }
 
 /// Frees a session name whose daemon was signalled rather than asked to quit.

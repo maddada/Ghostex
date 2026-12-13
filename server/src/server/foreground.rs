@@ -755,6 +755,14 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::end_stranded_zmx_session_daemons(&stranded_logger, &stranded_server_id);
             });
     }
+    #[cfg(windows)]
+    {
+        let _ = std::thread::Builder::new()
+            .name("gx-prune-wmx".to_string())
+            .spawn(|| {
+                let _ = crate::zmx::prune_stale_wmx_session_files();
+            });
+    }
     // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
     crate::zmx::remove_unused_session_hosts();
     // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.

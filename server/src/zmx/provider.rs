@@ -991,7 +991,7 @@ pub(crate) fn session_daemon_alive_fallback(zmx_name: &str) -> Result<Option<&'s
         if wmx_lock_held(zmx_name) {
             return Ok(Some("lock"));
         }
-        if zmx_session_daemon_socket_present(zmx_name) == Some(true) {
+        if wmx_endpoint_owner_pid(zmx_name).is_some() {
             return Ok(Some("endpoint"));
         }
     }
