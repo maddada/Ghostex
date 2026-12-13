@@ -130,6 +130,7 @@ impl GpuiRemoteGxserverConnection {
         if let Some(cancel) = self.presentation_stream_cancel.as_ref() {
             cancel.store(true, Ordering::SeqCst);
         }
+        crate::app::helpers::gpui_remote_drop_kept_connections(self.local_port);
         if let Some(mut child) = self.child.take() {
             gpui_forget_remote_tunnel(child.id());
             let _ = child.kill();
