@@ -46,6 +46,26 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
             field("id")
         );
         println!("  {} · Last seen {}", field("route"), field("lastSeen"));
+        if device["kind"] == "computer" {
+            let result = if device["routeResult"].is_string() {
+                field("routeResult")
+            } else if device["sessionList"] == true {
+                "Reached".into()
+            } else {
+                "Untested".into()
+            };
+            let proof = |v: &Value| {
+                if v == true {
+                    "verified"
+                } else if v == false {
+                    "failed"
+                } else {
+                    "untested"
+                }
+            };
+            println!("  Saved route {result} · List {} · Test message {} · Read back {} · Real agent untested",
+               proof(&device["sessionList"]),proof(&device["probe"]["message"]),proof(&device["probe"]["read"]));
+        }
         let address = if device["address"].is_string() {
             format!(" {}", field("address"))
         } else {

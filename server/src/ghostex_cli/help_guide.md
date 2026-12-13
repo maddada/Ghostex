@@ -156,7 +156,7 @@ they ask for one.
    Remote > Remote machines with Agent access on (`ghostex computers` lists
    them) and Ghostex 10.44 or later on both computers.
 
-   To check a connection, use Device checks in the main sidebar, or run
+   To check a connection, use the Remote icon in the left rail, or run
    `ghostex computers check [--json]` on the computer you want to check from.
    Read the result per direction. A phone's last contact and a saved Agent
    access switch are not live tests.

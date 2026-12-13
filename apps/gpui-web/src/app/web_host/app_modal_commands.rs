@@ -35,6 +35,10 @@ impl GhostexGpuiApp {
         };
         let text = |key: &str| command.get(key).and_then(Value::as_str).map(str::to_string);
         match command_type.as_str() {
+            "openRemoteGraph" => {
+                self.close_app_modal_from_bridge(cx);
+                self.open_remote_graph(cx);
+            }
             "focusSession" => {
                 let Some(session_id) = text("sessionId") else {
                     return;

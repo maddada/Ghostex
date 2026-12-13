@@ -692,7 +692,12 @@ impl SettingsOpenRequest {
                 |section| {
                     matches!(
                         section.as_str(),
-                        "easyConnect" | "tailscale" | "addComputer" | "addComputerSsh"
+                        "easyConnect"
+                            | "tailscale"
+                            | "addComputer"
+                            | "addComputerSsh"
+                            | "remoteScreen"
+                            | "advancedRemote"
                     )
                 },
             ),

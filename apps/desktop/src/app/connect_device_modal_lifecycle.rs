@@ -267,6 +267,34 @@ impl GhostexGpuiApp {
             .get("remoteTailscaleEnabled")
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        // Accept only a saved, currently connected computer. Its name comes
+        // from local settings, not from the caller. The owner still clicks to start.
+        let resume = message
+            .get("returnTo")
+            .and_then(Value::as_str)
+            .filter(|id| {
+                self.remote_machine_connect_states
+                    .get(*id)
+                    .map(String::as_str)
+                    == Some("connected")
+            })
+            .and_then(|id| {
+                settings
+                    .object()
+                    .get("remoteMachines")?
+                    .as_array()?
+                    .iter()
+                    .find(|m| m["id"] == id && m["disabled"] != true)
+                    .map(|m| {
+                        (
+                            id.to_string(),
+                            m["name"]
+                                .as_str()
+                                .unwrap_or("the other computer")
+                                .to_string(),
+                        )
+                    })
+            });
         let config = ConnectDeviceConfig {
             palette: self.gpui_native_dialog_palette(),
             kind: ConnectDeviceKind::from_open_message(message),
@@ -283,7 +311,15 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::RemoteSetup,
             CONNECT_DEVICE_MODAL_WIDTH,
             CONNECT_DEVICE_MODAL_INITIAL_HEIGHT,
-            move |window, cx| cx.new(|cx| GpuiConnectDeviceWindow::new(config, host, window, cx)),
+            move |window, cx| {
+                cx.new(|cx| {
+                    let mut view = GpuiConnectDeviceWindow::new(config, host, window, cx);
+                    if let Some((id, name)) = resume {
+                        view.show_return_action(id, name);
+                    }
+                    view
+                })
+            },
             cx,
         );
     }

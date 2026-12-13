@@ -1261,6 +1261,49 @@ pub(super) fn machine_dialog(
     {
         body = body.child(panel);
     }
+    // CDXC:RemotePairing 2026-12-13 DECISION: a one-way link remains
+    // one way until the owner asks. Reuse the signed Connect window and the
+    // saved machine id, never draft fields or a remote-supplied pairing code.
+    #[cfg(not(ghostex_web))]
+    if let Some(id) = machine_id
+        .as_ref()
+        .filter(|id| !tab.this_computer.contains(*id))
+    {
+        let active = tab.connect_states.get(id).map(String::as_str) == Some("connected");
+        let saved = id.clone();
+        let line = if active {
+            format!("Allow {title} to open this computer too. You’ll review the request first.")
+        } else {
+            format!("Reconnect {title} first to set up the return connection.")
+        };
+        let action = compact_button(
+            &t.p,
+            "machine-connect-back",
+            "Connect both ways",
+            None,
+            Look::Filled,
+            32.,
+            13.,
+            None,
+            !active,
+            None,
+            move |tab: &mut RemoteTab, _window, cx| {
+                tab.post(
+                    json!({"type":"openConnectDevice","device":"computer","returnTo":saved}),
+                    cx,
+                );
+            },
+            cx,
+        );
+        body = body.child(
+            v_flex().w_full().gap(px(6.)).child(action).child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(hsla(t.p.foreground))
+                    .child(line),
+            ),
+        );
+    }
     // Open screen while that computer has Remote screen on (remote_screen.rs).
     if let Some(machine_id) = machine_id.as_deref()
         && let Some(panel) = super::remote_screen::open_screen_panel(tab, t, machine_id, cx)

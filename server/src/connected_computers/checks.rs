@@ -116,6 +116,7 @@ fn inventory(state: &AppState) -> (Instant, Vec<Value>, Vec<String>) {
         }
         peers.insert(sid, device);
     }
+    let saved_servers = peers.keys().cloned().collect::<Vec<_>>();
     let (snapshot_at, registered) = registry::snapshot();
     for c in &registered {
         let entry = peers
@@ -195,6 +196,11 @@ fn inventory(state: &AppState) -> (Instant, Vec<Value>, Vec<String>) {
             .find(|c| c.machine_id.as_deref() == Some(mid))
             .map(|c| c.server_id.clone())
             .unwrap_or_else(|| format!("saved-{mid}"));
+        let backup = if key.starts_with("saved-") {
+            registry::diagnostic_tunnel(mid)
+        } else {
+            None
+        };
         let r = peers
             .entry(key.clone())
             .or_insert_with(|| row(&key, text(m, "name"), "computer", "Saved"));
@@ -203,11 +209,24 @@ fn inventory(state: &AppState) -> (Instant, Vec<Value>, Vec<String>) {
             "Easy Connect"
         } else if !text(m, "wslDistribution").is_empty() {
             "WSL"
+        } else if text(m, "sshHost")
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+            .ends_with(".ts.net")
+        {
+            "SSH · Tailscale hostname"
         } else {
             "SSH"
         });
         if !text(m, "wslDistribution").is_empty() {
             r["platform"] = json!(format!("WSL · {}", text(m, "wslDistribution")));
+        }
+        if let Some((sid, _)) = backup {
+            if !links.access_off.contains(&sid) {
+                r["serverId"] = json!(sid);
+                r["routeOnly"] = json!(true);
+                r["detail"]=json!("Backup tunnel. A health reply proves Ghostex answered, not the server identity or agent access.");
+            }
         }
         if m["disabled"] == true || m["agentAccess"] == false {
             r["state"] = json!("off");
@@ -218,6 +237,32 @@ fn inventory(state: &AppState) -> (Instant, Vec<Value>, Vec<String>) {
             });
             r["agentAccess"] = json!(false);
         }
+    }
+    // Keep an approved saved server link separate when the desktop has also
+    // registered an SSH machine to this same server.
+    for sid in saved_servers {
+        let Some(current) = peers.get(&sid) else {
+            continue;
+        };
+        if current["machineId"].is_null() {
+            continue;
+        }
+        let mut other = row(
+            &format!("link-{sid}"),
+            text(current, "name"),
+            "computer",
+            "Server link",
+        );
+        other["serverId"] = json!(sid);
+        other["routeOnly"] = json!(true);
+        other["detail"] = json!(
+            "Saved server link. Only an existing approved Easy Connect tunnel can be checked."
+        );
+        if current["agentAccess"] != true || links.access_off.contains(&sid) {
+            other["state"] = json!("off");
+            other["agents"] = json!("Off");
+        }
+        peers.insert(format!("link-{sid}"), other);
     }
     let mut devices = vec![local];
     for mut r in peers.into_values() {
@@ -375,7 +420,9 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
         let mut todo = devices
             .iter()
             .enumerate()
-            .filter(|(_, r)| r["agentAccess"] == true && r["state"] == "unknown")
+            .filter(|(_, r)| {
+                (r["agentAccess"] == true || r["routeOnly"] == true) && r["state"] == "unknown"
+            })
             .map(|(i, r)| (i, r.clone()))
             .collect::<Vec<_>>();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(13);
@@ -388,6 +435,37 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
                     if let Some(c) = registry::find(text(&r, "serverId"))
                         .filter(|c| c.agent_access && c.waiting.is_none())
                     {
+                        if r["routeOnly"] == true {
+                            let url = match r["machineId"].as_str() {
+                                Some(mid) => registry::diagnostic_tunnel(mid)
+                                    .filter(|(id, _)| id == &c.server_id)
+                                    .map(|(_, url)| url),
+                                None => {
+                                    remote::server_link_dialer::diagnostic_address(&c.server_id)
+                                }
+                            };
+                            if let Some(url) = url {
+                                match probe::health(&url) {
+                                    Some(true) => {
+                                        r["routeResult"] = json!("Ghostex answered");
+                                        r["lastSeen"] = json!(now());
+                                    }
+                                    Some(false) => {
+                                        r["routeResult"] = json!("No response");
+                                        r["state"] = json!("failed");
+                                        r["agents"] = json!("Route failed");
+                                        r["fix"]=json!("Reconnect this saved route in Remote and check it again.");
+                                    }
+                                    None => {}
+                                }
+                            }
+                            return (i, r);
+                        }
+                        if c.machine_id.as_deref() != r["machineId"].as_str()
+                            && r["machineId"].is_string()
+                        {
+                            return (i, r);
+                        }
                         probe::run(&c, &mut r);
                         if r["sessionList"] == true {
                             if remote::server_link_dialer::uses_live_tunnel(
@@ -396,7 +474,7 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
                             ) {
                                 r["easyConnect"] = json!("Reached");
                             }
-                            if r["route"] == "SSH"
+                            if text(&r,"route").starts_with("SSH")
                                 && c.machine_id.is_some()
                                 && c.direction == super::Direction::Outbound
                             {
@@ -429,6 +507,21 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
                     break;
                 }
             }
+        }
+    }
+    for r in devices.iter_mut().skip(1) {
+        if r["routeResult"].is_null() {
+            r["routeResult"] = json!(match r["state"].as_str() {
+                Some("off" | "waiting") => "Skipped",
+                _ if r["kind"] == "phone" || r["kind"] == "paired" => "Last contact only",
+                _ => "Untested",
+            });
+        }
+        if r["routeOnly"] == true && r["routeResult"] == "Ghostex answered" {
+            r["agents"] = json!("Agent untested");
+        }
+        if r["routeResult"] == "Reached" && r["sessionList"] != true {
+            r["lastSeen"] = json!(now());
         }
     }
     remember_contact(&state.metadata.server_id, snapshot_at, &mut devices);

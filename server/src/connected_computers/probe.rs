@@ -53,6 +53,13 @@ pub(crate) async fn answer(
     // CDXC:RemoteMachines 2026-12-12 WHY: /api/listSessions runs due session
     // repairs even for slim reads. Check actual list access through a read-only
     // connection. Never return session data or fall back to a repairing endpoint.
+    if p["op"] == "route" {
+        return routed_json(
+            Some(ENDPOINT.into()),
+            StatusCode::OK,
+            rpc_success(request, json!({"reached":state.metadata.server_id})),
+        );
+    }
     if p["op"] == "list" {
         let path = state.paths.state_db_file.clone();
         let readable = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
@@ -186,8 +193,20 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
         row["detail"] = json!("This computer does not allow all three agent operations.");
         return;
     }
+    // CDXC:RemoteMachines 2026-12-13 WHY: independently confirm the registered
+    // path before testing list access. No caller-supplied hosts or fresh SSH logins.
+    // An older peer may reject this operation but still support the list read.
+    let route = call(c, json!({"target":c.server_id,"op":"route"}));
+    row["routeResult"] = json!(match &route {
+        Ok(v) if v["reached"] == c.server_id => "Reached",
+        Err("unreachable") => "No response",
+        _ => "Unverified",
+    });
     let result = call(c, json!({"target":c.server_id,"op":"list"}));
     if !matches!(&result, Ok(v) if v["listReadable"] == true) {
+        if matches!(&result, Err("refused" | "unreachable") | Ok(_)) {
+            row["sessionList"] = json!(false);
+        }
         let (state, reason, fix) = match result.err() {
             Some("unsupported") => (
                 "unknown",
@@ -222,6 +241,7 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
     }
     row["lastSeen"] = json!(super::checks::now());
     row["sessionList"] = json!(true);
+    row["routeResult"] = json!("Reached");
     row["agents"] = json!("List verified");
     row["state"] = json!("partial");
     let start = match call(c, json!({"target":c.server_id,"op":"start"})) {
@@ -253,6 +273,7 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
         json!({"target":c.server_id,"op":"message","id":id,"value":value}),
     );
     if !matches!(sent,Ok(ref v) if v["accepted"]==true) {
+        row["probe"]["message"] = json!(false);
         row["agents"] = json!("Send unconfirmed");
         row["detail"]=json!("The diagnostic inbox opened but did not acknowledge the message. It expires in 20 seconds.");
     } else {
@@ -265,10 +286,37 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
             row["detail"]=json!("The peer allows starting, messaging and reading. Ghostex verified read access to the session list and exchanged a temporary diagnostic message.");
             return;
         }
+        row["probe"]["read"] = json!(false);
         row["agents"] = json!("Read unconfirmed");
         row["detail"] =
             json!("The diagnostic message was accepted but its readback could not be verified.");
     }
     row["state"] = json!("failed");
     row["fix"] = json!("Check the connection on both sides and retry the full exchange.");
+}
+
+/// The backup path is an existing local forward. Never send credentials,
+/// start a tunnel, accept redirects or take a host/port from the requester.
+pub(super) fn health(url: &str) -> Option<bool> {
+    ghostex_paths::loopback_owner::check_url(url).ok()?;
+    let Ok(mut response) = crate::http_agent::answering_agent()
+        .get(format!("{url}/api/health"))
+        .config()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(3)))
+        .build()
+        .call()
+    else {
+        return Some(false);
+    };
+    let body: Value = response
+        .body_mut()
+        .with_config()
+        .limit(4096)
+        .read_json()
+        .ok()?;
+    if body["product"] != crate::constants::GXSERVER_PRODUCT {
+        return None;
+    }
+    Some(body["ok"] == true)
 }
