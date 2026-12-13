@@ -44,6 +44,8 @@ pub(super) struct Endpoint {
     token: String,
     #[serde(default)]
     pub(super) pid: Option<u32>,
+    #[serde(default)]
+    pub(super) shell_pid: Option<u32>,
 }
 
 struct ProcessHandle(HANDLE);
@@ -424,6 +426,15 @@ fn request(
             }
         }
     }
+    request_endpoint(&endpoint, operation, data, timeout)
+}
+
+fn request_endpoint(
+    endpoint: &Endpoint,
+    operation: &str,
+    data: Value,
+    timeout: Duration,
+) -> Result<Value, Failure> {
     let address = SocketAddr::from(([127, 0, 0, 1], endpoint.port));
     let stream = connect(&address, CONNECT_TIMEOUT.min(timeout))?;
     stream.set_read_timeout(Some(READ_TIMEOUT.min(timeout)))?;
@@ -443,6 +454,122 @@ fn request(
         return Err(Failure::Message(message.to_string()));
     }
     Ok(reply)
+}
+
+/// In-process equivalent of `wmx list`: scans `directory` for live session records, prunes
+/// confirmed-dead records whose lock is free, and pings live candidates (in parallel when
+/// multiple exist) without spawning `wmx.exe` or `conhost.exe`.
+pub(super) fn list_live_endpoints(directory: &Path) -> Result<Vec<Endpoint>, String> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(endpoint) = serde_json::from_slice::<Endpoint>(&bytes) else {
+            continue;
+        };
+        if endpoint.protocol != 1 || endpoint.name.is_empty() {
+            continue;
+        }
+        let lock_path = path.with_extension("lock");
+        if !lock_held_at(&lock_path) {
+            if let Some(pid) = endpoint.pid {
+                if !endpoint_pid_alive(&path, pid) {
+                    prune_dead_endpoint_files(&path, pid, &endpoint.token);
+                    continue;
+                }
+            }
+        }
+        candidates.push(endpoint);
+    }
+    if candidates.len() <= 1 {
+        candidates.retain(|ep| request_endpoint(ep, "ping", Value::Null, CONNECT_TIMEOUT).is_ok());
+        return Ok(candidates);
+    }
+    let live = std::thread::scope(|scope| {
+        let handles: Vec<_> = candidates
+            .into_iter()
+            .map(|ep| {
+                scope.spawn(move || {
+                    request_endpoint(&ep, "ping", Value::Null, CONNECT_TIMEOUT)
+                        .is_ok()
+                        .then_some(ep)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok().flatten())
+            .collect::<Vec<_>>()
+    });
+    Ok(live)
+}
+
+/// In-process equivalent of `wmx process-snapshot`: lists live session hosts via
+/// `list_live_endpoints` and walks only their descendant process trees with `ProcessTable`
+/// (preserving the Windows PID-reuse creation-time guard) and `NtQueryInformationProcess`,
+/// avoiding spawning `wmx.exe` + `conhost.exe` every few seconds and avoiding scanning unrelated
+/// OS processes.
+pub(super) fn windows_process_snapshot(directory: &Path) -> Result<String, String> {
+    use crate::agent_hooks::nested_agent::ProcessTable;
+    use crate::agent_hooks::wmx_pane::Process;
+    use std::collections::{HashSet, VecDeque};
+
+    const MAX_SNAPSHOT_PROCESSES: usize = 4096;
+
+    let sessions = list_live_endpoints(directory)?;
+    let mut output = String::from("__GHOSTEX_ZMX_LIST__\n");
+    let mut root_pids = Vec::new();
+    for session in &sessions {
+        if let Some(shell_pid) = session.shell_pid.filter(|pid| *pid > 0) {
+            output.push_str(&format!("name={} pid={shell_pid}\n", session.name));
+            root_pids.push(shell_pid);
+        }
+    }
+    output.push_str("__GHOSTEX_PS__\n");
+    if root_pids.is_empty() {
+        return Ok(output);
+    }
+
+    let table = ProcessTable::read();
+    if table.executable_stem(std::process::id()).is_none() {
+        return Err("CreateToolhelp32Snapshot returned an unreadable process table".to_string());
+    }
+
+    let mut seen = HashSet::new();
+    let mut queue = VecDeque::new();
+    for root in root_pids {
+        if table.executable_stem(root).is_some() {
+            queue.push_back((root, 0_u32));
+        }
+    }
+    let mut emitted = 0usize;
+    while let Some((pid, parent)) = queue.pop_front() {
+        if emitted >= MAX_SNAPSHOT_PROCESSES || !seen.insert(pid) {
+            continue;
+        }
+        let command = Process::open(pid)
+            .and_then(|process| process.command_line())
+            .map(|line| line.replace(['\r', '\n'], " "))
+            .unwrap_or_default();
+        output.push_str(&format!("{pid} {parent} ?? {command}\n"));
+        emitted += 1;
+        for child in table.recorded_children(pid) {
+            if table.parent(child) == Some(pid) {
+                queue.push_back((child, pid));
+            }
+        }
+    }
+    Ok(output)
 }
 
 /// CDXC:PlatformSupport 2026-11-05 WHY: A failed connect is a missing session host (exit 1, what `wmx.exe` prints for it), never a timeout. Windows refuses a loopback connect to a closed port only after about 2s of SYN retries, so the 2s connect limit fires first with `TimedOut`; mapped to exit 124 that made every session whose host died while its registry record stayed (a reboot) probe as "unknown", which is never woken, so it could not be opened or sent to (observed 2026-11-05 on four sessions). A host that accepts but does not answer still times out as "unknown", so a busy live session is never restarted.
