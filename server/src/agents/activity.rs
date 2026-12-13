@@ -800,7 +800,19 @@ fn coordinator_session_start_context_for_key(
             } else {
                 None
             };
+        // A side chat whose conversation was compacted or cleared may have lost its first message's
+        // note, while the summary still reads as its main session's role (CDXC:SideChats
+        // 2026-12-13 in packages/gx-chat-core/src/composer/side_chat.rs).
+        let side_chat_note = matches!(source.as_str(), "compact" | "clear")
+            .then(|| crate::side_chats::parent_of(session))
+            .flatten()
+            .map(|parent| {
+                ghostex_gx_chat_core::composer::side_chat::side_chat_note(
+                    crate::side_chats::parent_role(repository.connection(), &key.0, &parent),
+                )
+            });
         let combined = [
+            side_chat_note.as_deref(),
             base_context.as_deref(),
             codex_workspace_note.as_deref(),
             repos_note.as_deref(),

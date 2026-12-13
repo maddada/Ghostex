@@ -1,6 +1,7 @@
 //! How a side chat starts: its marker on the session row, its title, and the agent command
 //! without accept-all.
 
+use ghostex_gx_chat_core::composer::side_chat::SideChatParentRole;
 use serde_json::{json, Value};
 
 /// The runtime setting that makes a session a side chat, holding its main session's id.
@@ -29,6 +30,29 @@ pub(crate) fn parent_of(session: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+}
+
+/// What a side chat's main session is: a coordinator, a coordinator's thread, or neither. The
+/// side chat's note says it is not that role (CDXC:SideChats 2026-12-13 in
+/// packages/gx-chat-core/src/composer/side_chat.rs).
+pub(crate) fn parent_role(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    parent_session_id: &str,
+) -> SideChatParentRole {
+    if matches!(
+        crate::coordinators::read_coordinator(db, project_id, parent_session_id),
+        Ok(Some(_))
+    ) {
+        SideChatParentRole::Coordinator
+    } else if matches!(
+        crate::coordinators::read_thread(db, project_id, parent_session_id),
+        Ok(Some(_))
+    ) {
+        SideChatParentRole::Thread
+    } else {
+        SideChatParentRole::Plain
+    }
 }
 
 /// A side chat's name: its first question, cut to fit a tab.
