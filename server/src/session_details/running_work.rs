@@ -35,10 +35,12 @@ pub(crate) fn session_has_running_background_work(
     session_id: &str,
     session: &Value,
 ) -> bool {
+    // An unreadable Codex history cannot prove a writer is safe to release.
+    let codex = session["agentId"] == "codex";
     let Ok(resolution) = crate::session_chat_read::resolve_session_chat_read_state(
         state, project_id, session_id, None,
     ) else {
-        return false;
+        return codex;
     };
     // The transcript shows a turn still running, whatever the stored activity says.
     if resolution.working() {
@@ -46,7 +48,7 @@ pub(crate) fn session_has_running_background_work(
     }
     let (transcript_agent, transcript) = resolution.transcript();
     let Some(transcript) = transcript.map(Path::to_path_buf) else {
-        return false;
+        return codex;
     };
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session);
     let background = match agent.as_deref() {
@@ -56,7 +58,7 @@ pub(crate) fn session_has_running_background_work(
             ))
         }),
         Some("codex") => super::codex::scan_rollout(&transcript)
-            .is_ok_and(|facts| facts.has_running_background()),
+            .map_or(true, |facts| facts.has_running_background()),
         Some("pi" | "omp") => pi_has_running_job(&transcript),
         _ => false,
     };
@@ -74,7 +76,7 @@ fn newest_turn_has_open_tool_call(agent: SessionChatTranscriptAgent, transcript:
         ..
     }) = read_session_chat_tail_page(agent, transcript, NEWEST_TURN_TAIL_LIMIT, None)
     else {
-        return false;
+        return agent == SessionChatTranscriptAgent::Codex;
     };
     if lifecycle
         .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Interrupted)

@@ -50,6 +50,7 @@ pub(super) fn start_new_thread(
         child_pid,
         active_transport,
         process_gen,
+        super::OpenReason::Maintenance,
     ) {
         // The old thread stays the session's: a failed start must not leave it without one.
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());

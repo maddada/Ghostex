@@ -46,6 +46,12 @@ pub(super) fn resume_plan_for(
         return hub_refused_resume_plan(read_text_value(session, "agentId"), &reason);
     }
     let input = resume_input_for(project, session, settings, target);
+    if input.missing_saved_codex_identity() {
+        return hub_refused_resume_plan(
+            input.agent_id.clone(),
+            "Ghostex could not verify this saved Codex chat. Restore its history and try again.",
+        );
+    }
     if input.agent_command.is_none()
         && super::is_gbot_api_chat(session.get("runtimeSettings").and_then(Value::as_object))
     {
@@ -229,6 +235,9 @@ pub(crate) fn account_switch_resume_command(
     settings: &Map<String, Value>,
 ) -> Option<String> {
     let input = to_agent_resume_input(project, session, settings);
+    if input.missing_saved_codex_identity() {
+        return None;
+    }
     let command = input.agent_command.as_deref()?;
     let resume = match input.agent_id.as_deref()? {
         "claude" => {
@@ -261,8 +270,11 @@ pub(crate) fn account_switch_resume_command(
         }
         "codex" => {
             if input.acp_mode {
-                let resume_ref = get_codex_session_reference(&input)
-                    .filter(|exact| !is_uuid(exact) || codex_rollout_written(&input, exact));
+                let resume_ref = get_codex_session_reference(&input).filter(|exact| {
+                    input.codex_saved_history
+                        || !is_uuid(exact)
+                        || codex_rollout_written(&input, exact)
+                });
                 crate::acp::spec::build_acp_host_launch_command_with_profile(
                     "codex",
                     Some(command),
@@ -311,6 +323,14 @@ fn build_claude_fresh_invocation(agent_command: &str, shell_reference: &str) -> 
 /// CDXC:SessionIdentity 2026-10-17 WHY:
 /// Codex shows a thread id from launch but writes its rollout only once the first prompt arrives (codex-cli 0.163.0), so waking or switching the account of a Codex session nobody had typed into resumed a thread Codex never saved: it printed "No saved session found", Ghostex added "Unable to restore Codex session", the pane fell back to the shell and the message that woke it was lost. Such a session starts Codex fresh (Codex takes no thread id at launch); its hooks then report the new thread id. A stored rollout path that exists, or a rollout found in any Codex home, still resumes, also once Codex has compressed it to `.jsonl.zst` (Codex decompresses it on resume).
 fn codex_rollout_written(input: &AgentResumeInput, id: &str) -> bool {
+    if input.acp_mode {
+        return crate::session_chat_paths::resolve_session_chat_transcript_path(
+            crate::session_chat::SessionChatTranscriptAgent::Codex,
+            Some(id),
+            input.agent_session_path.as_deref(),
+        )
+        .is_some();
+    }
     input
         .agent_session_path
         .as_deref()
@@ -370,6 +390,7 @@ pub(crate) struct AgentResumeInput {
     agent_lookup_command: Option<String>,
     agent_session_id: Option<String>,
     agent_session_path: Option<String>,
+    codex_saved_history: bool,
     first_user_message: Option<String>,
     project_path: Option<String>,
     /// References the agent said it could not find (`agentResumeRejected`, GitHub #456).
@@ -382,6 +403,15 @@ pub(crate) struct AgentResumeInput {
 #[derive(Clone, Copy)]
 pub(crate) struct ResumeCommandOptions {
     display: bool,
+}
+
+impl AgentResumeInput {
+    fn missing_saved_codex_identity(&self) -> bool {
+        self.acp_mode
+            && self.agent_id.as_deref() == Some("codex")
+            && self.codex_saved_history
+            && self.agent_session_id.is_none()
+    }
 }
 
 pub(crate) fn to_agent_resume_input(
@@ -824,6 +854,21 @@ fn resume_input_for(
     } else {
         (crate::acp::spec::AcpLaunchProfile::default(), None, None)
     };
+    // Older imported records may only name the rollout. A saved path identifies
+    // a Native thread only when its filename and session_meta agree.
+    let saved_path_only = acp_mode
+        && agent_id.as_deref() == Some("codex")
+        && agent_session_id.is_none()
+        && agent_session_path.is_some();
+    let agent_session_id = if saved_path_only {
+        agent_session_path.as_deref().and_then(|path| {
+            crate::agent_transcripts::codex_lookup::saved_identity(
+                &crate::resume_lookup::expand_home(path),
+            )
+        })
+    } else {
+        agent_session_id
+    };
     AgentResumeInput {
         acp_approval_level,
         acp_effort,
@@ -836,6 +881,14 @@ fn resume_input_for(
         agent_lookup_command,
         agent_session_id,
         agent_session_path,
+        codex_saved_history: (saved_path_only && !crate::agents::session_is_draft(session))
+            || crate::zmx::session_has_ever_been_active(session)
+            || runtime_settings.contains_key("importedFrom")
+            || runtime_settings.contains_key("firstUserMessage")
+            || runtime_settings
+                .get("externalSession")
+                .and_then(Value::as_bool)
+                == Some(true),
         first_user_message: read_text_from_map(&runtime_settings, "firstUserMessage")
             .or_else(|| read_text_from_map(&launch_settings, "firstUserMessage")),
         project_path: read_text_value(session, "cwd").or_else(|| read_text_value(project, "path")),
@@ -1186,9 +1239,14 @@ pub(crate) fn build_agent_resume_command(
         }
         "codex" => {
             if input.acp_mode {
-                let resume_ref = codex_exact_reference
-                    .as_deref()
-                    .filter(|exact| !is_uuid(exact) || codex_rollout_written(input, exact));
+                if input.missing_saved_codex_identity() {
+                    return None;
+                }
+                let resume_ref = codex_exact_reference.as_deref().filter(|exact| {
+                    input.codex_saved_history
+                        || !is_uuid(exact)
+                        || codex_rollout_written(input, exact)
+                });
                 return Some(
                     crate::acp::spec::build_acp_host_launch_command_with_profile(
                         "codex",
@@ -1473,6 +1531,11 @@ pub(crate) fn build_agent_resume_fallback_command(input: &AgentResumeInput) -> O
     match agent_id {
         "codex" => {
             let exact = get_codex_session_reference(input)?;
+            // A failed Native restore must leave the saved conversation available
+            // for retry, never fall through to a same-title CLI conversation.
+            if input.acp_mode && input.codex_saved_history {
+                return None;
+            }
             // A fresh start (no saved thread) has no conversation to fall back to.
             let fresh = is_uuid(&exact) && !codex_rollout_written(input, &exact);
             (exact != resume_title && !fresh)

@@ -16,7 +16,8 @@
 use super::*;
 
 use crate::session_native_release::{
-    busy_pin_expired, idle_since_ms, is_native_chat, release_due, row_allows_release,
+    busy_pin_expired, codex_writer_due, idle_since_ms, is_native_chat, release_due,
+    row_allows_release,
 };
 
 /// How often the sweep runs.
@@ -41,14 +42,6 @@ pub(crate) fn start_session_native_release_sweep(state: Arc<AppState>) {
                 _ = shutdown.recv() => break,
                 _ = clock.tick() => {}
             }
-            // A connected client that does not report what it shows could be looking at any chat
-            // (session_auto_sleep.rs `sweep_allowed`).
-            if !crate::session_auto_sleep::sweep_allowed(
-                state.event_hub.subscriber_count(),
-                chrono::Utc::now().timestamp_millis(),
-            ) {
-                continue;
-            }
             run_sweep(&state).await;
         }
     });
@@ -59,12 +52,26 @@ async fn run_sweep(state: &Arc<AppState>) {
     let targets = tokio::task::spawn_blocking(move || select_targets(&reader))
         .await
         .unwrap_or_default();
-    for (index, (project_id, session_id)) in targets.into_iter().enumerate() {
+    for (index, (project_id, session_id, codex)) in targets.into_iter().enumerate() {
         if index > 0 {
             tokio::time::sleep(RELEASE_PACING).await;
         }
         let releaser = state.clone();
         let _ = tokio::task::spawn_blocking(move || {
+            // Recheck after pacing, serialized with sends and host switches. If either
+            // already has the lock, or the live host cannot confirm idle, defer this pass.
+            let _guard = if codex {
+                let lock = crate::acp::channel::session_switch_lock(&project_id, &session_id);
+                let Ok(guard) = lock.try_lock_owned() else {
+                    return;
+                };
+                if !codex_still_idle(&releaser, &project_id, &session_id) {
+                    return;
+                }
+                Some(guard)
+            } else {
+                None
+            };
             let mut params = Map::new();
             params.insert("projectId".into(), Value::String(project_id));
             params.insert("reason".into(), json!("nativeIdleRelease"));
@@ -78,14 +85,65 @@ async fn run_sweep(state: &Arc<AppState>) {
                 "/api/sleepSession".to_string(),
                 "native-idle-release".to_string(),
                 params,
-            )
+            );
         })
         .await;
     }
 }
 
+fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
+    let Some(host) = crate::acp::channel::channel_state(project, id) else {
+        return false;
+    };
+    if host["family"] != "codex"
+        || host["working"] != false
+        || !host["childPid"].as_u64().is_some_and(|pid| pid > 0)
+        || host["childExited"] != false
+        || !host["pendingPermission"].is_null()
+        || host["pendingPermissionCount"] != 0
+        || !host["lastEventAtMs"]
+            .as_i64()
+            .is_some_and(|last| codex_writer_due(last, chrono::Utc::now().timestamp_millis()))
+    {
+        return false;
+    }
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return false;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let Ok(Some(session)) = repository.get_session(project, id) else {
+        return false;
+    };
+    // A delayed send can be armed or firing before a queue row exists.
+    // Check both again under the send lock, including a paused queue.
+    let pending = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM delayed_sends WHERE projectId = ?1 AND sessionId = ?2 AND state IN ('armed', 'firing'))
+            OR EXISTS (SELECT 1 FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND state <> 'failed')",
+        [project, id], |row| row.get::<_, bool>(0),
+    ).unwrap_or(true);
+    let now = crate::presentation::now_iso();
+    let activity = crate::presentation::presentation_activity(&session, &now);
+    !pending
+        && crate::coordinators::task_wait::detail(project, id).is_none()
+        && !crate::acp::channel::is_switching(project, id)
+        && crate::acp::session_is_acp(&session)
+        && session["agentId"] == "codex"
+        && host["nativeSessionId"].is_string()
+        && session.pointer("/runtimeSettings/agentSessionId") == Some(&host["nativeSessionId"])
+        && (activity == "idle"
+            || (activity == "attention"
+                && crate::session_status::is_turn_complete_attention(
+                    session.pointer("/runtimeSettings/agentActivity"),
+                )))
+        && !crate::session_approval::session_awaits_approval(&session, &now)
+        && crate::connectors::waiting_connector_card(&session).is_none()
+        && !crate::session_details::session_has_running_background_work(
+            state, project, id, &session,
+        )
+}
+
 /// The Native chats to release now, read from the same presentation snapshot every client reads.
-fn select_targets(state: &AppState) -> Vec<(String, String)> {
+fn select_targets(state: &AppState) -> Vec<(String, String, bool)> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
@@ -111,6 +169,10 @@ fn select_targets(state: &AppState) -> Vec<(String, String)> {
     let memory_pressure = crate::memory_guard::read_pressure_level()
         .is_some_and(|level| level >= crate::memory_guard::PressureLevel::Warning);
     let now_ms = chrono::Utc::now().timestamp_millis();
+    // A client without a recent visibility report could be showing any chat.
+    // Only Codex has the same idle threshold whether visible or hidden.
+    let visibility_known =
+        crate::session_auto_sleep::sweep_allowed(state.event_hub.subscriber_count(), now_ms);
     let mut targets = Vec::new();
     for row in rows.iter().filter(|row| row_allows_release(row)) {
         let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
@@ -142,11 +204,26 @@ fn select_targets(state: &AppState) -> Vec<(String, String)> {
         ) else {
             continue;
         };
-        let shown = crate::session_keep_awake::is_held_awake(&project_id, &session_id);
-        if !release_due(idle_since, shown, memory_pressure, now_ms) {
+        let codex = session["agentId"] == "codex";
+        if codex {
+            if crate::coordinators::task_wait::detail(&project_id, &session_id).is_some()
+                || !codex_writer_due(idle_since, now_ms)
+            {
+                continue;
+            }
+        } else if !visibility_known
+            || !release_due(
+                idle_since,
+                crate::session_keep_awake::is_held_awake(&project_id, &session_id),
+                memory_pressure,
+                now_ms,
+            )
+        {
             continue;
         }
-        if !busy_pin_expired(idle_since, now_ms)
+        // Codex checks the transcript under the lock after pacing, with no stale busy timeout.
+        if !codex
+            && !busy_pin_expired(idle_since, now_ms)
             && crate::session_details::session_has_running_background_work(
                 state,
                 &project_id,
@@ -156,7 +233,7 @@ fn select_targets(state: &AppState) -> Vec<(String, String)> {
         {
             continue;
         }
-        targets.push(key);
+        targets.push((project_id, session_id, codex));
     }
     targets
 }
