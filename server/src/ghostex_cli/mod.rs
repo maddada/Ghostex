@@ -22,6 +22,7 @@ pub mod browser_mcp;
 mod built_in_extensions;
 mod chief;
 mod claude_cloud_cli;
+mod cleanup;
 mod clear_command;
 mod cloud_attach;
 mod cloud_cli;
@@ -78,6 +79,7 @@ mod projects;
 mod question;
 mod reminders;
 pub mod resources;
+mod role;
 pub mod rpc;
 mod run_in_terminal;
 pub mod saved_prompts;
@@ -240,6 +242,8 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "clear-command",
     "theme",
     "chief",
+    "cleanup",
+    "role",
     "security",
     "agent-guide",
     "computer-code",
@@ -422,6 +426,8 @@ fn is_known_command(name: &str) -> bool {
         "cloud",
         "coordinator",
         "orchestrator",
+        "role",
+        "cleanup",
         "sessions",
         "s",
         "list-sessions",
@@ -682,6 +688,8 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "project" => project_status::run(args),
         "projects" => projects::run(args),
         "chief" => chief::run(args),
+        "cleanup" => cleanup::run(args),
+        "role" => role::run(args),
         "autopilot" => autopilot::autopilot_command(args),
         "security" => security::run(args),
         "box" => box_cli::run(args),

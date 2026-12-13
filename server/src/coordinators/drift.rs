@@ -1045,6 +1045,11 @@ pub fn coordinator_drift_delivery(
     let mut summary_digest: Option<String> = None;
     if let Some(compaction) = newest_compaction(&messages) {
         if record.compaction.as_deref() != Some(compaction.as_str()) {
+            super::compaction_policy::record_compaction_observed(
+                db,
+                key,
+                Some(compaction.as_str()),
+            );
             if !first_look {
                 record.problems_digest = None;
                 record.problems_reminded_at_turn = None;

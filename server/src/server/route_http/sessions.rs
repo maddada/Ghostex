@@ -7,6 +7,7 @@ use crate::{
     agents::{apply_created_session_identity, create_agent_session_params_for_project},
     domain::{read_optional_project_id, read_project_id, read_session_id, DomainStateError},
     presentation::{list_previous_sessions_with_chat_matches, list_session_fork_branches},
+    security::Principal,
     session_lifecycle,
 };
 
@@ -173,6 +174,9 @@ pub(super) async fn route_sessions_http(
                         ));
                     }
                 };
+                // Prevent external `/api/createAgentSession` handoffs from cloning Chief outside
+                // its pinned chat (GitHub #1604).
+                crate::coordinators::refuse_duplicate_chief_create(db, params)?;
                 let create_params = create_agent_session_params_for_project(db, &project, params)?;
                 let created_session = repository.create_session(&create_params, false)?;
                 crate::agents::turn_create_cap::record_turn_create(turn_create);
@@ -1240,6 +1244,121 @@ pub(super) async fn route_sessions_http(
         }
         "/api/importCoordinatorWork" => {
             coordinator_runtime::handle_import_coordinator_work_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::coordinators::ROLE_ADDRESSES_ENDPOINT => {
+            crate::coordinators::handle_role_addresses_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::coordinators::ROLE_HANDOFF_ENDPOINT => {
+            crate::coordinators::handle_role_handoff_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT => {
+            let mut params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            params.remove(crate::coordinators::SENDER_SERVER_ID_PARAM);
+            let mut allow_user_override = caller.is_users_own_caller();
+            let mut authorized_as_head_or_owner = caller.is_users_own_caller()
+                || matches!(
+                    caller,
+                    Principal::Session {
+                        role: crate::security::SessionRole::Head,
+                        ..
+                    }
+                );
+            if let Principal::Peer { server_id, .. } = &caller {
+                params.insert(
+                    crate::coordinators::SENDER_SERVER_ID_PARAM.to_string(),
+                    json!(server_id),
+                );
+                if params
+                    .get(crate::coordinators::RELAYED_RENAME_OWNER_PARAM)
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    allow_user_override = true;
+                    authorized_as_head_or_owner = true;
+                } else if params
+                    .get(crate::coordinators::RELAYED_RENAME_CHIEF_PARAM)
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    authorized_as_head_or_owner = true;
+                }
+            }
+            let blocking_state = state.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let db = open_gxserver_database(&blocking_state.paths)
+                    .map_err(|err| DomainStateError::corrupt_state(err.to_string()))?;
+                let repository =
+                    DomainRepository::new(&db, blocking_state.metadata.server_id.as_str());
+                let (result, changed_key) = crate::coordinators::rename_remote_session(
+                    &repository,
+                    &db,
+                    &params,
+                    allow_user_override,
+                    authorized_as_head_or_owner,
+                )?;
+                let _ = schedule_presentation_session_delta(
+                    &blocking_state,
+                    &db,
+                    &repository,
+                    &changed_key.0,
+                    &changed_key.1,
+                );
+                Ok::<_, DomainStateError>(result)
+            })
+            .await;
+            match res {
+                Ok(Ok(result)) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Ok(Err(error)) => domain_error_response(endpoint.path, request_id, error),
+                Err(error) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError {
+                        code: "internalError",
+                        message: format!("Remote rename failed: {error}"),
+                    },
+                ),
+            }
+        }
+        crate::cleanup::CLEANUP_ENDPOINT => {
+            crate::cleanup::handle_cleanup_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::cleanup::CLEANUP_GRANTS_ENDPOINT => {
+            crate::cleanup::handle_cleanup_grants_http(
                 &state,
                 &caller,
                 endpoint.path,

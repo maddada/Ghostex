@@ -1513,9 +1513,40 @@ async fn deliver(
             }
         }
     };
+    // Re-read current remote-thread ownership and verify coordinator liveness/handoff right
+    // before delivering so a late in-flight remote report never wakes a closed/retired copy or
+    // reports to the old coordinator after an import/handoff (GitHub #1604).
+    let live_delivery_target = {
+        let check_state = state.clone();
+        let check_key = key.clone();
+        let expected_coord = report.thread.coordinator_key();
+        tokio::task::spawn_blocking(move || {
+            let Ok(db) = open_gxserver_database(&check_state.paths) else {
+                return Some(expected_coord);
+            };
+            let current_coord = crate::coordinators::read_remote_thread(&db, &check_key)
+                .ok()
+                .flatten()
+                .map(|row| row.coordinator_key())?;
+            super::coordinator_runtime::resolve_live_report_target_with_db(
+                &check_state,
+                &db,
+                &current_coord,
+            )
+        })
+        .await
+        .ok()
+        .flatten()
+    };
+    let Some(delivery_coordinator) = live_delivery_target else {
+        if let Ok(mut memory) = memory.lock() {
+            memory.in_flight.remove(&report.thread.key());
+        }
+        return;
+    };
     let sent = if let Some(line) = suppress_digest {
         let d_state = state.clone();
-        let d_coord = report.thread.coordinator_key();
+        let d_coord = delivery_coordinator.clone();
         let _ = tokio::task::spawn_blocking(move || {
             if let Ok(db) = open_gxserver_database(&d_state.paths) {
                 crate::coordinators::record_coordinator_digest(&db, &d_coord, &line);
@@ -1543,7 +1574,7 @@ async fn deliver(
         );
         super::coordinator_runtime::send_to_coordinator(
             &state,
-            &report.thread.coordinator_key(),
+            &delivery_coordinator,
             &message,
             &request_id,
         )

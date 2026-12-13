@@ -648,6 +648,13 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setCoordinatorThreadResolved"
         | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | "/api/renameRemoteSession"
+        // Stable role addresses, resumable verified handoffs, and safe archive/cleanup previews
+        // (GitHub #1604).
+        | "/api/roleAddresses"
+        | "/api/roleHandoff"
+        | "/api/cleanup"
+        | "/api/cleanupGrants"
         // A thread's card and wait, for its coordinator on another computer (coordinators/
         // remote_relay.rs): ids, bounded card text and the saved accounts' names.
         | "/api/readRemoteThreadWait"

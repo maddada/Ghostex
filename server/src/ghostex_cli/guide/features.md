@@ -6317,6 +6317,7 @@ version of the Projects features in Cursor and Claude Code.
   press Migrate. `ghostex coordinator status` shows the version each one is
   on. From a terminal: `ghostex settings set
   coordinatorUseV2 true`.
+- **Coordinator handoffs and cleanup.** Use `ghostex role register` to name a lead. Use `ghostex coordinator handoff` on the host that owns both chats, or select that host with `--computer`. Prepare a v2 successor, transfer work, and review the receipt. Settle delayed sends in the original chat and resume after reconnecting offline peers. Commit after the successor acknowledges or the owner explicitly overrides acknowledgement. The pinned Chief uses `ghostex chief handoff`. Use `ghostex cleanup preview` to review chat and disk retention. The owner can grant Chief scoped archive access and restore chats with `ghostex cleanup restore`. Disk review never deletes files or branches.
 - **A new coordinator's first message**: one line naming the models its threads
   use and where to change them, then it gets on with what you asked. There
   are no setup steps. One moved to v2 with **Migrate to Coordinator v2** adds a line

@@ -856,6 +856,14 @@ pub fn usage() -> String {
             "Run a coordinator: one agent you talk to that starts, supervises, and reports on thread sessions",
         ),
         format_help_command(
+            "role --help",
+            "Register, resolve, and point stable role addresses (role:...) for coordinators, Chiefs, and GBots",
+        ),
+        format_help_command(
+            "cleanup --help",
+            "Preview safe disk and chat cleanup, manage owner-granted archive scopes, and restore archived chats",
+        ),
+        format_help_command(
             "agentbox status | list | url <session> [--screen] [--json]",
             "Check agentbox readiness, list boxes, and print a box session's web app or screen URL",
         ),

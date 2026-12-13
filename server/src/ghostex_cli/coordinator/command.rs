@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
 use super::{
-    acknowledge_threads, board, import, item, playbook, setup, sleep_threads,
+    acknowledge_threads, board, handoff, import, item, playbook, setup, sleep_threads,
     status as status_parts, threads, upgrade, usage_room,
 };
 use crate::coordinators::{
@@ -63,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             }
             println!("\nFull reference: ghostex coordinator --help --all.");
         } else {
-            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | upgrade | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import | withdraw\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup | panel\n  <verb> --help shows its usage; --help --all shows the full reference.");
+            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | upgrade | handoff | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import | withdraw\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup | panel\n  <verb> --help shows its usage; --help --all shows the full reference.");
         }
         return Ok(());
     }
@@ -89,6 +89,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "note" => threads::send_note(&parsed),
         "resolve" | "reopen" => threads::set_resolved(&parsed, command == "resolve"),
         "import" => import::run(&parsed),
+        "handoff" => handoff::run(&parsed),
         "upgrade" => upgrade::run(&parsed),
         "withdraw" => withdraw(&parsed),
         "sleep-inactive-threads" => sleep_threads::sleep_inactive_threads(&parsed),

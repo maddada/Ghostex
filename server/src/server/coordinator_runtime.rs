@@ -1009,16 +1009,17 @@ fn supervise(
         let alive = *coordinator_alive
             .entry(coordinator_key.clone())
             .or_insert_with(|| {
-                repository
-                    .get_session(&coordinator_key.0, &coordinator_key.1)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|session| {
-                        matches!(
-                            effective_lifecycle_state(&session).as_str(),
-                            "running" | "sleeping"
-                        )
-                    })
+                !coordinators::is_session_retired_owner(db, &coordinator_key)
+                    && repository
+                        .get_session(&coordinator_key.0, &coordinator_key.1)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|session| {
+                            matches!(
+                                effective_lifecycle_state(&session).as_str(),
+                                "running" | "sleeping"
+                            )
+                        })
             });
         // A closed coordinator has nobody to report to; its threads wait until it is resumed.
         if !alive {
@@ -2042,9 +2043,26 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         continue;
                     }
                 }
+                // Re-check that coordinator is still open and not retired right before sending so
+                // a late note never wakes a closed/retired copy; reroute if a verified successor
+                // took over mid-round.
+                let live_target = {
+                    let check_state = state.clone();
+                    let cur = coordinator.clone();
+                    tokio::task::spawn_blocking(move || {
+                        resolve_live_report_target(&check_state, &cur)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                };
+                let Some(send_target) = live_target else {
+                    unattempted_notes.push(note);
+                    break;
+                };
                 match send_to_coordinator(
                     &state,
-                    &coordinator,
+                    &send_target,
                     &note.message,
                     &note.send_request_id,
                 )
@@ -2699,9 +2717,9 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             true,
                             false,
                             Some(format!(
-                            "Nudged quiet thread \"{}\" ({}); will alert if still quiet next round",
-                            report.sender.title, thread_ref
-                        )),
+                                "Nudged quiet thread \"{}\" ({}); will alert if still quiet next round",
+                                report.sender.title, thread_ref
+                            )),
                         )
                     }
                     ReportKind::IdleWaiting { due }
@@ -2711,9 +2729,9 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             true,
                             false,
                             Some(format!(
-                            "Nudged idle thread \"{}\" ({}); will alert if still idle next round",
-                            report.sender.title, thread_ref
-                        )),
+                                "Nudged idle thread \"{}\" ({}); will alert if still idle next round",
+                                report.sender.title, thread_ref
+                            )),
                         )
                     }
                     ReportKind::Finished { cut_off: false } => {
@@ -2741,14 +2759,14 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     parts.push(format!("{item_ref} {tag} [{kind}]"));
                                 }
                                 (
-                                true,
-                                false,
-                                Some(format!(
-                                    "Thread \"{}\" asked the user directly ({}) and waits for their answer",
-                                    report.sender.title,
-                                    parts.join(", ")
-                                )),
-                            )
+                                    true,
+                                    false,
+                                    Some(format!(
+                                        "Thread \"{}\" asked the user directly ({}) and waits for their answer",
+                                        report.sender.title,
+                                        parts.join(", ")
+                                    )),
+                                )
                             } else if let Some(ref done_ref) = action.item_done_ref {
                                 let (
                                     unblocked_waiters,
@@ -2913,30 +2931,37 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     _ => (false, false, None),
                 }
             };
-        // Re-check ownership right before sending or suppressing: if the thread was adopted by
-        // another coordinator while this delivery was in flight, skip sending and leave it
-        // unsettled so the next tick delivers the report to its new coordinator.
-        let still_owned = {
+        // Re-check ownership AND coordinator liveness/handoff right before sending or suppressing:
+        // if the thread was adopted by another coordinator or this coordinator retired/closed
+        // while this delivery was in flight, never wake a closed/retired copy.
+        let (still_owned, live_target) = {
             let check_state = state.clone();
             let th_key = report.thread.key();
             let expected = coordinator.clone();
             tokio::task::spawn_blocking(move || {
-                open_gxserver_database(&check_state.paths)
+                let Ok(db) = open_gxserver_database(&check_state.paths) else {
+                    return (true, Some(expected));
+                };
+                let owned = coordinators::read_thread(&db, &th_key.0, &th_key.1)
                     .ok()
-                    .and_then(|db| coordinators::read_thread(&db, &th_key.0, &th_key.1).ok())
                     .flatten()
-                    .is_some_and(|row| row.coordinator_key() == expected)
+                    .is_some_and(|row| row.coordinator_key() == expected);
+                let target = resolve_live_report_target_with_db(&check_state, &db, &expected);
+                (owned, target)
             })
             .await
-            .unwrap_or(true)
+            .unwrap_or((true, Some(coordinator.clone())))
         };
         if !still_owned {
             continue;
         }
+        let Some(send_target) = live_target else {
+            continue;
+        };
         let send_outcome = if suppress_wake {
             if let Some(line) = suppress_digest {
                 let d_state = state.clone();
-                let d_coord = coordinator.clone();
+                let d_coord = send_target.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     if let Ok(db) = open_gxserver_database(&d_state.paths) {
                         coordinators::record_coordinator_digest(&db, &d_coord, &line);
@@ -2946,7 +2971,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             }
             Ok(())
         } else {
-            send_to_coordinator(&state, &coordinator, &message, &send_request_id).await
+            send_to_coordinator(&state, &send_target, &message, &send_request_id).await
         };
         match send_outcome {
             Ok(()) => {
@@ -3519,6 +3544,9 @@ pub(super) fn coordinator_is_open(state: &AppState, coordinator: &SessionKey) ->
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return false;
     };
+    if coordinators::is_session_retired_owner(&db, coordinator) {
+        return false;
+    }
     DomainRepository::new(&db, state.metadata.server_id.as_str())
         .get_session(&coordinator.0, &coordinator.1)
         .ok()
@@ -3529,6 +3557,81 @@ pub(super) fn coordinator_is_open(state: &AppState, coordinator: &SessionKey) ->
                 "running" | "sleeping"
             )
         })
+}
+
+/// Resolves the live coordinator that should receive a report/note for `coordinator`: returns
+/// `Some(coordinator)` when open and unretired, `Some(successor)` when `coordinator` handed off
+/// to a verified open successor on this computer, or `None` when closed/retired with no local
+/// successor (never waking a closed copy).
+pub(super) fn resolve_live_report_target_with_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    coordinator: &SessionKey,
+) -> Option<SessionKey> {
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    let server_id = state.metadata.server_id.as_str();
+    if coordinators::is_session_retired_owner(db, coordinator) {
+        return coordinators::resolve_verified_successor(db, &repository, server_id, coordinator)
+            .filter(|s| s.same_server)
+            .map(|s| (s.project_id, s.session_id));
+    }
+    let open = repository
+        .get_session(&coordinator.0, &coordinator.1)
+        .ok()
+        .flatten()
+        .is_some_and(|session| {
+            matches!(
+                effective_lifecycle_state(&session).as_str(),
+                "running" | "sleeping"
+            )
+        });
+    if open {
+        return Some(coordinator.clone());
+    }
+    coordinators::resolve_verified_successor(db, &repository, server_id, coordinator)
+        .filter(|s| s.same_server)
+        .map(|s| (s.project_id, s.session_id))
+}
+
+pub(super) fn resolve_live_report_target(
+    state: &AppState,
+    coordinator: &SessionKey,
+) -> Option<SessionKey> {
+    let db = open_gxserver_database(&state.paths).ok()?;
+    resolve_live_report_target_with_db(state, &db, coordinator)
+}
+
+/// Sends a final handover note to a running retired source coordinator without triggering
+/// retired-owner redirection (`allowWakeRetired: true`, only called when `source_running`).
+pub(crate) async fn send_handover_notice_to_running_source(
+    state: &AppState,
+    coordinator: &SessionKey,
+    message: &str,
+    send_request_id: &str,
+) -> std::result::Result<(), String> {
+    let body = json!({
+        "params": {
+            "projectId": coordinator.0,
+            "sessionId": coordinator.1,
+            "text": message,
+            "sendRequestId": send_request_id,
+            "allowWakeRetired": true,
+        }
+    });
+    let routed = crate::session_chat_send::handle_send_session_chat_message_http(
+        state,
+        "/api/sendSessionChatMessage".to_string(),
+        Uuid::new_v4().to_string(),
+        &body,
+    )
+    .await;
+    if routed.response.status().is_success() {
+        return Ok(());
+    }
+    let bytes = to_bytes(routed.response.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    Err(String::from_utf8_lossy(&bytes).to_string())
 }
 
 fn settle_undelivered(state: &AppState, thread: &ThreadRecord, sent_at: &str) {
@@ -3777,7 +3880,7 @@ pub(crate) async fn handle_promote_coordinator_http(
                         code: "internalError",
                         message: format!("SQLite gxserver state error: {error}"),
                     },
-                )
+                );
             }
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -4908,7 +5011,35 @@ pub(crate) async fn handle_import_coordinator_work_http(
         skip_sleeping: params.get("skipSleeping").and_then(Value::as_bool) == Some(true),
         no_page: params.get("noPage").and_then(Value::as_bool) == Some(true),
         no_note: params.get("noNote").and_then(Value::as_bool) == Some(true),
+        include_parked: params.get("includeParked").and_then(Value::as_bool) == Some(true),
+        carry_notes: params
+            .get("carryNotes")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_u64)
+                    .filter(|v| *v > 0)
+                    .map(|v| v as usize)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        carry_notes_ref: params.get("carryNotesRef").and_then(Value::as_bool) == Some(true),
+        // Only the phase handler may bind an import to a durable receipt.
+        handoff_id: None,
+        transfer_pending: caller.is_users_own_caller()
+            || matches!(caller, crate::security::Principal::Peer { .. })
+                && (params.contains_key("carryNotes")
+                    || params.get("carryNotesRef") == Some(&Value::Bool(true))),
     };
+    if (options.carry_notes_ref || !options.carry_notes.is_empty())
+        && !caller.is_users_own_caller()
+        && !matches!(caller, crate::security::Principal::Peer { .. })
+    {
+        return fail(DomainStateError {
+            code: "forbidden",
+            message: "Select handoff notes on the owner's device.".into(),
+        });
+    }
     if options.include_sleeping && options.skip_sleeping {
         return fail(DomainStateError::bad_request(
             "Pass either includeSleeping or skipSleeping, not both.",
@@ -4953,7 +5084,7 @@ pub(crate) async fn handle_import_coordinator_work_http(
             return fail(DomainStateError {
                 code: "internalError",
                 message: format!("Coordinator import task failed: {error}"),
-            })
+            });
         }
     };
     if !moved_remote_threads.is_empty() {
@@ -5191,7 +5322,7 @@ pub(crate) async fn handle_convert_coordinator_to_v2_http(
             return fail(DomainStateError {
                 code: "internalError",
                 message: format!("Coordinator upgrade task failed: {error}"),
-            })
+            });
         }
     };
     if let Some(followup) = followup {
@@ -5259,7 +5390,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             _ => {
                 return fail(DomainStateError::bad_request(
                     "Sending a coordinator note needs projectId and sessionId.",
-                ))
+                ));
             }
         },
     };
@@ -5343,14 +5474,32 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         let session = repository
             .get_session(&thread.project_id, &thread.session_id)?
             .ok_or_else(|| DomainStateError::not_found("The thread's session no longer exists."))?;
-        let coordinator_key = thread.coordinator_key();
-        if repository
-            .get_session(&coordinator_key.0, &coordinator_key.1)?
-            .is_none()
-        {
-            return Err(DomainStateError::not_found(
-                "The coordinator session no longer exists.",
-            ));
+        let mut coordinator_key = thread.coordinator_key();
+        let coord_session = repository.get_session(&coordinator_key.0, &coordinator_key.1)?;
+        let coord_retired_or_closed = coordinators::is_session_retired_owner(&db, &coordinator_key)
+            || coord_session.as_ref().is_none_or(|s| {
+                !matches!(effective_lifecycle_state(s).as_str(), "running" | "sleeping")
+            });
+        if coord_retired_or_closed {
+            if let Some(succ) = coordinators::resolve_verified_successor(
+                &db,
+                &repository,
+                db_state.metadata.server_id.as_str(),
+                &coordinator_key,
+            )
+            .filter(|s| s.same_server)
+            {
+                coordinator_key = (succ.project_id, succ.session_id);
+            } else if coord_session.is_none() {
+                return Err(DomainStateError::not_found(
+                    "The coordinator session no longer exists.",
+                ));
+            } else {
+                return Err(DomainStateError {
+                    code: "targetRetired",
+                    message: "This thread's coordinator is closed or retired with no active successor, so its note did not wake the closed copy.".to_string(),
+                });
+            }
         }
         let project = repository.get_project(&thread.project_id).ok().flatten();
         let names = agent_names(&repository);
@@ -5377,7 +5526,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             return fail(DomainStateError {
                 code: "internalError",
                 message: format!("Coordinator note task failed: {error}"),
-            })
+            });
         }
     };
 

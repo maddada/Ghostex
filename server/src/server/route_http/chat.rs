@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use crate::{
     domain::{read_project_id, read_session_id},
+    security::Principal,
     session_chat_files::{
         handle_read_session_chat_files_http, handle_read_session_chat_image_http,
         handle_save_session_chat_attachment_http, handle_save_session_chat_image_http,
@@ -477,13 +478,41 @@ pub(super) async fn route_chat_http(
                 None
             };
             let mut response = if endpoint.path == "/api/queueSessionChatPrompt" {
+                let is_interactive_user_composer =
+                    matches!(caller, Principal::Owner { .. } | Principal::Device { .. })
+                        && body_json
+                            .pointer("/params/via")
+                            .and_then(Value::as_str)
+                            .is_none();
+                let (effective_body, route_info) =
+                    match crate::session_chat_send::resolve_handoff_send_body(
+                        &state,
+                        &body_json,
+                        is_interactive_user_composer,
+                    ) {
+                        Ok(pair) => pair,
+                        Err(error) => {
+                            return Ok(domain_error_response(endpoint.path, request_id, error));
+                        }
+                    };
+                if route_info.is_some() {
+                    if let Some(refused) = crate::server::check_routed_send(
+                        &state,
+                        &caller,
+                        &endpoint.path,
+                        &request_id,
+                        &effective_body,
+                    ) {
+                        return Ok(refused);
+                    }
+                }
                 let queue_state = state.clone();
                 let queue_caller = caller.clone();
-                crate::session_chat_send_requests::send_once(
+                let queued = crate::session_chat_send_requests::send_once(
                     &state,
                     endpoint.path,
                     request_id.clone(),
-                    &body_json,
+                    &effective_body,
                     move |_, endpoint_path, request_id, body| async move {
                         // The user's own prompt is recorded when the queue takes it, never for a
                         // replay (sender_mark.rs `note_accepted_user_send`): the scheduler may
@@ -517,7 +546,8 @@ pub(super) async fn route_chat_http(
                         response
                     },
                 )
-                .await
+                .await;
+                crate::session_chat_send::attach_send_route_info(queued, route_info).await
             } else {
                 // An edit of a queued prompt records its new text the same way; only that route
                 // was through `prepare`, which alone sets the mark.

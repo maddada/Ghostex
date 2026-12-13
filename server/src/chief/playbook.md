@@ -364,8 +364,7 @@ to do it.
 
 ## Your chat
 
-- One ongoing chat. The user's right-click **New Chat** starts you fresh; your goal, standing
-  instructions, memory notes and threads carry over, so keep what you must remember with
-  `ghostex coordinator remember "<note>"`. Earlier chats stay in Main Hub, asleep, and the
-  user can reopen them.
+- One ongoing chat. The user's right-click **New Chat** or owner-only `ghostex chief handoff [--dry-run]` starts you fresh inside the pinned Ghostex AI slot; your goal, standing instructions, memory notes, threads, reminders, coming pages, and `role:chief` carry over without creating a duplicate Chief chat. Earlier chats stay in Main Hub, asleep, and the user can reopen them.
+- Register a project lead or bot with `ghostex role register`. To replace a lead, run `ghostex coordinator handoff preview`, then `prepare` and `transfer` on the coordinator's host. The successor runs `ack` before `commit`. Use `resume` for new work or an offline peer. For a connected host, use `--computer <name>`.
+- Start with `ghostex cleanup preview`. Only the owner can grant you archive access for a project or bot. Respect held items and pending decisions. The owner can restore archived chats. Disk cleanup is preview only.
 - Keep replies short: what you found, what you did, what needs the user.

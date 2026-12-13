@@ -25,6 +25,7 @@ USAGE
   ghostex chief guide
   ghostex chief open [--agent <agent-id>] [--json]
   ghostex chief new-chat [--json]
+  ghostex chief handoff [--agent <agent-id>] [--dry-run] [--json]
   ghostex chief set-agent <agent-id> [--json]
   ghostex chief send [--computer <name>] \"<text>\"
   ghostex chief design-theme [--json]
@@ -77,6 +78,42 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             json_output,
         ),
         "new-chat" => change("newChat", json!({}), &flags, json_output),
+        "handoff" => {
+            let dry_run = parsed.flags.truthy("dryRun");
+            let result = call_chief(
+                "handoff",
+                json!({
+                    "agentId": parsed.flags.text("agent"),
+                    "dryRun": dry_run,
+                }),
+                &flags,
+            )?;
+            if json_out_flag(json_output, &result) {
+                return Ok(());
+            }
+            if dry_run {
+                println!(
+                    "Pinned Chief handoff dry run: {} -> agent {} (role:chief, open items: {}, threads: {})",
+                    result.pointer("/current/globalRef").and_then(Value::as_str).unwrap_or("-"),
+                    result["targetAgentId"].as_str().unwrap_or("-"),
+                    result.pointer("/counts/openWorkItems").and_then(Value::as_u64).unwrap_or(0),
+                    result.pointer("/counts/localThreads").and_then(Value::as_u64).unwrap_or(0),
+                );
+            } else {
+                println!(
+                    "Pinned Chief handed off: {} -> {} (role:chief)",
+                    result
+                        .pointer("/previous/globalRef")
+                        .and_then(Value::as_str)
+                        .unwrap_or("-"),
+                    result
+                        .pointer("/chief/globalRef")
+                        .and_then(Value::as_str)
+                        .unwrap_or("-"),
+                );
+            }
+            Ok(())
+        }
         "design-theme" => {
             // Its first open creates Chief's session, which can take longer than the usual 15 s
             // wait; gxserver drops a request whose caller stopped waiting, so the prompt was lost.
@@ -116,6 +153,15 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         other => Err(CliError::Other(format!(
             "Unknown chief command: {other}. See ghostex chief --help."
         ))),
+    }
+}
+
+fn json_out_flag(json_output: bool, value: &Value) -> bool {
+    if json_output {
+        print_json(value);
+        true
+    } else {
+        false
     }
 }
 

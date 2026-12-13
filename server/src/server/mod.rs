@@ -153,10 +153,13 @@ mod coordinator_remote_note;
 mod coordinator_remote_runtime;
 mod coordinator_work_menu;
 mod title_agent_menu;
-pub(crate) use coordinator_remote_runtime::{deliver_remote_page_answers, remote_rpc};
+pub(crate) use coordinator_remote_runtime::{
+    deliver_remote_page_answers, remote_rpc, sync_moved_remote_thread_peer,
+};
 mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;
+pub(crate) use coordinator_runtime::send_handover_notice_to_running_source;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;
 pub(crate) use flagged_card_gate::native_answer_refusal;
@@ -180,12 +183,14 @@ mod peer_http;
 mod phone_link_log;
 pub mod presentation_delta;
 mod previous_session_restore_http;
+pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 mod project_docs_http;
 pub mod project_paths;
 mod project_picker;
 pub(crate) mod request_once;
 mod route_http;
 mod security_gates;
+pub(crate) use security_gates::gate as check_routed_send;
 pub(crate) use security_gates::may_write_acp_agent_command;
 #[cfg(target_os = "linux")]
 mod port_takeover_linux;

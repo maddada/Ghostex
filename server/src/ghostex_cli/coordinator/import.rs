@@ -16,6 +16,8 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         "dryRun",
         "includeSleeping",
         "skipSleeping",
+        "includeParked",
+        "carryNotesRef",
         "noPage",
         "noNote",
         "json",
@@ -47,6 +49,19 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         ));
     }
     let dry_run = parsed.flags.truthy("dryRun");
+    let include_parked = parsed.flags.truthy("includeParked");
+    let carry_notes_ref = parsed.flags.truthy("carryNotesRef");
+    let carry_notes: Vec<u64> = parsed
+        .flags
+        .text("carryNotes")
+        .map(|raw| {
+            raw.split(',')
+                .filter_map(|s| s.trim().parse::<u64>().ok())
+                .filter(|n| *n > 0)
+                .collect()
+        })
+        .unwrap_or_default();
+    let handoff_id = parsed.flags.text("handoff");
     let no_page = parsed.flags.truthy("noPage");
     let no_note = parsed.flags.truthy("noNote");
     let json_out = parsed.flags.truthy("json");
@@ -54,19 +69,26 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
     let (dest, flags) = target_coordinator(parsed)?;
     let (source, _) = resolve_thread_session(from_ref, &server_flags(&parsed.flags))?;
 
+    let mut req = json!({
+        "projectId": dest["projectId"],
+        "sessionId": dest["sessionId"],
+        "fromProjectId": source["projectId"],
+        "fromSessionId": source["sessionId"],
+        "dryRun": dry_run,
+        "includeSleeping": include_sleeping,
+        "skipSleeping": skip_sleeping,
+        "includeParked": include_parked,
+        "carryNotes": carry_notes,
+        "carryNotesRef": carry_notes_ref,
+        "noPage": no_page,
+        "noNote": no_note,
+    });
+    if let Some(hid) = handoff_id {
+        req["handoffId"] = json!(hid);
+    }
     let result = call_gxserver_rpc(
         crate::coordinators::IMPORT_COORDINATOR_WORK_ENDPOINT,
-        &json!({
-            "projectId": dest["projectId"],
-            "sessionId": dest["sessionId"],
-            "fromProjectId": source["projectId"],
-            "fromSessionId": source["sessionId"],
-            "dryRun": dry_run,
-            "includeSleeping": include_sleeping,
-            "skipSleeping": skip_sleeping,
-            "noPage": no_page,
-            "noNote": no_note,
-        }),
+        &req,
         &flags,
     )?;
 

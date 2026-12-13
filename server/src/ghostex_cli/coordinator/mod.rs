@@ -4,6 +4,7 @@ mod coming_pages;
 mod command;
 mod control;
 mod delivery;
+mod handoff;
 mod import;
 mod item;
 mod item_page;

@@ -190,17 +190,23 @@ impl RelayCall {
                 let (outcome, message) = if crate::http_agent::never_connected(error) {
                     (
                         "unreachable",
-                        format!("{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."),
+                        format!(
+                            "{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."
+                        ),
                     )
                 } else if timed_out {
                     (
                         "computerTimeout",
-                        format!("{name} took {forwarded} but did not finish it in time. It may still be working on it, so check there before trying again."),
+                        format!(
+                            "{name} took {forwarded} but did not finish it in time. It may still be working on it, so check there before trying again."
+                        ),
                     )
                 } else {
                     (
                         "connectionLost",
-                        format!("The connection to {name} dropped before it answered {forwarded}. It may still have done it, so check there before trying again."),
+                        format!(
+                            "The connection to {name} dropped before it answered {forwarded}. It may still have done it, so check there before trying again."
+                        ),
                     )
                 };
                 self.finish(
@@ -588,6 +594,31 @@ pub(crate) fn relayed_user_header(
 ) -> Option<&'static str> {
     if user_send {
         return Some(crate::session_chat_send::sender_mark::RELAYED_USER_SEND_HEADER);
+    }
+    if caller.is_users_own_caller()
+        && matches!(
+            forwarded,
+            "/api/roleHandoff"
+                | "/api/roleAddresses"
+                | "/api/cleanup"
+                | "/api/importCoordinatorWork"
+        )
+    {
+        return Some(crate::coordinators::RELAYED_MANAGEMENT_HEADER);
+    }
+    if forwarded == crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT {
+        if caller.is_users_own_caller() {
+            return Some(crate::coordinators::RELAYED_RENAME_OWNER_HEADER);
+        }
+        if matches!(
+            caller,
+            Principal::Session {
+                role: crate::security::SessionRole::Head,
+                ..
+            }
+        ) {
+            return Some(crate::coordinators::RELAYED_RENAME_CHIEF_HEADER);
+        }
     }
     (forwarded == crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT
         && crate::machine_extensions::may_switch(caller))

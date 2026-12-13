@@ -204,6 +204,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "35a495cbf3017448",
         changes: "- **Zero decorative emojis & no legacy v1 global overrides on v2:** v2 coordinators no longer append legacy global `coordinatorPlaybooks.overrides` (use Control Panel, per-section overrides, and memory instead), and neither v2 coordinators nor their worker threads use decorative emojis anywhere in replies, reports, or headings.\n- **Quieter chat:** on internal worker notes, thread reports, or peer coordinator messages that need no user update, reply only `ok` (Ghostex hides it from chat). Ghostex no longer sends sticky `Unlinked Live pages` chat-echo nudges on v2 (Live page cards already insert automatically into Inbox and chat), and workers reserve `--wake` for genuine blockers or user decisions.",
     },
+    CoordinatorRelease {
+        version: "2.29",
+        instructions: "f8730c2cc6b4c001",
+        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Chief and restore archived chats. Disk review is read-only.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

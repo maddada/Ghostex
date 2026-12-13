@@ -26,15 +26,17 @@ use serde_json::{json, Map, Value};
 
 use super::coming_pages::transfer_open_coming_pages;
 use super::digest::record_coordinator_digest;
+use super::handoff::{
+    find_imported_item, find_orphaned_started_threads, handoff_item_fingerprint,
+    record_imported_item, transfer_supplementary_handoff_state, ReceiptEntry, TransferReceipt,
+};
 use super::panel::refresh_coordinator_panels;
 use super::read_grants::clear_read_grants;
 use super::records::{
     link_thread, list_threads_for, now_iso, read_coordinator, sql_error, CoordinatorRecord,
     SessionKey, STARTED_BY_COORDINATOR_KEY,
 };
-use super::remote_threads::{
-    link_remote_thread, list_remote_threads_for, MovedRemoteThread, RemoteThreadKey,
-};
+use super::remote_threads::{list_remote_threads_for, MovedRemoteThread, RemoteThreadKey};
 use super::state::{
     classify_thread_session, thread_needs_user_approval, ThreadProgress, ThreadState,
 };
@@ -65,6 +67,18 @@ pub struct ImportOptions {
     pub skip_sleeping: bool,
     pub no_page: bool,
     pub no_note: bool,
+    /// When true (or when `include_sleeping` is true), resolved-but-still-open/sleeping threads
+    /// parked for follow-up are carried across (preserving their resolved state) and every thread
+    /// is explicitly accounted for in `receipt`.
+    pub include_parked: bool,
+    /// Explicit 1-based indices of owner-approved `source.memory` notes to carry over.
+    pub carry_notes: Vec<usize>,
+    /// Attach a compact read-only reference to predecessor notes without copying standing rules.
+    pub carry_notes_ref: bool,
+    /// Optional parent handoff ID used for deterministic deduplication and receipts.
+    pub handoff_id: Option<String>,
+    /// Only the verified source, an owner, or the local upgrade may move pending deliveries.
+    pub transfer_pending: bool,
 }
 
 /// Optional short handover note delivered asynchronously to the old coordinator after DB writes.
@@ -94,6 +108,11 @@ pub(crate) fn run_coordinator_import(
     dest_key: &SessionKey,
     options: &ImportOptions,
 ) -> Result<(Value, Option<OldCoordinatorNote>, Vec<MovedRemoteThread>), DomainStateError> {
+    if !options.dry_run && db.is_autocommit() {
+        return super::playbook::in_write_transaction(db, |db| {
+            run_coordinator_import(state, db, repository, source_key, dest_key, options)
+        });
+    }
     if source_key == dest_key {
         return Err(DomainStateError::bad_request(
             "Source and destination coordinators are the same session.",
@@ -233,9 +252,51 @@ pub(crate) fn run_coordinator_import(
     )?;
     moved_items.extend(legacy_items);
 
-    // 2c. Skip any remaining unlinked open user requests on source so its `status` / `--check`
-    //     shows nothing left over once the user moves on.
-    let skipped_unlinked_requests = if !options.dry_run {
+    // Unlike a one-off import, a verified handoff also transfers requests
+    // waiting for triage. Reserve numbers above table and inline references.
+    let mut moved_requests = Vec::new();
+    let skipped_unlinked_requests = if options.handoff_id.is_some() {
+        use super::work_requests::{
+            list_user_requests, request_number_of, skip_user_request, unlinked_user_requests,
+        };
+        let mut next = list_user_requests(db, dest_key)?
+            .iter()
+            .map(|r| r.number)
+            .chain(
+                dest_all_items
+                    .iter()
+                    .flat_map(|it| it.requests.iter())
+                    .filter_map(|r| request_number_of(&r.id)),
+            )
+            .max()
+            .unwrap_or(0);
+        for req in unlinked_user_requests(db, source_key, &source_all_items) {
+            next += 1;
+            let target = format!("{dest_ref}:R{next}");
+            if !options.dry_run {
+                db.execute("INSERT INTO coordinator_user_requests(coordinatorProjectId,coordinatorSessionId,requestNumber,text,createdAt,skippedReason) VALUES(?1,?2,?3,?4,?5,'')",
+                    params![dest_key.0,dest_key.1,next,req.text,req.created_at]).map_err(sql_error)?;
+                skip_user_request(
+                    db,
+                    source_key,
+                    req.number,
+                    &format!("Transferred to {target}"),
+                    &now,
+                )?;
+            }
+            moved_requests.push(ReceiptEntry {
+                kind: "userRequest".into(),
+                id: req.reference(),
+                title: format!("Pending request R{}", req.number),
+                state: Some("open".into()),
+                reason: "pendingTriage".into(),
+                owner: dest_ref.clone(),
+                recoverable: true,
+                target_ref: Some(target),
+            });
+        }
+        0
+    } else if !options.dry_run {
         db.execute(
             "UPDATE coordinator_user_requests SET skippedReason = ?3, skippedAt = ?4 \
              WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND skippedAt IS NULL",
@@ -258,202 +319,25 @@ pub(crate) fn run_coordinator_import(
         .saturating_sub(transfer_outcome.request_map.len())
     };
 
-    // 3. Relink qualifying local & remote threads.
-    let mut moved_threads: Vec<Value> = Vec::new();
-    let mut moved_approvals: Vec<Value> = Vec::new();
-    let mut skipped_sleeping_threads: Vec<Value> = Vec::new();
-    let mut left_resolved_or_closed_count: usize = 0;
-    let mut warnings: Vec<String> = Vec::new();
-
-    for thread in list_threads_for(db, &source_key.0, &source_key.1)? {
-        if thread.is_resolved() {
-            left_resolved_or_closed_count += 1;
-            continue;
-        }
-        let t_session = repository.get_session(&thread.project_id, &thread.session_id)?;
-        let state_kind =
-            classify_thread_session(t_session.as_ref(), ThreadProgress::of(&thread), &now, false);
-        let t_title = t_session
-            .as_ref()
-            .map(|s| session_display_title(s, &thread.session_id))
-            .unwrap_or_else(|| thread.session_id.clone());
-        let t_ref = create_global_session_ref(server_id, &thread.project_id, &thread.session_id);
-        let is_attached = attached_threads.contains(&(
-            String::new(),
-            thread.project_id.clone(),
-            thread.session_id.clone(),
-        )) || attached_threads.contains(&(
-            server_id.to_string(),
-            thread.project_id.clone(),
-            thread.session_id.clone(),
-        ));
-        let unreported_finished =
-            state_kind == ThreadState::Finished && thread.reported_at.is_none();
-
-        let should_move = match state_kind {
-            ThreadState::Waiting | ThreadState::Working => true,
-            ThreadState::Finished => unreported_finished || is_attached || options.include_sleeping,
-            ThreadState::Sleeping => {
-                if options.skip_sleeping {
-                    false
-                } else {
-                    options.include_sleeping || is_attached
-                }
-            }
-            ThreadState::Closed | ThreadState::Done => {
-                left_resolved_or_closed_count += 1;
-                continue;
-            }
-        };
-        if !should_move {
-            skipped_sleeping_threads.push(json!({
-                "ref": t_ref,
-                "sessionId": thread.session_id,
-                "title": t_title,
-                "state": thread_state_label(state_kind),
-                "remote": false,
-                "attachedToOpenItem": is_attached,
-            }));
-            continue;
-        }
-        let needs_approval = state_kind == ThreadState::Waiting
-            && t_session.as_ref().is_some_and(thread_needs_user_approval);
-        if !options.dry_run {
-            link_thread(
-                db,
-                &thread.project_id,
-                &thread.session_id,
-                &dest_key.0,
-                &dest_key.1,
-                &thread.task,
-            )?;
-            let _ = clear_read_grants(db, &thread.project_id, &thread.session_id);
-            let _ = db.execute(
-                &format!(
-                    "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{STARTED_BY_COORDINATOR_KEY}', json(?3)) \
-                     WHERE projectId = ?1 AND sessionId = ?2 AND json_type(runtimeSettingsJson, '$.{STARTED_BY_COORDINATOR_KEY}') IS NOT NULL"
-                ),
-                params![
-                    thread.project_id,
-                    thread.session_id,
-                    json!({
-                        "coordinatorProjectId": dest_key.0,
-                        "coordinatorSessionId": dest_key.1,
-                    })
-                    .to_string()
-                ],
-            );
-            keep_thread_under_coordinator(
-                repository,
-                &thread.project_id,
-                &thread.session_id,
-                &now,
-            )?;
-        }
-        if needs_approval {
-            moved_approvals.push(json!({
-                "threadRef": t_ref,
-                "title": t_title,
-                "state": "approval",
-            }));
-        }
-        moved_threads.push(json!({
-            "ref": t_ref,
-            "sessionId": thread.session_id,
-            "title": t_title,
-            "state": thread_state_label(state_kind),
-            "unreported": unreported_finished,
-            "attachedToOpenItem": is_attached,
-            "needsApproval": needs_approval,
-            "remote": false,
-        }));
-    }
-
-    let mut moved_remote_count = 0usize;
-    let mut moved_remote_threads: Vec<MovedRemoteThread> = Vec::new();
-    for remote in list_remote_threads_for(db, source_key)? {
-        if remote.resolved_at.is_some() {
-            left_resolved_or_closed_count += 1;
-            continue;
-        }
-        let last_state = remote
-            .last_state
-            .as_deref()
-            .unwrap_or("sleeping")
-            .trim()
-            .to_ascii_lowercase();
-        let r_ref =
-            create_global_session_ref(&remote.server_id, &remote.project_id, &remote.session_id);
-        let r_title = if remote.title.trim().is_empty() {
-            remote.session_id.clone()
-        } else {
-            remote.title.clone()
-        };
-        let is_attached = attached_threads.contains(&(
-            remote.server_id.clone(),
-            remote.project_id.clone(),
-            remote.session_id.clone(),
-        ));
-        let unreported_finished = last_state == "finished" && remote.reported_at.is_none();
-        let should_move = match last_state.as_str() {
-            "working" | "waiting" => true,
-            "finished" => unreported_finished || is_attached || options.include_sleeping,
-            "sleeping" | "unreachable" => {
-                if options.skip_sleeping {
-                    false
-                } else {
-                    options.include_sleeping || is_attached
-                }
-            }
-            "closed" | "done" => {
-                left_resolved_or_closed_count += 1;
-                continue;
-            }
-            _ => options.include_sleeping || is_attached,
-        };
-        if !should_move {
-            skipped_sleeping_threads.push(json!({
-                "ref": r_ref,
-                "sessionId": remote.session_id,
-                "serverId": remote.server_id,
-                "title": r_title,
-                "state": last_state,
-                "remote": true,
-                "attachedToOpenItem": is_attached,
-            }));
-            continue;
-        }
-        if !options.dry_run {
-            let key: RemoteThreadKey = (
-                remote.server_id.clone(),
-                remote.project_id.clone(),
-                remote.session_id.clone(),
-            );
-            link_remote_thread(db, &key, dest_key, &remote.task, &remote.title)?;
-            moved_remote_threads.push(MovedRemoteThread {
-                key,
-                previous_coordinator: source_key.clone(),
-                coordinator: dest_key.clone(),
-            });
-        }
-        moved_remote_count += 1;
-        moved_threads.push(json!({
-            "ref": r_ref,
-            "sessionId": remote.session_id,
-            "serverId": remote.server_id,
-            "title": r_title,
-            "state": last_state,
-            "unreported": unreported_finished,
-            "attachedToOpenItem": is_attached,
-            "needsApproval": last_state == "waiting",
-            "remote": true,
-        }));
-    }
-    if moved_remote_count > 0 && options.dry_run {
-        warnings.push(format!(
-            "Would move {moved_remote_count} remote thread(s); their remote computer's stored peer tag will be updated when reachable (offline peers keep {source_ref} until re-linked)."
-        ));
-    }
+    let threads::Transfer {
+        mut receipt,
+        moved_threads,
+        moved_approvals,
+        skipped_sleeping_threads,
+        left_resolved_or_closed_count,
+        mut warnings,
+        moved_remote_threads,
+    } = threads::transfer(
+        db,
+        repository,
+        server_id,
+        source_key,
+        dest_key,
+        &attached_threads,
+        options,
+        &now,
+    )?;
+    receipt.moved.extend(moved_requests);
 
     // 4. Plan reminder-type memory notes (NEVER rules, NEVER copied into dest.memoryJson).
     let (reminder_plans, memory_rules_skipped) = classify_coordinator_memories(&source_coord);
@@ -859,7 +743,9 @@ pub(crate) fn run_coordinator_import(
         }
     }
 
-    // 7. Create Later work items for open Suggestion cards and reminder-type memory notes.
+    // 7. Create Later work items for open Suggestion cards and reminder-type memory notes,
+    //    deduplicated against `handoff_imported_items` so retries never duplicate finished or
+    //    retitled reminder items.
     let mut next_later_num = if options.dry_run {
         next_item_number(db, dest_key)? + moved_items.len() as i64
     } else {
@@ -873,7 +759,39 @@ pub(crate) fn run_coordinator_import(
         .chain(reminder_plans.into_iter())
     {
         let norm = normalize_title(&plan.title);
-        if norm.is_empty() || existing_open_titles.contains(&norm) {
+        if norm.is_empty() {
+            continue;
+        }
+        let dedupe_kind = if plan.source_kind == "reminder" {
+            "memory_note"
+        } else {
+            "suggestion"
+        };
+        let fp = handoff_item_fingerprint(&[dedupe_kind, &plan.source_label, &norm]);
+        if let Some(existing_ref) = find_imported_item(db, source_key, dest_key, dedupe_kind, &fp) {
+            receipt.already_owned.push(ReceiptEntry {
+                kind: plan.source_kind.to_string(),
+                id: plan.source_label.clone(),
+                title: plan.title.clone(),
+                state: Some("later".to_string()),
+                reason: "alreadyTransferred".to_string(),
+                owner: dest_ref.clone(),
+                recoverable: false,
+                target_ref: Some(existing_ref),
+            });
+            continue;
+        }
+        if existing_open_titles.contains(&norm) {
+            receipt.already_owned.push(ReceiptEntry {
+                kind: plan.source_kind.to_string(),
+                id: plan.source_label.clone(),
+                title: plan.title.clone(),
+                state: Some("later".to_string()),
+                reason: "alreadyPresentOnDestination".to_string(),
+                owner: dest_ref.clone(),
+                recoverable: false,
+                target_ref: None,
+            });
             continue;
         }
         existing_open_titles.insert(norm);
@@ -908,6 +826,15 @@ pub(crate) fn run_coordinator_import(
                 ..WorkItem::default()
             };
             write_work_item(db, dest_key, &item)?;
+            record_imported_item(
+                db,
+                source_key,
+                dest_key,
+                dedupe_kind,
+                &fp,
+                &w_ref,
+                options.handoff_id.as_deref(),
+            )?;
         }
         let row = json!({
             "to": w_ref,
@@ -915,10 +842,216 @@ pub(crate) fn run_coordinator_import(
             "detail": plan.detail,
             "from": plan.source_label,
         });
+        receipt.moved.push(ReceiptEntry {
+            kind: plan.source_kind.to_string(),
+            id: plan.source_label,
+            title: plan.title,
+            state: Some("later".to_string()),
+            reason: "importedAsLaterItem".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: Some(w_ref),
+        });
         if plan.source_kind == "suggestion" {
             moved_suggestions.push(row);
         } else {
             moved_reminders.push(row);
+        }
+    }
+
+    // 7b. Transfer scheduled reminders, armed delayed sends, queued prompts, pending passive
+    //     digests, held `--with-next` notes, and explicitly selected owner-approved notes.
+    let extra = if options.transfer_pending {
+        transfer_supplementary_handoff_state(
+            db,
+            &source_coord,
+            source_key,
+            dest_key,
+            &source_ref,
+            &dest_ref,
+            options,
+        )?
+    } else {
+        Default::default()
+    };
+    receipt.moved.extend(extra.receipt_entries.moved);
+    receipt
+        .already_owned
+        .extend(extra.receipt_entries.already_owned);
+    receipt.skipped.extend(extra.receipt_entries.skipped);
+    receipt.blocked.extend(extra.receipt_entries.blocked);
+
+    // Populate structured receipt rows for moved work items, Live pages, coming pages, to-dos,
+    // forms, statuses, shipped-later skips, and skipped policy items so every artifact has an
+    // explicit reason and owner.
+    for row in &moved_items {
+        receipt.moved.push(ReceiptEntry {
+            kind: "workItem".to_string(),
+            id: row
+                .get("from")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: row
+                .get("status")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            reason: "transferredWorkItem".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: row.get("to").and_then(Value::as_str).map(str::to_string),
+        });
+    }
+    for row in &skipped_shipped_later {
+        receipt.skipped.push(ReceiptEntry {
+            kind: "workItem".to_string(),
+            id: row
+                .get("from")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: Some("finished".to_string()),
+            reason: row
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("alreadyShipped")
+                .to_string(),
+            owner: dest_ref.clone(),
+            recoverable: false,
+            target_ref: None,
+        });
+    }
+    for row in &moved_pages {
+        let pid = row
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        receipt.moved.push(ReceiptEntry {
+            kind: "livePage".to_string(),
+            id: pid.clone(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Live page")
+                .to_string(),
+            state: Some("active".to_string()),
+            reason: "repointedLivePage".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: row
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(Some(pid)),
+        });
+    }
+    for row in &moved_coming_pages {
+        receipt.moved.push(ReceiptEntry {
+            kind: "comingPage".to_string(),
+            id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Coming page")
+                .to_string(),
+            state: Some("coming".to_string()),
+            reason: "movedComingPage".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: Some(dest_ref.clone()),
+        });
+    }
+    for row in &moved_todos {
+        receipt.moved.push(ReceiptEntry {
+            kind: "todo".to_string(),
+            id: row
+                .get("tag")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: Some("open".to_string()),
+            reason: "movedOpenAsk".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: row.get("tag").and_then(Value::as_str).map(str::to_string),
+        });
+    }
+    for row in &moved_forms {
+        receipt.moved.push(ReceiptEntry {
+            kind: "form".to_string(),
+            id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: Some("open".to_string()),
+            reason: "movedInlineForm".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: Some(dest_ref.clone()),
+        });
+    }
+    for row in &moved_statuses {
+        receipt.moved.push(ReceiptEntry {
+            kind: "status".to_string(),
+            id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: Some("unseen".to_string()),
+            reason: "movedUnseenStatus".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: row.get("id").and_then(Value::as_str).map(str::to_string),
+        });
+    }
+    if let Some(policy_obj) = skipped_policy.as_object() {
+        for (policy_key, policy_val) in policy_obj {
+            let skipped_any =
+                policy_val.as_bool() == Some(true) || policy_val.as_u64().is_some_and(|n| n > 0);
+            if skipped_any {
+                receipt.skipped.push(ReceiptEntry {
+                    kind: "policy".to_string(),
+                    id: policy_key.clone(),
+                    title: format!("{policy_key}: {policy_val}"),
+                    state: Some("notCopied".to_string()),
+                    reason: "standingInstructionsNeverCopied".to_string(),
+                    owner: source_ref.clone(),
+                    recoverable: false,
+                    target_ref: None,
+                });
+            }
         }
     }
 
@@ -979,7 +1112,12 @@ pub(crate) fn run_coordinator_import(
         }
     }
 
-    let total_moved = moved_items.len()
+    let total_moved = receipt
+        .moved
+        .iter()
+        .filter(|r| r.kind == "userRequest")
+        .count()
+        + moved_items.len()
         + moved_threads.len()
         + moved_todos.len()
         + moved_forms.len()
@@ -987,7 +1125,14 @@ pub(crate) fn run_coordinator_import(
         + moved_coming_pages.len()
         + moved_suggestions.len()
         + moved_reminders.len()
-        + moved_statuses.len();
+        + moved_statuses.len()
+        + extra.scheduled_reminders_moved
+        + extra.delayed_sends_moved
+        + extra.queued_prompts_moved
+        + extra.digest_lines_moved
+        + extra.unlinked_pages_moved
+        + extra.held_with_next_moved
+        + extra.selected_notes_moved;
 
     let counts = json!({
         "workItems": moved_items.len(),
@@ -1000,63 +1145,97 @@ pub(crate) fn run_coordinator_import(
         "suggestions": moved_suggestions.len(),
         "reminders": moved_reminders.len(),
         "statuses": moved_statuses.len(),
+        "scheduledReminders": extra.scheduled_reminders_moved,
+        "delayedSends": extra.delayed_sends_moved,
+        "queuedPrompts": extra.queued_prompts_moved,
+        "digestLines": extra.digest_lines_moved,
+        "unlinkedPageReminders": extra.unlinked_pages_moved,
+        "heldWithNext": extra.held_with_next_moved,
+        "selectedNotes": extra.selected_notes_moved,
         "requestsCopied": transfer_outcome.request_map.len(),
         "unlinkedRequestsSkipped": skipped_unlinked_requests,
         "skippedShippedLater": skipped_shipped_later.len(),
         "skippedSleepingThreads": skipped_sleeping_threads.len(),
         "leftResolvedOrClosedThreads": left_resolved_or_closed_count,
+        "alreadyOwned": receipt.already_owned.len(),
+        "blocked": receipt.blocked.len(),
         "totalMoved": total_moved,
     });
 
     // 8. Build and publish a single v2 summary Live page on destination unless dry-run / --no-page
-    //    / nothing moved.
+    //    / nothing moved, deduplicating retries via `handoff_imported_items`.
     let mut summary_page: Option<Value> = None;
+    let summary_fp = handoff_item_fingerprint(&["summary_page", &source_ref, &dest_ref]);
     if !options.dry_run && !options.no_page && total_moved > 0 {
-        let page_title = format!("Imported open work from {source_title}");
-        let raw_html = render_import_summary_html(
-            &page_title,
-            &source_title,
-            &source_ref,
-            source_version,
-            &moved_items,
-            &moved_threads,
-            &moved_approvals,
-            &moved_todos,
-            &moved_forms,
-            &moved_pages,
-            &moved_coming_pages,
-            &moved_suggestions,
-            &moved_reminders,
-            &moved_statuses,
-            &skipped_sleeping_threads,
-            left_resolved_or_closed_count,
-            &skipped_policy,
-            &warnings,
-        );
-        match crate::visual_pages::prepare_page(&raw_html, Path::new("/")) {
-            Ok(prepared) => match crate::visual_pages::publish_page(
-                state,
+        if let Some(existing_page_id) =
+            find_imported_item(db, source_key, dest_key, "summary_page", &summary_fp)
+        {
+            let url = format!("{base_url}/visual/{existing_page_id}");
+            summary_page = Some(json!({
+                "id": existing_page_id,
+                "title": format!("Imported open work from {source_title}"),
+                "url": url,
+                "reused": true,
+            }));
+        } else {
+            let page_title = format!("Imported open work from {source_title}");
+            let raw_html = render_import_summary_html(
                 &page_title,
-                &prepared.html,
-                Some(&dest_ref),
-                None,
-                true,
-            ) {
-                Ok(page_id) => {
-                    let url = format!("{base_url}/visual/{page_id}");
-                    summary_page = Some(json!({
-                        "id": page_id,
-                        "title": page_title,
-                        "url": url,
-                    }));
-                }
-                Err(err) => warnings.push(format!("Could not publish summary Live page: {err:?}")),
-            },
-            Err(err) => warnings.push(format!("Could not prepare summary Live page: {err}")),
+                &source_title,
+                &source_ref,
+                source_version,
+                &moved_items,
+                &moved_threads,
+                &moved_approvals,
+                &moved_todos,
+                &moved_forms,
+                &moved_pages,
+                &moved_coming_pages,
+                &moved_suggestions,
+                &moved_reminders,
+                &moved_statuses,
+                &skipped_sleeping_threads,
+                left_resolved_or_closed_count,
+                &skipped_policy,
+                &warnings,
+            );
+            match crate::visual_pages::prepare_page(&raw_html, Path::new("/")) {
+                Ok(prepared) => match crate::visual_pages::publish_page(
+                    state,
+                    &page_title,
+                    &prepared.html,
+                    Some(&dest_ref),
+                    None,
+                    true,
+                ) {
+                    Ok(page_id) => {
+                        record_imported_item(
+                            db,
+                            source_key,
+                            dest_key,
+                            "summary_page",
+                            &summary_fp,
+                            &page_id,
+                            options.handoff_id.as_deref(),
+                        )?;
+                        let url = format!("{base_url}/visual/{page_id}");
+                        summary_page = Some(json!({
+                            "id": page_id,
+                            "title": page_title,
+                            "url": url,
+                        }));
+                    }
+                    Err(err) => {
+                        warnings.push(format!("Could not publish summary Live page: {err:?}"))
+                    }
+                },
+                Err(err) => warnings.push(format!("Could not prepare summary Live page: {err}")),
+            }
         }
     }
 
     // 9. Prepare short handover note for the old coordinator (sent after dropping `db`).
+    //    Uses a deterministic `send_request_id` so retries never double-send the note.
     let old_note = if !options.dry_run && !options.no_note && total_moved > 0 {
         let mut parts = Vec::new();
         if !moved_items.is_empty() {
@@ -1080,6 +1259,18 @@ pub(crate) fn run_coordinator_import(
         if !moved_reminders.is_empty() {
             parts.push(plural(moved_reminders.len(), "reminder"));
         }
+        if extra.scheduled_reminders_moved > 0 {
+            parts.push(plural(
+                extra.scheduled_reminders_moved,
+                "scheduled reminder",
+            ));
+        }
+        if extra.queued_prompts_moved > 0 {
+            parts.push(plural(extra.queued_prompts_moved, "queued message"));
+        }
+        if extra.selected_notes_moved > 0 {
+            parts.push(plural(extra.selected_notes_moved, "selected note"));
+        }
         let summary_bits = parts.join(", ");
         let tail = if skipped_sleeping_threads.is_empty() {
             "Nothing open remains here; this coordinator can be closed safely."
@@ -1090,11 +1281,15 @@ pub(crate) fn run_coordinator_import(
             "Ghostex coordinator handover: your open work ({summary_bits}) moved to \"{dest_title}\" ({dest_ref}). {tail} Standing instructions, memory rules and playbook overrides were not copied. No action needed."
         );
         let source_running = effective_lifecycle_state(&source_session) == "running";
+        let stable_note_key = options.handoff_id.as_deref().unwrap_or("direct");
         Some(OldCoordinatorNote {
             source_key: source_key.clone(),
             source_running,
             text: note_text,
-            send_request_id: format!("coordinator-import-{}-{}-{}", source_key.1, dest_key.1, now),
+            send_request_id: format!(
+                "coordinator-import-{}-{}-{}",
+                source_key.1, dest_key.1, stable_note_key
+            ),
         })
     } else {
         None
@@ -1116,6 +1311,7 @@ pub(crate) fn run_coordinator_import(
             "title": dest_title,
         },
         "counts": counts,
+        "receipt": receipt.to_json(),
         "workItems": moved_items,
         "threads": moved_threads,
         "approvals": moved_approvals,
@@ -1148,7 +1344,7 @@ pub(crate) async fn deliver_old_coordinator_note(
     note: OldCoordinatorNote,
 ) -> &'static str {
     if note.source_running {
-        let sent = crate::server::send_to_coordinator(
+        let sent = crate::server::send_handover_notice_to_running_source(
             state,
             &note.source_key,
             &note.text,
@@ -1177,1010 +1373,38 @@ pub(crate) async fn deliver_old_coordinator_note(
     }
 }
 
-fn session_display_title(session: &Value, fallback: &str) -> String {
-    let projected = project_session_title(session);
-    projected
-        .get("title")
-        .and_then(Value::as_str)
-        .or_else(|| session.get("title").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| fallback.to_string())
-}
-
-fn thread_state_label(state: ThreadState) -> &'static str {
-    match state {
-        ThreadState::Waiting => "waiting",
-        ThreadState::Working => "working",
-        ThreadState::Finished => "finished",
-        ThreadState::Sleeping => "sleeping",
-        ThreadState::Closed => "closed",
-        ThreadState::Done => "done",
-    }
-}
-
-fn normalize_title(raw: &str) -> String {
-    raw.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim()
-        .trim_end_matches(['.', ':', ';'])
-        .to_ascii_lowercase()
-}
-
-fn is_hex_page_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn build_dest_tag_state(
-    root_dir: &Path,
+// CDXC:Coordinators 2026-12-13 FIX: linking a new thread intentionally clears
+// pending sends and prompt receipts. A handoff changes only the existing owner.
+fn transfer_thread_owner(
     db: &Connection,
-    dest_key: &SessionKey,
-) -> Result<TransferTagState, DomainStateError> {
-    let mut state = TransferTagState::default();
-    let mut add = |raw: &str| {
-        if let Some(num) = TransferTagState::parse_q_number(raw) {
-            state.taken.insert(format!("Q{num}"));
-            state.floor = state.floor.max(num);
-        }
-    };
-    for item in list_work_items(db, dest_key)? {
-        for ask in &item.asks {
-            add(&ask.tag);
-        }
-    }
-    for tag in crate::session_needs_you::todo_tags(db, dest_key) {
-        add(&tag);
-    }
-    for tag in crate::session_chat_open_questions::asked_question_tags(&dest_key.0, &dest_key.1)
-        .into_keys()
-    {
-        add(&tag);
-    }
-    for tag in
-        crate::session_chat_open_questions::published_page_tags(root_dir, db, dest_key).into_keys()
-    {
-        add(&tag);
-    }
-    state.floor = state
-        .floor
-        .max(crate::session_needs_you::highest_tag(db, dest_key));
-    Ok(state)
-}
-
-/// Discovers active (unanswered, unretired, unremoved) Live pages owned by `source_key` from the
-/// union of `sessionChatPublishedPages`, `sessionChatOpenQuestions.ids`, and waiting entries in
-/// `session_chat_resources`, deduplicating by id and keeping only the newest copy per `sourcePath`.
-fn discover_active_pages(
-    root_dir: &Path,
-    db: &Connection,
-    source_key: &SessionKey,
-    source_removed: &HashSet<String>,
-    source_retired: &HashSet<String>,
-    source_resources: &[ghostex_gx_chat_core::questions::resource_index::ResourceEntry],
-    source_open_ids: &[String],
-) -> (Vec<crate::visual_pages::ImportPageRecord>, Vec<String>) {
-    let mut candidate_ids: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut push_id = |id: &str| {
-        let trimmed = id.trim();
-        if !is_hex_page_id(trimmed) {
-            return;
-        }
-        let lower = trimmed.to_ascii_lowercase();
-        if source_removed.contains(&lower) || source_retired.contains(&lower) {
-            return;
-        }
-        if seen.insert(lower) {
-            candidate_ids.push(trimmed.to_string());
-        }
-    };
-    for id in crate::session_chat_open_questions::read_published_page_ids(
-        db,
-        &source_key.0,
-        &source_key.1,
-    ) {
-        push_id(&id);
-    }
-    for id in source_open_ids {
-        push_id(id);
-    }
-    for entry in source_resources {
-        if entry.kind == "page" && entry.status == "waiting" {
-            push_id(&entry.id);
-        }
-    }
-
-    let mut records: Vec<crate::visual_pages::ImportPageRecord> = Vec::new();
-    for id in candidate_ids {
-        let Some(rec) = crate::visual_pages::read_import_page_record(root_dir, &id) else {
-            continue;
-        };
-        if rec.answered || rec.retired {
-            continue;
-        }
-        if rec.linked_from.is_some() {
-            // Cover-linked section pages ride along with their parent cover page.
-            continue;
-        }
-        if !rec.session_ref.is_empty() {
-            let (pid, sid) =
-                crate::agent_hooks::probing::parse_global_session_ref(&rec.session_ref);
-            if pid.as_deref() != Some(source_key.0.as_str())
-                || sid.as_deref() != Some(source_key.1.as_str())
-            {
-                continue;
-            }
-        }
-        records.push(rec);
-    }
-
-    // Sort oldest -> newest, then drop superseded earlier copies sharing the same `sourcePath`.
-    records.sort_by(|a, b| {
-        a.created_at
-            .cmp(&b.created_at)
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    let mut newest_by_source: HashMap<String, usize> = HashMap::new();
-    for (idx, rec) in records.iter().enumerate() {
-        if let Some(ref sp) = rec.source_path {
-            newest_by_source.insert(crate::visual_pages::source_key_of(sp), idx);
-        }
-    }
-    let mut kept = Vec::new();
-    let mut superseded = Vec::new();
-    for (idx, rec) in records.into_iter().enumerate() {
-        let is_newest = match rec.source_path.as_deref() {
-            Some(sp) => newest_by_source.get(&crate::visual_pages::source_key_of(sp)) == Some(&idx),
-            None => true,
-        };
-        if is_newest {
-            kept.push(rec);
-        } else {
-            superseded.push(rec.id);
-        }
-    }
-    (kept, superseded)
-}
-
-/// Conservative classifier distinguishing reminder-type memory notes (deferred ideas/tasks the user
-/// asked to revisit later) from standing rules, preferences, and "how to work" instructions.
-pub fn is_reminder_memory_note(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    const EXPLICIT_PREFIXES: &[&str] = &[
-        "reminder for the user:",
-        "reminder for user:",
-        "reminder:",
-        "remind the user:",
-        "remind the user ",
-        "remind me:",
-        "remind me ",
-        "todo:",
-        "to-do:",
-        "to do:",
-        "follow up:",
-        "follow-up:",
-        "revisit later:",
-        "decide later:",
-        "deferred:",
-        "deferred task:",
-        "later idea:",
-        "later:",
-    ];
-    if EXPLICIT_PREFIXES.iter().any(|p| lower.starts_with(p)) {
-        return true;
-    }
-    const RULE_PREFIXES: &[&str] = &[
-        "never ",
-        "always ",
-        "don't ",
-        "do not ",
-        "rules ",
-        "rule:",
-        "user rule",
-        "my pm rules",
-        "briefs:",
-        "handovers:",
-        "bullets:",
-        "agent choice",
-        "only the orchestrator",
-        "only the coordinator",
-        "before pushing",
-        "after every ",
-        "self-heal:",
-        "usage windows",
-        "lasting notes",
-        "outside contributors",
-        "smoke tests",
-        "worker threads ",
-        "thread models:",
-        "commit message",
-    ];
-    if RULE_PREFIXES.iter().any(|p| lower.starts_with(p)) {
-        return false;
-    }
-    const REMINDER_PHRASES: &[&str] = &[
-        "remind me later",
-        "remind the user later",
-        "asked to be reminded",
-        "ask me again later",
-        "check back later",
-        "revisit this later",
-    ];
-    REMINDER_PHRASES.iter().any(|p| lower.contains(p))
-}
-
-fn reminder_title_from_note(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    const STRIP_PREFIXES: &[&str] = &[
-        "reminder for the user:",
-        "reminder for user:",
-        "reminder:",
-        "remind the user:",
-        "remind the user to ",
-        "remind me:",
-        "remind me to ",
-        "todo:",
-        "to-do:",
-        "to do:",
-        "follow up:",
-        "follow-up:",
-        "revisit later:",
-        "deferred task:",
-        "deferred:",
-        "later idea:",
-        "later:",
-    ];
-    let mut body = trimmed;
-    for prefix in STRIP_PREFIXES {
-        if lower.starts_with(prefix) {
-            body = trimmed[prefix.len()..].trim();
-            break;
-        }
-    }
-    // Prefer the leading clause before a long parenthetical when building the short title; full
-    // verbatim text stays on the work item's `now` line so nothing is lost.
-    let head = body
-        .split_once(" (")
-        .map(|(before, _)| before.trim())
-        .filter(|before| before.chars().count() >= 16)
-        .unwrap_or(body)
-        .trim_end_matches(['.', ';', ':'])
-        .trim();
-    let capitalized = capitalize_first(head);
-    clip_chars(&capitalized, LATER_TITLE_MAX_CHARS)
-}
-
-fn capitalize_first(s: &str) -> String {
-    let mut chars = s.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    let mut out = String::with_capacity(s.len());
-    for ch in first.to_uppercase() {
-        out.push(ch);
-    }
-    out.push_str(chars.as_str());
-    out
-}
-
-fn clip_chars(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let mut clipped: String = s.chars().take(max.saturating_sub(1)).collect();
-    if let Some(space) = clipped.rfind(' ') {
-        if space > max / 2 {
-            clipped.truncate(space);
-        }
-    }
-    clipped = clipped.trim_end_matches([' ', ',', ';', ':']).to_string();
-    clipped.push('…');
-    clipped
-}
-
-fn classify_coordinator_memories(source: &CoordinatorRecord) -> (Vec<PlannedLaterItem>, usize) {
-    let mut reminders = Vec::new();
-    let mut rules_skipped = 0usize;
-    for (idx, note) in source.memory.iter().enumerate() {
-        if is_reminder_memory_note(&note.text) {
-            let title = reminder_title_from_note(&note.text);
-            if !title.is_empty() {
-                reminders.push(PlannedLaterItem {
-                    title,
-                    detail: note.text.trim().to_string(),
-                    source_kind: "reminder",
-                    source_label: format!("memory #{}", idx + 1),
-                });
-                continue;
-            }
-        }
-        rules_skipped += 1;
-    }
-    (reminders, rules_skipped)
-}
-
-/// Turns an open Suggestion `StatusNote` into one or more Later work-item plans. When Ghostex
-/// bundled multiple suggestions into one `"Suggestion: X and N more"` card whose detail lines are
-/// all `- **Title:** body`, each bullet becomes its own clean Later item.
-fn expand_suggestion_note(note: &StatusNote, source_title: &str) -> Vec<PlannedLaterItem> {
-    let title_lower = note.title.trim().to_ascii_lowercase();
-    let is_grouped = title_lower.contains(" and ") && title_lower.ends_with(" more");
-    if is_grouped && !note.detail.trim().is_empty() {
-        let lines: Vec<&str> = note
-            .detail
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .collect();
-        let parsed: Vec<(String, String)> = lines
-            .iter()
-            .filter_map(|line| parse_bold_bullet(line))
-            .collect();
-        if !parsed.is_empty() && parsed.len() == lines.len() {
-            return parsed
-                .into_iter()
-                .map(|(sub_title, sub_body)| PlannedLaterItem {
-                    title: clip_chars(&capitalize_first(&sub_title), LATER_TITLE_MAX_CHARS),
-                    detail: if sub_body.is_empty() {
-                        format!("Imported suggestion from {source_title} ({}).", note.id)
-                    } else {
-                        sub_body
-                    },
-                    source_kind: "suggestion",
-                    source_label: note.id.clone(),
-                })
-                .collect();
-        }
-    }
-    let clean_title = strip_suggestion_prefix(&note.title);
-    let detail = if note.detail.trim().is_empty() {
-        format!("Imported suggestion from {source_title} ({}).", note.id)
+    source: &SessionKey,
+    dest: &SessionKey,
+    thread: &SessionKey,
+    server: Option<&str>,
+) -> Result<(), DomainStateError> {
+    let table = if server.is_some() {
+        "coordinator_remote_threads"
     } else {
-        note.detail.trim().to_string()
+        "coordinator_threads"
     };
-    vec![PlannedLaterItem {
-        title: clip_chars(&capitalize_first(clean_title), LATER_TITLE_MAX_CHARS),
-        detail,
-        source_kind: "suggestion",
-        source_label: note.id.clone(),
-    }]
-}
-
-fn strip_suggestion_prefix(title: &str) -> &str {
-    let trimmed = title.trim();
-    if trimmed.len() >= 11 && trimmed[..11].eq_ignore_ascii_case("suggestion:") {
-        trimmed[11..].trim()
+    let server_clause = if server.is_some() {
+        "AND serverId=?8"
     } else {
-        trimmed
-    }
-}
-
-fn parse_bold_bullet(line: &str) -> Option<(String, String)> {
-    let rest = line
-        .strip_prefix("- **")
-        .or_else(|| line.strip_prefix("* **"))?;
-    let end = rest.find("**")?;
-    let head = rest[..end].trim().trim_end_matches(':').trim();
-    if head.is_empty() {
-        return None;
-    }
-    let tail = rest[end + 2..]
-        .trim_start()
-        .strip_prefix(':')
-        .unwrap_or(rest[end + 2..].trim_start())
-        .trim();
-    Some((head.to_string(), tail.to_string()))
-}
-
-fn build_skipped_policy(
-    db: &Connection,
-    source: &CoordinatorRecord,
-    source_key: &SessionKey,
-    memory_rules_skipped: usize,
-) -> Value {
-    let raw_playbooks: Option<String> = db
-        .query_row(
-            "SELECT value FROM metadata WHERE key = ?1",
-            params![PLAYBOOKS_METADATA_KEY],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    let parsed_pb: Value = raw_playbooks
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_else(|| json!({}));
-    let global_overrides_chars = parsed_pb
-        .pointer("/overrides/text")
-        .and_then(Value::as_str)
-        .map(|s| s.trim().chars().count())
-        .unwrap_or(0);
-    let global_section_overrides = parsed_pb
-        .get("sectionOverrides")
-        .and_then(Value::as_object)
-        .map(Map::len)
-        .unwrap_or(0);
-    let project_section_overrides = parsed_pb
-        .pointer(&format!("/projectSectionOverrides/{}", source_key.0))
-        .and_then(Value::as_object)
-        .map(Map::len)
-        .unwrap_or(0);
-    let legacy_copy_present = parsed_pb
-        .pointer(&format!("/projects/{}/text", source_key.0))
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
-        || parsed_pb
-            .pointer("/all/text")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty());
-
-    json!({
-        "goalSkipped": !source.goal.trim().is_empty(),
-        "instructionsCharsSkipped": source.instructions.trim().chars().count(),
-        "memoryRulesSkipped": memory_rules_skipped,
-        "playbookOverridesCharsSkipped": global_overrides_chars,
-        "sectionOverridesSkipped": global_section_overrides + project_section_overrides,
-        "legacyPlaybookCopySkipped": legacy_copy_present,
-    })
-}
-
-/// Fallback for ancient v1 databases that still contain open `coordinator_board_items` rows not
-/// present in `coordinator_work_items`.
-#[allow(clippy::too_many_arguments)]
-fn migrate_legacy_board_items(
-    db: &Connection,
-    source_key: &SessionKey,
-    dest_key: &SessionKey,
-    dry_run: bool,
-    dry_run_offset: i64,
-    existing_open_titles: &mut HashSet<String>,
-    attached_threads: &mut HashSet<(String, String, String)>,
-    now: &str,
-) -> Result<Vec<Value>, DomainStateError> {
-    let mut stmt = match db.prepare(
-        "SELECT itemNumber, title, boardGroup, note, link, release, untested, tag, \
-                threadServerId, threadProjectId, threadSessionId, createdAt \
-         FROM coordinator_board_items \
-         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-           AND doneAt IS NULL AND removedAt IS NULL \
-           AND itemNumber NOT IN ( \
-             SELECT itemNumber FROM coordinator_work_items \
-             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-           ) \
-         ORDER BY itemNumber",
-    ) {
-        Ok(s) => s,
-        Err(_) => return Ok(Vec::new()),
+        "AND ?8 IS NULL"
     };
-    #[allow(clippy::type_complexity)]
-    let rows: Vec<(
-        i64,
-        String,
-        String,
-        String,
-        String,
-        String,
-        i64,
-        String,
-        String,
-        String,
-        String,
-        String,
-    )> = stmt
-        .query_map(params![source_key.0, source_key.1], |row| {
-            Ok((
-                row.get(0)?,
-                row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                row.get::<_, Option<String>>(5)?.unwrap_or_default(),
-                row.get::<_, Option<i64>>(6)?.unwrap_or(0),
-                row.get::<_, Option<String>>(7)?.unwrap_or_default(),
-                row.get::<_, Option<String>>(8)?.unwrap_or_default(),
-                row.get::<_, Option<String>>(9)?.unwrap_or_default(),
-                row.get::<_, Option<String>>(10)?.unwrap_or_default(),
-                row.get::<_, Option<String>>(11)?.unwrap_or_default(),
-            ))
-        })
-        .map_err(sql_error)?
-        .filter_map(Result::ok)
-        .collect();
-    if rows.is_empty() {
-        return Ok(Vec::new());
+    let changed=db.execute(&format!("UPDATE {table} SET coordinatorProjectId=?1, coordinatorSessionId=?2, updatedAt=?3 WHERE projectId=?4 AND sessionId=?5 AND coordinatorProjectId=?6 AND coordinatorSessionId=?7 {server_clause}"),
+      params![dest.0,dest.1,now_iso(),thread.0,thread.1,source.0,source.1,server]).map_err(sql_error)?;
+    if changed != 1 {
+        return Err(DomainStateError::bad_request(
+            "The thread's owner changed. Refresh the handoff.",
+        ));
     }
-    let mut next_num = if dry_run {
-        next_item_number(db, dest_key)? + dry_run_offset
-    } else {
-        next_item_number(db, dest_key)?
-    };
-    let mut out = Vec::new();
-    for (old_num, title, group, note, link, release, untested, tag, tsrv, tpid, tsid, created_at) in
-        rows
-    {
-        let title_trimmed = title.trim();
-        if title_trimmed.is_empty() {
-            continue;
-        }
-        let norm = normalize_title(title_trimmed);
-        if existing_open_titles.contains(&norm) {
-            continue;
-        }
-        existing_open_titles.insert(norm);
-        let (status, reason) = match group.trim().to_ascii_lowercase().as_str() {
-            "in-progress" | "moving" => ("moving", ""),
-            "on-hold" | "waiting" => ("waiting", ""),
-            "blocked" => ("blocked", ""),
-            "needs-you" | "needs" => ("needs", ""),
-            "next" => ("later", "next"),
-            "held" => ("later", "held"),
-            "parked" => ("later", "parked"),
-            _ => ("later", "backlog"),
-        };
-        let mut threads = Vec::new();
-        if !tpid.trim().is_empty() && !tsid.trim().is_empty() {
-            attached_threads.insert((tsrv.clone(), tpid.clone(), tsid.clone()));
-            threads.push(WorkThread {
-                server_id: tsrv,
-                project_id: tpid,
-                session_id: tsid.clone(),
-            });
-        }
-        let links = if link.trim().is_empty() {
-            Vec::new()
-        } else {
-            vec![link.trim().to_string()]
-        };
-        let new_num = next_num;
-        next_num += 1;
-        let new_ref = format!("W{new_num}");
-        if !dry_run {
-            let item = WorkItem {
-                number: new_num,
-                title: title_trimmed.to_string(),
-                status: status.to_string(),
-                reason: reason.to_string(),
-                now: note.trim().to_string(),
-                link: link.trim().to_string(),
-                links: links.clone(),
-                release,
-                untested: untested != 0,
-                tag,
-                threads,
-                history: vec![WorkEvent {
-                    at: now.to_string(),
-                    kind: "transfer".to_string(),
-                    text: format!(
-                        "Imported legacy board card B{old_num} from {}",
-                        source_key.1
-                    ),
-                    status: status.to_string(),
-                }],
-                created_at: if created_at.is_empty() {
-                    now.to_string()
-                } else {
-                    created_at
-                },
-                updated_at: now.to_string(),
-                ..WorkItem::default()
-            };
-            write_work_item(db, dest_key, &item)?;
-            db.execute(
-                "UPDATE coordinator_board_items SET removedAt = ?4, updatedAt = ?4 \
-                 WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
-                params![source_key.0, source_key.1, old_num, now],
-            )
-            .map_err(sql_error)?;
-        }
-        out.push(json!({
-            "from": format!("B{old_num}"),
-            "to": new_ref,
-            "title": title_trimmed,
-            "status": status,
-            "requests": 0,
-            "steps": 0,
-            "links": links.len(),
-            "linkUrls": links,
-            "asks": [],
-            "threads": if tsid.is_empty() { Vec::<String>::new() } else { vec![tsid] },
-            "legacyBoard": true,
-        }));
-    }
-    Ok(out)
+    Ok(())
 }
 
-fn plural(n: usize, singular: &str) -> String {
-    if n == 1 {
-        format!("1 {singular}")
-    } else {
-        format!("{n} {singular}s")
-    }
-}
-
-fn esc_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn is_safe_href(raw: &str) -> bool {
-    let lower = raw.trim().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://")
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_import_summary_html(
-    page_title: &str,
-    source_title: &str,
-    source_ref: &str,
-    source_version: &str,
-    work_items: &[Value],
-    threads: &[Value],
-    approvals: &[Value],
-    todos: &[Value],
-    forms: &[Value],
-    pages: &[Value],
-    coming_pages: &[Value],
-    suggestions: &[Value],
-    reminders: &[Value],
-    statuses: &[Value],
-    skipped_sleeping: &[Value],
-    left_resolved_or_closed: usize,
-    skipped_policy: &Value,
-    warnings: &[String],
-) -> String {
-    let mut chips = Vec::new();
-    if !work_items.is_empty() {
-        chips.push(plural(work_items.len(), "work item"));
-    }
-    if !threads.is_empty() {
-        chips.push(plural(threads.len(), "thread"));
-    }
-    if !approvals.is_empty() {
-        chips.push(plural(approvals.len(), "approval"));
-    }
-    let ping_count = todos.len() + forms.len();
-    if ping_count > 0 {
-        chips.push(plural(ping_count, "open ping"));
-    }
-    if !pages.is_empty() {
-        chips.push(plural(pages.len(), "Live page"));
-    }
-    if !coming_pages.is_empty() {
-        chips.push(plural(coming_pages.len(), "coming page"));
-    }
-    if !suggestions.is_empty() {
-        chips.push(plural(suggestions.len(), "suggestion"));
-    }
-    if !reminders.is_empty() {
-        chips.push(plural(reminders.len(), "reminder"));
-    }
-    chips.push("0 rules copied".to_string());
-
-    let mut sections = String::new();
-
-    if !work_items.is_empty() {
-        sections.push_str(&format!(
-            "  <section class=\"imp-sec\">\n    <h2>Work items ({})</h2>\n    <ul class=\"imp-list\">\n",
-            work_items.len()
-        ));
-        for item in work_items {
-            let to = item["to"].as_str().unwrap_or("");
-            let from = item["from"].as_str().unwrap_or("");
-            let title = item["title"].as_str().unwrap_or("");
-            let status = item["status"].as_str().unwrap_or("");
-            let mut meta_parts = vec![format!("{to} (was {from})"), status.to_string()];
-            if let Some(asks) = item["asks"].as_array().filter(|a| !a.is_empty()) {
-                let tags: Vec<String> = asks
-                    .iter()
-                    .filter_map(|a| {
-                        let t = a["tag"].as_str()?;
-                        match a["fromTag"].as_str() {
-                            Some(old) => Some(format!("{t} (was {old})")),
-                            None => Some(t.to_string()),
-                        }
-                    })
-                    .collect();
-                if !tags.is_empty() {
-                    meta_parts.push(format!("asks: {}", tags.join(", ")));
-                }
-            }
-            let links_html = item["linkUrls"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(|u| {
-                            if is_safe_href(u) {
-                                format!(
-                                    " <a href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
-                                    esc_html(u),
-                                    esc_html(u)
-                                )
-                            } else {
-                                format!(" <code>{}</code>", esc_html(u))
-                            }
-                        })
-                        .collect::<String>()
-                })
-                .unwrap_or_default();
-            sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{}</span>{}</li>\n",
-                esc_html(title),
-                esc_html(&meta_parts.join(" · ")),
-                links_html,
-            ));
-        }
-        sections.push_str("    </ul>\n  </section>\n");
-    }
-
-    if !threads.is_empty() {
-        sections.push_str(&format!(
-            "  <section class=\"imp-sec\">\n    <h2>Threads relinked ({})</h2>\n    <ul class=\"imp-list\">\n",
-            threads.len()
-        ));
-        for th in threads {
-            let title = th["title"].as_str().unwrap_or("");
-            let tref = th["ref"].as_str().unwrap_or("");
-            let st = th["state"].as_str().unwrap_or("");
-            let mut extra = vec![st.to_string()];
-            if th["remote"].as_bool() == Some(true) {
-                extra.push("remote".to_string());
-            }
-            if th["unreported"].as_bool() == Some(true) {
-                extra.push("unreported".to_string());
-            }
-            if th["needsApproval"].as_bool() == Some(true) {
-                extra.push("waiting on approval".to_string());
-            }
-            sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{} · <code>{}</code></span></li>\n",
-                esc_html(title),
-                esc_html(&extra.join(" · ")),
-                esc_html(tref),
-            ));
-        }
-        sections.push_str("    </ul>\n  </section>\n");
-    }
-
-    if !todos.is_empty() || !forms.is_empty() {
-        sections.push_str(&format!(
-            "  <section class=\"imp-sec\">\n    <h2>Open asks and pings ({})</h2>\n    <ul class=\"imp-list\">\n",
-            todos.len() + forms.len()
-        ));
-        for td in todos {
-            let tag = td["tag"].as_str().unwrap_or("");
-            let title = td["title"].as_str().unwrap_or("");
-            let label = match td["fromTag"].as_str() {
-                Some(old) => format!("{tag} (was {old})"),
-                None => tag.to_string(),
-            };
-            sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{}</span></li>\n",
-                esc_html(title),
-                esc_html(&label),
-            ));
-        }
-        for form in forms {
-            let tag = form["tag"].as_str().unwrap_or("");
-            let title = form["title"].as_str().unwrap_or("");
-            sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{} · inline form</span></li>\n",
-                esc_html(title),
-                esc_html(tag),
-            ));
-        }
-        sections.push_str("    </ul>\n  </section>\n");
-    }
-
-    if !pages.is_empty() || !coming_pages.is_empty() {
-        sections.push_str(&format!(
-            "  <section class=\"imp-sec\">\n    <h2>Live pages ({})</h2>\n    <ul class=\"imp-list\">\n",
-            pages.len() + coming_pages.len()
-        ));
-        for pg in pages {
-            let title = pg["title"].as_str().unwrap_or("");
-            let url = pg["url"].as_str().unwrap_or("");
-            let kind = pg["kind"].as_str().unwrap_or("status");
-            let mut tags_label = if kind == "questions" {
-                let tags: Vec<&str> = pg["tags"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                if tags.is_empty() {
-                    "question page".to_string()
-                } else {
-                    format!("questions: {}", tags.join(", "))
-                }
-            } else {
-                "unread status".to_string()
-            };
-            if let Some(remapped) = pg["retagged"].as_array().filter(|r| !r.is_empty()) {
-                let pairs: Vec<String> = remapped
-                    .iter()
-                    .filter_map(|r| {
-                        Some(format!("{} -> {}", r["from"].as_str()?, r["to"].as_str()?))
-                    })
-                    .collect();
-                if !pairs.is_empty() {
-                    tags_label.push_str(&format!(" · retagged {}", pairs.join(", ")));
-                }
-            }
-            sections.push_str(&format!(
-                "      <li><a href=\"{}\">{}</a> <span class=\"imp-meta\">{}</span></li>\n",
-                esc_html(url),
-                esc_html(title),
-                esc_html(&tags_label),
-            ));
-        }
-        for cp in coming_pages {
-            let title = cp["title"].as_str().unwrap_or("");
-            sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">coming page · moved to In progress</span></li>\n",
-                esc_html(title),
-            ));
-        }
-        sections.push_str("    </ul>\n  </section>\n");
-    }
-
-    if !suggestions.is_empty() {
-        sections.push_str(&format!(
-            "  <section class=\"imp-sec\">\n    <h2>Suggestions added to Later ({})</h2>\n    <ul class=\"imp-list\">\n",
-            suggestions.len()
-        ));
-        for sg in suggestions {
-            let to = sg["to"].as_str().unwrap_or("");
-            let from = sg["from"].as_str().unwrap_or("");
-            let title = sg["title"].as_str().unwrap_or("");
-            let detail = sg["detail"].as_str().unwrap_or("");
-            sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{} · from {}</span><div class=\"imp-detail\">{}</div></li>\n",
-                esc_html(title),
-                esc_html(to),
-                esc_html(from),
-                esc_html(detail),
-            ));
-        }
-        sections.push_str("    </ul>\n  </section>\n");
-    }
-
-    if !reminders.is_empty() {
-        sections.push_str(&format!(
-            "  <section class=\"imp-sec\">\n    <h2>Reminders added to Later ({})</h2>\n    <ul class=\"imp-list\">\n",
-            reminders.len()
-        ));
-        for rm in reminders {
-            let to = rm["to"].as_str().unwrap_or("");
-            let from = rm["from"].as_str().unwrap_or("");
-            let title = rm["title"].as_str().unwrap_or("");
-            let detail = rm["detail"].as_str().unwrap_or("");
-            sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{} · from {}</span><div class=\"imp-detail\">{}</div></li>\n",
-                esc_html(title),
-                esc_html(to),
-                esc_html(from),
-                esc_html(detail),
-            ));
-        }
-        sections.push_str("    </ul>\n  </section>\n");
-    }
-
-    if !statuses.is_empty() {
-        sections.push_str(&format!(
-            "  <section class=\"imp-sec\">\n    <h2>Unread statuses moved ({})</h2>\n    <ul class=\"imp-list\">\n",
-            statuses.len()
-        ));
-        for st in statuses {
-            let to = st["to"].as_str().unwrap_or("");
-            let title = st["title"].as_str().unwrap_or("");
-            sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{}</span></li>\n",
-                esc_html(title),
-                esc_html(to),
-            ));
-        }
-        sections.push_str("    </ul>\n  </section>\n");
-    }
-
-    // Left behind (never copied)
-    let instr_chars = skipped_policy["instructionsCharsSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let rules_skipped = skipped_policy["memoryRulesSkipped"].as_u64().unwrap_or(0);
-    let pb_chars = skipped_policy["playbookOverridesCharsSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let sec_overrides = skipped_policy["sectionOverridesSkipped"]
-        .as_u64()
-        .unwrap_or(0);
-    let goal_skipped = skipped_policy["goalSkipped"].as_bool().unwrap_or(false);
-    let mut left_lines = vec![
-        format!("Standing instructions: skipped ({instr_chars} chars)"),
-        format!("Memory rules: skipped ({rules_skipped} notes)"),
-        format!(
-            "Playbook overrides: skipped ({pb_chars} chars, {sec_overrides} section overrides)"
-        ),
-    ];
-    if goal_skipped {
-        left_lines.push("Coordinator goal: skipped".to_string());
-    }
-    if left_resolved_or_closed > 0 {
-        left_lines.push(format!(
-            "Resolved or closed threads left on {}: {}",
-            source_title, left_resolved_or_closed
-        ));
-    }
-    if !skipped_sleeping.is_empty() {
-        left_lines.push(format!(
-            "Unattached sleeping threads left on {}: {} (re-run with --include-sleeping to move them too)",
-            source_title,
-            skipped_sleeping.len()
-        ));
-    }
-    sections.push_str("  <section class=\"imp-sec imp-muted-sec\">\n    <h2>Not copied</h2>\n    <ul class=\"imp-list\">\n");
-    for line in &left_lines {
-        sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
-    }
-    sections.push_str("    </ul>\n  </section>\n");
-
-    if !warnings.is_empty() {
-        sections.push_str(
-            "  <section class=\"imp-sec\">\n    <h2>Notes</h2>\n    <ul class=\"imp-list\">\n",
-        );
-        for w in warnings {
-            sections.push_str(&format!("      <li>{}</li>\n", esc_html(w)));
-        }
-        sections.push_str("    </ul>\n  </section>\n");
-    }
-
-    let chips_html: String = chips
-        .iter()
-        .map(|c| format!("<span class=\"gx-chip\">{}</span>", esc_html(c)))
-        .collect();
-
-    format!(
-        "<!doctype html>
-<html lang=\"en\">
-<head>
-<meta charset=\"utf-8\">
-<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<meta name=\"ghostex-page\" content=\"v2\">
-<meta name=\"generator\" content=\"ghostex-coordinator-import\">
-<title>{title}</title>
-<style>
-  .imp-sec {{ border-top: 1px solid var(--gx-line); padding-top: 14px; margin-top: 16px; }}
-  .imp-sec h2 {{ font-size: 15px; margin: 0 0 8px; color: var(--gx-fg); }}
-  .imp-list {{ margin: 0; padding-left: 20px; }}
-  .imp-list li + li {{ margin-top: 6px; }}
-  .imp-meta {{ color: var(--gx-muted); font-size: 12.5px; margin-left: 4px; }}
-  .imp-detail {{ color: var(--gx-muted); font-size: 13px; margin-top: 2px; white-space: pre-wrap; }}
-  .imp-muted-sec li {{ color: var(--gx-muted); }}
-</style>
-</head>
-<body>
-<gx-page>
-  <header>
-    <span class=\"gx-eyebrow\">Coordinator import</span>
-    <h1>{title}</h1>
-    <p class=\"gx-lede\">Moved open work from {src_title} ({src_ref}, Coordinator {src_ver}). Instructions, memory rules and playbook overrides were left behind.</p>
-    <div class=\"gx-chips\">{chips_html}</div>
-  </header>
-{sections}</gx-page>
-</body>
-</html>
-",
-        title = esc_html(page_title),
-        src_title = esc_html(source_title),
-        src_ref = esc_html(source_ref),
-        src_ver = esc_html(source_version),
-    )
-}
+#[path = "import/helpers.rs"]
+mod helpers;
+pub use helpers::is_reminder_memory_note;
+use helpers::*;
+#[path = "import/threads.rs"]
+mod threads;

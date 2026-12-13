@@ -90,7 +90,18 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
         }
         "renameSession" => {
             let params = with_resolved_gxserver_session_params(payload, flags)?;
-            rpc::call_gxserver_rpc("/api/updateSession", &params, flags)
+            // Cross-computer renames use the dedicated title-only `/api/renameRemoteSession`
+            // endpoint (in `PEER_ALLOWED_ENDPOINTS`) instead of `/api/updateSession`, reporting
+            // which host handled the rename (GitHub #1604).
+            if flags.string_value("computer").is_some() {
+                rpc::call_gxserver_rpc(
+                    crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT,
+                    &params,
+                    flags,
+                )
+            } else {
+                rpc::call_gxserver_rpc("/api/updateSession", &params, flags)
+            }
         }
         "tagSession" => {
             let payload = resolve_custom_session_tag_for_tag_session(payload, flags)?;

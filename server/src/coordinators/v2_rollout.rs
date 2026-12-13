@@ -176,7 +176,7 @@ pub struct ConvertedOrigin {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct RolloutStore {
+pub(super) struct RolloutStore {
     notice_seen: bool,
     #[serde(default)]
     versions: BTreeMap<String, String>,
@@ -185,14 +185,14 @@ struct RolloutStore {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     queued_options: BTreeMap<String, UpgradeOptions>,
     #[serde(default)]
-    silenced: BTreeMap<String, String>,
+    pub(super) silenced: BTreeMap<String, String>,
     #[serde(default)]
-    converted_to: BTreeMap<String, ConvertedTarget>,
+    pub(super) converted_to: BTreeMap<String, ConvertedTarget>,
     #[serde(default)]
     converted_from: BTreeMap<String, ConvertedOrigin>,
     /// `{ "<projectId>:<sessionId>": "<major.minor>" }`: the release each coordinator is on.
     #[serde(default)]
-    releases: BTreeMap<String, String>,
+    pub(super) releases: BTreeMap<String, String>,
 }
 
 fn map_key(key: &SessionKey) -> String {
@@ -207,7 +207,7 @@ fn parse_map_key(raw: &str) -> Option<SessionKey> {
     Some((pid.to_string(), sid.to_string()))
 }
 
-fn read_store(db: &Connection) -> RolloutStore {
+pub(super) fn read_store(db: &Connection) -> RolloutStore {
     db.query_row(
         "SELECT value FROM metadata WHERE key = ?1",
         [ROLLOUT_METADATA_KEY],
@@ -220,7 +220,7 @@ fn read_store(db: &Connection) -> RolloutStore {
     .unwrap_or_default()
 }
 
-fn write_store(db: &Connection, store: &RolloutStore) -> Result<(), DomainStateError> {
+pub(super) fn write_store(db: &Connection, store: &RolloutStore) -> Result<(), DomainStateError> {
     let payload = serde_json::to_string(store).map_err(|error| DomainStateError {
         code: "internalError",
         message: format!("Could not serialize coordinator v2 rollout state: {error}"),
@@ -1158,7 +1158,14 @@ pub(crate) fn execute_v1_to_v2_conversion(
             ..ConvertedOrigin::default()
         },
     );
-    write_store(db, &store)?;
+    let updated_roles = super::playbook::in_write_transaction(db, |db| {
+        super::role_addresses::verify_local_target_ready(db, repository, &new_key, "coordinator")?;
+        let roles = super::role_addresses::repoint_roles_for_handoff(
+            db, server_id, old_key, server_id, &new_key, None, None,
+        )?;
+        write_store(db, &store)?;
+        Ok(roles)
+    })?;
     super::versions::report_upgraded(&created_session, old_release, new_release);
 
     // Import open work from v1 before renaming the old session so the summary page shows its
@@ -1177,6 +1184,9 @@ pub(crate) fn execute_v1_to_v2_conversion(
             skip_sleeping: options.skip_sleeping,
             no_page: options.no_page,
             no_note: true,
+            include_parked: options.include_sleeping,
+            transfer_pending: true,
+            ..ImportOptions::default()
         };
         match run_coordinator_import(state, db, repository, old_key, &new_key, &import_opts) {
             Ok((mut imp_value, _, remote_threads)) => {
@@ -1311,6 +1321,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
         "version": "v2",
         "release": new_release.to_string(),
         "wasMainTransferred": was_main,
+        "updatedRoles": updated_roles,
         "forcedNow": forced_now,
         "importWork": options.import_work,
         "oldCoordinatorNotified": if options.no_note { "skipped" } else { "pending" },

@@ -15,6 +15,7 @@ mod repair;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
+pub(crate) use fs_ops::{first_placeholder, processes_using, sync_root_of};
 pub(crate) use record::MOVED_FOLDER_SESSION_RUNTIME_KEY;
 pub(crate) use registry::{
     current_for_former, default_root_dir, former_equivalents, path_is_moving, refuse_if_moving,

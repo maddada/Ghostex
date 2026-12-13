@@ -368,6 +368,32 @@ impl AutomationRuntime {
         reminder: &ReminderRecord,
     ) -> Result<(String, String), DomainStateError> {
         let prompt = reminder_prompt(reminder);
+        // If the session that set this reminder handed off to a verified successor (or is a
+        // retired owner), route the reminder to the successor rather than waking a closed copy.
+        let origin_key = (reminder.project_id.clone(), reminder.session_id.clone());
+        if let Some(succ) = crate::coordinators::resolve_verified_successor(
+            db,
+            repository,
+            repository.server_id.as_str(),
+            &origin_key,
+        )
+        .filter(|s| s.same_server)
+        {
+            crate::session_chat_queue::enqueue_session_chat_prompt(
+                db,
+                &succ.project_id,
+                &succ.session_id,
+                &prompt,
+                false,
+            )?;
+            return Ok((succ.project_id, succ.session_id));
+        }
+        if crate::coordinators::is_session_retired_owner(db, &origin_key) {
+            return Err(DomainStateError {
+                code: "targetRetired",
+                message: "The session that set this reminder is retired with no open successor, so it was not woken.".to_string(),
+            });
+        }
         // The session is still there (running, idle or asleep): queue it like a chat message.
         let mut target = repository
             .get_session(&reminder.project_id, &reminder.session_id)?

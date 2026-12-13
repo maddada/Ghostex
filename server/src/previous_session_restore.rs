@@ -43,6 +43,16 @@ const RESTORED_RUNTIME_KEYS: &[&str] = &[
     // CDXC:SessionLinks 2026-10-24 DECISION: User: "when i close a session in the sidebar then i restore it it should keep the links". The restored session is a new row, so its links come along with it: `sessionLinks` (the links that joined by themselves or by hand, the pins, the removed ones, which stay removed, and what was last read about each) and work mode's hand-set `workLinks`. Before this the restored session started with none, and only what its branch or transcript named came back.
     "sessionLinks",
     "workLinks",
+    // CDXC:Sessions 2026-12-13 FIX:
+    // GitHub #1604: restoring an archived GBot chat, coordinator thread, or automation chat must
+    // preserve its GBot ownership (`gbot`), pending NeedsYou items (`sessionNeedsYou`),
+    // automation routing (`automationReportsTo`), coordinator origin (`startedByCoordinator`),
+    // and worktree association (`worktreeSession`), while intentionally omitting `archivedMeta`.
+    "gbot",
+    "sessionNeedsYou",
+    "automationReportsTo",
+    "startedByCoordinator",
+    "worktreeSession",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,6 +201,12 @@ pub fn restore_previous_session(
         db,
         (project_id, session_id),
         (&restored_project, &restored_id),
+    );
+    crate::coordinators::carry_role_addresses_on_restore(
+        db,
+        repository.server_id.as_str(),
+        &(project_id.to_string(), session_id.to_string()),
+        &(restored_project.clone(), restored_id.clone()),
     );
     // A failure here leaves an extra history row and changes nothing else.
     let _ = call(
