@@ -99,6 +99,10 @@ wrap_life_span_handler! {
             let Some(host) = browser.and_then(|browser| browser.host()) else {
                 return;
             };
+            #[cfg(target_os = "macos")]
+            if let Some(context) = host.request_context() {
+                flush_persistent_cookies(&context);
+            }
             unregister_native_view_browser(platform::native_view_ptr(host.window_handle()));
         }
 

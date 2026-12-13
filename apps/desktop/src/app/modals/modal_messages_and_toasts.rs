@@ -372,9 +372,9 @@ impl GhostexGpuiApp {
     /// parity): persist shell state, restore lid-close sleep by stopping the
     /// Keep Awake runtime, stop the app-owned code-server and remote tunnels,
     /// and deliberately never stop gxserver. The remote tunnels close in the
-    /// returned wait, after every Live page saved over them (visual_page_quit.rs). CEF owns the durable Browser-profile store and
-    /// flushes it during the existing CEF shutdown sequence; GPUI does not
-    /// duplicate cookies or site storage in shell state here.
+    /// returned wait, after every Live page saved over them (visual_page_quit.rs).
+    /// CEF owns the Browser store and requests cookie flushes separately on macOS
+    /// (cef/shell/lifecycle.rs). Never copy cookies or site storage into shell state.
     pub(crate) fn flush_gpui_quit_persistence(
         &mut self,
         cx: &mut gpui::Context<Self>,
