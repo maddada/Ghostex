@@ -725,6 +725,10 @@ impl GhostexGpuiApp {
         if current == Some(frame.size) {
             return;
         }
+        // Linux has no native parent view (`window_native_view` is None) but places the popup
+        // relative to its owner by itself, so it moves as well as resizes and stays above the tile.
+        let parent = parent
+            .or(cfg!(all(target_os = "linux", not(ghostex_web))).then_some(std::ptr::null_mut()));
         let moved = parent.is_some_and(|parent| {
             crate::app::native_chat::child_window::move_child_window(popup, parent, frame, cx)
         });
