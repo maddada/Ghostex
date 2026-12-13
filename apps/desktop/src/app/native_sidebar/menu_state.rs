@@ -824,16 +824,23 @@ impl SidebarMenuState {
     }
 
     pub(crate) fn refresh(&mut self, snapshot: &super::model::NativeSidebarSnapshot) {
-        /// What an open row is found by in the new menus: its command, or for the Sort & Filter
-        /// page's Show only tagged row, which opens a submenu and has no command, its label (one
-        /// row of that name in any menu), so its tick follows the tag filters ticked under it.
+        // Keep the order value current even on a saved page behind Back. A choice
+        // submenu has no command of its own, but its first command is stable across picks.
         fn refresh_key(item: &Value) -> Option<String> {
-            match item.get("command") {
-                Some(command) => Some(command.to_string()),
-                None => (item.get("children").is_some()
-                    && item["label"] == ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL)
-                    .then(|| format!("submenu:{}", ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL)),
+            if let Some(command) = item.get("command") {
+                return Some(command.to_string());
             }
+            let children = item.get("children")?.as_array()?;
+            if item["label"] == ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL {
+                return Some(format!(
+                    "submenu:{}",
+                    ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL
+                ));
+            }
+            let command = children.first()?.get("command")?;
+            (item["suffix"].is_string()
+                && ghostex_gx_core::owns_group_working_sessions_command(command))
+            .then(|| format!("choice:{command}"))
         }
         fn collect(value: &Value, items: &mut std::collections::HashMap<String, Value>) {
             match value {
@@ -865,6 +872,9 @@ impl SidebarMenuState {
         /// row (Show only tagged, or a page after Back) draws that row's own copy of its rows.
         fn update(item: &mut Value, current: &std::collections::HashMap<String, Value>) {
             if let Some(updated) = refresh_key(item).and_then(|key| current.get(&key)) {
+                if item.get("children").is_some() && updated["suffix"].is_string() {
+                    item["suffix"] = updated["suffix"].clone();
+                }
                 for key in ["label", "checked", "disabled"] {
                     if let Some(value) = updated.get(key) {
                         item[key] = value.clone();
