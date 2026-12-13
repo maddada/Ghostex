@@ -14,6 +14,7 @@ use super::super::super::store::store_machine_gxserver_rpc;
 use super::editor::DETAIL_INSET;
 use super::list::list_item;
 use super::{AccountsTab, Pane};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, Task, div, px,
@@ -375,8 +376,15 @@ impl AccountsTab {
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(ghostex_i18n::tr("Set up a CLIProxyAPI hub")),
-                    ),
+                            .child(ghostex_i18n::tr(if self.hub_wizard_step_two {
+                                "Create a new hub"
+                            } else {
+                                "Set up a CLIProxyAPI hub"
+                            })),
+                    )
+                    .when(self.hub_wizard_step_two, |row| {
+                        row.child(super::hub_wizard::step_label(p, "Step 2 of 2"))
+                    }),
             )
             .child(text(
                 p,

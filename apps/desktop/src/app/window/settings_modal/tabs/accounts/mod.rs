@@ -23,7 +23,9 @@ mod editor;
 mod guide;
 mod helper_tools;
 mod hub_setup;
+mod hub_wizard;
 mod hubs;
+mod hubs_intro;
 mod list;
 mod manager;
 mod menus;
@@ -138,6 +140,11 @@ pub(crate) struct AccountsTab {
     pub(crate) hub_setup: hub_setup::HubSetup,
     /// A Sign in its result asked for, run once this computer's accounts list the hub.
     pub(crate) pending_hub_sign_in: Option<hub_setup::PendingHubSignIn>,
+    /// Set up a hub's first step (`hub_wizard.rs`): "I already have one" is picked instead of
+    /// Create a new hub.
+    pub(crate) hub_wizard_have: bool,
+    /// The open Set up a hub or Add a hub pane is the wizard's second step, so Back returns to it.
+    pub(crate) hub_wizard_step_two: bool,
     /// The machine whose accounts the page shows (the machine picker's pick); `None` is this
     /// computer. Changing it starts the page over on that machine.
     shown_machine: Option<String>,
@@ -184,6 +191,8 @@ pub(crate) enum Pane {
     AddHub,
     /// Set up a CLIProxyAPI hub on this or a connected computer (`hub_setup.rs`).
     SetUpHub,
+    /// Set up a hub's first step: create a new hub or connect one you run (`hub_wizard.rs`).
+    HubWizard,
     /// A saved CLIProxyAPI hub (its id).
     Hub(String),
     /// One account a hub pools (its row id), read only.
@@ -269,6 +278,8 @@ impl AccountsTab {
             hub_account_remove: None,
             hub_setup: hub_setup::HubSetup::default(),
             pending_hub_sign_in: None,
+            hub_wizard_have: false,
+            hub_wizard_step_two: false,
             commit_inputs: HashSet::new(),
             claude_ai_polling: false,
             pending_reconnect: None,
@@ -607,6 +618,9 @@ impl AccountsTab {
     /// Shows `pane`. Leaving an account saves what its focused field still holds and forgets its
     /// draft, so returning starts fresh; a finished sign-in's flow is dropped too.
     pub(crate) fn select_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        self.hub_wizard_step_two = matches!(pane, Pane::SetUpHub | Pane::AddHub)
+            && (self.pane == Some(Pane::HubWizard)
+                || (self.hub_wizard_step_two && self.pane.as_ref() == Some(&pane)));
         self.reset_navigation(cx);
         if !matches!(pane, Pane::Add(_)) {
             self.install_then_sign_in.clear();
@@ -754,7 +768,7 @@ impl AccountsTab {
             | Pane::Add(provider) => providers.contains(provider),
             Pane::AddPick | Pane::AddUsage(_) | Pane::AddUsagePick => true,
             Pane::AddHub => data.hubs().is_some(),
-            Pane::SetUpHub => true,
+            Pane::SetUpHub | Pane::HubWizard => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
         };

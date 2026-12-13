@@ -478,6 +478,7 @@ impl AccountsTab {
             |page: &mut Self, window, cx| page.open_cliproxy_guide(window, cx),
             cx,
         );
+        let step_two = self.hub_wizard_step_two;
         let set_up_btn = settings_sized_button(
             p,
             "accounts-hub-add-set-up",
@@ -509,9 +510,16 @@ impl AccountsTab {
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(ghostex_i18n::tr("Add a CLIProxyAPI hub")),
+                            .child(ghostex_i18n::tr(if step_two {
+                                "Connect a hub you run"
+                            } else {
+                                "Add a CLIProxyAPI hub"
+                            })),
                     )
-                    .child(set_up_btn)
+                    .when(step_two, |row| {
+                        row.child(super::hub_wizard::step_label(p, "Step 2 of 2"))
+                    })
+                    .when(!step_two, |row| row.child(set_up_btn))
                     .child(guide_btn),
             )
             .child(muted(p, "Point Ghostex at a CLIProxyAPI instance running on your always-on machine. With a management key, Ghostex enables session affinity by default (for prompt caching) and lets you sign in, check status/cooldowns, and remove Claude and Codex accounts here."))

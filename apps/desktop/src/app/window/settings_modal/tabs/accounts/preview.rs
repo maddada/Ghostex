@@ -150,6 +150,20 @@ impl AccountsTab {
                 self.view = AccountsView::Hubs;
                 self.cliproxy_card_collapsed = false;
             }
+            // Set up a hub's wizard: step 1 with each answer picked, then each step 2.
+            "accounts-hub-wizard" => self.pane = Some(Pane::HubWizard),
+            "accounts-hub-wizard-have" => {
+                self.pane = Some(Pane::HubWizard);
+                self.hub_wizard_have = true;
+            }
+            "accounts-hub-wizard-create-step" => {
+                self.pane = Some(Pane::SetUpHub);
+                self.hub_wizard_step_two = true;
+            }
+            "accounts-hub-wizard-have-step" => {
+                self.pane = Some(Pane::AddHub);
+                self.hub_wizard_step_two = true;
+            }
             "accounts-hub-setup" | "accounts-hub-setup-running" | "accounts-hub-setup-done" => {
                 self.preview_hub_setup(&state, cx);
                 self.pane = Some(Pane::SetUpHub);

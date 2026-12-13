@@ -211,6 +211,7 @@ impl AccountsTab {
                     | Pane::HubAccount(_)
                     | Pane::AddHub
                     | Pane::SetUpHub
+                    | Pane::HubWizard
                     | Pane::AddUsage(_)
             )
         );
@@ -330,8 +331,19 @@ impl AccountsTab {
                 back = Some(("Back", Pane::AddUsagePick));
                 self.render_add_usage_pane(p, provider, window, cx)
             }
-            Pane::AddHub => self.render_add_hub_pane(p, window, cx),
-            Pane::SetUpHub => self.render_hub_setup_pane(p, cx),
+            Pane::AddHub => {
+                if self.hub_wizard_step_two {
+                    back = Some(("Back", Pane::HubWizard));
+                }
+                self.render_add_hub_pane(p, window, cx)
+            }
+            Pane::SetUpHub => {
+                if self.hub_wizard_step_two {
+                    back = Some(("Back", Pane::HubWizard));
+                }
+                self.render_hub_setup_pane(p, cx)
+            }
+            Pane::HubWizard => self.render_hub_wizard_pane(p, cx),
             Pane::Hub(id) => match data.hub(id) {
                 Some(hub) => self.render_hub_pane(p, &hub, window, cx),
                 None => div().into_any_element(),
