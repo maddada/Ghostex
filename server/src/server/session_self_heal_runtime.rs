@@ -166,11 +166,11 @@ fn live_session_host_evidence(
                 pid: None,
             });
         }
-        if crate::zmx::zmx_session_daemon_socket_present(zmx_name) == Some(true) {
+        if let Some(pid) = crate::zmx::wmx_endpoint_owner_pid(zmx_name) {
             return Some(LiveHostEvidence {
                 reason: "wmxEndpoint",
                 source: "endpoint",
-                pid: None,
+                pid: Some(i64::from(pid)),
             });
         }
     }

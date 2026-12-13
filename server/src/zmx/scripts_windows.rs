@@ -330,6 +330,7 @@ pub(crate) fn session_directory() -> String {
 pub(crate) fn version_command(program: &str) -> String {
     invocation(program, vec!["version".into()], HashMap::new())
 }
+#[allow(dead_code)]
 pub(crate) fn inspect_command(program: &str, name: &str) -> String {
     simple(program, "inspect", name)
 }

@@ -752,6 +752,14 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::end_stranded_zmx_session_daemons(&stranded_logger, &stranded_server_id);
             });
     }
+    #[cfg(windows)]
+    {
+        let _ = std::thread::Builder::new()
+            .name("gx-prune-wmx".to_string())
+            .spawn(|| {
+                let _ = crate::zmx::prune_stale_wmx_session_files();
+            });
+    }
     // Before the helper starts and replaces the record of which one hosted (tailcat/helper_notice.rs).
     crate::tailcat::helper_notice::snapshot_before_helper_start(&paths);
     let tailcat_started_pre_gate = crate::cloud_boxes::box_mode::boot::devices_ticket_names().is_some();
