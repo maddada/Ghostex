@@ -7,24 +7,28 @@ use super::view::HERMES_WEB_URL;
 use crate::app::helpers::*;
 use crate::*;
 
+/// The one-use sign-in link `hermes webapp --no-open` prints, when `text` is exactly one: the local
+/// gateway's own address (`HERMES_WEB_URL`, so no other host or port), its launch path and a
+/// non-empty ticket, all printable ASCII.
+fn hermes_launch_link(text: &str) -> Option<&str> {
+    let link = text.trim();
+    let fragment = link
+        .strip_prefix(HERMES_WEB_URL)?
+        .strip_prefix("webapp/launch#ticket=")?;
+    let ticket = fragment.split('&').next().unwrap_or_default();
+    let ticket_ok = !ticket.is_empty()
+        && ticket
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    (ticket_ok && fragment.bytes().all(|b| b.is_ascii_graphic())).then_some(link)
+}
+
 impl GhostexGpuiApp {
     /// CDXC:Extensions 2026-12-13 WHY:
     /// Running Hermes Webapp can restart the user's gateway. Let the user launch it and supply the short-lived link explicitly. Keep the ticket out of the saved view definition.
     fn paste_hermes_launch_link(&mut self, cx: &mut gpui::Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
-        let link = text.as_deref().map(str::trim).filter(|link| {
-            link.strip_prefix(HERMES_WEB_URL)
-                .and_then(|path| path.strip_prefix("webapp/launch#ticket="))
-                .is_some_and(|fragment| {
-                    let ticket = fragment.split('&').next().unwrap_or_default();
-                    !ticket.is_empty()
-                        && ticket
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                        && !fragment.contains(char::is_whitespace)
-                })
-        });
-        let Some(link) = link else {
+        let Some(link) = text.as_deref().and_then(hermes_launch_link) else {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Copy a local Hermes sign-in link",
@@ -49,7 +53,10 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// The bar above the Hermes Web page: Hermes' logo and name, Paste sign-in link and the command
+    /// that prints the link on the left, Reload on the right (the bar Codex Web shares).
     pub(super) fn render_hermes_web_bar(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
+        let muted: Hsla = chrome_color(0xb7b7b7, 0x525252).into();
         let leading = h_flex()
             .min_w_0()
             .gap(px(8.0))
@@ -83,7 +90,13 @@ impl GhostexGpuiApp {
                         }),
                     ),
             )
-            .child(div().min_w_0().truncate().child("hermes webapp --no-open"));
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(muted)
+                    .child("hermes webapp --no-open"),
+            );
         self.render_web_toolbar(
             WebPlace::Hermes,
             "hermes-web-bar",

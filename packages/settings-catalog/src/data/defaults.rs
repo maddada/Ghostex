@@ -231,6 +231,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("claudeWebHidden", J::Bool(true)),
     // CDXC:Extensions 2026-12-11 DECISION: Codex Web is off by default, like Claude (official_extensions.rs).
     ("codexWebHidden", J::Bool(true)),
+    // CDXC:Extensions 2026-12-13 DECISION: Hermes Web is off by default, like Claude (official_extensions.rs).
     ("hermesWebHidden", J::Bool(true)),
     // CDXC:Extensions 2026-11-09 DECISION: Grok is off by default, like Claude (official_extensions.rs).
     ("grokWebHidden", J::Bool(true)),

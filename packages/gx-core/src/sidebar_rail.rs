@@ -112,6 +112,8 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "claude",
     "grok",
     "codexWeb",
+    // Like Claude, Grok and Codex Web: pinned, but drawn only while its built-in extension is on
+    // (CDXC:Extensions 2026-12-13 in packages/settings-catalog/src/data/official_extensions.rs).
     "hermesWeb",
     "remote",
     "usage",

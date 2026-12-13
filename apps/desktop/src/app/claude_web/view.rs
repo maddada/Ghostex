@@ -84,10 +84,16 @@ pub(crate) fn codex_web_view() -> GpuiCustomView {
     }
 }
 
-/// CDXC:Extensions 2026-12-13 DECISION:
-/// User: add the Hermes Desktop web app the same way as Codex Web. Hermes serves the workspace on the local gateway and handles profile selection inside the page.
+/// Hermes Web's browser profile: its sign-in to the local gateway, never the workspace's browsing
+/// data. Hermes picks its own profiles inside the page.
+pub(crate) const HERMES_WEB_PROFILE: &str = "workspace-hermes-web";
+
+/// Where the Hermes Web page opens: the Hermes gateway's default local address. The saved view
+/// holds only this, never a sign-in link (claude_web/hermes.rs).
 pub(crate) const HERMES_WEB_URL: &str = "http://127.0.0.1:9120/";
 
+/// The Hermes web workspace is the same built-in view in every project (CDXC:Extensions
+/// 2026-12-13 in packages/settings-catalog/src/data/official_extensions.rs).
 pub(crate) fn hermes_web_view() -> GpuiCustomView {
     let place = super::place::WebPlace::Hermes;
     GpuiCustomView {

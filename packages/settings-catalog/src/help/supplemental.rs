@@ -597,7 +597,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Built-in",
         title: "Turn off Hermes Web",
-        subtitle: "Hide Hermes Web and its sidebar rail button. The extension starts off. Turning it off leaves Hermes bots and the Hermes gateway running.",
+        subtitle: "Turn off Hermes Web: the sidebar rail button and the Hermes Web view, which shows the Hermes Desktop workspace from your local Hermes gateway. Off by default; its sign-in is kept, and Hermes bots and the gateway are not affected.",
         options: &[],
         user_only: false,
     },

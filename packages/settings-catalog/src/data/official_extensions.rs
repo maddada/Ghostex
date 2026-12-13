@@ -470,11 +470,14 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("Codex Web")),
     ]),
+    // CDXC:Extensions 2026-12-13 DECISION:
+    // User (W420, merging community PR #1616): Hermes Web must "work just like the claude.ai embed one". So it is a built-in, off by default (`hermesWebHidden`, default on = hidden), pinned on the rail by default like Claude, Grok and Codex Web (drawn only while it is on), takes the sessions column's place with Claude's takeover, has the same bar with Reload on the right, and keeps its sign-in in a browser profile of its own. Off removes the rail button and the view; the sign-in is kept. Only the sign-in differs: Hermes has no saved accounts, so the bar's Paste sign-in link loads the one-use link `hermes webapp --no-open` prints. Ghostex never runs that command itself, because it can restart the user's Hermes gateway.
+    // SEE-ALSO: apps/desktop/src/app/claude_web/hermes.rs (the bar and the sign-in link), apps/desktop/src/app/claude_web/place.rs.
     J::Obj(&[
         (
             "description",
             J::Str(
-                "Open the local Hermes Desktop workspace from the sidebar rail. Run hermes webapp --no-open and paste the one-use sign-in link in Hermes Web.",
+                "The local Hermes Desktop workspace inside Ghostex, opened from the sidebar rail. Run hermes webapp --no-open and paste its one-use sign-in link in the bar above the page.",
             ),
         ),
         ("category", J::Str("features")),
