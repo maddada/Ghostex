@@ -1399,6 +1399,11 @@ fn transfer_thread_owner(
             "The thread's owner changed. Refresh the handoff.",
         ));
     }
+    if server.is_none() {
+        // Invalidate even an unactivated reservation. A remote thread can
+        // share the same project and session IDs with a local one.
+        crate::coordinators::task_wait::cancel(&thread.0, &thread.1);
+    }
     Ok(())
 }
 

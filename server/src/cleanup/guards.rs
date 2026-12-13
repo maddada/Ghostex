@@ -107,6 +107,9 @@ pub(crate) fn inspect_session_protection(
     let mut protected_reasons: Vec<String> = Vec::new();
     let mut held_reasons: Vec<String> = Vec::new();
     let mut dependencies: Vec<String> = Vec::new();
+    if crate::coordinators::task_wait::detail(project_id, session_id).is_some() {
+        protected_reasons.push("activeTaskWait".into());
+    }
 
     // Never close a process based only on an idle snapshot. Sleeping sessions
     // retain their chat and do not require terminating a provider.

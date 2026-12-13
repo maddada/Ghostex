@@ -47,6 +47,24 @@ pub(super) fn transfer(
             .map(|s| session_display_title(s, &thread.session_id))
             .unwrap_or_else(|| thread.session_id.clone());
         let t_ref = create_global_session_ref(server_id, &thread.project_id, &thread.session_id);
+        // A verified wait belongs to the worker under its current owner.
+        // Leave the link in place until the task finishes and resume reconciles it.
+        if options.handoff_id.is_some()
+            && crate::coordinators::task_wait::detail(&thread.project_id, &thread.session_id)
+                .is_some()
+        {
+            receipt.blocked.push(ReceiptEntry {
+                kind: "thread".into(),
+                id: t_ref,
+                title: t_title,
+                state: Some("waiting".into()),
+                reason: "activeTaskWait".into(),
+                owner: source_ref.clone(),
+                recoverable: true,
+                target_ref: None,
+            });
+            continue;
+        }
         let is_attached = attached_threads.contains(&(
             String::new(),
             thread.project_id.clone(),

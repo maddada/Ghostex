@@ -717,8 +717,8 @@ pub(crate) async fn handle_role_handoff_http(
                      params![source_key.0,source_key.1,chrono::Utc::now().timestamp_millis()-86400000],|r|r.get(0)).map_err(sql_error)?;
                 if sending {return Err(forbidden("The original chat has an unconfirmed delivery. Settle it before committing."));}
                 let previous=receipt_from(&rec.receipt_json)?;
-                if previous.blocked.iter().any(|r| matches!(r.reason.as_str(),"peerOffline"|"peerSyncPending"|"pendingOriginalDelivery")){
-                    return Err(forbidden("Settle pending deliveries and offline peers, then resume before committing."));
+                if previous.blocked.iter().any(|r| matches!(r.reason.as_str(),"peerOffline"|"peerSyncPending"|"pendingOriginalDelivery"|"activeTaskWait")){
+                    return Err(forbidden("Settle pending deliveries, waits and offline peers, then resume before committing."));
                 }
                 // Reconcile again under the same write transaction as the cutover.
                 // A message, report or question may have arrived after the last transfer.
