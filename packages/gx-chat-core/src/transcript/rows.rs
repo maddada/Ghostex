@@ -120,6 +120,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // The settled turns are reused when they still stand (`transcript/settled.rs`); otherwise the
     // list is settled afresh and built on that, which makes the same list as the whole build, and
     // only a list that cannot be settled is built whole.
+    let mut fallback_scope = None;
     let reused = state
         .transcript_view
         .settled
@@ -127,9 +128,14 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         .and_then(|settled| crate::transcript::settled::build(state, settled, context, &mut cache))
         .or_else(|| {
             let scope = presentation::scope(state, &state.transcript_view);
-            crate::transcript::settled::settle(state, context, &mut cache, &scope).and_then(
-                |settled| crate::transcript::settled::build(state, settled, context, &mut cache),
-            )
+            let built = crate::transcript::settled::settle(state, context, &mut cache, &scope)
+                .and_then(|settled| {
+                    crate::transcript::settled::build(state, settled, context, &mut cache)
+                });
+            if built.is_none() {
+                fallback_scope = Some(scope);
+            }
+            built
         });
     let (projection, settled_rows) = match reused {
         Some((projection, rows, settled)) => {
@@ -137,7 +143,8 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
             (projection, rows)
         }
         None => {
-            let scope = presentation::scope(state, &state.transcript_view);
+            let scope = fallback_scope
+                .unwrap_or_else(|| presentation::scope(state, &state.transcript_view));
             let projection = presentation::build_scope(&scope, context, &mut cache);
             state.transcript_view.settled = None;
             (projection, Vec::new())
@@ -147,7 +154,6 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // The rail rides in the same result object as the items in `NativeChatPresentation.update`, so
     // it is produced by this pass and stored on its owner's state.
     state.extras.minimap = projection.minimap;
-    let lone_turn = !state.messages.has_more && prompt_count(&state.messages.composed) == 1;
     let view = &mut state.transcript_view;
     let mut items = projection.items;
     let shown = inputs.worked_line_shown;
@@ -157,6 +163,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         if !shown {
             return label;
         }
+        let lone_turn = !state.messages.has_more && is_lone_turn(&state.messages.composed);
         let heading = if lone_turn { "Worked" } else { "Previous turn" };
         without_worked_time(&mut items, &id, heading)
             .filter(|group| group != "Worked")
@@ -272,15 +279,18 @@ fn without_worked_time(
     Some(previous)
 }
 
-/// How many prompts opened a turn: an OMP wake-up's turn continues the prompt's run, so it does
-/// not count.
-fn prompt_count(rows: &[crate::state::ChatRow]) -> usize {
+/// Whether exactly one prompt opened a turn (short-circuits at two so streaming refreshes never
+/// scan the whole transcript). An OMP wake-up's turn continues the prompt's run, so it does not
+/// count.
+fn is_lone_turn(rows: &[crate::state::ChatRow]) -> bool {
     rows.iter()
         .filter(|row| {
             crate::transcript::turns::opens_turn(row)
                 && !crate::transcript::turns::is_omp_wake_kind(row)
         })
+        .take(2)
         .count()
+        == 1
 }
 
 /// How long the bar above the chat box shows a finished turn's "Worked for" line, in ms.
