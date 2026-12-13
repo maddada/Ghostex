@@ -101,4 +101,4 @@ CREATE TABLE IF NOT EXISTS cleanup_scope_grants (
 CREATE INDEX IF NOT EXISTS idx_cleanup_scope_grants_active
     ON cleanup_scope_grants(granteeRole, scopeKind, revokedAt);
 
-PRAGMA user_version = 104;
+PRAGMA user_version = 103;
