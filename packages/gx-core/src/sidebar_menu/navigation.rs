@@ -457,7 +457,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         if active.is_some() {
             children.push(MenuItem::row(
                 "Don't Keep Awake",
-                "square-minus",
+                "moon",
                 MenuCommand::command(message::stop_keep_awake()),
             ));
         }
