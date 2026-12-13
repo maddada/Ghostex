@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread;
@@ -126,6 +127,7 @@ struct MachineState {
 struct MachineEntry {
     state: MachineState,
     handle: Option<MachineHandle>,
+    connected: Arc<AtomicBool>,
 }
 
 /// Every machine's chat socket. Dropping it stops every thread.
@@ -179,6 +181,13 @@ impl ChatStreams {
         self.send(machine_id, Command::Refresh(key));
     }
 
+    /// Whether `machine_id`'s chat WebSocket is currently open and serving subscriptions.
+    pub fn is_connected(&self, machine_id: &str) -> bool {
+        self.machines
+            .get(machine_id)
+            .is_some_and(|entry| entry.connected.load(Ordering::Acquire))
+    }
+
     /// Stops following a conversation. The machine's socket closes with its last follower.
     pub fn unfollow(&mut self, machine_id: &str, project_id: &str, session_id: &str) {
         if let Some(entry) = self.machines.get_mut(machine_id) {
@@ -208,6 +217,7 @@ impl ChatStreams {
             self.sink.clone(),
             self.backlog.clone(),
             &entry.state,
+            entry.connected.clone(),
         ) {
             entry.handle = Some(handle);
         }
@@ -229,6 +239,7 @@ fn spawn(
     sink: InboundSink,
     backlog: Arc<InboundBacklog>,
     state: &MachineState,
+    connected: Arc<AtomicBool>,
 ) -> Option<MachineHandle> {
     let (commands, receiver) = mpsc::channel();
     #[cfg(unix)]
@@ -264,6 +275,7 @@ fn spawn(
         followers,
         endpoint: state.endpoint.clone(),
         catalog_revision: None,
+        connected,
         attempts: 0,
     };
     if let Err(error) = thread::Builder::new()
@@ -342,6 +354,8 @@ struct Link {
     /// Last `catalogRevision` admitted to the host for this machine, sent on reconnect so
     /// `gxserver` skips resending an unchanged model catalog.
     catalog_revision: Option<String>,
+    /// True while a WebSocket connection for this machine is open and serving frames.
+    connected: Arc<AtomicBool>,
     /// Failed or dropped connections in a row, reset on every successful open.
     attempts: usize,
 }
@@ -379,7 +393,9 @@ impl Link {
             ) {
                 Ok(mut socket) => {
                     self.attempts = 0;
+                    self.connected.store(true, Ordering::Release);
                     let end = self.serve(&mut socket, compress);
+                    self.connected.store(false, Ordering::Release);
                     // Best effort: gxserver drops a vanished client's followers either way.
                     let _ = socket.close(None);
                     let _ = socket.flush();
@@ -855,7 +871,7 @@ fn connect(
     deflate: bool,
     catalog_revision: Option<&str>,
 ) -> Result<WebSocket<Counted>, ConnectFailure> {
-    let url = wire::events_url_with_options(&endpoint.base_url, deflate, catalog_revision)
+    let url = wire::events_url_with_options(&endpoint.base_url, deflate, catalog_revision, true)
         .ok_or(ConnectFailure::Other)?;
     let authority = endpoint
         .base_url

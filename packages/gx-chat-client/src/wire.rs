@@ -172,6 +172,7 @@ pub(crate) fn subscribe_message(
         session_id: key.1.clone(),
         limit: Some(limit),
         resume,
+        coordinator_threads_patch: Some(true),
     })
     .unwrap_or_default()
 }
@@ -195,11 +196,14 @@ pub(crate) fn reconnect_delay_ms(attempts: usize) -> u64 {
 /// When `deflate` is true (remote native links), appends `encoding=deflate` so daemons with
 /// `linkCompression` send deflated binary frames; older daemons ignore the parameter and send
 /// plain text frames. When `catalog_revision` is set, appends `catalogRevision=<rev>` so daemons
-/// with `modelCatalogRevision` skip resending an unchanged catalog.
+/// with `modelCatalogRevision` skip resending an unchanged catalog. When `cut_tool_outputs` is
+/// true, appends `toolOutputs=cut` so long tool outputs are trimmed to head+facts+tail and fetched
+/// lazily via `readSessionChatToolOutput` when opened; older daemons ignore the parameter.
 pub(crate) fn events_url_with_options(
     base_url: &str,
     deflate: bool,
     catalog_revision: Option<&str>,
+    cut_tool_outputs: bool,
 ) -> Option<String> {
     let base = base_url.trim().trim_end_matches('/');
     let rest = base
@@ -221,6 +225,9 @@ pub(crate) fn events_url_with_options(
     }) {
         url.push_str("&catalogRevision=");
         url.push_str(revision);
+    }
+    if cut_tool_outputs {
+        url.push_str("&toolOutputs=cut");
     }
     Some(url)
 }

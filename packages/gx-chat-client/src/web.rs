@@ -97,6 +97,13 @@ impl ChatStreams {
         }
     }
 
+    /// Whether `machine_id`'s chat WebSocket is currently open and serving subscriptions.
+    pub fn is_connected(&self, machine_id: &str) -> bool {
+        self.machines
+            .get(machine_id)
+            .is_some_and(|machine| machine.borrow().open)
+    }
+
     /// Stops following a conversation. The socket closes with its last follower.
     pub fn unfollow(&mut self, machine_id: &str, project_id: &str, session_id: &str) {
         let Some(machine) = self.machines.get(machine_id) else {
@@ -198,6 +205,7 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
         &state.endpoint.base_url,
         false,
         state.catalog_revision.as_deref(),
+        true,
     ) else {
         return;
     };
