@@ -352,27 +352,49 @@ impl Render for GhostexGpuiApp {
                 Escape -> TitlebarDropdownCancel binding dispatches from
                 wherever focus currently is.
                 */
-                this.key_context(TITLEBAR_DROPDOWN_KEY_CONTEXT)
-                    .capture_any_mouse_down(cx.listener(
-                        |app, event: &MouseDownEvent, window, cx| {
-                            let outside_popup_menu_trigger =
-                                app.titlebar_popup_menu.as_ref().is_some_and(|state| {
-                                    !state.trigger_bounds.contains(&event.position)
-                                });
-                            let outside_extension_trigger =
-                                app.titlebar_extension_popup.as_ref().is_some_and(|state| {
-                                    !state.trigger_bounds.contains(&event.position)
-                                });
-                            let outside_extension_popup = app
-                                .titlebar_extension_popup_bounds(window)
-                                .is_some_and(|bounds| !bounds.contains(&event.position));
-                            if outside_popup_menu_trigger {
-                                app.close_gpui_titlebar_popup(None, window, cx);
-                            } else if outside_extension_trigger && outside_extension_popup {
-                                app.close_titlebar_extension_popup(window, cx);
-                            }
-                        },
-                    ))
+                let this = this.key_context(TITLEBAR_DROPDOWN_KEY_CONTEXT);
+                let dismiss = cx.listener(|app, event: &MouseDownEvent, window, cx| {
+                    let outside_popup_menu_trigger = app
+                        .titlebar_popup_menu
+                        .as_ref()
+                        .is_some_and(|state| !state.trigger_bounds.contains(&event.position));
+                    let outside_extension_trigger = app
+                        .titlebar_extension_popup
+                        .as_ref()
+                        .is_some_and(|state| !state.trigger_bounds.contains(&event.position));
+                    let outside_extension_popup = app
+                        .titlebar_extension_popup_bounds(window)
+                        .is_some_and(|bounds| !bounds.contains(&event.position));
+                    if outside_popup_menu_trigger {
+                        app.close_gpui_titlebar_popup(None, window, cx);
+                    } else if outside_extension_trigger && outside_extension_popup {
+                        app.close_titlebar_extension_popup(window, cx);
+                    }
+                });
+                if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications) {
+                    // CDXC:Notifications 2026-12-13 WHY: capture_any_mouse_down still requires
+                    // root hover. The chat input and other occluding children hide that hitbox.
+                    // Listen in window capture before the chat handles the same press. The bell
+                    // keeps its toggle, and the dropdown's own window never enters this path.
+                    this.child(
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |_, _, window, _| {
+                                window.on_mouse_event(
+                                    move |event: &MouseDownEvent, phase, window, cx| {
+                                        if phase == gpui::DispatchPhase::Capture {
+                                            dismiss(event, window, cx);
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .size_0(),
+                    )
+                } else {
+                    this.capture_any_mouse_down(dismiss)
+                }
             })
             .when(
                 self.sidebar_drag.is_some()
