@@ -53,33 +53,114 @@ impl BootReads {
 
 /// Reads everything the chat needs at boot for one session.
 ///
+/// All 16 point reads and 2 prefix scans execute inside one batched storage pass (with global
+/// singletons served from memory after the first boot), instead of 18 sequential SQLite queries.
 /// Every read that fails is treated as "nothing stored", which is what the TypeScript's `catch`
 /// around each accessor did; the caller counts the refusals and tests [`BootReads::all_refused`].
 pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> ComposerBootRead {
-    keep_status_line_for_existing_users(now_ms, errors);
-    let client_id = client_id(now_ms, errors);
-    let stored = load("drafts", session_key, now_ms, errors).map(|raw| decode_stored_draft(&raw));
+    let keys: [(&str, &str); 16] = [
+        ("statusLineDefault", ""),
+        ("chatClient", ""),
+        ("drafts", session_key),
+        ("modelCatalog", ""),
+        ("claudeContext", ""),
+        ("codexContext", ""),
+        ("cursorContext", ""),
+        ("hermesContext", ""),
+        ("piContext", ""),
+        ("basicContext", ""),
+        ("notices", session_key),
+        ("summary", session_key),
+        ("verbose", session_key),
+        ("simple", session_key),
+        ("quietView", session_key),
+        ("viewSync", session_key),
+    ];
+    let scans: [(&str, &str); 2] = [
+        ("sessionOptions", session_key),
+        ("modelOutbox", session_key),
+    ];
+
+    let (mut values, mut scan_rows, batch_failed) = match storage::read_batch(&keys, &scans, now_ms)
+    {
+        Ok(batch) => {
+            errors.attempts += batch.backend_ops;
+            (batch.values, batch.scans, false)
+        }
+        Err(_) => {
+            // Preserve `BootReads::all_refused()` when client storage is completely unavailable.
+            let ops = keys.len() + scans.len();
+            errors.attempts += ops;
+            errors.errors += ops;
+            (vec![None; keys.len()], vec![Vec::new(); scans.len()], true)
+        }
+    };
+
+    let non_empty = |slot: Option<String>| slot.filter(|raw| !raw.is_empty());
+
+    let status_line_default = non_empty(values[0].take());
+    let stored_client_id = non_empty(values[1].take());
+    let stored_draft = non_empty(values[2].take());
+    let model_catalog_raw = non_empty(values[3].take());
+    let mut claude_raw = non_empty(values[4].take());
+    let mut codex_raw = non_empty(values[5].take());
+    let mut cursor_raw = non_empty(values[6].take());
+    let mut hermes_raw = non_empty(values[7].take());
+    let mut pi_raw = non_empty(values[8].take());
+    let mut basic_raw = non_empty(values[9].take());
+    let notices_raw = non_empty(values[10].take());
+    let summary_raw = non_empty(values[11].take());
+    let verbose_raw = non_empty(values[12].take());
+    let simple_raw = non_empty(values[13].take());
+    let quiet_view_raw = non_empty(values[14].take());
+    let view_sync_raw = non_empty(values[15].take());
+
+    if !batch_failed && status_line_default.is_none() {
+        keep_status_line_for_existing_users(
+            stored_client_id.is_some(),
+            [
+                &mut claude_raw,
+                &mut codex_raw,
+                &mut cursor_raw,
+                &mut hermes_raw,
+                &mut pi_raw,
+                &mut basic_raw,
+            ],
+            now_ms,
+            errors,
+        );
+    }
+
+    let client_id = match stored_client_id {
+        Some(stored) => stored,
+        None => mint_client_id(now_ms, errors),
+    };
+    let stored = stored_draft.map(|raw| decode_stored_draft(&raw));
     let entry = entry_with_version(stored.as_ref());
-    let model_catalog = parse(load("modelCatalog", "", now_ms, errors));
-    let claude_context = parse(load("claudeContext", "", now_ms, errors));
-    let codex_context = parse(load("codexContext", "", now_ms, errors));
-    let cursor_context = parse(load("cursorContext", "", now_ms, errors));
-    let hermes_context = parse(load("hermesContext", "", now_ms, errors));
-    let pi_context = parse(load("piContext", "", now_ms, errors));
-    let basic_context = parse(load("basicContext", "", now_ms, errors));
-    let dismissed_notice = parse(load("notices", session_key, now_ms, errors));
-    let summary_mode = decode_summary(load("summary", session_key, now_ms, errors).as_deref());
-    let verbose_override = decode_verbose(load("verbose", session_key, now_ms, errors).as_deref());
-    let simple_override = decode_verbose(load("simple", session_key, now_ms, errors).as_deref());
-    let quiet_view = decode_verbose(load("quietView", session_key, now_ms, errors).as_deref());
-    let view_sync = parse(load("viewSync", session_key, now_ms, errors));
+    let model_catalog = parse(model_catalog_raw);
+    let claude_context = parse(claude_raw);
+    let codex_context = parse(codex_raw);
+    let cursor_context = parse(cursor_raw);
+    let hermes_context = parse(hermes_raw);
+    let pi_context = parse(pi_raw);
+    let basic_context = parse(basic_raw);
+    let dismissed_notice = parse(notices_raw);
+    let summary_mode = decode_summary(summary_raw.as_deref());
+    let verbose_override = decode_verbose(verbose_raw.as_deref());
+    let simple_override = decode_verbose(simple_raw.as_deref());
+    let quiet_view = decode_verbose(quiet_view_raw.as_deref());
+    let view_sync = parse(view_sync_raw);
+
+    let model_outbox_rows = scan_rows.pop().unwrap_or_default();
+    let option_rows = scan_rows.pop().unwrap_or_default();
+
     ComposerBootRead {
         session_key: session_key.to_string(),
         client_id,
         entry,
         next_version: next_draft_version(),
-        option_states: scoped("sessionOptions", session_key, now_ms, errors),
-        model_outboxes: scoped("modelOutbox", session_key, now_ms, errors),
+        option_states: scoped_from_rows(option_rows, session_key),
+        model_outboxes: scoped_from_rows(model_outbox_rows, session_key),
         model_catalog,
         chat_settings: serde_json::to_value(chat_settings()).unwrap_or(Value::Null),
         context_preferences: json!({
@@ -322,13 +403,17 @@ pub(super) fn chat_settings() -> ChatSettings {
 /// because an id is compared and stored but never parsed. A refused write is counted and the
 /// in-memory id is used anyway, which is what the TypeScript's `catch` does for private mode.
 pub(super) fn client_id(now_ms: i64, errors: &mut BootReads) -> String {
+    if let Some(stored) = load("chatClient", "", now_ms, errors) {
+        return stored;
+    }
+    mint_client_id(now_ms, errors)
+}
+
+fn mint_client_id(now_ms: i64, errors: &mut BootReads) -> String {
     let key = StorageKey {
         store: "chatClient".to_string(),
         suffix: String::new(),
     };
-    if let Some(stored) = load("chatClient", "", now_ms, errors) {
-        return stored;
-    }
     let created = format!(
         "gx-{}{}",
         base36(u64::from_be_bytes(
@@ -350,31 +435,24 @@ pub(super) fn client_id(now_ms: i64, errors: &mut BootReads) -> String {
 ///
 /// CDXC:SessionChatDetectedOptions 2026-11-09 DECISION:
 /// User: "let's please disable showing the status line below the chat composer for claude/codex/etc by default for new users (nothing pinned there in statusline config). keep people's configs as they are tho". An unsaved record used to mean the recommended pins, so everyone who never opened the editor sees that line today and would lose it when the default became empty. Someone who used the chat before has this computer's chat client id (it is minted on a chat's first boot, before this change existed); a new install has none yet, so it gets the empty default. The `statusLineDefault` record says this ran, so a new user who pins something later, or clears everything, is never mistaken for an old one. It lives in client storage with the records it protects: the desktop's database, the web page's own storage and (the phone's twin, `src/chat/rust/boot.ts`) the phone's, so each keeps its own people's lines and no computer's choice reaches another. A refused read or write leaves the marker unwritten and the next chat boot tries again; a record the person already saved is never overwritten.
-fn keep_status_line_for_existing_users(now_ms: i64, errors: &mut BootReads) {
-    if load("statusLineDefault", "", now_ms, errors).is_some() {
-        return;
-    }
-    let existing = load("chatClient", "", now_ms, errors).is_some();
+fn keep_status_line_for_existing_users(
+    existing: bool,
+    mut slots: [&mut Option<String>; 6],
+    now_ms: i64,
+    errors: &mut BootReads,
+) {
     let mut complete = true;
     if existing {
-        for agent in ContextDetailsAgent::ALL {
-            let key = context_preferences_key(agent);
-            let Some(absent) = (match storage::read(&key, now_ms) {
-                Ok(stored) => Some(stored.is_none_or(|raw| raw.is_empty())),
-                Err(_) => None,
-            }) else {
-                complete = false;
+        for (agent, slot) in ContextDetailsAgent::ALL.into_iter().zip(slots.iter_mut()) {
+            if slot.is_some() {
                 continue;
-            };
-            if absent
-                && storage::write(
-                    &key,
-                    Some(&serialize_preferences(&recommended_preferences(agent))),
-                    now_ms,
-                )
-                .is_err()
-            {
+            }
+            let key = context_preferences_key(agent);
+            let serialized = serialize_preferences(&recommended_preferences(agent));
+            if storage::write(&key, Some(&serialized), now_ms).is_err() {
                 complete = false;
+            } else {
+                **slot = Some(serialized);
             }
         }
     }
@@ -472,20 +550,13 @@ pub(super) fn next_draft_version() -> Value {
 /// session key itself or start with `<sessionKey>#`, and hand back the part after the store's own
 /// prefix. The `#` scope is how one session's pills are remembered per worktree or per draft agent,
 /// so a session with scopes whose unscoped row alone was read opened on another scope's options.
-fn scoped(store: &str, session_key: &str, now_ms: i64, errors: &mut BootReads) -> Value {
-    errors.attempt();
-    let rows = match storage::scan(store, session_key, now_ms) {
-        Ok(rows) => rows,
-        Err(_) => {
-            errors.refused();
-            return Value::Object(Map::new());
-        }
-    };
+fn scoped_from_rows(rows: Vec<(String, String)>, session_key: &str) -> Value {
     let mut states = Map::new();
+    let scoped_prefix = format!("{session_key}#");
     for (suffix, raw) in rows {
         // The scan is a prefix scan, so a sibling session whose key merely starts with this one's
         // (`p:s` against `p:s2`) would come back too. Only the key itself and its `#` scopes count.
-        if suffix != session_key && !suffix.starts_with(&format!("{session_key}#")) {
+        if suffix != session_key && !suffix.starts_with(&scoped_prefix) {
             continue;
         }
         if let Ok(value) = serde_json::from_str::<Value>(&raw) {

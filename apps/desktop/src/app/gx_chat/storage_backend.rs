@@ -7,16 +7,18 @@
 //! service. The GPUI web build has its own file of this name, over the page's
 //! `packages/client-storage`.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ghostex_client_storage::RecordWrite;
 
 use crate::app::gx_store::{
-    RecordRead, RecordStore, read_record_raw, remove_record, scan_record_raw, write_record,
+    RecordRead, RecordStore, read_record_raw, remove_record, scan_record_raw, scan_record_raw_on,
+    write_record,
 };
 
-use super::storage::{Backend, RecordBounds};
+use super::storage::{Backend, BatchReadResult, BatchReadSpec, BatchScanSpec, RecordBounds};
 
 /// How often one store's refused or failed writes are written to the log while they keep coming.
 const FAILED_WRITE_LOG_INTERVAL: Duration = Duration::from_secs(60);
@@ -69,6 +71,125 @@ pub(super) fn scan(
     now_ms: i64,
 ) -> Result<Vec<(String, String)>, &'static str> {
     scan_record_raw(record_store(bounds), prefix, now_ms)
+}
+
+/// Reads multiple rows and prefix scans inside one shared read-connection lock and batched
+/// `WHERE key IN (...)` queries, matching the semantics of individual [`read`] and [`scan`] calls.
+pub(super) fn read_batch(
+    reads: &[BatchReadSpec],
+    scans: &[BatchScanSpec],
+    now_ms: i64,
+) -> Result<BatchReadResult, &'static str> {
+    crate::app::gx_store::with_read_connection(|connection| {
+        let mut values: Vec<Option<String>> = vec![None; reads.len()];
+
+        let mut local_indices: Vec<usize> = Vec::new();
+        let mut record_indices: Vec<(usize, RecordBounds)> = Vec::new();
+        for (index, spec) in reads.iter().enumerate() {
+            match spec.backend {
+                Backend::Local => local_indices.push(index),
+                Backend::Records(bounds) => record_indices.push((index, bounds)),
+            }
+        }
+
+        if !local_indices.is_empty() {
+            let placeholders = in_placeholders(local_indices.len());
+            let sql = format!("SELECT key, value FROM preferences WHERE key IN ({placeholders})");
+            let mut statement = connection.prepare_cached(&sql).map_err(|_| "query")?;
+            let params: Vec<&dyn rusqlite::ToSql> = local_indices
+                .iter()
+                .map(|&idx| &reads[idx].name as &dyn rusqlite::ToSql)
+                .collect();
+            let mut by_key: HashMap<String, String> = HashMap::with_capacity(local_indices.len());
+            let rows = statement
+                .query_map(rusqlite::params_from_iter(params), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|_| "query")?;
+            for row in rows {
+                let (key, value) = row.map_err(|_| "query")?;
+                by_key.insert(key, value);
+            }
+            for &idx in &local_indices {
+                if let Some(value) = by_key.get(&reads[idx].name) {
+                    values[idx] = Some(value.clone());
+                }
+            }
+        }
+
+        if !record_indices.is_empty() {
+            let placeholders = in_placeholders(record_indices.len());
+            let sql = format!("SELECT key, value FROM records WHERE key IN ({placeholders})");
+            let mut statement = connection.prepare_cached(&sql).map_err(|_| "read")?;
+            let params: Vec<&dyn rusqlite::ToSql> = record_indices
+                .iter()
+                .map(|&(idx, _)| &reads[idx].name as &dyn rusqlite::ToSql)
+                .collect();
+            let mut by_key: HashMap<String, String> = HashMap::with_capacity(record_indices.len());
+            let rows = statement
+                .query_map(rusqlite::params_from_iter(params), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|_| "read")?;
+            for row in rows {
+                let (key, value) = row.map_err(|_| "read")?;
+                by_key.insert(key, value);
+            }
+            for &(idx, bounds) in &record_indices {
+                if let Some(text) = by_key.get(&reads[idx].name) {
+                    values[idx] = decode_record_raw(text, bounds, now_ms);
+                }
+            }
+        }
+
+        let mut scan_results = Vec::with_capacity(scans.len());
+        for scan in scans {
+            scan_results.push(scan_record_raw_on(
+                connection,
+                record_store(scan.bounds),
+                &scan.prefix,
+                now_ms,
+            )?);
+        }
+
+        Ok(BatchReadResult {
+            values,
+            scans: scan_results,
+        })
+    })
+}
+
+fn in_placeholders(count: usize) -> String {
+    let mut out = String::with_capacity(count * 3);
+    for i in 1..=count {
+        if i > 1 {
+            out.push(',');
+        }
+        use std::fmt::Write as _;
+        let _ = write!(out, "?{i}");
+    }
+    out
+}
+
+/// Decodes one `records.value` JSON blob into its `raw` string, enforcing `max_age_ms` the exact
+/// same way `ghostex_client_storage::read_record` does.
+fn decode_record_raw(text: &str, bounds: RecordBounds, now_ms: i64) -> Option<String> {
+    let row = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    let raw = row.get("raw")?.as_str()?;
+    if bounds.max_age_ms.is_some_and(|limit| {
+        let updated_at = row
+            .get("updatedAt")
+            .and_then(|value| {
+                value
+                    .as_i64()
+                    .or_else(|| value.as_f64().map(|number| number as i64))
+            })
+            .unwrap_or_default();
+        now_ms - updated_at > limit
+    }) {
+        return None;
+    }
+    Some(raw.to_string())
 }
 
 /// Writes one row, or removes it when `value` is `None`.

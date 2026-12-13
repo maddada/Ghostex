@@ -82,50 +82,59 @@ pub(crate) fn scan_record_raw(
     prefix: &str,
     now_ms: i64,
 ) -> Result<Vec<(String, String)>, &'static str> {
+    with_read_connection(|connection| scan_record_raw_on(connection, store, prefix, now_ms))
+}
+
+/// Same as [`scan_record_raw`], reusing an already-held read connection so callers batching
+/// multiple reads and scans pay only one pool lock.
+pub(crate) fn scan_record_raw_on(
+    connection: &Connection,
+    store: RecordStore,
+    prefix: &str,
+    now_ms: i64,
+) -> Result<Vec<(String, String)>, &'static str> {
     let upper = prefix_successor(prefix);
-    with_read_connection(|connection| {
-        let mut statement = match &upper {
-            Some(_) => connection.prepare_cached(
-                "SELECT key, value FROM records WHERE +store=?1 AND key>=?2 AND key<?3",
-            ),
-            None => connection.prepare_cached("SELECT key, value FROM records WHERE store=?1"),
-        }
+    let mut statement = match &upper {
+        Some(_) => connection.prepare_cached(
+            "SELECT key, value FROM records WHERE +store=?1 AND key>=?2 AND key<?3",
+        ),
+        None => connection.prepare_cached("SELECT key, value FROM records WHERE store=?1"),
+    }
+    .map_err(|_| "read")?;
+    let bind: Vec<&dyn rusqlite::ToSql> = match &upper {
+        Some(upper) => vec![&store.id, &prefix, upper],
+        None => vec![&store.id],
+    };
+    let rows = statement
+        .query_map(rusqlite::params_from_iter(bind), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|_| "read")?;
-        let bind: Vec<&dyn rusqlite::ToSql> = match &upper {
-            Some(upper) => vec![&store.id, &prefix, upper],
-            None => vec![&store.id],
-        };
-        let rows = statement
-            .query_map(rusqlite::params_from_iter(bind), |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(|_| "read")?;
-        let mut found = Vec::new();
-        for row in rows {
-            let (key, value) = row.map_err(|_| "read")?;
-            if !key.starts_with(prefix) {
-                continue;
-            }
-            let Ok(row) = serde_json::from_str::<serde_json::Value>(&value) else {
-                continue;
-            };
-            let Some(raw) = row.get("raw").and_then(serde_json::Value::as_str) else {
-                continue;
-            };
-            let updated_at = row
-                .get("updatedAt")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default();
-            if store
-                .max_age_ms
-                .is_some_and(|limit| now_ms - updated_at > limit)
-            {
-                continue;
-            }
-            found.push((key, raw.to_string()));
+    let mut found = Vec::new();
+    for row in rows {
+        let (key, value) = row.map_err(|_| "read")?;
+        if !key.starts_with(prefix) {
+            continue;
         }
-        Ok(found)
-    })
+        let Ok(row) = serde_json::from_str::<serde_json::Value>(&value) else {
+            continue;
+        };
+        let Some(raw) = row.get("raw").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let updated_at = row
+            .get("updatedAt")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or_default();
+        if store
+            .max_age_ms
+            .is_some_and(|limit| now_ms - updated_at > limit)
+        {
+            continue;
+        }
+        found.push((key, raw.to_string()));
+    }
+    Ok(found)
 }
 
 /// The first key that sorts after every key starting with `prefix`, under SQLite's BINARY

@@ -9,7 +9,7 @@
 
 use wasm_bindgen::prelude::*;
 
-use super::storage::{Backend, RecordBounds};
+use super::storage::{Backend, BatchReadResult, BatchReadSpec, BatchScanSpec, RecordBounds};
 
 #[wasm_bindgen(inline_js = r#"
 export function chat_storage_get(store, key) {
@@ -61,6 +61,26 @@ pub(super) fn scan(
             Some((key, raw))
         })
         .collect())
+}
+
+/// Reads multiple rows and prefix scans from the page's in-memory hydrated storage.
+pub(super) fn read_batch(
+    reads: &[BatchReadSpec],
+    scans: &[BatchScanSpec],
+    now_ms: i64,
+) -> Result<BatchReadResult, &'static str> {
+    let mut values = Vec::with_capacity(reads.len());
+    for spec in reads {
+        values.push(read(spec.store_id, spec.backend, &spec.name, now_ms)?);
+    }
+    let mut scan_results = Vec::with_capacity(scans.len());
+    for spec in scans {
+        scan_results.push(scan(spec.bounds, &spec.prefix, now_ms)?);
+    }
+    Ok(BatchReadResult {
+        values,
+        scans: scan_results,
+    })
 }
 
 /// Writes one row, or removes it when `value` is `None`. A write the store's bounds refuse throws

@@ -274,7 +274,15 @@ fn start(state: &mut ChatState, config: &StartConfig, context: &ChatContext) -> 
     }
     let request_id = state.core.allocate_request_id();
     state.session.boot_read_request = Some(request_id);
+    // Overlap `Effect::Subscribe` with `ReadComposerBoot` and `ReadRetainedSnapshot` so the
+    // WebSocket subscription frame leaves immediately instead of waiting on local storage.
+    let limit = state.messages.limit;
+    state.session.boot_subscribed_limit = Some(limit);
     vec![
+        Effect::Subscribe {
+            limit,
+            catalog: true,
+        },
         Effect::ReadComposerBoot { request_id },
         crate::session::persistence::read_at_boot(),
     ]
@@ -288,7 +296,17 @@ pub fn restart_boot(state: &mut ChatState) -> Vec<Effect> {
     }
     let request_id = state.core.allocate_request_id();
     state.session.boot_read_request = Some(request_id);
-    vec![Effect::ReadComposerBoot { request_id }]
+    let mut effects = Vec::with_capacity(2);
+    if state.session.boot_subscribed_limit.is_none() {
+        let limit = state.messages.limit;
+        state.session.boot_subscribed_limit = Some(limit);
+        effects.push(Effect::Subscribe {
+            limit,
+            catalog: true,
+        });
+    }
+    effects.push(Effect::ReadComposerBoot { request_id });
+    effects
 }
 
 /// `start`'s own `.catch`: the transcript is emptied and the document becomes the error state.
@@ -300,7 +318,11 @@ pub fn restart_boot(state: &mut ChatState) -> Vec<Effect> {
 fn boot_failed(state: &mut ChatState, error: &str) -> Vec<Effect> {
     state.session.boot_read_request = None;
     state.core.boot_error = Some(error.to_string());
-    Vec::new()
+    if state.session.boot_subscribed_limit.take().is_some() {
+        vec![Effect::Unsubscribe]
+    } else {
+        Vec::new()
+    }
 }
 
 /// The boot read answered: adopt the client id and the cached transcript, then subscribe and seed.
@@ -457,18 +479,26 @@ pub fn boot_read(
         .timers
         .arm_interval(TIMER_STALL, context.now_ms, STALL_CHECK_INTERVAL_MS as f64);
 
+    let already_subscribed = state.session.boot_subscribed_limit.take();
     let seed = if config.light_seed {
         crate::session::reads::issue_light_seed(state, context)
     } else {
         issue_read(state, context, ReadKind::Seed, None)
     };
-    vec![
-        Effect::Subscribe {
+    let mut effects = Vec::with_capacity(2);
+    match already_subscribed {
+        Some(subscribed_limit) if state.messages.limit <= subscribed_limit => {}
+        Some(_) => effects.push(Effect::Subscribe {
+            limit: state.messages.limit,
+            catalog: false,
+        }),
+        None => effects.push(Effect::Subscribe {
             limit: state.messages.limit,
             catalog: true,
-        },
-        seed,
-    ]
+        }),
+    }
+    effects.push(seed);
+    effects
 }
 
 /// One accepted frame.
