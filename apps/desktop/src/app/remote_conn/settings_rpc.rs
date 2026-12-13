@@ -17,6 +17,7 @@ use crate::{GhostexGpuiApp, shared_settings};
 /// `includeDesktopControl` switches.
 fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
     Some(match path {
+        "/api/executorSetup" => &["action", "serverId"],
         "/api/agentCliMaintenance" => &["action", "agentId", "operation", "methodId"],
         "/api/managedTools" => &[
             "action",
@@ -139,6 +140,14 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
     let params = params.as_object()?;
     if Value::Object(params.clone()).to_string().len() > GPUI_REMOTE_GXSERVER_PARAMS_MAX_BYTES {
         return None;
+    }
+    if path == "/api/executorSetup" {
+        match params.get("action")?.as_str()? {
+            "check" if params.len() == 1 => {}
+            "install" | "signIn"
+                if params.len() == 2 && !params.get("serverId")?.as_str()?.is_empty() => {}
+            _ => return None,
+        }
     }
     let accounts = path == "/api/agentAccounts";
     if accounts
@@ -295,6 +304,14 @@ impl GhostexGpuiApp {
         cx.spawn(async move |_, cx| {
             let result = background
                 .spawn(async move {
+                    // Use this desktop's existing system prompt. No presence flag or new
+                    // credential goes to the computer, which still requires its owner session.
+                    if path == "/api/executorSetup" && params["action"] != "check" {
+                        let action = if params["action"] == "install" { "Install Executor" } else { "Sign in to Executor" };
+                        let server = params["serverId"].as_str().unwrap_or_default();
+                        ghostex_owner_keys::confirm_presence(&format!("{action} on {name} ({server})"))
+                            .map_err(|error| format!("Could not confirm on this device. {error}"))?;
+                    }
                     match gpui_remote_gxserver_post_typed_operation(&target, &path, &params, timeout)
                     {
                         Ok((status_code, body)) => {
