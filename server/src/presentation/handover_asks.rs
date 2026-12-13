@@ -118,10 +118,7 @@ fn insert_cached(key: &str, entry: RememberedReply) {
 }
 
 /// The entry kept for `key`, else `read`'s entry, kept when it found a message.
-fn remembered_entry(
-    key: &str,
-    read: impl FnOnce() -> Option<String>,
-) -> Option<RememberedReply> {
+fn remembered_entry(key: &str, read: impl FnOnce() -> Option<String>) -> Option<RememberedReply> {
     if let Ok(cache) = cache().lock() {
         if let Some(answer) = cache.answers.get(key) {
             return Some(answer.clone());
