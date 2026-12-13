@@ -849,6 +849,10 @@ fn build_row(
         // Its terminal ended and Ghostex could not restart it (session_self_heal.rs).
         row["detail"] = json!(detail);
         row["stuck"] = json!(true);
+    } else if let Some(detail) = super::task_wait::detail(&thread.project_id, &thread.session_id)
+        .filter(|_| wait_info.is_none() && state != ThreadState::Waiting)
+    {
+        row["detail"] = json!(detail);
     } else if state == ThreadState::Working {
         if let Some(quiet) = super::stall::session_quiet(&thread.project_id, &thread.session_id)
             .filter(|quiet| quiet.stalled)

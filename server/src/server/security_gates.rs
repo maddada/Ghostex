@@ -37,6 +37,18 @@ pub(crate) fn gate(
     request_id: &str,
     body: &Value,
 ) -> Option<RoutedResponse> {
+    if endpoint_path == crate::coordinators::task_wait::ENDPOINT {
+        let own = matches!(caller, Principal::Session { .. })
+            && read_domain_rpc_params(body)
+                .is_ok_and(|params| !session_token_names_another_session(caller, &params));
+        if !own {
+            return Some(forbidden(
+                endpoint_path,
+                request_id,
+                "Only a local session can wait on its own task.",
+            ));
+        }
+    }
     // A GBot API chat takes input from the owner's devices only (`api_chat_refused`), whoever asks.
     if SESSION_INPUT_ROUTES.contains(&endpoint_path) {
         if let Ok(params) = read_domain_rpc_params(body) {

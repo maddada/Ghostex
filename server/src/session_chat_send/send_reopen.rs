@@ -106,6 +106,7 @@ pub(crate) async fn handle_send_session_chat_message_from(
                 }
             }
             if let Some(key) = &target {
+                crate::coordinators::task_wait::cancel(&key.0, &key.1);
                 crate::server::request_report_retry(key);
                 // A lead's message to a session linked to it: the turn it starts is owed a report
                 // (CDXC:LeadLinks 2026-11-20 in agents/lead_links/mod.rs).

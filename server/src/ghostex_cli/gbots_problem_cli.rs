@@ -157,6 +157,14 @@ pub(crate) fn run_problem(rest: &[String], flags: &Flags) -> CliResult<()> {
             for problem in &problems {
                 print_problem(problem);
             }
+            for wait in answer["waits"].as_array().into_iter().flatten() {
+                println!(
+                    "{} · {} · {}",
+                    text(wait, "botId"),
+                    text(wait, "sessionId"),
+                    text(wait, "detail")
+                );
+            }
         }
         _ => {
             let problem = &answer["problem"];

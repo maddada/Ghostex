@@ -180,6 +180,15 @@ impl IdleWatch {
             self.checked_at = Some(now);
             self.reason = idle_wait_reason(session, thread, turn_open, &mut self.path);
         }
+        if matches!(
+            self.reason,
+            Some(IdleWaitReason::Queued(_) | IdleWaitReason::TurnCutOff)
+        ) {
+            super::task_wait::cancel(&thread.project_id, &thread.session_id);
+        } else if super::task_wait::active(session) {
+            self.hold(now);
+            return None;
+        }
         // A job that still runs hands the thread its result itself.
         let reason = self
             .reason
@@ -254,6 +263,9 @@ pub fn session_idle_reason(
     let queued = queued_harness_rows(session, path);
     if queued > 0 {
         return Some(IdleWaitReason::Queued(queued));
+    }
+    if !turn_open && super::task_wait::active(session) {
+        return Some(IdleWaitReason::JobRunning);
     }
     let background_runs =
         crate::presentation::session_background_work_detected_at(session).is_some();

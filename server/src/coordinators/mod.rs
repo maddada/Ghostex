@@ -64,6 +64,7 @@ mod state;
 mod stop_guard;
 mod stopped_by_restart;
 mod subagent_output;
+pub(crate) mod task_wait;
 mod thread_messages;
 mod thread_reads;
 mod thread_rules;

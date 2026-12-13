@@ -104,6 +104,7 @@ pub mod skills;
 mod spaceo_heal;
 pub mod tailcat;
 pub mod tailcat_tunnel;
+mod task_wait;
 mod team;
 mod team_slack;
 mod theme_cli;
@@ -345,6 +346,11 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
                 _ => 0,
             },
         );
+    }
+    // The child's flags belong to it, including --help and --computer.
+    if command_name == "wait" {
+        task_wait::run(&args)?;
+        return Ok(exit_code());
     }
     if !is_known_command(command_name) {
         if launchers::is_existing_bare_path_argument(command_name) {

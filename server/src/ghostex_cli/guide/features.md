@@ -1837,7 +1837,14 @@ where they are while you open, change and close views.
   nudge; its board card shows a red "Not moving" chip too. While this computer
   is offline (or the agent's API does not answer) the 8 minutes stop: nothing is
   nudged, reported or marked not moving, and the clock starts again once the
-  network is back. A "not moving" or "idle" report that waited in the
+  network is back. A local coordinator thread or GBot chat can run
+  `ghostex wait --for 2h "PR 42 checks" -- gh pr checks 42 --watch` in a
+  background tool. Its quiet reminders pause while that child runs, for up
+  to 8 hours. The chat row and `ghostex gbots problem list` show the reason
+  and deadline. The tool gets the exit status. New input, Stop,
+  `ghostex wait cancel`, loss of supervision or expiry ends the wait and
+  stops the watcher. Real alerts and requests for approval still appear.
+  A "not moving" or "idle" report that waited in the
   coordinator's queue (for example while its input box could not be read) is
   dropped instead of delivered late when the thread has since moved on,
   finished, or been closed or marked done. The queue checks waiting reports from

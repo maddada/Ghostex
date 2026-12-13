@@ -125,6 +125,7 @@ pub(crate) fn run(
             let all = params.get("all").and_then(Value::as_bool) == Some(true);
             let rows = list_problems(db, !all, 50)?;
             Ok(json!({
+                "waits":crate::coordinators::task_wait::bots(),
                 "problems": rows.iter().map(|row| summary(state, db, row)).collect::<Vec<_>>(),
             }))
         }

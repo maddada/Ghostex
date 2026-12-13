@@ -611,6 +611,7 @@ pub(crate) fn chat_summary(server_id: &str, session: &Value) -> Value {
         "sessionId": session_id,
         "globalRef": crate::ids::create_global_session_ref(chat_server, &project_id, &session_id),
         "title": text("title"),
+        "taskWait": crate::coordinators::task_wait::detail(&project_id,&session_id),
         "openedBy": chat_of(session).map(|(_, by)| by).unwrap_or("user"),
         "state": crate::presentation::session_attributes::effective_lifecycle_state(session),
         "createdAt": text("createdAt"),
