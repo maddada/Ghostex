@@ -175,7 +175,9 @@ pub fn detect_session_chat_selection(
                 SessionChatOptionAgent::Codex => {
                     if found.model.is_none() && found.effort.is_none() {
                         if let Some(mut selection) = match_codex_segment(segment) {
-                            if codex_plan_mode {
+                            if codex_plan_mode
+                                || codex_plan_in_shortcuts(&scanned_lines[index + 1..])
+                            {
                                 selection.mode = Some(codex_plan_mode_choice());
                             }
                             found = selection;
@@ -547,6 +549,26 @@ fn acp_terminal_notice(
         notice.detected_at = created_at.to_string();
     }
     Some(notice)
+}
+
+/// CDXC:AgentScreenDetection 2026-12-13 WHY:
+/// Codex 0.177.3 can put Plan on the shortcuts row below the model, with a warning to its
+/// right. Otherwise the map switches mode but Ghostex retries /plan and reports Off. Accept
+/// only the final row immediately after a recognized model and the exact shortcuts prefix.
+fn codex_plan_in_shortcuts(after_model: &[String]) -> bool {
+    let [line] = after_model else {
+        return false;
+    };
+    let line = line.trim_start();
+    let shortcuts = line.strip_prefix("← for agents · ").unwrap_or(line);
+    let Some(status) = shortcuts.strip_prefix("? for shortcuts  ") else {
+        return false;
+    };
+    let marker = status.split('·').next().unwrap_or_default().trim();
+    matches!(
+        marker,
+        "Plan mode (shift+tab to cycle)" | "Plan mode (⇧tab to cycle)"
+    )
 }
 
 /// Bottom-most Codex composer prompt row (`›` or `»`), so footer detection never climbs into chat
