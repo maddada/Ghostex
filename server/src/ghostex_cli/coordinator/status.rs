@@ -99,6 +99,9 @@ fn thread_line(thread: &Value) -> String {
         "" => "(untitled)",
         title => title,
     };
+    if let Some(detail) = thread["taskWait"].as_str() {
+        return format!("  {:<6} {title}  {detail}", short_ref(thread));
+    }
     let mut line = format!("  {state:<8} {:<6} {}", short_ref(thread), title);
     match state {
         "working" => {

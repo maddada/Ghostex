@@ -920,6 +920,7 @@ pub(super) async fn route_sessions_http(
         | "/api/linkCoordinatorThread"
         | "/api/unlinkCoordinatorThread"
         | "/api/setCoordinatorThreadResolved"
+        | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
         | "/api/coordinatorThreadTitleReminder"
         | "/api/coordinatorBoard"

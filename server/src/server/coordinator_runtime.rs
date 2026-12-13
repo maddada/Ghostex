@@ -2081,6 +2081,19 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
         // round nudges the thread before the coordinator hears of it.
         let mut stall_last_row = None;
         let mut stall_nudge = None;
+        // Quiet reports can wait behind another delivery. Never mute a real result
+        // or cut-off turn. Those end the wait and take the usual recovery path.
+        if matches!(
+            &report.kind,
+            ReportKind::Stalled { .. } | ReportKind::IdleWaiting { .. }
+        ) && coordinators::task_wait::detail(
+            &report.thread.project_id,
+            &report.thread.session_id,
+        )
+        .is_some()
+        {
+            continue;
+        }
         if let ReportKind::Stalled { due } = &report.kind {
             if crate::session_self_heal::daemon_lost(
                 &report.thread.project_id,

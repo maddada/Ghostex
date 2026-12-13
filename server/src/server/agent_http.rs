@@ -343,6 +343,7 @@ pub(crate) fn dispatch_agent_http_blocking(
                     &params,
                     "updateAgentActivity",
                 ) {
+                    crate::coordinators::task_wait::cancel(&target.project_id, &target.session_id);
                     crate::session_chat_returned_prompt::schedule_session_chat_returned_prompt_detection(
                         state,
                         &target,
@@ -389,6 +390,7 @@ pub(crate) fn dispatch_agent_http_blocking(
                 && crate::session_parking::is_user_prompt_submit_hook_event(&params)
             {
                 if let Some((project_id, session_id)) = presentation_session.as_ref() {
+                    crate::coordinators::task_wait::cancel(project_id, session_id);
                     if let Err(error) = crate::session_parking::unpark_session_after_user_message(
                         &repository,
                         &state.paths.app_config_dir,

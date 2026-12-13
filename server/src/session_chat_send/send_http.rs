@@ -786,6 +786,7 @@ pub(crate) fn record_session_chat_interrupt(
     target: &SessionChatSendTarget,
     request_id: &str,
 ) {
+    crate::coordinators::task_wait::cancel(&target.project_id, &target.session_id);
     let non_acp_antigravity_active =
         !crate::acp::session_is_acp(&target.session) && antigravity_turn_active(&target.session);
     // The interrupt is an Escape as far as the activity state machine is

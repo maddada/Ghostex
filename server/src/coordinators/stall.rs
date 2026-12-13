@@ -190,7 +190,7 @@ impl StallWatch {
             *self = Self::new(now);
         }
         self.run = Some(run);
-        if crate::network_status::session_offline(session) {
+        if crate::network_status::session_offline(session) || super::task_wait::active(session) {
             self.hold(now);
             return None;
         }

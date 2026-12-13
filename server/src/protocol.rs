@@ -646,6 +646,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/linkCoordinatorThread"
         | "/api/unlinkCoordinatorThread"
         | "/api/setCoordinatorThreadResolved"
+        | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
         // A thread's card and wait, for its coordinator on another computer (coordinators/
         // remote_relay.rs): ids, bounded card text and the saved accounts' names.

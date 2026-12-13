@@ -648,6 +648,7 @@ pub fn handle_session_chat_queue_endpoint(
                 .unwrap_or(&prompt);
             insert_prompt(&mut value, enriched);
             transaction.commit().map_err(sql_error)?;
+            crate::coordinators::task_wait::cancel(&project_id, &session_id);
             (value, true)
         }
         "/api/updateSessionChatQueuedPrompt" => {

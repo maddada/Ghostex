@@ -35,6 +35,7 @@ pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/linkCoordinatorThread",
     "/api/unlinkCoordinatorThread",
     "/api/setCoordinatorThreadResolved",
+    super::task_wait::ENDPOINT,
     "/api/renameCoordinatorThread",
     "/api/coordinatorThreadTitleReminder",
     "/api/checkAgentSessionWrite",
@@ -640,6 +641,19 @@ pub fn handle_coordinator_endpoint(
             Ok(CoordinatorEndpointOutput {
                 result: json!({ "changed": changed, "thread": view, "stoppedThreads": stopped_threads }),
                 changed_sessions: vec![thread_key],
+            })
+        }
+        super::task_wait::ENDPOINT => {
+            let key = required_ids(params, "projectId", "sessionId")?;
+            let result = super::task_wait::handle(repository, &key, params)?;
+            let changed_sessions = if params.get("op").and_then(Value::as_str) == Some("poll") {
+                vec![]
+            } else {
+                vec![key]
+            };
+            Ok(CoordinatorEndpointOutput {
+                result,
+                changed_sessions,
             })
         }
         "/api/renameCoordinatorThread" => {
@@ -1381,6 +1395,12 @@ pub fn thread_view(
         if state == ThreadState::Waiting {
             if let Some(prompt) = super::state::waiting_prompt(session) {
                 view["waitingFor"] = json!(prompt.summary);
+            }
+        }
+        if matches!(state, ThreadState::Working | ThreadState::Finished) {
+            if let Some(wait) = super::task_wait::detail(&thread.project_id, &thread.session_id) {
+                view["taskWait"] = json!(wait);
+                return Ok(view);
             }
         }
         // Times to judge a long step by (issue #427): when this working stint began, when its
