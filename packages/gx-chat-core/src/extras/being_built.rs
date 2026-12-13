@@ -187,6 +187,16 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "dotLabel": dot_label,
         // A click anywhere on the row: the user's message the page was asked in (null when not found).
         "open": read.as_ref().map(|read| read["command"].clone()).unwrap_or(Value::Null),
+        // A click on the row when a thread does the work: that thread opens (op `thread`); the
+        // renderers fall back to `open` when this is null (no thread, or the coordinator itself).
+        "thread": if text(builder, "kind") == "thread"
+            && !text(builder, "projectId").is_empty()
+            && !text(builder, "sessionId").is_empty()
+        {
+            command("thread", id)
+        } else {
+            Value::Null
+        },
         "who": who,
         "agent": if by_coordinator { Value::Null } else { builder.get("agent").cloned().unwrap_or(Value::Null) },
         "byCoordinator": by_coordinator,
@@ -291,6 +301,25 @@ pub fn handle(
             state.extras.panels.being_built.reading = Some(id);
             state.core.request_publish();
             Vec::new()
+        }
+        "thread" if !id.is_empty() => {
+            let Some(page) = pages(state)
+                .into_iter()
+                .find(|page| text(page, "id") == id)
+                .cloned()
+            else {
+                return Vec::new();
+            };
+            let builder = &page["builder"];
+            crate::extras::coordinator_threads::open_thread(
+                &mut state.extras.panels,
+                text(builder, "serverId"),
+                text(builder, "projectId"),
+                text(builder, "sessionId"),
+                next_request_id(),
+            )
+            .into_iter()
+            .collect()
         }
         "back" => {
             state.extras.panels.being_built.reading = None;

@@ -96,6 +96,7 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT,
     // Settings > Connectors: Executor CLI install/sign-in/sign-out/cleanup, connector rules and
     // adding a remote MCP server (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
+    "/api/executorSetup",
     "/api/installExecutorCli",
     "/api/signInExecutorCli",
     "/api/signOutExecutorCli",

@@ -1571,10 +1571,12 @@ fn dismiss_page_context_menu_on_click_away(
 }
 
 impl ModalCornerClose for GpuiVisualPageModalWindow {
-    /// The window draws its own close button and Escape closes it directly, so the shared
-    /// click-away rule (`close_app_modal_on_click_in_ghostex`) is the only caller: a click away, which
-    /// only arms the window the first time.
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        (self.host)(VisualPageModalCommand::Close, cx);
+    }
+
+    /// Only a click outside the window needs the same-click guard and two-step dismissal.
+    fn close_on_click_away(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let pressed_just_now = super::popup_dismissal::latest_main_window_press(cx)
             .is_some_and(|press| press.at.elapsed() < SAME_CLICK);
         if !pressed_just_now {

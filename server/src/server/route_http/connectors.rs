@@ -38,6 +38,7 @@ pub(super) async fn route_connectors_http(
         "/api/disconnectComposioApp" => Some(disconnect_composio_app),
         "/api/listComposioTools" => Some(list_composio_tools),
         "/api/callComposioTool" => Some(call_composio_tool),
+        "/api/executorSetup" => Some(crate::connectors::executor_setup),
         "/api/installExecutorCli" => Some(install_executor_cli),
         "/api/signInExecutorCli" => Some(sign_in_executor_cli),
         "/api/cancelExecutorCliSignIn" => Some(cancel_executor_cli_sign_in),
@@ -99,6 +100,22 @@ pub(super) async fn route_connectors_http(
             params,
         )
         .await);
+    }
+    // Never accept the CLI token file, even before the first owner is enrolled.
+    if endpoint.path == "/api/executorSetup"
+        && !matches!(
+            caller,
+            crate::security::Principal::Owner { .. } | crate::security::Principal::Device { .. }
+        )
+    {
+        return Ok(domain_error_response(
+            endpoint.path,
+            request_id,
+            DomainStateError {
+                code: "forbidden",
+                message: "Use a Ghostex desktop approved as an owner on this computer.".into(),
+            },
+        ));
     }
     if let Some(message) = crate::connectors::connectors_refused_for_agents(&endpoint.path, &params)
         .filter(|_| !state.security.keeps_door(&caller))

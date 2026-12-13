@@ -14,6 +14,7 @@ mod executor;
 mod main_computer;
 mod map;
 mod page_tabs;
+mod remote_executor;
 mod rules;
 mod servers;
 mod signin_panel;
@@ -62,6 +63,8 @@ pub(crate) struct ConnectorsTab {
     cli_generation: u64,
     /// The self-hosted Executor address row is open.
     executor_host_open: bool,
+    remote_executor: remote_executor::RemoteExecutor,
+    remote_generation: u64,
     /// The open tab.
     page_tab: page_tabs::PageTab,
     account_by_workspace: HashMap<String, String>,
@@ -90,6 +93,7 @@ impl SettingsPage for ConnectorsTab {
 
 impl ConnectorsTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
+        super::machine_picker::request_machine_states(&store, cx);
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::Connectors;
             if active && !page.was_active {
@@ -129,6 +133,8 @@ impl ConnectorsTab {
             cli_failures: HashMap::new(),
             cli_generation: 0,
             executor_host_open: false,
+            remote_executor: Default::default(),
+            remote_generation: 0,
             page_tab: page_tabs::PageTab::Map,
             account_by_workspace: HashMap::new(),
             expanded_app: None,
@@ -181,6 +187,40 @@ impl Render for ConnectorsTab {
                 blocks,
                 cx,
             ));
+        }
+        let searching = search.tab.is_searching;
+        let mut picker = None;
+        if self.page_tab == page_tabs::PageTab::Sources && !searching {
+            let store = self.store.clone();
+            let selected = super::machine_picker::picked_machine_choice(&store, cx);
+            picker = super::machine_picker::render_machine_picker_described(
+                self,
+                &p,
+                &store,
+                |name| match name {
+                    Some(name) => format!(
+                        "Set up Executor on {name}. Select the local computer for other sign-ins."
+                    ),
+                    None => "Pick a connected computer to set up Executor there.".into(),
+                },
+                window,
+                cx,
+            );
+            if let Some(choice) = selected {
+                blocks.push(PageBlock::plain(self.render_page_tabs(&p, false, cx)));
+                blocks.extend(picker.map(PageBlock::plain));
+                if let Some(section) = self.remote_executor_section(&p, choice, cx) {
+                    blocks.push(PageBlock::section("remote-executor".to_string(), section));
+                }
+                return div().size_full().child(settings_page(
+                    &store,
+                    SettingsTabId::Connectors,
+                    &p,
+                    blocks,
+                    cx,
+                ));
+            }
+            self.remote_executor = Default::default();
         }
         let intro = static_note(
             &p,
@@ -259,8 +299,8 @@ impl Render for ConnectorsTab {
             .and_then(|connectors| connectors.get("workspacesEnabled"))
             .and_then(Value::as_bool)
             == Some(true);
-        let searching = search.tab.is_searching;
         blocks.push(PageBlock::plain(self.render_page_tabs(&p, searching, cx)));
+        blocks.extend(picker.map(PageBlock::plain));
         // The Claude logins helper's steps, whichever tab is open (claude_steps.rs).
         if let Some(section) = self.claude_steps_section(&p, cx) {
             blocks.push(PageBlock::section("claude-steps".to_string(), section));
@@ -324,7 +364,24 @@ impl Render for ConnectorsTab {
         {
             blocks.push(PageBlock::section("main-computer".to_string(), section));
         }
+        // The main computer's mirrored status must never drive local installer or sign-out buttons.
+        let remote_main = self
+            .connectors
+            .as_ref()
+            .and_then(|value| value.get("connectorsMain"))
+            .filter(|main| main["thisComputer"] == false && main["state"] != "older");
         if section_shown("executor")
+            && let Some(main) = remote_main
+        {
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                format!(
+                    "For Executor, select {} in the Sign-ins machine picker.",
+                    data::text(main, "name")
+                ),
+                false,
+            )));
+        } else if section_shown("executor")
             && let Some(executor) = executor.as_ref()
             && let Some(section) = self.executor_section(&p, executor, window, cx)
         {
