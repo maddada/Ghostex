@@ -131,7 +131,14 @@ impl AccountsTab {
                 .iter()
                 .filter(|account| !account.user_disabled() || account.id() == value)
                 .map(|account| SettingOption {
-                    label: account_text(&account.name(), hide),
+                    label: if account.user_disabled() {
+                        format!(
+                            "{} · Paused (using Auto)",
+                            account_text(&account.name(), hide)
+                        )
+                    } else {
+                        account_text(&account.name(), hide)
+                    },
                     value: account.id(),
                 }),
         );

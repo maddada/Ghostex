@@ -585,6 +585,7 @@ impl GhostexGpuiApp {
     /// its notice back, since nothing shows it now.
     pub(crate) fn connect_device_window_closed(&mut self, cx: &mut gpui::Context<Self>) {
         self.release_native_app_modal_window(GpuiAppModalKind::RemoteSetup, cx);
+        self.recheck_remote_after_pairing(cx);
         self.owner_security_show_pending_pairing_requests(cx);
         self.open_add_computer_queued_after_connect_device(cx);
     }

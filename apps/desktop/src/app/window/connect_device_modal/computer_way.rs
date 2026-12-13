@@ -871,7 +871,7 @@ impl GpuiConnectDeviceWindow {
             JoinStep::NeedsPassword { .. } => format!("Sign in to {name}"),
             JoinStep::Connected { .. } => format!("{name} is connected"),
             JoinStep::ConnectingBack { .. } => "Connecting both ways".to_string(),
-            JoinStep::BothWays => "Computers connected".to_string(),
+            JoinStep::BothWays => "Return connection saved".to_string(),
             JoinStep::Failed(failure) => failure.title.clone(),
         })
     }
@@ -1527,7 +1527,7 @@ impl GpuiConnectDeviceWindow {
                         )
                         .child(
                             self.muted(format!(
-                                "{this_computer} and {name} can open each other's chats and terminals. Remove either one any time in Settings > Remote."
+                                "{name} saved {this_computer}. Check both directions in Remote to verify access. Agent and screen permissions stay separate."
                             ))
                             .flex_1()
                             .min_w_0(),

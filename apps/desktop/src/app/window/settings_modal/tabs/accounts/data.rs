@@ -227,7 +227,7 @@ impl Account {
     /// The user turned the account off (the Enabled switch; gxserver's `CDXC:AgentProviders
     /// 2026-10-14` on `SavedAccount::user_disabled`).
     pub(crate) fn user_disabled(&self) -> bool {
-        self.raw["userDisabled"].as_bool() == Some(true)
+        self.raw["userDisabled"].as_bool() == Some(true) || self.raw["status"] == "disabled"
     }
     /// The figure the account list shows: the most used of its headline windows.
     pub(crate) fn tightest_percent(&self) -> Option<f64> {
@@ -280,7 +280,7 @@ impl Account {
     }
 
     pub(crate) fn show_in_titlebar(&self) -> bool {
-        self.raw["showInTitlebar"].as_bool() == Some(true)
+        !self.user_disabled() && self.raw["showInTitlebar"].as_bool() == Some(true)
     }
 
     pub(crate) fn usage_error(&self) -> Option<String> {

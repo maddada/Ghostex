@@ -4424,37 +4424,36 @@ it and move sessions to it at a limit; Only when I pick it: automatic switching
 skips it; Paused) and Show usage in the sidebar. **Edit name & badge** opens
 both fields under the header with the name selected. The session badge shows
 up to two letters or numbers on session icons. Choose **Done** to close the
-fields. Under Advanced you can swap account numbers. A Claude account also shows
+fields. To change the order, open **Advanced**, choose another login for the
+same agent, then **Swap numbers**. Stop chats on both Claude accounts first.
+Swapping numbers keeps chats on their original accounts. A Claude account also shows
 **claude.ai in Ghostex**: whether its own Browser profile is signed in to
 claude.ai for its cloud sessions and the Claude view, with **Sign in to
 claude.ai** or **Sign out** (see Claude cloud sessions). Changes save as you make
 them. **Start new chats here** changes the default. **Start chatting** starts
 one chat without changing that default. With a compatible chat open, **Use in
 this chat** switches that chat alone. **Manage** includes Sign in again and
-Remove…, which asks first and says how many chats use the account.
+Remove…, which asks first and counts linked saved chats, including sleeping and stopped chats.
 While a Native Claude or Codex chat works, the 5-hour and weekly bars of the
 account it runs on move as the agent reports its limits, without waiting for
 Ghostex's next reading; a Native chat on a login with no saved account shows
 those limits in its own session details.
 A newly added account starts with Show usage in the sidebar on. The accounts'
 usage sits pinned at the bottom of the sidebar by default, as the last thing in
-it. To unpin it, point at the meters and click the small button that shows
-above them, or right-click a meter and choose Hide account usage. It then shows
-only while you point at the usage icon, which appears at the bottom right when
-the pointer is at the bottom of the sidebar; click that icon to pin it back.
-Ghostex remembers your choice, and
-adding an account pins it again so you can see where the new account went.
-Set Use this account to Paused to keep an account you no longer use (for example
-one whose subscription ended) saved but out of use: it shows dimmed with a
-Paused tag, Ghostex never starts new sessions on it, switches to it at a limit or
-offers it in Switch Account menus, stops reading its usage and sign-in state (so
-it never asks you to reconnect it), and drops its usage from the sidebar.
-Sessions already on it keep running, and the account says how many still use
-it. A sleeping or restored session on it moves to another account when it wakes
+it. To hide one meter, open **Manage** on that account and turn off **Show
+usage in the sidebar**. To hide the strip, right-click a meter and choose
+**Hide all usage meters**. Point at the chart icon near the bottom of the
+sidebar to peek, or click it to pin the strip again. Adding a new account
+pins the strip. Resuming a paused account keeps your choice.
+Choose **Paused** under **Use this account** to hide the account from the
+sidebar immediately. Ghostex keeps the login in Settings, stops checking usage
+and skips it for new chats and switches. Open chats keep running. If you pinned
+it for new chats, Ghostex uses Auto until you resume it.
+A sleeping or restored chat moves to another account when it wakes
 (your account for new sessions when it works, otherwise an account set to
 Automatically with the most room) and carries on the same conversation; with no
 account to move to, the wake says the account is turned off. Set it back to
-Automatically or Only when I pick it to use it again. This is separate from
+Automatically or Only when I pick it to resume with its previous sidebar setting. This is separate from
 "Subscription access disabled", which Ghostex sets on its own when Claude
 refuses an account.
 Reconnect is one click: your browser opens on the provider's sign-in page with
@@ -4534,7 +4533,9 @@ sign-in; the bell said so once). Their usage shows in
 the sidebar, on the account's page, and under Other usage in a chat's Accounts &
 limits panel on the computer and the phone; clicking one in the sidebar opens
 Settings > Accounts. Their ⋯ menu holds Sign in again (Switch Google account for
-Antigravity), Turn off and Remove….
+Antigravity), Pause account or Resume account, and Remove….
+On the phone, choose **Manage** to pause or resume a usage-only account, hide
+or show its sidebar meter, or remove its saved sign-in from that computer.
 **CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default and
 switched per computer; turn it on in Settings > Extensions > Built-in, or from a
 terminal on that computer, over SSH too, with `ghostex extensions builtin
@@ -8202,20 +8203,21 @@ agents, a connection from either side is enough.
   Remote brings saved computers and Device checks together. Choose a node to
   edit a machine or open its screen. Advanced opens the settings for this
   computer. Settings > Remote > Open Remote leads back to the same graph.
-  Auto-mesh suggests missing links between reporting computers. Connect all
-  reviews those suggestions. Drag between two nodes to review just one pair.
-  On a phone paired to the computers, Check all, then Connect all. Review
-  the named pairs before confirming. Existing, disabled and uncertain links
-  are skipped. Auto-mesh suggests pairs in the current view. Turning it off
-  leaves existing access untouched. The desktop cannot approve for two other
-  computers. Remote screen has its own permission on the host.
-
-  Choose the Remote icon in the left rail (Tab, then Enter), or
-  Settings > Connection > Remote on your phone. The Connections sheet
-  has a shortcut to the same section. Check all asks each
-  directly connected computer for a report. Follow the graph from left to
-  right. Select an arrow or result to highlight a single direction. An arrow back needs
-  a separate report. A missing report leaves that direction untested.
+  Choose Remote in the left rail or Settings > Connection > Remote on a
+  phone. Check all asks directly connected computers for reports. Select
+  an arrow for its direction or drag between computers to review a pair.
+  One-way means only the named source has a confirmed saved connection.
+  To add the reverse, choose One-way, then Connect both ways on the
+  source computer or a phone paired to both. Review the named return
+  direction and approve when asked. The existing direction stays in place.
+  Both ways describes saved connections. Check each arrow for reachability.
+  Recheck after pairing. An old or missing report cannot prove a missing
+  direction. Reconnect or update Ghostex there and retry. A browser can
+  show fewer reports than the desktop. Use the desktop or a paired phone.
+  Review missing connections shows confirmed gaps without pairing anything.
+  Display options > Show suggestions changes only the hint in this view.
+  Screen sharing and Agent access have separate permissions. The info
+  button explains the arrows. Technical details shows service checks.
   Each computer checks its own services and eligible saved tunnels. A port
   listening locally does not prove a login. An approved backup tunnel can
   answer a Ghostex health request without verifying identity or agent access.

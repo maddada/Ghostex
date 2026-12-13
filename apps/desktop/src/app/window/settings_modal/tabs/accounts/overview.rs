@@ -338,6 +338,23 @@ impl AccountsTab {
             },
             Pane::Rules(provider) => self.render_rules_pane(p, provider, data, window, cx),
         };
+        let body = if let Some((id, error)) = &self.client.read(cx).save_error
+            && matches!(&pane, Pane::Account(shown) | Pane::Added(shown) if shown == id)
+        {
+            v_flex()
+                .gap(px(8.0))
+                .w_full()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(hsla(p.destructive))
+                        .child(account_text(error, self.hide_emails(cx))),
+                )
+                .child(body)
+                .into_any_element()
+        } else {
+            body
+        };
         self.render_focused(p, back, body, cx)
     }
 
@@ -520,7 +537,12 @@ impl AccountsTab {
         if choice["rule"] == "pinned" {
             let id = choice["id"].as_str().unwrap_or_default();
             if let Some(account) = data.accounts().into_iter().find(|a| a.id() == id) {
-                return account_text(&account.name(), hide);
+                let name = account_text(&account.name(), hide);
+                return if account.user_disabled() {
+                    format!("Auto while {name} is paused")
+                } else {
+                    name
+                };
             }
             if let Some(hub_id) = id.strip_prefix("cliproxy:") {
                 let hub = data
@@ -704,32 +726,29 @@ impl AccountsTab {
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                div()
-                    .when(needs_sign_in, |this| this.opacity(0.6))
-                    .when(account.user_disabled(), |this| this.opacity(0.35))
-                    .child(if account.usage_only() {
-                        account_logo(p, &provider, 18.0)
+            .child(div().when(needs_sign_in, |this| this.opacity(0.6)).child(
+                if account.usage_only() {
+                    account_logo(p, &provider, 18.0)
+                } else {
+                    let badge = account_badge(account);
+                    if badge == "-" || badge.is_empty() {
+                        account_logo(p, &provider, 18.)
                     } else {
-                        let badge = account_badge(account);
-                        if badge == "-" || badge.is_empty() {
-                            account_logo(p, &provider, 18.)
-                        } else {
-                            div()
-                                .size(px(28.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(8.))
-                                .bg(hsla(p.foreground_alpha(0.07)))
-                                .text_color(hsla(p.foreground))
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(badge)
-                                .into_any_element()
-                        }
-                    }),
-            )
+                        div()
+                            .size(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.))
+                            .bg(hsla(p.foreground_alpha(0.07)))
+                            .text_color(hsla(p.foreground))
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(badge)
+                            .into_any_element()
+                    }
+                },
+            ))
             // CDXC:AgentProviders 2026-11-21 DECISION in list.rs's history: an account that needs
             // signing in wears the Space tile's amber corner dot.
             .when(needs_sign_in, |this| {
@@ -762,12 +781,6 @@ impl AccountsTab {
             }
             if let Some(caption) = self.chat_caption(account, cx) {
                 parts.push(caption);
-            } else {
-                match account.session_count() {
-                    0 => {}
-                    1 => parts.push("1 chat uses it".to_string()),
-                    n => parts.push(format!("{n} chats use it")),
-                }
             }
             parts.join(" · ")
         };
@@ -912,7 +925,10 @@ impl AccountsTab {
                 .into_any_element()
         };
         if account.user_disabled() {
-            return note("Paused".into(), Some("No usage checks".into()));
+            return note(
+                "Hidden from sidebar".into(),
+                Some("Usage checks paused".into()),
+            );
         }
         if account.needs_sign_in() {
             let provider = account.provider();
@@ -1023,9 +1039,8 @@ impl AccountsTab {
         );
         let mut rows = vec![identity];
         if !usage_only && account.registered() {
-            let draft = self.editor_draft(account);
             let busy = self.client.read(cx).busy;
-            rows.push(self.render_use_row(p, account, &draft, busy, window, cx));
+            rows.push(self.render_use_row(p, account, busy, window, cx));
         }
         // Start chatting opens a chat on this account; offered for an agent's first account, where
         // a new chat would start on it anyway.

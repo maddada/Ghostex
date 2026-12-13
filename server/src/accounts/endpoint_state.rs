@@ -57,6 +57,22 @@ pub(super) fn state_value(
         let id = account_id(found);
         let saved = registry.accounts.iter().find(|a| a.id == id);
         let mut row = json!({"id":id,"provider":found.provider,"selector":found.selector,"name":saved.map(|a|a.name.as_str()).unwrap_or(&found.name),"email":found.email,"indicator":saved.map(|a|a.indicator.as_str()).unwrap_or(""),"color":saved.map(|a|a.color.as_str()).unwrap_or("neutral"),"eligible":saved.is_some_and(|a|a.eligible),"registered":saved.is_some(),"showInTitlebar":saved.is_some_and(|a|a.show_in_titlebar&&!a.user_disabled),"userDisabled":saved.is_some_and(|a|a.user_disabled),"signInIgnored":saved.is_some_and(|a|a.sign_in_ignored),"sharedHistory":saved.is_some_and(|a|a.shared_history)||found.shared_history,"disabledReason":saved.and_then(|a|a.disabled.as_ref()).map(|d|d.reason.as_str()),"status":found.status,"usage":found.usage,"resetCredits":found.reset_credits,"resetCreditDetails":found.reset_credit_details,"resetCreditsError":found.reset_credits_error,"usageUpdatedAt":found.usage_updated_at,"usageError":found.usage_error,"usageStale":found.usage_stale,"sessionCount":session_counts.get(&id).copied().unwrap_or(0)});
+        // The registry wins over a reading cached or started before Pause. Retain
+        // identity and the saved sidebar preference, never its stale meters or warnings.
+        if saved.is_some_and(|account| account.user_disabled) {
+            row["status"] = json!("disabled");
+            row["usage"] = json!([]);
+            for key in [
+                "usageError",
+                "usageUpdatedAt",
+                "resetCredits",
+                "resetCreditDetails",
+                "resetCreditsError",
+            ] {
+                row[key] = Value::Null;
+            }
+            row["usageStale"] = json!(false);
+        }
         // A Codex login's ChatGPT account (workspace), which a hub account's twin check compares.
         if found.provider == Provider::Codex {
             row["workspace"] = json!(super::codex_identity::codex_account_part(&found.identity));
@@ -102,13 +118,12 @@ pub(super) fn state_value(
     if !sign_ins_allowed {
         rows.clear();
     }
-    // The saved logins the user hasn't turned off and that are signed in, shown in the sidebar or
-    // not: a CLIProxyAPI hub account that is one of them gets no meter of its own (hub/sidebar.rs).
+    // Pausing a saved login must not bring its duplicate hub meter back.
+    // A signed-out (but enabled) login still yields to its working hub twin.
     let swap_logins: Vec<Value> = rows
         .iter()
-        // Signed in: a signed-out Swap login leaves its hub twin's meter showing.
         .filter(|row| {
-            row["registered"] == true && row["userDisabled"] != true && row["status"] == "ready"
+            row["registered"] == true && (row["userDisabled"] == true || row["status"] == "ready")
         })
         .filter(|row| row["email"].as_str().is_some_and(|email| !email.is_empty()))
         .map(|row| json!({"provider": row["provider"], "email": row["email"], "workspace": row["workspace"]}))

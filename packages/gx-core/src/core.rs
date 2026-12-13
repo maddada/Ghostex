@@ -206,6 +206,8 @@ pub enum Effect {
     /// A `cloudBoxesChanged` frame without a row: read this computer's `/api/cloudBoxes` `list`
     /// again and hand it back as [`Event::CloudBoxesListed`].
     RefetchCloudBoxes,
+    /// Re-read visible usage after a saved account changed on any connected computer.
+    AccountMetersChanged { machine: MachineId },
     /// `connectorsChanged`: an open Settings › Connectors page reads `/api/readConnectors` again.
     ConnectorsChanged { machine: MachineId },
     /// `remoteScreenStateChanged` from a computer's gxserver: this computer's drives the
@@ -641,6 +643,11 @@ impl Core {
             }
             ServerEvent::NotificationFeedChanged(_) => {
                 output.effects.push(Effect::RefetchNotificationFeed {
+                    machine: machine.clone(),
+                });
+            }
+            ServerEvent::AccountMetersChanged(_) => {
+                output.effects.push(Effect::AccountMetersChanged {
                     machine: machine.clone(),
                 });
             }

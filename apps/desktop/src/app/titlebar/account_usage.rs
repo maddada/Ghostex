@@ -68,7 +68,10 @@ pub(crate) fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
                     .any(|other| other["hub"] != true && same_login(other, hub)))
     };
     let mut shown: Vec<Vec<&Value>> = Vec::with_capacity(accounts.len());
-    for account in accounts.iter().filter(|account| !swap_login(account)) {
+    for account in accounts
+        .iter()
+        .filter(|account| !paused(account) && !swap_login(account))
+    {
         let same = shown.iter().position(|copies| {
             let seen = copies[0];
             text(seen, "provider") == text(account, "provider")
@@ -283,8 +286,7 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
     let shown = accounts.iter().find(is_key)?;
     let copies = distinct_account_copies(accounts)
         .into_iter()
-        .find(|copies| copies.iter().any(is_key))
-        .unwrap_or_else(|| vec![shown]);
+        .find(|copies| copies.iter().any(is_key))?;
     let computers: Vec<Value> = copies
         .iter()
         .map(|copy| {
@@ -353,6 +355,14 @@ pub(crate) fn same_login(login: &Value, hub: &Value) -> bool {
         && text(login, "provider") == text(hub, "provider")
         && text(login, "email").eq_ignore_ascii_case(email)
         && (left.is_empty() || right.is_empty() || left == right)
+}
+
+fn paused(account: &Value) -> bool {
+    account["userDisabled"] == true || account["status"] == "disabled"
+}
+
+fn visible_meter(account: &Value) -> bool {
+    account["registered"] == true && account["showInTitlebar"] == true && !paused(account)
 }
 
 fn titlebar_entry(account: &Value, machine: &str) -> Value {
@@ -779,6 +789,18 @@ impl GhostexGpuiApp {
         }
     }
 
+    fn reconcile_usage_popup(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if let Some(GpuiTitlebarPopupKind::AccountUsage(id)) =
+            self.titlebar_popup_menu.as_ref().map(|state| state.kind)
+        {
+            if usage_popup_account(&self.titlebar_accounts, id.as_str()).is_some() {
+                self.sync_titlebar_account_privacy(cx);
+            } else {
+                self.close_gpui_titlebar_popup(None, window, cx);
+            }
+        }
+    }
+
     /// An account's sidebar meter changed in Settings: shown, hidden, or (`added`) just added.
     ///
     /// CDXC:Sidebar 2026-11-05 DECISION:
@@ -808,15 +830,14 @@ impl GhostexGpuiApp {
         self.titlebar_accounts_revision = self.titlebar_accounts_revision.wrapping_add(1);
         self.titlebar_accounts
             .retain(|a| text(a, "titlebarKey") != id.as_str());
-        if account["showInTitlebar"] == true {
+        if visible_meter(&account) {
             self.titlebar_accounts.push(account);
             if message["added"] == true && !self.sidebar_usage_visible {
                 self.sidebar_usage_visible = true;
                 self.persist_shell_layout_state();
             }
-        } else if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::AccountUsage(id)) {
-            self.close_gpui_titlebar_popup(None, window, cx);
         }
+        self.reconcile_usage_popup(window, cx);
         self.refresh_titlebar_accounts(cx);
         cx.notify();
     }
@@ -883,9 +904,12 @@ impl GhostexGpuiApp {
                 .map(|(id, connection)| (id.clone(), Some(connection.request_target()))),
         );
         for (machine, target) in targets {
-            if !self
+            // A slow poll from before Pause must neither delay nor overwrite the saved
+            // change. Only the latest reader owns this computer's in-flight marker.
+            if self
                 .titlebar_accounts_refresh_in_flight
-                .insert(machine.clone())
+                .insert(machine.clone(), revision)
+                == Some(revision)
             {
                 continue;
             }
@@ -895,6 +919,9 @@ impl GhostexGpuiApp {
                 let mut cached_answered = false;
                 let mut failure_counted = false;
                 for cached_only in [true, false] {
+                    if !cached_only && !this.read_with(cx, |this, _| this.titlebar_accounts_revision == revision).unwrap_or(false) {
+                        break;
+                    }
                     let target = target.clone();
                     let result = cx.background_executor().spawn(async move {
                         let params = json!({"operation":"titlebar", "cachedOnly":cached_only});
@@ -912,6 +939,7 @@ impl GhostexGpuiApp {
                         }
                         // Most refreshes return what is already shown; only a change redraws the window.
                         let previous_accounts = this.titlebar_accounts.clone();
+                        let mut logins_changed = false;
                         match result {
                             // A computer whose connection stopped while this read was out: its
                                 // rows stay flagged (`flag_stopped_machine_accounts`).
@@ -927,20 +955,17 @@ impl GhostexGpuiApp {
                                         cx.notify();
                                     }
                                 }
-                                let logins_changed = remember_swap_logins(
+                                logins_changed = remember_swap_logins(
                                     &machine,
                                     result["swapLogins"].as_array().cloned().unwrap_or_default(),
                                 );
-                                if logins_changed {
-                                    cx.notify();
-                                }
                                 this.titlebar_accounts.retain(|a| text(a, "titlebarMachine") != machine);
                                 // The usage-only accounts (Antigravity, Cursor, Copilot) and the CLIProxyAPI hub
                                 // accounts (server/src/accounts/hub/sidebar.rs) come under their own keys. A
                                 // retired one an older computer still sends (Gemini) is not shown.
                                 for account in ["accounts", "usageAccounts", "hubAccounts"].into_iter()
                                     .flat_map(|key| result[key].as_array().into_iter().flatten())
-                                    .filter(|a| a["registered"] == true && a["showInTitlebar"] == true)
+                                    .filter(|a| visible_meter(a))
                                     .filter(|a| a["usageOnly"] != true || usage_only_provider(text(a, "provider"))) {
                                     let mut entry = titlebar_entry(account, &machine);
                                     // A hub account's usage history is the hub's, which Ghostex doesn't keep.
@@ -965,23 +990,18 @@ impl GhostexGpuiApp {
                             .then(text(a,"provider").cmp(text(b,"provider")))
                             .then((a["hub"] == true).cmp(&(b["hub"] == true)))
                             .then(text(a,"selector").parse::<u64>().unwrap_or(0).cmp(&text(b,"selector").parse::<u64>().unwrap_or(0))));
-                        if this.titlebar_accounts == previous_accounts {
+                        if this.titlebar_accounts == previous_accounts && !logins_changed {
                             return;
                         }
-                        if let Some(GpuiTitlebarPopupKind::AccountUsage(id)) = this.titlebar_popup_menu.as_ref().map(|state| state.kind) {
-                            if this.titlebar_accounts.iter().any(|a| text(a, "titlebarKey") == id.as_str()) {
-                                this.sync_titlebar_account_privacy(cx);
-                            } else { this.close_gpui_titlebar_popup(None, window, cx); }
-                        }
+                        this.reconcile_usage_popup(window, cx);
                         cx.notify();
                     }).is_err() {
                         return;
                     }
                 }
-                let _ = this.update(cx, |this, cx| {
-                    this.titlebar_accounts_refresh_in_flight.remove(&machine);
-                    if this.titlebar_accounts_revision != revision {
-                        this.refresh_titlebar_accounts(cx);
+                let _ = this.update(cx, |this, _| {
+                    if this.titlebar_accounts_refresh_in_flight.get(&machine) == Some(&revision) {
+                        this.titlebar_accounts_refresh_in_flight.remove(&machine);
                     }
                 });
             }).detach();

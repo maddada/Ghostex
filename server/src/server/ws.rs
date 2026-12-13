@@ -154,7 +154,7 @@ pub(crate) enum EventStreamMode {
     Full,
     /// Subscribed session chat frames and the model catalog (CDXC:StateSync 2026-09-13 below).
     SessionChat,
-    /// Notification feed changes and the daemon's start and stop, nothing else.
+    /// Feed changes, approval and switch requests, meter invalidations and lifecycle.
     Notifications,
     /// The phone's sessions list, pushed (sessions_list_stream.rs), and the daemon's start and stop.
     SessionsList,
@@ -182,6 +182,8 @@ fn notification_event_matches(event: &Value) -> bool {
             crate::notification_feed::NOTIFICATION_FEED_CHANGED_EVENT_TYPE
                 | crate::server::security_http::APPROVALS_CHANGED_EVENT_TYPE
                 | ghostex_gx_protocol::SWITCH_REQUEST_EVENT_TYPE
+                // The phone refreshes visible meters without receiving any login data.
+                | "accountMetersChanged"
                 | "serverStarted"
                 | "serverStopping"
         )

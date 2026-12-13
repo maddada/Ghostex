@@ -668,7 +668,11 @@ impl AccountsTab {
         let (toggle_id, enable) = (id.clone(), account.user_disabled());
         menu.push(
             MenuRow::action(
-                if enable { "Turn on" } else { "Turn off" },
+                if enable {
+                    "Resume account"
+                } else {
+                    "Pause account"
+                },
                 move |page, cx| {
                     page.account_request(
                         json!({ "operation": "setEnabled", "id": toggle_id, "enabled": enable }),
@@ -680,8 +684,9 @@ impl AccountsTab {
             .detail(if enable {
                 "Read its usage again."
             } else {
-                "Keep it saved without reading its usage."
-            }),
+                "Hide it from the sidebar and stop usage checks. Keep the login."
+            })
+            .enabled(!busy),
         );
         let remove_id = id.clone();
         menu.push(
@@ -699,7 +704,7 @@ impl AccountsTab {
             cx,
         );
         let tag = if account.user_disabled() {
-            Some(status_tag(p, "Off", TagTone::Off))
+            Some(status_tag(p, "Paused", TagTone::Warning))
         } else if let Some(running) = antigravity_tag {
             Some(status_tag(p, running, TagTone::Plain))
         } else if connected {
@@ -739,7 +744,6 @@ impl AccountsTab {
                         .border_1()
                         .border_color(hsla(p.hairline))
                         .bg(hsla(p.foreground_alpha(0.03)))
-                        .when(account.user_disabled(), |this| this.opacity(0.35))
                         .child(account_logo(p, &provider, 22.0)),
                 )
                 .child(

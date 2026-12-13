@@ -134,10 +134,26 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        GpuiContextMenu::new()
+        let mut menu = GpuiContextMenu::new()
             .menu("Extension Store", Box::new(OpenGpuiExtensionsModal))
-            .menu("Accounts", Box::new(OpenGpuiAccountsModal))
-            .show(position, window, cx);
+            .menu("Accounts", Box::new(OpenGpuiAccountsModal));
+        // A meter consumes right-click before the pinned strip underneath it.
+        // Keep the strip action available here too, distinct from hiding one login.
+        if self.sidebar_usage_visible {
+            let app = cx.weak_entity();
+            menu = menu.separator().menu_with_callback(
+                "Hide all usage meters",
+                false,
+                move |_, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.sidebar_usage_visible {
+                            app.toggle_native_sidebar_usage_visible(cx);
+                        }
+                    });
+                },
+            );
+        }
+        menu.show(position, window, cx);
     }
 
     pub(crate) fn select_titlebar_mode_from_menu(

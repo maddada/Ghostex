@@ -6,6 +6,17 @@ use crate::{
 };
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+// CDXC:Accounts 2026-12-13 DECISION: Pausing an account takes it out of the sidebar
+// immediately. Invalidate every connected client's meters, including when a phone
+// made the change. Only the computer's usual titlebar read supplies account data.
+fn meters_changed(state: &AppState) {
+    state.event_hub.broadcast(json!({
+        "type": "accountMetersChanged",
+        "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
+        "serverId": state.metadata.server_id,
+    }));
+}
+
 pub(super) fn required<'a>(
     params: &'a Map<String, Value>,
     key: &str,
@@ -159,6 +170,7 @@ pub(super) fn dispatch_checked(
     match super::usage_only::handle(&state.paths, params)? {
         super::usage_only::Handled::Answer(answer) => return Ok(answer),
         super::usage_only::Handled::Changed => {
+            meters_changed(state);
             let mut list = Map::new();
             list.insert("operation".into(), json!("list"));
             return dispatch(state, &list);
@@ -167,10 +179,16 @@ pub(super) fn dispatch_checked(
     }
     let titlebar_has_accounts = if operation == "titlebar" {
         let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
-        store::read(&db)?
+        let registry = store::read(&db)?;
+        // On a cold start a hub may be the only source of visible meters.
+        // Discover the matching Swap identities too, even when all are paused.
+        // Helpers still skip usage and sign-in checks for paused slots.
+        registry
             .accounts
             .iter()
-            .any(|a| a.show_in_titlebar)
+            .any(|a| a.show_in_titlebar && !a.user_disabled)
+            || (registry.accounts.iter().any(|a| a.user_disabled)
+                && super::hub::enabled(&state.paths))
     } else {
         true
     };
@@ -219,6 +237,7 @@ pub(super) fn dispatch_checked(
         operation,
         "select"
             | "setTitlebar"
+            | "setEnabled"
             | "dismissSwitch"
             | "retryNow"
             | "continueWithModel"
@@ -269,6 +288,7 @@ pub(super) fn dispatch_checked(
                 .ok_or_else(|| DomainStateError::not_found("Account not found."))?;
             account.show_in_titlebar = shown;
             store::write(&db, &registry)?;
+            meters_changed(state);
         }
         // The Enabled switch in Settings > Accounts (CDXC:AgentProviders 2026-10-14 on `SavedAccount::user_disabled`). Turning an account back on reads its usage and sign-in state again at once.
         "setEnabled" => {
@@ -285,7 +305,20 @@ pub(super) fn dispatch_checked(
                 .find(|a| a.id == id)
                 .ok_or_else(|| DomainStateError::not_found("Account not found."))?;
             account.user_disabled = !enabled;
+            // A resumed login can be manual from the first moment it is available.
+            // Older clients omit eligible and retain the previous mode.
+            if let Some(eligible) = params
+                .get("eligible")
+                .and_then(Value::as_bool)
+                .filter(|_| enabled)
+            {
+                account.eligible = eligible;
+                if eligible {
+                    account.disabled = None;
+                }
+            }
             store::write(&db, &registry)?;
+            meters_changed(state);
             if !enabled {
                 changed_sessions.extend(super::queued_switch::drop_for_account(
                     &repository,
@@ -294,7 +327,12 @@ pub(super) fn dispatch_checked(
                 )?);
             }
             state.accounts.invalidate();
-            snapshot = state.accounts.refresh(&state.paths.home_dir, true);
+            if enabled {
+                // A poll started while paused can finish after this save.
+                snapshot = state
+                    .accounts
+                    .refresh_since(&state.paths.home_dir, std::time::Instant::now());
+            }
             // Turn on from a session's every-account-full card (limit_wait.rs `describe`): the
             // session's wait tries again now instead of at its next attempt.
             if enabled && params.contains_key("sessionId") {
@@ -380,10 +418,10 @@ pub(super) fn dispatch_checked(
                 .output()
                 .map_err(store::error)?;
             if !output.status.success() {
-                return Err(DomainStateError::bad_request("Couldn't swap these two accounts. For Claude, stop sessions using either account first, then try again."));
+                return Err(DomainStateError::bad_request(
+                    "Couldn't swap these two accounts. For Claude, stop sessions using either account first, then try again.",
+                ));
             }
-            state.accounts.invalidate();
-            snapshot = state.accounts.refresh(&state.paths.home_dir, true);
             for saved in &mut registry.accounts {
                 if saved.id == first.id {
                     saved.selector = second.selector.clone();
@@ -391,7 +429,13 @@ pub(super) fn dispatch_checked(
                     saved.selector = first.selector.clone();
                 }
             }
+            // Discovery skips paused slots by number. Move that exclusion with the
+            // login before asking the helpers to read the newly numbered slots.
             store::write(&db, &registry)?;
+            meters_changed(state);
+            snapshot = state
+                .accounts
+                .refresh_since(&state.paths.home_dir, std::time::Instant::now());
             for session in repository.list_sessions(None)? {
                 if let Some(saved) = registry.accounts.iter().find(|a| {
                     session
@@ -459,7 +503,9 @@ pub(super) fn dispatch_checked(
                 .and_then(Value::as_str)
                 .is_some_and(|expected| expected != id)
             {
-                return Err(DomainStateError::bad_request("This slot now contains a different login. Sign in to the original account or add the new login separately."));
+                return Err(DomainStateError::bad_request(
+                    "This slot now contains a different login. Sign in to the original account or add the new login separately.",
+                ));
             }
             registry.removed_accounts.retain(|removed| removed != &id);
             let reconnecting = registry.accounts.iter().any(|a| a.id == id);
@@ -605,6 +651,7 @@ pub(super) fn dispatch_checked(
             );
             registry.last_used_accounts.retain(|_, v| v != id);
             store::write(&db, &registry)?;
+            meters_changed(state);
         }
         "defaultAccount" => {
             let provider = provider_param(params)?;
