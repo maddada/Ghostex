@@ -1010,6 +1010,14 @@ pub(super) fn dispatch_checked(
         // Their accounts' meters at the bottom of the sidebar (hub/sidebar.rs).
         if operation == "titlebar" && super::hub::enabled(&state.paths) {
             value["hubAccounts"] = json!(super::hub::sidebar::titlebar_rows(&state.paths));
+            // The providers whose New sessions start on a hub here: the usage pop-up leaves out
+            // its Computers card for them, since the hub signs in once for every computer. New
+            // and optional: older clients ignore it.
+            value["hubProviders"] = json!([Provider::Claude, Provider::Codex]
+                .into_iter()
+                .filter(|provider| super::hub::launch::default_hub(&registry, *provider).is_some())
+                .map(Provider::id)
+                .collect::<Vec<_>>());
         }
     }
     if usage_history.is_some() {

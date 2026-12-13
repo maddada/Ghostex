@@ -1,9 +1,9 @@
 //! Preview of an account usage pop-up, drawn from the app's own files (app/window/account_usage/
 //! and app/window/resources_style.rs): Claude account SP, signed out on M7-Desktop and macbook 14,
-//! signed in on this computer, with m7-arch marked Not used. `GHOSTEX_NATIVE_MODAL_DEMO_STATE`:
-//! `signed-out` (the default: m7-arch was marked Not used before, so the pop-up says nothing about
-//! it), `not-used` (macbook 14's x was just pressed in this pop-up: its row reads Not used · Undo)
-//! or `codex` (a Codex account signed out on one other computer). Clicks print what the app would run.
+//! signed in on this computer, with m7-old marked Not used. `GHOSTEX_NATIVE_MODAL_DEMO_STATE`:
+//! `signed-out` (the default: m7-old is Not used, so the pop-up says nothing about it), `hub`
+//! (new Claude sessions start on a CLIProxyAPI hub, so there is no Computers card) or `codex` (a
+//! Codex account signed out on one other computer). Clicks print what the app would run.
 use gpui::{AppContext as _, Entity};
 use serde_json::{Value, json};
 
@@ -104,14 +104,14 @@ pub(crate) mod prelude {
             eprintln!("sign in {account:?} on {machine:?}");
         }
 
-        pub(crate) fn set_account_sign_in_ignored(
+        pub(crate) fn open_account_from_usage_popup(
             &mut self,
+            _id: ExtensionId,
             account: String,
-            machine: String,
-            ignored: bool,
+            machine: Option<String>,
             _cx: &mut gpui::Context<Self>,
         ) {
-            eprintln!("not used {account} on {machine}: {ignored}");
+            eprintln!("open {account} on {machine:?} in Settings");
         }
 
         pub(crate) fn refresh_account_usage_now(
@@ -168,15 +168,7 @@ fn account(state: &str) -> Value {
         vec![
             computer("local", "m7-arch", "signedIn"),
             computer("remote-1", "M7-Desktop", "signedOut"),
-            computer(
-                "remote-2",
-                "macbook 14",
-                if state == "not-used" {
-                    "ignored"
-                } else {
-                    "signedOut"
-                },
-            ),
+            computer("remote-2", "macbook 14", "signedOut"),
             computer("remote-3", "m7-old", "ignored"),
         ]
     };
@@ -194,7 +186,8 @@ fn account(state: &str) -> Value {
             {"id": "spend", "usedPercent": null},
         ],
         "usageHistory": {"status": "complete", "hasData": true, "days": []},
-        "signInComputers": computers,
+        // `usage_popup_account` sends no computers for an agent that starts on a hub.
+        "signInComputers": if state == "hub" { vec![] } else { computers },
     })
 }
 
@@ -205,27 +198,22 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
         demo.state.clone()
     };
     let account = account(&state);
-    // The pop-up opens on its estimate and the app then fits it to what it drew; a computer kept
-    // as Not used adds one 30px row the estimate (made before anything was marked) leaves out.
-    let height =
-        account_usage::estimated_height(&account) + if state == "not-used" { 30.0 } else { 0.0 };
+    let height = account_usage::estimated_height(&account);
     let (window, _) = super::open_modal_window(
         400.0,
         height,
         move |_window, cx| -> Entity<account_usage::AccountUsagePanel> {
             let app = cx.new(|_| prelude::GhostexGpuiApp);
+            // The pop-up holds the app weakly: keep it alive so its buttons reach the stub.
+            std::mem::forget(app.clone());
             cx.new(|cx| {
-                let mut panel = account_usage::AccountUsagePanel::new(
+                account_usage::AccountUsagePanel::new(
                     app.downgrade(),
                     prelude::ExtensionId("account-sp"),
                     account,
                     std::time::Duration::ZERO,
                     cx,
-                );
-                if state == "not-used" {
-                    panel.kept_not_used.insert("remote-2".to_string());
-                }
-                panel
+                )
             })
         },
         cx,

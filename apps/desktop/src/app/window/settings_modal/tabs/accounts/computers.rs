@@ -1,8 +1,10 @@
 //! An account's Computers list (Settings > Accounts > the account): how it stands on each
-//! computer, with "Use here again" for a computer it was marked "Not used" on.
+//! computer, with "Use here again" for a computer it was marked "Not used" on and "Don't use
+//! there" for one it is signed out on.
 //!
 //! CDXC:AgentProviders 2026-12-13 DECISION:
 //! User, of the usage pop-up's "Not used on <computer> · Undo" rows: "i hate how these stay here all the time". Built the recommended answer from the design page (Q1482 E): a "Not used" computer leaves the pop-up once it closes, and its Undo lives here, as "Use here again" on that computer's row. The page reads the account on every connected computer (each computer keeps its own "Not used" flag, `SavedAccount::sign_in_ignored`), and the shown computer's from the page's own read.
+//! 2026-12-14: the pop-up's "Don't use" x was removed at the user's word (CDXC:AgentProviders 2026-12-14 in the pop-up's computers.rs), so "Don't use there" lives here too, on a signed-out computer's row.
 //! SEE-ALSO: apps/desktop/src/app/window/account_usage/computers.rs (the pop-up's Computers card).
 use super::super::super::fields::{
     SizedButtonSize, SizedButtonVariant, settings_icon, settings_list_item, settings_section,
@@ -139,12 +141,18 @@ impl AccountsTab {
             .into_iter()
             .map(|(machine, name, standing)| {
                 let key = machine.clone().unwrap_or_else(|| "local".into());
-                let button = (standing == Standing::NotUsed).then(|| {
+                // "Use here again" on a Not used computer, "Don't use there" on a signed-out one.
+                let flag = match standing {
+                    Standing::NotUsed => Some(("use-again", "Use here again", false)),
+                    Standing::SignedOut => Some(("not-used", "Don't use there", true)),
+                    _ => None,
+                };
+                let button = flag.map(|(name, words, ignored)| {
                     let (id, machine) = (id.clone(), machine.clone());
                     settings_sized_button(
                         p,
-                        SharedString::from(format!("account-{id}-use-again-{key}")),
-                        "Use here again",
+                        SharedString::from(format!("account-{id}-{name}-{key}")),
+                        words,
                         None,
                         None,
                         SizedButtonVariant::Outline,
@@ -152,7 +160,7 @@ impl AccountsTab {
                         busy,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            page.use_again_on(id.clone(), machine.clone(), cx)
+                            page.set_not_used_on(id.clone(), machine.clone(), ignored, cx)
                         },
                         cx,
                     )
@@ -227,10 +235,16 @@ impl AccountsTab {
         );
     }
 
-    /// "Use here again": clears the account's "Not used" flag on `machine`, which keeps it, then
-    /// gives the sidebar's usage card that computer's new answer so the account's warnings show
-    /// there again at once.
-    fn use_again_on(&mut self, id: String, machine: Option<String>, cx: &mut Context<Self>) {
+    /// "Use here again" and "Don't use there": sets the account's "Not used" flag on `machine`,
+    /// which keeps it, then gives the sidebar's usage card that computer's new answer so the
+    /// account's warnings show or stop there at once.
+    fn set_not_used_on(
+        &mut self,
+        id: String,
+        machine: Option<String>,
+        ignored: bool,
+        cx: &mut Context<Self>,
+    ) {
         let this = cx.weak_entity();
         let store = self.store.clone();
         let key = machine.clone().unwrap_or_else(|| "local".into());
@@ -239,7 +253,7 @@ impl AccountsTab {
             &self.store.clone(),
             machine.as_deref(),
             "/api/agentAccounts",
-            json!({ "operation": "setSignInIgnored", "id": id, "ignored": false }),
+            json!({ "operation": "setSignInIgnored", "id": id, "ignored": ignored }),
             READ_TIMEOUT,
             move |result, cx| {
                 let Ok(state) = result else {
