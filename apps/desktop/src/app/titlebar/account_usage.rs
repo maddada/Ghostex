@@ -228,7 +228,7 @@ fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<Str
     let unreachable = |account: &Value| account["machineUnreachable"] == true;
     let sign_in = if signed_out(copies[0]) {
         MeterSignIn::SignedOut
-    } else if copies[1..].iter().any(|copy| signed_out(copy)) {
+    } else if !on_hub(copies[0]) && copies[1..].iter().any(|copy| signed_out(copy)) {
         MeterSignIn::SignedOutElsewhere
     } else {
         MeterSignIn::SignedIn
@@ -313,8 +313,20 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
         })
         .collect();
     let mut account = shown.clone();
-    account["signInComputers"] = json!(computers);
+    account["signInComputers"] = if on_hub(shown) {
+        json!([])
+    } else {
+        json!(computers)
+    };
     Some(account)
+}
+
+/// Whether new sessions of this copy's agent start on a CLIProxyAPI hub on its computer.
+///
+/// CDXC:AgentProviders 2026-12-14 DECISION:
+/// User: "if we have hub configured and user is using it for connections please don't show this area at the top of usage since we login just once for all machines there in cliproxyapi hub". An agent whose new sessions start on a hub leaves out the pop-up's Computers card, and its card no longer turns amber for another computer's signed-out copy.
+fn on_hub(copy: &Value) -> bool {
+    copy["providerOnHub"] == true
 }
 
 /// Whether a hub account's meter gives way to the Swap account of the same login (see
@@ -769,6 +781,23 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// A computer row's settings button: the popup closes and Settings > Accounts opens on
+    /// `account`'s page on `machine` (a remote computer's id), with no sign-in started.
+    pub(crate) fn open_account_from_usage_popup(
+        &mut self,
+        id: ExtensionId,
+        account: String,
+        machine: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let popup = self.titlebar_popup_window.map(gpui::AnyWindowHandle::from);
+        self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
+        if let Some(popup) = popup {
+            let _ = popup.update(cx, |_, window, _| window.remove_window());
+        }
+        self.open_gpui_settings_accounts_on(Some(&account), machine.as_deref(), false, None, cx);
+    }
+
     /// The usage popup's Update Ghostex card: the popup closes, then this computer runs its own
     /// update check, or Settings > Updates opens on `machine` (another computer's id).
     pub(crate) fn update_ghostex_from_usage_popup(
@@ -997,6 +1026,11 @@ impl GhostexGpuiApp {
                                         .map(|history| history[text(account, "provider")].clone())
                                         .unwrap_or_else(|| json!({"status":"unavailable"}));
                                     entry["providerAccountCount"] = result["accountCounts"][text(account, "provider")].clone();
+                                    // New sessions of this agent start on a CLIProxyAPI hub there, which signs in
+                                    // once for every computer: the pop-up's Computers card leaves it out.
+                                    entry["providerOnHub"] = json!(result["hubProviders"].as_array().is_some_and(|providers| {
+                                        providers.iter().any(|provider| provider.as_str() == Some(text(account, "provider")))
+                                    }));
                                     this.titlebar_accounts.push(entry);
                                 }
                             }

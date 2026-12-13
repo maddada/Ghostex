@@ -29,9 +29,6 @@ pub(crate) struct AccountUsagePanel {
     pub(super) claimed: HashSet<String>,
     /// The last claim's `(outcome, message)`, shown above the reset list.
     pub(super) banner: Option<(String, String)>,
-    /// The computers marked "Not used" in this pop-up, whose rows stay (with Undo) until it
-    /// closes (`computers.rs`).
-    pub(crate) kept_not_used: HashSet<String>,
     /// Refresh now is reading the account's usage.
     refreshing: bool,
     /// One idempotency key per reset, minted when it first enters confirmation and reused for every retry, so a retried claim can never spend a second reset.
@@ -92,7 +89,6 @@ impl AccountUsagePanel {
             confirming: None,
             claiming: None,
             claimed: HashSet::new(),
-            kept_not_used: HashSet::new(),
             banner: None,
             refreshing: false,
             request_ids: HashMap::new(),
@@ -705,8 +701,8 @@ impl Render for AccountUsagePanel {
             window.request_animation_frame();
         }
         let notice = shown_notice(&self.account, self.now).map(|notice| self.render_notice(notice));
-        let computers = super::computers::computers_card(&self.account, &self.kept_not_used)
-            .map(|card| self.render_computers(card, cx));
+        let computers =
+            super::computers::computers_card(&self.account).map(|card| self.render_computers(card));
         let panel = cx.entity().downgrade();
         let reported = self.reported_height.clone();
         let body_height = self.body_height.clone();

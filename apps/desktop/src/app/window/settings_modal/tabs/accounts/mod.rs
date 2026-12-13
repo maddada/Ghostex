@@ -331,6 +331,17 @@ impl AccountsTab {
             page.pane = Some(Pane::Account(account_id.clone()));
             page.pending_reconnect = Some(account_id);
         }
+        // A computer row's settings button in the usage pop-up opens that account's page on that
+        // computer, its usage there included.
+        if let Some(account_id) = page
+            .store
+            .read(cx)
+            .request()
+            .initial_accounts_account
+            .clone()
+        {
+            page.pane = Some(Pane::Account(account_id));
+        }
         // Back to Settings after a claude.ai sign-in returns to that account.
         if let Some(account_id) = claude_ai_wait::take_reopen_account() {
             page.pane = Some(Pane::Account(account_id));
