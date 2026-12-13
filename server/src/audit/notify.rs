@@ -53,6 +53,8 @@ const OPENING_ACTIONS: &[&str] = &[
     "easyConnect.allowList",
     "easyConnectPorts",
     "easyConnect.ports",
+    // Remote screen (remote_screen/switch.rs)
+    "remoteScreen.enable",
     // Connected computers (`computers.grant` only when a signed approval let it in, below)
     "computerRegister",
     "computerChangeAccess",

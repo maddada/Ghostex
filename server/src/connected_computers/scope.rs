@@ -135,6 +135,10 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // `ghostex accounts hub setup --computer <name>`: sets up or takes over a CLIProxyAPI hub
     // there, under the same owner check as the switches above (accounts/hub/setup/).
     crate::accounts::hub::setup::ENDPOINT,
+    // CDXC:RemoteScreen 2026-12-14: `ghostex screen enable|disable --computer <name>` flips Remote
+    // screen here under the same owner check as the built-in extension switches above
+    // (remote_screen/switch.rs); anyone the relay lets through only reads it.
+    crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT,
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {

@@ -245,6 +245,10 @@ pub(crate) struct RemoteTab {
     pub(super) remote_screen: remote_screen::RemoteScreenView,
     /// The connected computers with Remote screen on, whose dialog shows Open screen.
     pub(super) remote_screen_machines: HashSet<String>,
+    /// The connected computers with Remote screen off whose dialog offers Turn on, and those whose
+    /// Turn on is on its way (app/remote_screen_state.rs).
+    pub(super) remote_screen_off_machines: HashSet<String>,
+    pub(super) remote_screen_turning_on: HashSet<String>,
 }
 
 impl super::HoldsUnsavedInput for RemoteTab {
@@ -349,6 +353,10 @@ impl RemoteTab {
                         })
                         .unwrap_or_default();
                     tab.remote_screen_machines = remote_screen::read_open_machines(&message);
+                    tab.remote_screen_off_machines =
+                        remote_screen::read_machine_ids(&message, "remoteScreenOff");
+                    tab.remote_screen_turning_on =
+                        remote_screen::read_machine_ids(&message, "remoteScreenTurningOn");
                     cx.notify();
                 }
             },
@@ -391,6 +399,8 @@ impl RemoteTab {
             server_links: HashMap::new(),
             remote_screen: Default::default(),
             remote_screen_machines: HashSet::new(),
+            remote_screen_off_machines: HashSet::new(),
+            remote_screen_turning_on: HashSet::new(),
             computer_icons: Default::default(),
             kept_machine_form: None,
             machines_bounds: Rc::new(Cell::new(None)),

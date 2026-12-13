@@ -257,7 +257,11 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             message["initialRemoteMachineId"] = json!("remote-1")
         }
         "remote-machine-failed-sheet" => message["initialRemoteMachineId"] = json!("remote-2"),
-        "remote-screen-machine" => message["initialRemoteMachineId"] = json!("remote-1"),
+        "remote-screen-machine"
+        | "remote-screen-machine-off"
+        | "remote-screen-machine-turning-on" => {
+            message["initialRemoteMachineId"] = json!("remote-1")
+        }
         _ => {}
     }
     Some(message)
@@ -442,6 +446,19 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
                 "type": "remoteMachineConnectStates",
                 "states": { "remote-1": "connected", "remote-2": "installFailed", "remote-3": "connected" },
                 "messages": { "remote-2": "Ghostex on that machine answers, but it can't find its session program (zmx), so new sessions there can't start." },
+            })];
+        }
+        // Remote screen off on the connected machine: its dialog offers Turn on (Q1513), or
+        // Turning on while the switch is on its way.
+        let state = STATE.with(|state| state.borrow().clone());
+        if state.starts_with("remote-screen-machine-") {
+            let turning_on = state == "remote-screen-machine-turning-on";
+            return vec![json!({
+                "type": "remoteMachineConnectStates",
+                "states": { "remote-1": "connected", "remote-2": "sshFailed" },
+                "remoteScreen": [],
+                "remoteScreenOff": ["remote-1"],
+                "remoteScreenTurningOn": if turning_on { json!(["remote-1"]) } else { json!([]) },
             })];
         }
         return vec![json!({

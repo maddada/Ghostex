@@ -3,10 +3,14 @@
 //! Open screen entries show (the sidebar menu, the computer's dialog in Settings > Remote and
 //! Quick Access).
 //!
-//! CDXC:RemoteScreen 2026-12-06 DECISION:
+//! CDXC:RemoteScreen 2026-12-14 DECISION:
 //! The user's picks on the Remote screen controls page: Open screen shows in the connected
 //! computer's dialog, the sidebar's menu and Quick Access, and only for a computer with Remote
-//! screen turned on (Q665); the ask-once prompt is "Allow screen control?" with "<device> wants to
+//! screen turned on (Q665). Since 2026-12-14 (Q1513, "Button on the computer's card"; supersedes
+//! the part of Q665 that hid the row while off) a connected computer whose gxserver has
+//! `remoteScreenSwitch` and has Remote screen off shows Turn on instead, on its card in the rail's
+//! Remote view and in its dialog in Settings > Remote, so it can be turned on without being at that
+//! computer (server/src/remote_screen/switch.rs). The ask-once prompt is "Allow screen control?" with "<device> wants to
 //! view and control this computer's screen. You can stop sharing at any time." and Decline, Allow
 //! once, Always allow, as drawn (Q666); while someone views this computer a thin bar runs across
 //! the top of the Ghostex window, "Your screen is shared with <device>", with Stop sharing (Q667).
@@ -15,7 +19,7 @@
 //! SEE-ALSO: packages/gx-protocol/src/remote_screen.rs, server/src/remote_screen/watch.rs.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::MachineId;
@@ -41,6 +45,8 @@ const ASK_ID_PREFIX: &str = "remote-screen-ask-";
 thread_local! {
     /// Each computer's last status (`""` is this computer, else the saved machine id).
     static STATUS: RefCell<HashMap<String, RemoteScreenStatus>> = RefCell::new(HashMap::new());
+    /// The connected computers whose Turn on is on its way.
+    static TURNING_ON: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 fn machine_key(machine: &MachineId) -> String {
@@ -152,6 +158,96 @@ impl GhostexGpuiApp {
             .collect();
         machines.sort_by(|a, b| a.1.cmp(&b.1));
         machines
+    }
+
+    /// A connected computer has Remote screen off and lets you turn it on from here, so its card
+    /// shows Turn on (server/src/remote_screen/switch.rs).
+    pub(crate) fn remote_screen_can_turn_on(&self, machine_id: &str) -> bool {
+        self.gpui_remote_gxserver_request_target(machine_id)
+            .is_some_and(|target| target.capabilities.remote_screen_switch)
+            && status_of(machine_id).is_some_and(|status| !status.enabled)
+    }
+
+    /// That computer's Turn on is on its way.
+    pub(crate) fn remote_screen_turning_on(&self, machine_id: &str) -> bool {
+        TURNING_ON.with(|turning| turning.borrow().contains(machine_id))
+    }
+
+    /// The connected computers whose card shows Turn on, as machine ids.
+    pub(crate) fn remote_screen_turn_on_machines(&self) -> Vec<String> {
+        let keys: Vec<String> = STATUS.with(|all| {
+            all.borrow()
+                .iter()
+                .filter(|(key, status)| !key.is_empty() && !status.enabled)
+                .map(|(key, _)| key.clone())
+                .collect()
+        });
+        keys.into_iter()
+            .filter(|machine_id| self.remote_screen_can_turn_on(machine_id))
+            .collect()
+    }
+
+    /// Turn on: asks that computer's gxserver to switch its Remote screen on, then shows Open
+    /// screen from its answer.
+    pub(crate) fn remote_screen_turn_on(
+        &mut self,
+        machine_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.remote_screen_turning_on(&machine_id) {
+            return;
+        }
+        let Some(target) = self
+            .gpui_remote_gxserver_request_target(&machine_id)
+            .filter(|target| target.capabilities.remote_screen_switch)
+        else {
+            return;
+        };
+        TURNING_ON.with(|turning| turning.borrow_mut().insert(machine_id.clone()));
+        self.publish_remote_machine_connect_states(cx);
+        cx.notify();
+        let set = cx.background_executor().spawn(async move {
+            // The switch is saved through that computer's app and confirmed from its settings file.
+            let (_, body) = gpui_remote_gxserver_post_typed_operation(
+                &target,
+                "/api/remoteScreenSwitch",
+                &json!({ "action": "set", "on": true }),
+                Duration::from_secs(30),
+            )?;
+            parse_gpui_gxserver_rpc_result(&body)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = set.await;
+            let _ = this.update(cx, |this, cx| {
+                TURNING_ON.with(|turning| turning.borrow_mut().remove(&machine_id));
+                match answer.and_then(|value| {
+                    serde_json::from_value::<RemoteScreenStatus>(value).map_err(|e| e.to_string())
+                }) {
+                    Ok(status) => {
+                        this.remote_screen_apply_status(
+                            MachineId::Remote(machine_id.clone()),
+                            status,
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        let name = crate::app::helpers::gpui_remote_machine_name_from_settings(
+                            &machine_id,
+                        )
+                        .unwrap_or_else(|| machine_id.clone());
+                        this.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Remote screen didn't turn on",
+                            &format!("{name} said: {error}"),
+                            cx,
+                        );
+                    }
+                }
+                this.publish_remote_machine_connect_states(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Opens a connected computer's screen in its own window (window/remote_screen/).

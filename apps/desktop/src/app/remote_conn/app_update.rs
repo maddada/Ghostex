@@ -287,6 +287,14 @@ impl GhostexGpuiApp {
                     .into_iter()
                     .map(|(machine_id, _)| machine_id)
                     .collect::<Vec<_>>(),
+                // The connected computers with Remote screen off that can turn it on from here:
+                // their dialog shows Turn on (remote_screen_state.rs), or Turning on while asked.
+                "remoteScreenOff": self.remote_screen_turn_on_machines(),
+                "remoteScreenTurningOn": self
+                    .remote_screen_turn_on_machines()
+                    .into_iter()
+                    .filter(|machine_id| self.remote_screen_turning_on(machine_id))
+                    .collect::<Vec<_>>(),
             }),
             cx,
         );

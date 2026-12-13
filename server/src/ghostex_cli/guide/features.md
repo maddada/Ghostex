@@ -8840,6 +8840,18 @@ again), File transfers (viewers can send and download files, on by default),
 Allow agents to use this screen (off by default) and the devices you always
 allow, each with Remove. Those rows hide while Remote screen is off.
 
+You don't have to be at a computer to turn its Remote screen on. While another
+of your computers is connected and has Remote screen off, its card in the
+Remote view and its dialog in Settings > Remote show Turn on (Turn on Remote
+screen on the card); click it and that computer switches it on, and Open screen
+takes its place. From a terminal, `ghostex screen enable` turns it on for this
+computer and `ghostex screen enable --computer <name>` for a connected one
+(`disable` turns it off). Only you can do this, from the Ghostex app or your
+own terminal or SSH: agents, Ghostex terminal panes and phones can't, and the
+computer adds it to its security log and notifies you. Agent screen control
+stays off until you turn it on there. Both computers need a Ghostex new enough
+to have Turn on.
+
 To open another computer's screen, that computer must be connected and have
 Remote screen on. Then Open Screen shows when you right-click its tab in the
 sidebar, as Open screen in its dialog in Settings > Remote, and as "Open <name>
@@ -8853,7 +8865,8 @@ sharing, which ends it for every viewer at once. Turning Remote screen off also
 stops sharing. On the phone, open a computer's page and tap Open screen.
 
 Related settings and commands: `remoteScreenEnabled`, `remoteScreenFileTransfer`,
-`remoteScreenAgentAccess`; `ghostex screen status`, `ghostex screen stop`,
+`remoteScreenAgentAccess`; `ghostex screen enable|disable [--computer <name>]`,
+`ghostex screen status`, `ghostex screen stop`,
 `ghostex screen open --machine <id>`, and, with agent access on, `ghostex screen
 screenshot`, `wait`, `click`, `type`, `key` and `scroll`.
 

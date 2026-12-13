@@ -11,4 +11,9 @@ impl GhostexGpuiApp {
     pub(crate) fn remote_screen_open_machines(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+
+    /// A page never turns another computer's Remote screen on (the desktop's Turn on).
+    pub(crate) fn remote_screen_can_turn_on(&self, _machine_id: &str) -> bool {
+        false
+    }
 }

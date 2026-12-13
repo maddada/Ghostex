@@ -12,6 +12,8 @@ use crate::ghostex_cli::rpc::{call_gxserver_rpc, CliError, CliResult};
 const USAGE: &str = "Usage:
   ghostex screen open [--machine <id>] [--viewer-url <url>]
   ghostex screen status [--computer <name>] [--json]
+  ghostex screen enable [--computer <name>] [--json]
+  ghostex screen disable [--computer <name>] [--json]
   ghostex screen stop [--computer <name>] [--json]
   ghostex screen displays [--switch <id>] [--computer <name>] [--json]
   ghostex screen screenshot --out <path> [--computer <name>] [--json]
@@ -23,7 +25,11 @@ const USAGE: &str = "Usage:
   ghostex screen scroll <dx> <dy>
 
 Remote screen must be enabled (remoteScreenEnabled). Screenshot, wait and input also require
-agent access (remoteScreenAgentAccess).";
+agent access (remoteScreenAgentAccess).
+
+enable and disable turn Remote screen on or off on this computer, or with --computer on another of
+your computers connected to this one. Run them in your own terminal or over SSH: agent sessions
+and Ghostex terminal panes are refused.";
 
 pub fn screen_command(args: &[String]) -> CliResult<()> {
     let (verb, rest) = args
@@ -34,6 +40,8 @@ pub fn screen_command(args: &[String]) -> CliResult<()> {
         "open" => open_command(rest),
         "status" => status_command(rest),
         "stop" => stop_command(rest),
+        "enable" => switch_command(rest, true),
+        "disable" => switch_command(rest, false),
         "displays" => displays_command(rest),
         "screenshot" => screenshot_command(rest),
         "wait" => wait_command(rest),
@@ -104,6 +112,55 @@ fn status_command(args: &[String]) -> CliResult<()> {
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         println!("Remote screen: enabled={enabled} running={running} locked={locked} platform={platform}");
+    }
+    Ok(())
+}
+
+/// `ghostex screen enable|disable`: `/api/remoteScreenSwitch`, here or (with `--computer`) through
+/// that computer's relay (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs).
+fn switch_command(args: &[String], on: bool) -> CliResult<()> {
+    let parsed = parse_args(args);
+    if !parsed.rest.is_empty() {
+        return Err(CliError::Other(format!(
+            "screen {} does not accept positional arguments.\n\n{USAGE}",
+            if on { "enable" } else { "disable" }
+        )));
+    }
+    let mut flags = parsed.flags.clone();
+    // The switch is saved through the app (or gxserver, without one) and confirmed from the file.
+    flags.insert_text("timeout", "45000");
+    let result = call_gxserver_rpc(
+        crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT,
+        &json!({ "action": "set", "on": on }),
+        &flags,
+    )
+    .map_err(|error| match error {
+        CliError::Rpc { message, response }
+            if parsed.flags.text("computer").is_some()
+                && message.contains(crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT)
+                && message.contains("can't use") =>
+        {
+            CliError::Rpc {
+                message: format!(
+                    "{message}\nGhostex on that computer, or on this one, is older than this command: update it, or run `ghostex screen enable` there over SSH."
+                ),
+                response,
+            }
+        }
+        other => other,
+    })?;
+    if parsed.flags.truthy("json") {
+        print_json(&result);
+    } else {
+        let computer = result
+            .get("computer")
+            .and_then(Value::as_str)
+            .unwrap_or("this computer");
+        let enabled = result.get("enabled").and_then(Value::as_bool) == Some(true);
+        println!(
+            "Remote screen is now {} for {computer}.",
+            if enabled { "on" } else { "off" }
+        );
     }
     Ok(())
 }
