@@ -1433,8 +1433,8 @@ fn thread_has_paused_wait(row: &Value) -> bool {
     row["waitKind"] == "usageLimit" || row["state"] == "waiting"
 }
 
-/// Normalizes a `--landed` argument (`main`, `app`, `release`, `phone`, `none` and common
-/// spellings), or `None` when unrecognized (work-items review Card 6).
+/// Normalizes a `--landed` argument (`main`, `app`, `release`, `phone`, `posted`, `none` and
+/// common spellings), or `None` when unrecognized (work-items review Card 6).
 pub fn parse_landed(word: &str) -> Option<&'static str> {
     let norm = word.trim().to_ascii_lowercase().replace(['_', ' '], "-");
     Some(match norm.as_str() {
@@ -1442,6 +1442,8 @@ pub fn parse_landed(word: &str) -> Option<&'static str> {
         "app" | "in-app" | "in-your-app" | "in-the-app" | "rebuilt" | "rebuild" | "live" => "app",
         "release" | "in-release" | "in-a-release" | "released" | "shipped" => "release",
         "phone" | "on-phone" | "on-the-phone" | "ota" | "over-the-air" | "mobile" => "phone",
+        "posted" | "post" | "sent" | "send" | "emailed" | "uploaded" | "upload" | "shared"
+        | "published" | "outward" => "posted",
         "none" | "no-code" | "no-code-change" | "doc" | "docs" | "answered" | "chore" | "check" => {
             "none"
         }
@@ -1573,6 +1575,7 @@ fn effective_landed(
             Some(("release", label, false, None))
         }
         "phone" => Some(("phone", "on the phone".to_string(), false, None)),
+        "posted" => Some(("posted", "posted".to_string(), false, None)),
         "none" => Some(("none", "no code change".to_string(), false, None)),
         _ => None,
     }
@@ -2410,6 +2413,7 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
                         }
                     }
                     Some("phone") => "On phone".to_string(),
+                    Some("posted") => "Posted".to_string(),
                     _ => "Finished".to_string(),
                 }
             } else {
@@ -4711,7 +4715,7 @@ pub fn handle_work_request(
             let explicit_landed = match param_text(params, "landed") {
                 Some(raw) => Some(parse_landed(&raw).ok_or_else(|| {
                     bad(format!(
-                        "Unknown --landed value \"{raw}\". Use main, app, release, phone, or none."
+                        "Unknown --landed value \"{raw}\". Use main, app, release, phone, posted, or none."
                     ))
                 })?),
                 None => None,
@@ -4742,7 +4746,7 @@ pub fn handle_work_request(
             if !by_user {
                 let line = incoming_line.as_deref().ok_or_else(|| {
                     bad(format!(
-                        "Say what changed and where it landed: `ghostex coordinator item done {name} \"<what changed>\" --landed main|app|release|phone|none`."
+                        "Say what changed and where it landed: `ghostex coordinator item done {name} \"<what changed>\" --landed main|app|release|phone|posted|none`."
                     ))
                 })?;
                 if !force {
@@ -4810,7 +4814,7 @@ pub fn handle_work_request(
                         .or_else(|| infer_landed(line, effective_release))
                         .ok_or_else(|| {
                             bad(format!(
-                                "Say where {name} landed: pass `--landed main|app|release|phone|none`, or include it in the line (\"on main\", \"in your app\", \"in release v12.9\", \"on the phone\", \"no code change\")."
+                                "Say where {name} landed: pass `--landed main|app|release|phone|posted|none`, or include it in the line (\"on main\", \"in your app\", \"in release v12.9\", \"on the phone\", \"no code change\")."
                             ))
                         })?;
                     // CDXC:Coordinators 2026-12-10 DECISION (Q1086-Q1090):
@@ -5414,7 +5418,7 @@ fn apply_edit(
             let by_user = params.get("byUser").and_then(Value::as_bool) == Some(true);
             if !by_user {
                 return Err(bad(format!(
-                    "Finish {} with `ghostex coordinator item done {} \"<what changed>\" --landed main|app|release|phone|none` so open threads, open PRs, and where it landed are checked.",
+                    "Finish {} with `ghostex coordinator item done {} \"<what changed>\" --landed main|app|release|phone|posted|none` so open threads, open PRs, and where it landed are checked.",
                     item.reference(),
                     item.reference()
                 )));

@@ -5857,7 +5857,10 @@ version of the Projects features in Cursor and Claude Code.
   section's header (tap it on the phone) to fold it away; it stays folded while
   the app runs. When a finished piece of work already has a report page, only
   the page shows: no separate Done card. Only landed code or builds (`--landed
-  main|app|release|phone`) auto-post an unread Done card under **Finished**;
+  main|app|release|phone`) and things posted for you (`--landed posted`: a Slack
+  or Teams post, an email sent, a file uploaded or shared, a ticket comment,
+  shown as Posted with a button that opens it) auto-post an unread Done card
+  under **Finished**;
   coordination, triage, and other `--landed none` finishes log quietly straight
   into **Recent** (already seen, no unread badge) unless `--status` is passed
   for an unseen background finding (and even `--status` stays quiet in Recent
@@ -6092,7 +6095,7 @@ version of the Projects features in Cursor and Claude Code.
   weekly chores when marked done (`--final` stops the repeat), and dropped items
   clear their waits so they never come back as delivered. Marking an item done
   from the CLI requires a plain user-facing summary and where it landed
-  (`--landed main|app|release|phone|none`, or stated plainly in the line); on v2
+  (`--landed main|app|release|phone|posted|none`, or stated plainly in the line); on v2
   coordinators it also checks that the headline names an outcome (`--headline`
   overrides a task-style item title) and keeps raw `Q#`/`W#`/`R#` tags and
   commit hashes out of user text (put bookkeeping in `--note` so it stays behind

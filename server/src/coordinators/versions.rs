@@ -209,6 +209,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "f8730c2cc6b4c001",
         changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Chief and restore archived chats. Disk review is read-only.",
     },
+    CoordinatorRelease {
+        version: "2.30",
+        instructions: "308886eb49f542d4",
+        changes: "- **Posted results reach Finished:** when a thread posts, sends, emails, uploads or shares something for the user (a Slack or Teams post, an email, a file, a ticket comment), it finishes with `item done \"<what was posted>\" --landed posted --link <url of the post>`. That always posts an unread **Finished** card labelled Posted with the link as its button, even right after the user answered the item's ask. Triage, handoffs and answered-page wrap-ups stay `--landed none` and quiet in **Recent**. Tell threads you start for such tasks to use it.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

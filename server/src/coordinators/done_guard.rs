@@ -328,6 +328,7 @@ pub fn availability_label(landed: &str, release: &str) -> String {
             }
         }
         "phone" => "Live on your phone".to_string(),
+        "posted" => "Posted".to_string(),
         _ => String::new(),
     }
 }
@@ -446,23 +447,40 @@ pub(crate) fn build_done_card(
         }
     }
 
+    let posted = landed.trim().eq_ignore_ascii_case("posted");
+    // For an outward result (`--landed posted`) the posted message, email, ticket comment or
+    // shared file is the result itself: the first link that is neither a Live page, a PR nor a
+    // commit wins the button over all of them. Other finishes keep the priority order.
+    let posted_action = posted
+        .then(|| {
+            unique_links.iter().find_map(|url| {
+                let (priority, _, _) = classify_link(url, purpose_of(url))?;
+                matches!(priority, 2 | 4).then(|| StatusAction {
+                    label: "Open what was posted".to_string(),
+                    url: url.clone(),
+                })
+            })
+        })
+        .flatten();
     // Single highest-priority footer action link (Q1089 `action-plus-details`), excluding any
     // demoted (already answered, seen, retired, or open-ping) Live page (Q1114).
-    let action = unique_links
-        .iter()
-        .filter(|url| !is_demoted_page(url))
-        .filter_map(|url| {
-            let (priority, label, _) = classify_link(url, purpose_of(url))?;
-            Some((
-                priority,
-                StatusAction {
-                    label,
-                    url: url.clone(),
-                },
-            ))
-        })
-        .min_by_key(|(priority, _)| *priority)
-        .map(|(_, action)| action);
+    let action = posted_action.or_else(|| {
+        unique_links
+            .iter()
+            .filter(|url| !is_demoted_page(url))
+            .filter_map(|url| {
+                let (priority, label, _) = classify_link(url, purpose_of(url))?;
+                Some((
+                    priority,
+                    StatusAction {
+                        label,
+                        url: url.clone(),
+                    },
+                ))
+            })
+            .min_by_key(|(priority, _)| *priority)
+            .map(|(_, action)| action)
+    });
 
     // Collapsed Details Markdown: links, work item ref, landed target, and optional internal note.
     let mut meta_parts: Vec<String> = Vec::new();
@@ -478,7 +496,7 @@ pub(crate) fn build_done_card(
         meta_parts.push(item_ref.to_string());
     }
     let landed_trimmed = landed.trim();
-    if !landed_trimmed.is_empty() && !landed_trimmed.eq_ignore_ascii_case("none") {
+    if !landed_trimmed.is_empty() && !landed_trimmed.eq_ignore_ascii_case("none") && !posted {
         let release_trimmed = release.trim();
         if landed_trimmed.eq_ignore_ascii_case("release") && !release_trimmed.is_empty() {
             meta_parts.push(format!("Landed: release ({release_trimmed})"));

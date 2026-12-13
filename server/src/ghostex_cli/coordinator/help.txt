@@ -72,7 +72,7 @@ USAGE
   ghostex coordinator item wait [<W7>] [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
   ghostex coordinator item delivered <release|ota|rebuild> [<name>] [--json]
   ghostex coordinator item done [<W7>] "<what changed for the user>" [--headline "<2-6 word outcome>"]
-                              [--note "<internal bookkeeping>"] [--landed main|app|release|phone|none]
+                              [--note "<internal bookkeeping>"] [--landed main|app|release|phone|posted|none]
                               [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
                               [--link-purpose request|approved-design|preview|report=<Live page url>]...
                               [--status | --no-status] [--no-page] [--json]
@@ -542,7 +542,7 @@ WORK ITEMS
   project, and lists the items it delivered (for rebuild, also any `--landed main`
   items now in your app). done requires a plain user-facing summary (what changed
   and where to see UI changes) and where the change landed (`--landed
-  main|app|release|phone|none`, or inferred from phrases like "on main", "in your
+  main|app|release|phone|posted|none`, or inferred from phrases like "on main", "in your
   app", "in release v12.9", "on the phone", or "no code change"). On v2
   coordinators, done refuses task-instruction titles (pass `--headline "<2 to 6
   plain words>"` to override) and bare internal refs (`Q#`, `W#`, `R#`, thread
@@ -555,7 +555,11 @@ WORK ITEMS
   From a v2 coordinator's thread, done finishes silently (without waking the
   coordinator); pass --wake to wake the coordinator with the turn-end report
   instead (for example on a merge or blocker). On v2 coordinators, `--landed
-  main|app|release|phone` auto-posts an unread Done card under Finished, while
+  main|app|release|phone` auto-posts an unread Done card under Finished, and so
+  does `--landed posted`: use it, with `--link <url of the post>`, whenever the
+  work posted, sent, emailed, uploaded or shared something for the user (a Slack
+  or Teams post, an email, a file, a ticket comment); the card reads Posted and
+  its button opens the link, even right after the user answered the ask. While
   `--landed none` (triage, handoffs, coordination, answered-page wrap-ups) logs
   quietly straight into Inbox > Recent (already seen, zero unread badge) unless
   `--status` is passed for a genuine unseen finding; even `--status` stays quiet

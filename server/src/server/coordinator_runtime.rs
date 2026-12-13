@@ -4336,6 +4336,7 @@ pub(crate) fn handle_coordinator_http(
                             );
                             let thread_label =
                                 output.result["threadTitle"].as_str().unwrap_or_default();
+                            // CDXC:Coordinators 2026-12-13 DECISION: after a thread posted four videos to Slack for the user and closed with `--landed none`, the finish was filed quietly in Recent and the user had to ask whether it was posted. The user approved: an outward action done for the user (a Slack or Teams post, an email sent, a file uploaded or shared, a ticket comment) finishes with `--landed posted`, which counts as a real result and posts an unread Finished card labelled "Posted" with the post's link as its button, even right after the user answered the item's ask. Triage, handoffs and answered-page wrap-ups stay `--landed none` and quiet in Recent.
                             let is_landed_none = effective_landed.is_empty()
                                 || effective_landed.eq_ignore_ascii_case("none");
                             let recently_answered = is_landed_none
