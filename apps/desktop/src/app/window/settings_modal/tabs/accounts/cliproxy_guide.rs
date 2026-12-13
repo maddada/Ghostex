@@ -278,7 +278,7 @@ impl AccountsTab {
                                 .text_size(px(12.0))
                                 .line_height(px(16.0))
                                 .text_color(hsla(p.muted))
-                                .child(ghostex_i18n::tr("One always-on machine holds your Claude and Codex logins so other machines stop re-logging in.")),
+                                .child(ghostex_i18n::tr("Ghostex can set a hub up for you, or point at one you already run.")),
                         )
                     }),
             )
@@ -438,7 +438,7 @@ impl AccountsTab {
                         .text_size(px(12.5))
                         .line_height(px(18.5))
                         .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr("Run CLIProxyAPI on one always-on machine (it acts as your account server) and point every Ghostex machine at it. You sign in to Claude and Codex once there instead of re-logging in on every computer. Set up for me does all of it on this or a connected computer.")),
+                        .child(ghostex_i18n::tr("Set up for me installs CLIProxyAPI on this or a connected computer (or takes over the one running there) and connects your computers to it.")),
                 )
                 .child(
                     div()

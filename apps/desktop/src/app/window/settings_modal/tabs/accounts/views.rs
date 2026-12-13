@@ -286,10 +286,16 @@ impl AccountsTab {
         data: Option<&AccountsState>,
         cx: &mut Context<Self>,
     ) -> Vec<(String, AnyElement)> {
-        let mut sections = vec![(
-            "accounts-cliproxy".to_string(),
-            self.render_cliproxy_card(p, cx),
-        )];
+        let mut sections = vec![
+            (
+                "accounts-hubs-intro".to_string(),
+                super::hubs_intro::render_hubs_intro(p),
+            ),
+            (
+                "accounts-cliproxy".to_string(),
+                self.render_cliproxy_card(p, cx),
+            ),
+        ];
         if let Some(data) = data {
             let hide = self.hide_emails(cx);
             let pane = self.pane.clone().unwrap_or(Pane::AddPick);

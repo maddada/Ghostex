@@ -24,6 +24,7 @@ mod guide;
 mod helper_tools;
 mod hub_setup;
 mod hubs;
+mod hubs_intro;
 mod list;
 mod manager;
 mod menus;
