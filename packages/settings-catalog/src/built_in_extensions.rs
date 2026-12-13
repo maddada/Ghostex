@@ -45,6 +45,9 @@ pub const GBOTS: &str = "gbots";
 pub const CLAUDE_WEB: &str = "claudeWeb";
 /// Codex Web, opened from the desktop sidebar rail. Off by default.
 pub const CODEX_WEB: &str = "codexWeb";
+
+/// Hermes Web opens the local Hermes Desktop workspace. Off by default.
+pub const HERMES_WEB: &str = "hermesWeb";
 /// Grok (grok.com in the same place as Claude, opened from its own header button, with a bar to
 /// switch between Grok logins, each with its own browser profile). Off by default.
 pub const GROK_WEB: &str = "grokWeb";

@@ -10366,6 +10366,18 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   saved Codex account the page keeps one sign-in. These web sign-ins never
   touch your Codex CLI logins or Native Codex chats, and turning the extension
   off keeps them. Setting: `codexWebHidden`.
+- **Hermes Web** is a built-in extension, off by default: it opens the
+  Hermes Desktop workspace from your local Hermes gateway
+  (`http://127.0.0.1:9120/`) inside the Ghostex desktop app, in the sessions
+  column's place. Turn it on in Settings > Extensions > Built-in, then click
+  **Hermes Web** on the sidebar rail (or find it in the rail's ⋯ menu under
+  **Agents**). Click it again or open a session to go back. To sign in, run
+  `hermes webapp --no-open` in a terminal yourself (it can start or restart the
+  Hermes gateway, so Ghostex never runs it), copy the one-use link it prints
+  and click **Paste sign-in link** in the bar above the page within a minute;
+  if the gateway asks for a password instead, sign in on the page. Hermes picks
+  its profiles inside the page. The sign-in is kept when you turn the extension
+  off, and Hermes bots are separate. Setting: `hermesWebHidden`.
 - **Grok Bot Embed** is a built-in extension, off by default: turn it on with its switch
   in Settings > Extensions > Built-in to use grok.com inside Ghostex. (Not Grok Bot
   Integration, which lets a bot in the Grok Bot app control your agents: see "Grok Bot".) It adds a

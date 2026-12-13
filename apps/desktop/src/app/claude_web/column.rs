@@ -10,7 +10,10 @@ use gpui::Window;
 use gpui::div;
 use gpui::px;
 use gpui::relative;
+use gpui_component::h_flex;
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::v_flex;
+use std::time::Duration;
 
 use super::place::WebPlace;
 use crate::app::consts::*;
@@ -217,8 +220,7 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// The bar above Claude's, Grok's, Codex Web's or a link's page: Claude's or Codex's
-    /// accounts, Grok's logins or the link page's address bar.
+    /// The bar above the page shows its account picker, sign-in controls or address bar.
     pub(crate) fn render_web_place_bar(
         &self,
         place: WebPlace,
@@ -228,7 +230,66 @@ impl GhostexGpuiApp {
             WebPlace::Claude => self.render_claude_web_account_bar(cx),
             WebPlace::Grok => self.render_grok_web_login_bar(cx),
             WebPlace::Codex => self.render_codex_web_account_bar(cx),
+            WebPlace::Hermes => self.render_hermes_web_bar(cx),
             WebPlace::Link => self.render_custom_link_bar(cx),
         }
+    }
+
+    pub(super) fn render_web_toolbar(
+        &self,
+        place: WebPlace,
+        bar_id: &'static str,
+        reload_id: &'static str,
+        leading: AnyElement,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let mode = place.mode();
+        let reload = div()
+            .id(reload_id)
+            .role(gpui::Role::Button)
+            .aria_label("Reload")
+            .flex()
+            .flex_shrink_0()
+            .h(px(TITLEBAR_CONTROL_HEIGHT))
+            .w(px(30.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(TITLEBAR_BUTTON_RADIUS))
+            .cursor_default()
+            .hover(|this| this.bg(titlebar_button_hover_color()))
+            .child(titlebar_svg_icon(
+                BROWSER_ICON_RELOAD,
+                14.0,
+                titlebar_icon_color(),
+            ))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.reload_titlebar_view(mode, window, cx);
+                }),
+            )
+            .managed_discrete_tooltip_with_placement(
+                ManagedTooltipPlacement::Auto,
+                Duration::from_millis(300),
+                |window, cx| titlebar_tooltip(ghostex_i18n::tr("Reload"), window, cx),
+            );
+        h_flex()
+            .id(bar_id)
+            .flex_shrink_0()
+            .h(px(BROWSER_TOOLBAR_HEIGHT))
+            .w_full()
+            .items_center()
+            .pl(px(BROWSER_TOOLBAR_LEADING_PADDING))
+            .pr(px(WORKAREA_HEADER_EDGE_PADDING + WORKAREA_HEADER_PINNED_GAP))
+            .gap(px(6.0))
+            .bg(browser_toolbar_background())
+            .border_b_1()
+            .border_color(chrome_color(0x252525, 0xd4d4d4))
+            .child(leading)
+            .child(div().flex_1())
+            .child(reload)
+            .into_any_element()
     }
 }

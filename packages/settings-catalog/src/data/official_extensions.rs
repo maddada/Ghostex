@@ -470,6 +470,23 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("Codex Web")),
     ]),
+    // CDXC:Extensions 2026-12-13 DECISION:
+    // User (W420, merging community PR #1616): Hermes Web must "work just like the claude.ai embed one". So it is a built-in, off by default (`hermesWebHidden`, default on = hidden), pinned on the rail by default like Claude, Grok and Codex Web (drawn only while it is on), takes the sessions column's place with Claude's takeover, has the same bar with Reload on the right, and keeps its sign-in in a browser profile of its own. Off removes the rail button and the view; the sign-in is kept. Only the sign-in differs: Hermes has no saved accounts, so the bar's Paste sign-in link loads the one-use link `hermes webapp --no-open` prints. Ghostex never runs that command itself, because it can restart the user's Hermes gateway.
+    // SEE-ALSO: apps/desktop/src/app/claude_web/hermes.rs (the bar and the sign-in link), apps/desktop/src/app/claude_web/place.rs.
+    J::Obj(&[
+        (
+            "description",
+            J::Str(
+                "The local Hermes Desktop workspace inside Ghostex, opened from the sidebar rail. Run hermes webapp --no-open and paste its one-use sign-in link in the bar above the page.",
+            ),
+        ),
+        ("category", J::Str("features")),
+        ("id", J::Str("hermesWeb")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("hermesWebHidden")),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Hermes Web")),
+    ]),
     // CDXC:Extensions 2026-11-09 DECISION:
     // User: "let's please add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Built like Claude: its own sidebar button beside Claude's, the page in the sessions column's place with the same takeover (apps/desktop/src/app/claude_web/takeover.rs), and a bar above the page to switch logins. Ghostex has no saved Grok accounts, so the logins are its own (`grokWebLogins`), each a named browser profile with its own cookies; the bar adds one, its Settings page renames and removes them (Settings > Grok Bot Embed since 2026-12-10, general/tools.rs `grok_web`). The start page is one setting for every login (`grokWebStartPage`, grok.com by default; the coordinator, for the user: "that url is mine but it should open grok.com usually"), as Claude has no per-account settings. A whole-feature entry with a new key (`grokWebHidden`, default on = hidden, so it starts off like Claude). Off removes the button, the page and the two rows; every login's sign-in is kept.
     // SEE-ALSO: apps/desktop/src/app/claude_web/grok.rs (the logins and the bar), apps/desktop/src/app/claude_web/place.rs (Claude or Grok).

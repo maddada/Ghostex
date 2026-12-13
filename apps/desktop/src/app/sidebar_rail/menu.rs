@@ -39,7 +39,7 @@ fn pin_button(key: &str, pinned: bool) -> Value {
 /// logo for the logos.
 fn menu_icon(key: &str) -> (&'static str, Option<&'static str>) {
     match key {
-        "hermes" => ("robot", Some("hermes-agent")),
+        "hermes" | "hermesWeb" => ("robot", Some("hermes-agent")),
         "claude" => ("robot", Some("claude")),
         "grok" => ("robot", Some("grok-build")),
         "codexWeb" => ("robot", Some("codex")),

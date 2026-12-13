@@ -14,6 +14,7 @@ fn rail_web_place(key: &str) -> Option<WebPlace> {
         "claude" => Some(WebPlace::Claude),
         "grok" => Some(WebPlace::Grok),
         "codexWeb" => Some(WebPlace::Codex),
+        "hermesWeb" => Some(WebPlace::Hermes),
         _ => None,
     }
 }

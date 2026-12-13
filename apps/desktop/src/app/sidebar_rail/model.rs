@@ -80,7 +80,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
         "remote" => "titlebar/devices.svg",
-        "hermes" => "agent-icons/hermes-agent.svg",
+        "hermes" | "hermesWeb" => "agent-icons/hermes-agent.svg",
         "gbots" => "titlebar/ghost.svg",
         // Autopilot's mark everywhere else (Settings, the chat's pill).
         "autopilot" => "titlebar/plane.svg",
@@ -121,7 +121,7 @@ pub(crate) fn rail_item_icon_size(key: &str) -> f32 {
     match key {
         "claude" => 15.0,
         "grok" | "codexWeb" => 16.0,
-        "hermes" => 18.0,
+        "hermes" | "hermesWeb" => 18.0,
         _ => RAIL_ICON,
     }
 }

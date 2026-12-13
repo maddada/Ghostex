@@ -591,6 +591,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "hermesWebHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Built-in",
+        title: "Turn off Hermes Web",
+        subtitle: "Turn off Hermes Web: the sidebar rail button and the Hermes Web view, which shows the Hermes Desktop workspace from your local Hermes gateway. Off by default; its sign-in is kept, and Hermes bots and the gateway are not affected.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "grokWebHidden",
         tab: EXTENSIONS,
         group: None,

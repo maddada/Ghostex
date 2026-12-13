@@ -91,6 +91,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("autopilot", "Autopilot", "Agents"),
     item("claude", "Claude", "Agents"),
     item("codexWeb", "Codex Web", "Agents"),
+    item("hermesWeb", "Hermes Web", "Agents"),
     item("grok", "Grok Bot", "Agents"),
     item("voiceCall", "Voice Call", "Agents"),
     item("theme", "Theme", "Appearance"),
@@ -111,6 +112,9 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "claude",
     "grok",
     "codexWeb",
+    // Like Claude, Grok and Codex Web: pinned, but drawn only while its built-in extension is on
+    // (CDXC:Extensions 2026-12-13 in packages/settings-catalog/src/data/official_extensions.rs).
+    "hermesWeb",
     "remote",
     "usage",
     "settings",
