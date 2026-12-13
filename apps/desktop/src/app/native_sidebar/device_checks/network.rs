@@ -6,7 +6,7 @@ pub(super) fn network(
     checks: &Checks,
     app: &GhostexGpuiApp,
     cx: &mut Context<GhostexGpuiApp>,
-) -> AnyElement {
+) -> (AnyElement, Option<String>) {
     let ink = titlebar_active_text_color();
     let quiet = ink.opacity(0.72);
     let selected = checks.expanded.as_deref();
@@ -127,11 +127,12 @@ pub(super) fn network(
             });
         if strong {
             nodes[b].highlighted = true;
-            caption = Some(format!(
-                "{source} → {} · {} · {status}",
-                device_name(r),
-                text(r, "route")
-            ));
+            // The card below names the computer and its state from here.
+            caption = Some(if *i == 0 {
+                format!("From {source} · {}", text(r, "route"))
+            } else {
+                format!("From {source} · {} · {status}", text(r, "route"))
+            });
         }
         if a == b {
             continue;
@@ -151,7 +152,7 @@ pub(super) fn network(
     }
     let n = nodes.len();
     if n == 0 {
-        return div().into_any_element();
+        return (div().into_any_element(), None);
     }
     let available = computers(checks);
     let can_drag = available.len() > 1 && !checks.busy;
@@ -369,16 +370,15 @@ pub(super) fn network(
             ids += 1usize;
         }
     }
-    v_flex()
+    // The selected route is shown in the selected computer's card.
+    let element = v_flex()
         .w_full()
         .flex_none()
         .gap(px(12.))
         .child(graph)
         .when(ids > 0, |v| v.child(pairs))
-        .when_some(caption.filter(|_| checks.pair.is_none()), |v, c| {
-            v.child(muted(c).bg(card_fill()).p(px(9.)).rounded(px(9.)))
-        })
-        .into_any_element()
+        .into_any_element();
+    (element, caption.filter(|_| checks.pair.is_none()))
 }
 
 fn select_mesh_result(

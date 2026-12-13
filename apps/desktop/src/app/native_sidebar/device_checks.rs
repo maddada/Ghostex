@@ -9,7 +9,10 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 mod controls;
+mod look;
 mod removal;
+mod selected;
+use look::{Look, action, button, detail_card, fact, note};
 #[derive(Default)]
 pub(crate) struct Checks {
     controls: controls::Controls,
@@ -298,96 +301,12 @@ impl GhostexGpuiApp {
         }
         let checks = &self.native_sidebar.checks;
         let ink = titlebar_active_text_color();
-        let hover = titlebar_popup_menu_hover_color();
         let border = titlebar_popup_menu_border_color();
         let compact = window.viewport_size().width < px(1150.);
         let checked = checks
             .reports
             .iter()
             .any(|(_, r)| r.as_ref().is_ok_and(|v| v["checked"] == true));
-        let header = h_flex()
-            .w_full()
-            .bg(card_fill())
-            .rounded(px(10.))
-            .p(px(6.))
-            .gap(px(12.))
-            .flex_none()
-            .child(
-                h_flex()
-                    .id("checks-close")
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(move |v| {
-                        v.bg(hover)
-                            .shadow(super::focus_order::sidebar_focus_ring(ink, 1., true))
-                    })
-                    .aria_label("Back")
-                    .role(gpui::Role::Button)
-                    .cursor_pointer()
-                    .p(px(8.))
-                    .rounded(px(6.))
-                    .hover(|v| v.bg(hover))
-                    .child(titlebar_svg_icon("titlebar/arrow-left.svg", 18., ink))
-                    .on_click(cx.listener(|a, _, _, cx| a.close_device_checks(cx))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Remote"),
-            )
-            .child(
-                action("", 0)
-                    .when_some(checks.legend_focus.as_ref(), |v, f| v.track_focus(f))
-                    .aria_label("Connection key")
-                    .child(titlebar_svg_icon("titlebar/info-circle.svg", 18., ink))
-                    .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, |window, cx| {
-                        super::link_chips::sidebar_style_tooltip(MESH_KEY.to_owned(), window, cx)
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        let c = &mut app.native_sidebar.checks;
-                        c.legend = !c.legend;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                h_flex()
-                    .id("check-all")
-                    .when_some(checks.run_focus.as_ref(), |v, focus| v.track_focus(focus))
-                    .focus_visible(move |v| v.border_color(ink))
-                    .role(gpui::Role::Button)
-                    .aria_label("Check all")
-                    .gap(px(7.))
-                    .px(px(14.))
-                    .py(px(8.))
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(border)
-                    .bg(hover)
-                    .child(titlebar_svg_icon("titlebar/refresh.svg", 16., ink))
-                    .child(if checks.busy {
-                        "Checking…"
-                    } else if checked {
-                        "Recheck all"
-                    } else {
-                        "Check all"
-                    })
-                    .when(!checks.busy && checks.running.is_none(), |v| {
-                        v.cursor_pointer().hover(|v| v.border_color(ink)).on_click(
-                            cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)),
-                        )
-                    }),
-            );
-        let mut body = v_flex()
-            .id("checks-report")
-            .overflow_y_scroll()
-            .track_scroll(&checks.scroll)
-            .w_full()
-            .min_h_0()
-            .flex_1()
-            .gap(px(15.))
-            .pb(px(24.));
         let mut edges = Vec::new();
         let mut messages = Vec::new();
         let mut locals = Vec::new();
@@ -422,14 +341,95 @@ impl GhostexGpuiApp {
                 edges.push((i, source.clone(), r));
             }
         }
-        body = body.child(controls::navigation(cx));
-        if let Some(notice) = &checks.notice {
-            body = body.child(
-                muted(notice.clone())
-                    .bg(card_fill())
-                    .p(px(12.))
-                    .rounded(px(9.)),
+        let expired = locals
+            .iter()
+            .any(|(_, _, r)| r["checked"] == true && expired_report(r));
+        // One status line under the title replaces the separate status card.
+        let status = if checks.busy {
+            "Checking connections…"
+        } else if checks.stale || expired {
+            "Stale checks. Recheck before reviewing connections."
+        } else if !checked {
+            "Check all to compare saved directions. No agent starts."
+        } else if !messages.is_empty() {
+            "Some reports are incomplete. Reconnect or update those computers, then recheck."
+        } else {
+            "Select a computer to manage it. Drag one onto another to connect them."
+        };
+        let actions = h_flex()
+            .flex_none()
+            .gap(px(8.))
+            .items_center()
+            .child(
+                button("", 0, Look::Quiet, Some("titlebar/info-circle.svg"))
+                    .px(px(8.))
+                    .when_some(checks.legend_focus.as_ref(), |v, f| v.track_focus(f))
+                    .aria_label("Connection key")
+                    .managed_tooltip_with_placement(ManagedTooltipPlacement::Auto, |window, cx| {
+                        super::link_chips::sidebar_style_tooltip(MESH_KEY.to_owned(), window, cx)
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        let c = &mut app.native_sidebar.checks;
+                        c.legend = !c.legend;
+                        cx.notify();
+                    })),
             )
+            .child(
+                button(
+                    "Add computer",
+                    0,
+                    Look::Secondary,
+                    Some("titlebar/plus.svg"),
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.open_app_modal_from_bridge(
+                        json!({"type":"open","modal":"remoteSetup","device":"computer"}),
+                        cx,
+                    )
+                })),
+            )
+            .child(
+                button(
+                    if checks.busy {
+                        "Checking…"
+                    } else if checked {
+                        "Recheck all"
+                    } else {
+                        "Check all"
+                    },
+                    0,
+                    Look::Primary,
+                    Some("titlebar/refresh.svg"),
+                )
+                .aria_label("Check all")
+                .when_some(checks.run_focus.as_ref(), |v, focus| v.track_focus(focus))
+                .when(!checks.busy && checks.running.is_none(), |v| {
+                    v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
+                })
+                .when(checks.busy || checks.running.is_some(), |v| {
+                    v.opacity(0.6).cursor_default()
+                }),
+            )
+            .into_any_element();
+        let header = controls::top_bar(
+            controls::Back::Close,
+            None,
+            Some(status.into()),
+            Some(actions),
+            Some("overview"),
+            cx,
+        );
+        let mut body = v_flex()
+            .id("checks-report")
+            .overflow_y_scroll()
+            .track_scroll(&checks.scroll)
+            .w_full()
+            .min_h_0()
+            .flex_1()
+            .gap(px(14.))
+            .pb(px(24.));
+        if let Some(notice) = &checks.notice {
+            body = body.child(note(notice.clone()))
         }
         if checks.legend
             || checks
@@ -437,21 +437,7 @@ impl GhostexGpuiApp {
                 .as_ref()
                 .is_some_and(|f| f.is_focused(window))
         {
-            body = body.child(muted(MESH_KEY).p(px(12.)).bg(card_fill()).rounded(px(9.)))
-        }
-        let expired = locals
-            .iter()
-            .any(|(_, _, r)| r["checked"] == true && expired_report(r));
-        if checks.busy || checks.stale || expired || !checked || !messages.is_empty() {
-            body = body.child(muted(if checks.busy {
-                "Checking connections…"
-            } else if checks.stale || expired {
-                "Stale checks. Recheck before reviewing connections."
-            } else if !checked {
-                "Check all to compare saved directions. No agent starts."
-            } else {
-                "Some reports are incomplete. Reconnect or update those computers, then recheck."
-            }).bg(card_fill()).rounded(px(9.)).p(px(9.)));
+            body = body.child(note(MESH_KEY.replace('\n', " ")))
         }
         if checked && !checks.busy && !checks.stale {
             let pcs = computers(checks);
@@ -467,32 +453,38 @@ impl GhostexGpuiApp {
                 } else {
                     "Reconnect or update Ghostex there and recheck."
                 };
-                body = body.child(
-                    muted(format!(
-                        "No current report from {}. {next}",
-                        unknown.join(", ")
-                    ))
-                    .bg(card_fill())
-                    .rounded(px(9.))
-                    .p(px(10.)),
-                );
+                body = body.child(note(format!(
+                    "No current report from {}. {next}",
+                    unknown.join(", ")
+                )));
             }
         }
+        let mut caption = None;
         if !locals.is_empty() {
-            body = body.child(network(&edges, checks, self, cx));
+            let (graph, route) = network(&edges, checks, self, cx);
+            caption = route;
+            body = body.child(graph);
         }
-        body = body.child(self.mesh_panel(checks, cx));
+        body = body.child(self.graph_tools(checks, cx));
+        body = body.child(self.mesh_panel(checks, caption, cx));
         if !locals.is_empty() || !messages.is_empty() {
             body = body.child(
                 h_flex().child(
-                    action(
+                    button(
                         if checks.details {
-                            "Hide details"
+                            "Hide connection details"
                         } else {
                             "Connection details"
                         },
                         0,
+                        Look::Quiet,
+                        Some(if checks.details {
+                            "titlebar/chevron-up.svg"
+                        } else {
+                            "titlebar/chevron-down.svg"
+                        }),
                     )
+                    .aria_expanded(checks.details)
                     .on_click(cx.listener(|app, _, _, cx| {
                         let c = &mut app.native_sidebar.checks;
                         c.details = !c.details;
@@ -510,7 +502,9 @@ impl GhostexGpuiApp {
                 selected.push(&m.id)
             }
             if !messages.is_empty() {
-                body=body.child(muted("Some checks were unavailable. Reconnect the computer and run Check all again.").bg(card_fill()).rounded(px(9.)).p(px(12.)));
+                body = body.child(note(
+                    "Some checks were unavailable. Reconnect the computer and run Check all again.",
+                ));
             }
             for (n, (i, source, r)) in edges.iter().enumerate() {
                 let key = format!("{i}:{}", text(r, "id"));
@@ -549,13 +543,7 @@ impl GhostexGpuiApp {
                 } else {
                     "No recorded contact".into()
                 };
-                let mut item = v_flex()
-                    .w_full()
-                    .flex_none()
-                    .bg(card_fill())
-                    .rounded(px(11.))
-                    .p(px(15.))
-                    .gap(px(8.))
+                let mut item = detail_card()
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -563,7 +551,7 @@ impl GhostexGpuiApp {
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(div().text_color(color).child(state.to_owned())),
                     )
-                    .child(muted(format!("Last contact   {seen}")));
+                    .child(fact("Last contact", seen.clone()));
                 if !paired {
                     let session = proof(&r["sessionList"]);
                     let send = proof(&r["probe"]["message"]);
@@ -580,15 +568,32 @@ impl GhostexGpuiApp {
                     let summary = format!(
                         "Ghostex connection: {verdict}\nLast contact: {seen}\nSession list: {session}\nDiagnostic send: {send}\nDiagnostic read: {read}"
                     );
-                    item=item.child(format!("Route   {}   ·   {}",text(r,"route"),route_result(r)))
-                        .child(format!("Session list   {session}"))
-                        .child(format!("Diagnostic message   Send {send}   ·   Read {read}"))
-                        .child(muted("This checks the channel. It does not run an agent or sign in over SSH."))
-                        .child(h_flex().child(action("Copy check results",n).on_click(cx.listener(move|app,_,_,cx|{
-                            gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(summary.clone()),cx);
-                            app.native_sidebar.checks.notice=Some("Copied results without names, addresses or keys.".into());
-                            cx.notify();
-                        }))));
+                    item = item
+                        .child(fact(
+                            "Route",
+                            format!("{} · {}", text(r, "route"), route_result(r)),
+                        ))
+                        .child(fact("Session list", session))
+                        .child(fact(
+                            "Diagnostic message",
+                            format!("Send {send} · Read {read}"),
+                        ))
+                        .child(muted(
+                            "This checks the channel. It does not run an agent or sign in over SSH.",
+                        ))
+                        .child(h_flex().child(
+                            button("Copy check results", n, Look::Secondary, Some("titlebar/copy.svg"))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    gpui_copy_to_clipboard(
+                                        gpui::ClipboardItem::new_string(summary.clone()),
+                                        cx,
+                                    );
+                                    app.native_sidebar.checks.notice = Some(
+                                        "Copied results without names, addresses or keys.".into(),
+                                    );
+                                    cx.notify();
+                                })),
+                        ));
                 }
                 body = body.child(item);
             }
@@ -603,61 +608,60 @@ impl GhostexGpuiApp {
                 }
                 if data["checked"] != true {
                     body = body.child(
-                        h_flex()
-                            .bg(card_fill())
-                            .rounded(px(10.))
-                            .p(px(12.))
-                            .flex_wrap()
-                            .gap(px(10.))
-                            .child(device_name(local).to_owned())
-                            .child(muted("Services untested"))
-                            .when(!checks.busy, |row| {
-                                row.child(action("Check routes from here", i).on_click(
-                                    cx.listener(move |app, _, _, cx| {
-                                        app.check_from(true, Some(i), cx)
-                                    }),
+                        detail_card()
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .gap(px(10.))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(device_name(local).to_owned()),
+                                    )
+                                    .child(muted("Services untested")),
+                            )
+                            .when(!checks.busy, |card| {
+                                card.child(h_flex().child(
+                                    action("Check routes from here", i).on_click(cx.listener(
+                                        move |app, _, _, cx| app.check_from(true, Some(i), cx),
+                                    )),
                                 ))
                             }),
                     );
                     continue;
                 }
-                let mut card = v_flex().bg(card_fill())
-                .flex_none()
-                .gap(px(7.))
-                .p(px(12.))
-                .rounded(px(9.))
-                .border_1()
-                .border_color(border)
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(device_name(local).to_owned()),
-                        )
-                        .child(muted(format!(
-                            "Local services · {} UTC",
-                            stamp(&data["checkedAt"])
-                        ))),
-                )
-                .child(format!(
-                    "Tailscale {}   ·   Easy Connect {}   ·   SSH {}",
-                    text(local, "tailscale"),
-                    text(local, "easyConnect"),
-                    text(local, "ssh")
-                ))
-                .child(muted(
-                    "A listening port does not prove SSH login. Only the separate Codex test starts a model.",
-                ));
-
+                let mut card = detail_card()
+                    .border_1()
+                    .border_color(border)
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(device_name(local).to_owned()),
+                            )
+                            .child(muted(format!(
+                                "Local services · {} UTC",
+                                stamp(&data["checkedAt"])
+                            ))),
+                    )
+                    .child(fact("Tailscale", text(local, "tailscale").to_owned()))
+                    .child(fact("Easy Connect", text(local, "easyConnect").to_owned()))
+                    .child(fact("SSH", text(local, "ssh").to_owned()))
+                    .child(muted(
+                        "A listening port does not prove SSH login. Only the separate Codex test starts a model.",
+                    ));
+                let mut tools = h_flex().flex_wrap().gap(px(8.));
+                let mut has_tools = false;
                 if !checks.busy
                     && !checks.stale
                     && checks.running.is_none()
                     && checks.confirm != Some(i)
                 {
-                    card = card.child(action("Check routes from here", i).on_click(
+                    has_tools = true;
+                    tools = tools.child(action("Check routes from here", i).on_click(
                         cx.listener(move |app, _, _, cx| app.check_from(true, Some(i), cx)),
                     ));
                 }
@@ -670,12 +674,27 @@ impl GhostexGpuiApp {
                     if checks.running == Some(i) {
                         card = card.child("Testing Codex…");
                     } else if checks.confirm == Some(i) {
-                        card=card.child("Run one temporary, read-only Codex turn on this computer? It may use account quota and leave logs. No existing chat is used.")
-                       .child(h_flex().flex_wrap().gap(px(8.))
-                       .child(action("Cancel",i).on_click(cx.listener(|app,_,_,cx|{app.native_sidebar.checks.confirm=None;cx.notify();})))
-                       .child(action("Run once",i).on_click(cx.listener(move|app,_,_,cx|app.run_device_trial(i,cx)))));
+                        card = card
+                            .child("Run one temporary, read-only Codex turn on this computer? It may use account quota and leave logs. No existing chat is used.")
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .gap(px(8.))
+                                    .child(action("Cancel", i).on_click(cx.listener(
+                                        |app, _, _, cx| {
+                                            app.native_sidebar.checks.confirm = None;
+                                            cx.notify();
+                                        },
+                                    )))
+                                    .child(button("Run once", i, Look::Primary, None).on_click(
+                                        cx.listener(move |app, _, _, cx| {
+                                            app.run_device_trial(i, cx)
+                                        }),
+                                    )),
+                            );
                     } else if checks.running.is_none() {
-                        card = card.child(action("Test Codex…", i).on_click(cx.listener(
+                        has_tools = true;
+                        tools = tools.child(action("Test Codex…", i).on_click(cx.listener(
                             move |app, _, _, cx| {
                                 app.native_sidebar.checks.confirm = Some(i);
                                 cx.notify();
@@ -683,12 +702,14 @@ impl GhostexGpuiApp {
                         )));
                     }
                 } else if !checks.busy && !checks.outcomes.contains_key(&i) {
-                    card=card.child(muted("Real agent untested · requires a current report from a supported owner connection."))
+                    card = card.child(muted(
+                        "Real agent untested · requires a current report from a supported owner connection.",
+                    ))
                 }
                 if let Some(outcome) = checks.outcomes.get(&i) {
                     card = card.child(format!("{outcome} · Recheck before another test."))
                 }
-                body = body.child(card);
+                body = body.child(card.when(has_tools, |card| card.child(tools)));
             }
         }
         v_flex()
@@ -703,7 +724,7 @@ impl GhostexGpuiApp {
             }))
             .size_full()
             .min_h_0()
-            .gap(px(20.))
+            .gap(px(16.))
             .p(px(if compact { 16. } else { 28. }))
             .text_size(px(14.))
             .text_color(ink)
@@ -711,25 +732,6 @@ impl GhostexGpuiApp {
             .child(body)
             .into_any_element()
     }
-}
-
-fn action(label: &'static str, index: usize) -> gpui::Stateful<gpui::Div> {
-    h_flex()
-        .id((label, index))
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .focusable()
-        .tab_stop(true)
-        .focus_visible(|s| s.border_color(titlebar_active_text_color()))
-        .cursor_pointer()
-        .bg(card_fill())
-        .hover(|s| s.border_color(titlebar_active_text_color()))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(titlebar_popup_menu_border_color())
-        .px(px(11.))
-        .py(px(6.))
-        .child(label)
 }
 
 impl GhostexGpuiApp {
@@ -1044,7 +1046,8 @@ fn connected_for_pairing(app: &GhostexGpuiApp, id: &str) -> bool {
 fn connected_for_pairing(_: &GhostexGpuiApp, _: &str) -> bool {
     false
 }
-const MESH_KEY: &str = "Arrow = direction. Solid = checked. Dashed = unverified. Red = failed. One-way and Both ways describe saved links. Select an arrow for details.";
+// The sidebar tooltip truncates each line at 320 px. Keep the key readable on hover.
+const MESH_KEY: &str = "Arrows show the connection direction.\nSolid means checked. Red means failed.\nDashed means unverified.\nOne-way and Both ways describe saved links.\nSelect an arrow for details.";
 fn card_fill() -> gpui::Hsla {
     // Remote lives in the workspace. Use the same glass and Chat box role as
     // the inline composer, including any alpha supplied by the user's theme.
@@ -1083,305 +1086,6 @@ impl GhostexGpuiApp {
         checks.connect_from = None;
         checks.screen_help = None;
         cx.notify();
-    }
-    fn mesh_panel(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
-        let pc = computers(c);
-        let proposals = mesh_suggestions(c, &pc);
-        let mut panel = v_flex()
-            .w_full()
-            .flex_none()
-            .gap(px(9.))
-            .rounded(px(11.))
-            .border_1()
-            .border_color(titlebar_popup_menu_border_color())
-            .p(px(14.));
-        let mut top = h_flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .child(
-                action("Add computer", 0).on_click(cx.listener(|app, _, _, cx| {
-                    app.open_app_modal_from_bridge(
-                        json!({"type":"open","modal":"remoteSetup","device":"computer"}),
-                        cx,
-                    )
-                })),
-            )
-            .child(
-                action("Display options", 0).on_click(cx.listener(|app, _, _, cx| {
-                    let c = &mut app.native_sidebar.checks;
-                    c.options = !c.options;
-                    cx.notify();
-                })),
-            )
-            .child(
-                action("Review missing connections", 0)
-                    .child(format!("  {}", proposals.len()))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        let c = &mut app.native_sidebar.checks;
-                        c.all = true;
-                        c.pair = None;
-                        c.connect_from = None;
-                        c.expanded = None;
-                        cx.notify();
-                    })),
-            );
-        if c.options {
-            let hint = if c.manual {
-                "Show suggestions · Off"
-            } else {
-                "Show suggestions · On"
-            };
-            top = top.child(action(hint, 0).on_click(cx.listener(|app, _, _, cx| {
-                let c = &mut app.native_sidebar.checks;
-                c.manual = !c.manual;
-                cx.notify()
-            })));
-        }
-        panel = panel.bg(card_fill()).child(top);
-        if c.options {
-            panel = panel.child(muted("Show suggestions changes only the hint. Review opens a list and never pairs automatically."))
-        }
-        if let Some((a, b)) = &c.pair
-            && let (Some(first), Some(second)) = (
-                pc.iter().find(|m| &m.id == a),
-                pc.iter().find(|m| &m.id == b),
-            )
-        {
-            let state = pair_state(c, a, b);
-            let (from, to) = if state == PairState::Reverse {
-                (second, first)
-            } else {
-                (first, second)
-            };
-            let mut line = h_flex().gap(px(8.)).flex_wrap();
-            panel = panel
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(pair_label(c, from, to)),
-                )
-                .child(muted(direction_label(c, from, to)))
-                .child(muted(direction_label(c, to, from)));
-            let gap = matches!(state, PairState::Forward | PairState::Reverse);
-            if gap {
-                let blocked = evidence(c, &from.id, &to.id).is_none_or(|r| {
-                    matches!(
-                        r["state"].as_str(),
-                        Some("waiting" | "off" | "failed" | "partial" | "stale")
-                    )
-                });
-                panel = panel.child(format!(
-                    "Add {} → {}. Keep {} → {}.",
-                    to.name, from.name, from.name, to.name
-                ));
-                let owner_here = local_id(&from.id);
-                let target = to.id.clone();
-                let direct =
-                    owner_here && self.gpui_remote_gxserver_request_target(&target).is_some();
-                let unique = [from, to]
-                    .iter()
-                    .all(|m| pc.iter().filter(|p| p.name == m.name).count() == 1);
-                if blocked || !unique {
-                    panel = panel.child(muted(if !unique {
-"Rename duplicate computers before choosing a direction."
-} else {
-"Resolve the failed check, disabled access or pending approval first. Then recheck."}));
-                } else if direct && connected_for_pairing(self, &target) {
-                    panel = panel.child(muted("Review the return request on this computer. The existing link and agent and screen permissions stay as set."));
-                    let generation = c.generation;
-                    let review =
-                        action("Connect both ways", 1).bg(titlebar_popup_menu_hover_color());
-                    line = line.child(review.on_click(cx.listener(move |app, _, _, cx| {
-                        let c = &app.native_sidebar.checks;
-                        let local = ghostex_gx_core::LOCAL_MACHINE_ID;
-                        if generation == c.generation
-                            && pair_state(c, local, &target) == PairState::Forward
-                            && app.gpui_remote_gxserver_request_target(&target).is_some()
-                            && connected_for_pairing(app, &target)
-                        {
-                            let params = json!({
-                                "type":"open","modal":"remoteSetup","device":"computer",
-                                "returnTo":target.clone()
-                            });
-                            app.open_app_modal_from_bridge(params, cx);
-                        } else {
-                            app.request_device_checks(true, cx)
-                        }
-                    })));
-                } else {
-                    if c.handoff {
-                        panel = panel.child(muted(format!("On {}, open Remote → Check all. Select One-way · {} → {}, then Connect both ways. Or select that pair in Remote on a phone paired to both. Approve the return on {}.",from.name,from.name,to.name,from.name)));
-                    } else {
-                        panel = panel.child(muted(format!("Continue on {} or a phone paired to both. This viewer can’t authorize that direction.",from.name)));
-                        line = line.child(action("Connect both ways…", 1).on_click(cx.listener(
-                            |app, _, _, cx| {
-                                app.native_sidebar.checks.handoff = true;
-                                cx.notify()
-                            },
-                        )));
-                    }
-                }
-            } else if state == PairState::Unknown {
-                panel = panel.child(muted("Check all for fresh reports. Reconnect or update Ghostex on any computer without a report. Missing information never authorizes pairing."));
-            } else if state == PairState::Missing {
-                panel = panel.child(muted(format!("Neither direction is saved. On a phone paired to both, open Remote → Review missing connections and select {} and {}.",from.name,to.name)));
-            } else {
-                panel = panel.child(muted("Both directions are saved. Each check shows whether its agent channel answered. Screen sharing is separate."));
-            }
-            return panel
-                .child(line.child(action("Back to graph", 0).on_click(cx.listener(
-                    |app, _, _, cx| {
-                        let c = &mut app.native_sidebar.checks;
-                        c.pair = None;
-                        c.expanded = None;
-                        cx.notify();
-                    },
-                ))))
-                .into_any_element();
-        }
-        if c.all || c.connect_from.is_some() {
-            panel = panel.child(if c.all {
-                "Review missing connections"
-            } else {
-                "Choose another computer"
-            });
-            let mut links = Vec::new();
-            if let Some(id) = &c.connect_from
-                && let Some(i) = pc.iter().position(|m| &m.id == id)
-            {
-                for j in 0..pc.len() {
-                    if i != j {
-                        links.push((i, j))
-                    }
-                }
-            } else {
-                links = proposals.clone()
-            }
-            panel = panel.child(muted(if links.is_empty() {
-"No new links to suggest. Connect each computer and check again to compare both directions."
-} else {
-"Each pair needs owner approval. Existing links and Agent access stay as set."}));
-            for (i, j) in links {
-                let a = pc[i].clone();
-                let b = pc[j].clone();
-                panel = panel.child(
-                    action("Review", i * pc.len() + j)
-                        .gap(px(10.))
-                        .child(pair_label(c, &a, &b))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.review_mesh_pair(a.id.clone(), b.id.clone(), cx)
-                        })),
-                );
-            }
-            return panel
-                .child(action("Back", 0).on_click(cx.listener(|app, _, _, cx| {
-                    let c = &mut app.native_sidebar.checks;
-                    c.all = false;
-                    c.connect_from = None;
-                    cx.notify();
-                })))
-                .into_any_element();
-        }
-        if !c.manual && !proposals.is_empty() {
-            panel = panel.child(muted(
-                "Review a missing direction before connecting. Nothing pairs automatically.",
-            ));
-        }
-        let Some(selected) = selected_computer(c, &pc) else {
-            return panel.child(muted("This device has no matching saved computer here. Review incoming access under Pairing & access.")).into_any_element();
-        };
-        let id = selected.id.clone();
-        let name = &selected.name;
-        let status = if local_id(&id) {
-            "This computer"
-        } else if let Some(row) = direct_row(c, &id) {
-            state_label(row, c.stale).0
-        } else {
-            "Direct connection"
-        };
-        panel = panel.child(
-            h_flex()
-                .flex_wrap()
-                .gap(px(12.))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-                .child(muted(status.to_owned())),
-        );
-        if !self.is_this_computer(&id) && report(c, &id).is_none() {
-            panel = panel.child(muted("Return direction unverified. Check from both computers before setting up another connection."));
-        }
-        let mut tools = h_flex().gap(px(9.)).flex_wrap();
-        if local_id(&id) {
-            panel = panel.child(muted(
-                "This is your computer. Use Pairing & access to manage who can reach it.",
-            ));
-            tools = tools.child(action("Connect a phone", 0).on_click(cx.listener(
-                |app, _, _, cx| {
-                    app.open_app_modal_from_bridge(
-                        json!({"type":"open","modal":"remoteSetup","device":"phone"}),
-                        cx,
-                    );
-                },
-            )));
-        } else if self.is_this_computer(&id) {
-            return panel
-                .child(muted(
-                    "This saved entry points to this computer. It can’t be removed here.",
-                ))
-                .into_any_element();
-        } else {
-            let screen = id.clone();
-            let edit = id.clone();
-            let forget = id.clone();
-            panel=panel.child(muted(if c.stale{"Refresh before relying on these results."}else if let Some(r)=direct_row(c,&id){match r["state"].as_str(){
-                Some("live")=>"The channel is live. No agent was started by the connection check.",
-                Some("failed")=>"The last check failed. Check power and network access, then retry with Check all.",
-                Some("off")=>"Check the computer’s switch in Saved computers before retrying.",
-                _=>"Run Check all to test the saved connection."
-            }}else{"Check the saved entry before connecting."}));
-            tools = tools
-                .child(
-                    action("Open screen", 0)
-                        .bg(titlebar_popup_menu_hover_color())
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            #[cfg(not(ghostex_web))]
-                            if app.remote_screen_open_available(&screen) {
-                                app.remote_screen_open(screen.clone(), cx);
-                                return;
-                            }
-                            app.native_sidebar.checks.screen_help = Some(screen.clone());
-                            cx.notify();
-                        })),
-                )
-                .child(action("Edit computer", 0).on_click(
-                    cx.listener(move |app, _, _, cx| app.edit_remote_computer(&edit, cx)),
-                ))
-                .child(action("Remove computer", 0).on_click(
-                    cx.listener(move |app, _, _, cx| app.review_remote_removal(&forget, cx)),
-                ));
-            if c.screen_help.as_deref() == Some(&id) {
-                #[cfg(ghostex_web)]
-                {
-                    panel = panel.child(muted("This browser cannot control the screen. Use the desktop app or a paired phone."));
-                }
-                panel = panel.child(muted(format!("1   On {name} itself, open Remote → Screen sharing. Turn on Allow remote screen. Leave agent screen control off.")))
-                .child(muted(format!("2   On the viewing computer, select {name} → Open screen in the desktop app. On a phone use Settings → Connection → {name} → More → Open screen.")))
-                .child(muted(format!("3   On {name}, choose Allow once within a minute if asked. Unlock it and allow screen capture there. Stop sharing there when done.")));
-            } else {
-                panel = panel.child(muted(if self.remote_screen_open_available(&id) {
-                    "Screen sharing enabled · The owner may need to approve."
-                } else {
-                    "Choose Open screen for setup and approval steps."
-                }));
-            }
-        }
-        panel
-            .child(tools.child(action("Connect to…", 0).on_click(cx.listener(
-                move |app, _, _, cx| {
-                    app.native_sidebar.checks.connect_from = Some(id.clone());
-                    cx.notify();
-                },
-            ))))
-            .into_any_element()
     }
     fn edit_remote_computer(&mut self, id: &str, cx: &mut Context<Self>) {
         if local_id(id)

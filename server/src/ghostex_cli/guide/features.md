@@ -8213,8 +8213,11 @@ agents, a connection from either side is enough.
   in the Ghostex app (or on a paired phone) within a minute instead. In a
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
-  Remote brings connection checks and controls together. Choose a computer
-  to edit it, open its screen or remove it. Remove computer asks first.
+  Remote brings connection checks and controls together. Overview shows the
+  graph, and the tabs beside it (Pairing & access, Saved computers, This
+  computer, Tailscale, Screen sharing, Advanced) hold the settings. Add
+  computer and Check all are at the top. Choose a computer to open its
+  screen, edit it or remove it. Remove asks first.
   It forgets the outgoing connection here, even if the computer is offline.
   It leaves the other direction, files and sessions alone. To revoke incoming
   access separately, use Pairing & access on the receiving computer.

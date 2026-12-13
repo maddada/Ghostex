@@ -13,6 +13,27 @@ pub(super) struct Controls {
     pub(crate) store: Option<Entity<SettingsStore>>,
     view: Option<Entity<RemoteTab>>,
     title: String,
+    /// The shortcut tab these controls belong to. Search results and the full
+    /// list belong to none.
+    tab: Option<&'static str>,
+}
+
+/// The Remote shortcuts, in the order the tab strip shows them. Search and links
+/// enter the same controls, even with the rail pin hidden.
+const TABS: [(&str, &str); 6] = [
+    ("Pairing & access", "easyConnect"),
+    ("Saved computers", "remoteMachines"),
+    ("This computer", "currentMachine"),
+    ("Tailscale", "tailscale"),
+    ("Screen sharing", "remoteScreen"),
+    ("Advanced", "remoteAdvanced"),
+];
+const OVERVIEW: &str = "overview";
+
+/// Where the top bar's back arrow goes.
+pub(super) enum Back {
+    Close,
+    Overview,
 }
 
 impl GhostexGpuiApp {
@@ -35,6 +56,19 @@ impl GhostexGpuiApp {
             store.update(cx, |s, cx| s.flush_pending_patch(cx));
         }
     }
+
+    fn show_overview(&mut self, cx: &mut Context<Self>) {
+        if self.native_sidebar.checks.controls.view.is_none()
+            && self.native_sidebar.checks.controls.request.is_none()
+        {
+            return;
+        }
+        self.flush_remote_controls(cx);
+        self.native_sidebar.checks.controls = Controls::default();
+        self.request_device_checks(false, cx);
+        cx.notify();
+    }
+
     pub(crate) fn route_remote(
         &mut self,
         mut request: SettingsOpenRequest,
@@ -68,7 +102,15 @@ impl GhostexGpuiApp {
             Some("remoteMachines" | "addComputer" | "addComputerSsh") => "Saved computers",
             Some("easyConnect") => "Pairing & access",
             Some("remoteAdvanced" | "advancedRemote") => "Advanced",
-            _ => "Manage connections",
+            _ => "All connection settings",
+        };
+        let tab = match section.as_deref() {
+            _ if editing => Some("remoteMachines"),
+            _ if searching => None,
+            Some("remoteMachines" | "addComputer" | "addComputerSsh") => Some("remoteMachines"),
+            Some("remoteAdvanced" | "advancedRemote") => Some("remoteAdvanced"),
+            Some(other) => TABS.iter().map(|(_, s)| *s).find(|s| *s == other),
+            None => None,
         };
         request.initial_remote_section = section.map(|anchor| match anchor.as_str() {
             "easyConnect" | "remoteMachines" | "currentMachine" | "tailscale" | "remoteScreen"
@@ -79,6 +121,7 @@ impl GhostexGpuiApp {
         checks.controls = Controls {
             request: Some(request),
             title: title.into(),
+            tab,
             ..Default::default()
         };
         cx.notify();
@@ -107,37 +150,20 @@ impl GhostexGpuiApp {
         }
         let c = &self.native_sidebar.checks.controls;
         let view = c.view.clone()?;
+        // A shortcut's own name is already the selected tab. Only search,
+        // editing and the full list need a word after Remote.
+        let crumb = (!TABS.iter().any(|(label, _)| *label == c.title)).then(|| c.title.clone());
+        let tab = c.tab;
+        let compact = window.viewport_size().width < px(1150.);
         Some(
             v_flex()
                 .size_full()
                 .min_h_0()
-                .p(px(15.))
-                .gap(px(12.))
+                .p(px(if compact { 16. } else { 28. }))
+                .gap(px(16.))
                 .text_color(titlebar_active_text_color())
                 .text_size(px(14.))
-                .child(
-                    h_flex()
-                        .bg(card_fill())
-                        .rounded(px(9.))
-                        .p(px(6.))
-                        .gap(px(10.))
-                        .flex_wrap()
-                        .child(
-                            action("Back to mesh", 0).on_click(cx.listener(|app, _, _, cx| {
-                                app.flush_remote_controls(cx);
-                                app.native_sidebar.checks.controls = Controls::default();
-                                app.request_device_checks(false, cx);
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(19.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("Remote  /  {}", c.title)),
-                        ),
-                )
-                .child(navigation(cx))
+                .child(top_bar(Back::Overview, crumb, None, None, tab, cx))
                 .child(
                     div()
                         .relative()
@@ -153,20 +179,153 @@ impl GhostexGpuiApp {
     }
 }
 
-/// Search and links enter the same controls as these shortcuts, even with the rail pin hidden.
-pub(super) fn navigation(cx: &mut Context<GhostexGpuiApp>) -> AnyElement {
-    let mut row = h_flex().flex_wrap().gap(px(7.)).flex_none();
-    for (label, section) in [
-        ("Pairing & access", "easyConnect"),
-        ("Saved computers", "remoteMachines"),
-        ("This computer", "currentMachine"),
-        ("Tailscale", "tailscale"),
-        ("Screen sharing", "remoteScreen"),
-        ("Advanced", "remoteAdvanced"),
-    ] {
+/// One card at the top of every Remote view: back, the title with the current
+/// status under it, the view's main actions, then the tabs.
+///
+/// CDXC:RemoteMachines 2026-12-13 DECISION: the user found Remote "very ugly and disorganized" and asked for a cleanup. The graph is the Overview tab and each settings section is a tab beside it, so one strip replaces the separate shortcut buttons, Back to mesh and the Remote / section heading. Every section, search result and the edit view stay reachable.
+pub(super) fn top_bar(
+    back: Back,
+    crumb: Option<String>,
+    subtitle: Option<gpui::SharedString>,
+    actions: Option<AnyElement>,
+    active: Option<&'static str>,
+    cx: &mut Context<GhostexGpuiApp>,
+) -> gpui::Div {
+    let ink = titlebar_active_text_color();
+    let hover = titlebar_popup_menu_hover_color();
+    let closing = matches!(back, Back::Close);
+    let title = h_flex()
+        .gap(px(8.))
+        .items_center()
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(20.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Remote"),
+        )
+        .when_some(crumb, |row, crumb| {
+            row.child(
+                div()
+                    .text_size(px(16.))
+                    .text_color(ink.opacity(0.55))
+                    .child("/"),
+            )
+            .child(div().text_size(px(16.)).truncate().child(crumb))
+        });
+    let heading = h_flex()
+        .w_full()
+        .gap(px(10.))
+        .items_center()
+        .flex_wrap()
+        .child(
+            h_flex()
+                .id("checks-close")
+                .flex_none()
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |v| {
+                    v.bg(hover)
+                        .shadow(super::super::focus_order::sidebar_focus_ring(ink, 1., true))
+                })
+                .aria_label(if closing {
+                    "Close Remote"
+                } else {
+                    "Back to overview"
+                })
+                .role(gpui::Role::Button)
+                .cursor_pointer()
+                .p(px(7.))
+                .rounded(px(7.))
+                .hover(|v| v.bg(hover))
+                .child(titlebar_svg_icon("titlebar/arrow-left.svg", 18., ink))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if closing {
+                        app.close_device_checks(cx)
+                    } else {
+                        app.show_overview(cx)
+                    }
+                })),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(px(180.))
+                .gap(px(2.))
+                .child(title)
+                .when_some(subtitle, |col, line| {
+                    col.child(muted(line).line_height(px(18.)))
+                }),
+        )
+        .when_some(actions, |row, actions| row.child(actions));
+    v_flex()
+        .w_full()
+        .flex_none()
+        .bg(card_fill())
+        .rounded(px(12.))
+        .px(px(10.))
+        .pt(px(8.))
+        .pb(px(6.))
+        .gap(px(8.))
+        .child(heading)
+        .child(
+            div()
+                .w_full()
+                .h(px(1.))
+                .bg(titlebar_popup_menu_border_color()),
+        )
+        .child(navigation(active, cx))
+}
+
+/// Overview plus the settings sections. The selected one is filled.
+fn navigation(active: Option<&'static str>, cx: &mut Context<GhostexGpuiApp>) -> AnyElement {
+    let ink = titlebar_active_text_color();
+    let hover = titlebar_popup_menu_hover_color();
+    let mut row = h_flex()
+        .id("remote-tabs")
+        .flex_wrap()
+        .gap(px(2.))
+        .flex_none()
+        .role(gpui::Role::TabList)
+        .aria_label("Remote sections");
+    for (index, (label, section)) in std::iter::once(("Overview", OVERVIEW))
+        .chain(TABS)
+        .enumerate()
+    {
+        let selected = active == Some(section);
         row = row.child(
-            action(label, 1)
-                .on_click(cx.listener(move |app, _, _, cx| app.show_controls(section, cx))),
+            h_flex()
+                .id(("remote-tab", index))
+                .role(gpui::Role::Tab)
+                .aria_label(label)
+                .aria_selected(selected)
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .px(px(11.))
+                .py(px(6.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .focus_visible(move |s| s.border_color(ink))
+                .text_size(px(13.5))
+                .map(|tab| {
+                    if selected {
+                        tab.bg(titlebar_active_segment_color())
+                            .font_weight(FontWeight::SEMIBOLD)
+                    } else {
+                        tab.text_color(ink.opacity(0.72))
+                            .hover(move |s| s.bg(hover).text_color(ink))
+                    }
+                })
+                .child(label)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if section == OVERVIEW {
+                        app.show_overview(cx)
+                    } else {
+                        app.show_controls(section, cx)
+                    }
+                })),
         );
     }
     row.into_any_element()

@@ -188,6 +188,10 @@ pub(crate) fn settings_page_pinned(
     let intro = page_intro(tab);
     let (blocks, header) = if pinned.is_some() {
         (blocks, Some(page_header(tab, p, intro)))
+    } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
+        // Outside a preview, Remote renders only inside the rail's Remote view, whose top bar
+        // already says Remote and the open section. A second title there repeated it.
+        (blocks, None)
     } else if tab == SettingsTabId::Accounts && !blocks.is_empty() {
         // Accounts owns its title row. Focused tasks replace it with Back.
         let mut blocks = blocks;
