@@ -88,7 +88,13 @@ pub fn resolve_session_chat_transcript_path(
         );
     }
     if let Some(expanded) = supplied_path {
-        if agent == SessionChatTranscriptAgent::Codex && !expanded.is_file() {
+        if agent == SessionChatTranscriptAgent::Codex {
+            if let Some(id) = agent_session_id.filter(|id| !id.trim().is_empty()) {
+                return crate::agent_transcripts::codex_lookup::from_saved_path(
+                    id.trim(),
+                    &expanded,
+                );
+            }
             if let Some(readable) = crate::codex_rollout_archive::readable_rollout(&expanded) {
                 return Some(readable);
             }

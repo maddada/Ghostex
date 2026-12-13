@@ -163,6 +163,7 @@ pub(super) fn start(
 ) -> Result<(), String> {
     if !continuing {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.unprompted = false;
         s.recovery = Some(Recovery::new(&params));
         s.working = true;
         s.compacting = false;

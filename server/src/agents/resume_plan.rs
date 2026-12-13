@@ -261,8 +261,11 @@ pub(crate) fn account_switch_resume_command(
         }
         "codex" => {
             if input.acp_mode {
-                let resume_ref = get_codex_session_reference(&input)
-                    .filter(|exact| !is_uuid(exact) || codex_rollout_written(&input, exact));
+                let resume_ref = get_codex_session_reference(&input).filter(|exact| {
+                    input.codex_saved_history
+                        || !is_uuid(exact)
+                        || codex_rollout_written(&input, exact)
+                });
                 crate::acp::spec::build_acp_host_launch_command_with_profile(
                     "codex",
                     Some(command),
@@ -370,6 +373,7 @@ pub(crate) struct AgentResumeInput {
     agent_lookup_command: Option<String>,
     agent_session_id: Option<String>,
     agent_session_path: Option<String>,
+    codex_saved_history: bool,
     first_user_message: Option<String>,
     project_path: Option<String>,
     /// References the agent said it could not find (`agentResumeRejected`, GitHub #456).
@@ -836,6 +840,13 @@ fn resume_input_for(
         agent_lookup_command,
         agent_session_id,
         agent_session_path,
+        codex_saved_history: crate::zmx::session_has_ever_been_active(session)
+            || runtime_settings.contains_key("importedFrom")
+            || runtime_settings.contains_key("firstUserMessage")
+            || runtime_settings
+                .get("externalSession")
+                .and_then(Value::as_bool)
+                == Some(true),
         first_user_message: read_text_from_map(&runtime_settings, "firstUserMessage")
             .or_else(|| read_text_from_map(&launch_settings, "firstUserMessage")),
         project_path: read_text_value(session, "cwd").or_else(|| read_text_value(project, "path")),
@@ -1186,9 +1197,11 @@ pub(crate) fn build_agent_resume_command(
         }
         "codex" => {
             if input.acp_mode {
-                let resume_ref = codex_exact_reference
-                    .as_deref()
-                    .filter(|exact| !is_uuid(exact) || codex_rollout_written(input, exact));
+                let resume_ref = codex_exact_reference.as_deref().filter(|exact| {
+                    input.codex_saved_history
+                        || !is_uuid(exact)
+                        || codex_rollout_written(input, exact)
+                });
                 return Some(
                     crate::acp::spec::build_acp_host_launch_command_with_profile(
                         "codex",
@@ -1473,6 +1486,11 @@ pub(crate) fn build_agent_resume_fallback_command(input: &AgentResumeInput) -> O
     match agent_id {
         "codex" => {
             let exact = get_codex_session_reference(input)?;
+            // A failed Native restore must leave the saved conversation available
+            // for retry, never fall through to a same-title CLI conversation.
+            if input.acp_mode && input.codex_saved_history {
+                return None;
+            }
             // A fresh start (no saved thread) has no conversation to fall back to.
             let fresh = is_uuid(&exact) && !codex_rollout_written(input, &exact);
             (exact != resume_title && !fresh)

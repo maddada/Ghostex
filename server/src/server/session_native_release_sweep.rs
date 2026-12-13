@@ -97,6 +97,9 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
     };
     if host["family"] != "codex"
         || host["working"] != false
+        || !host["childPid"].as_u64().is_some_and(|pid| pid > 0)
+        || host["childExited"] != false
+        || !host["pendingPermission"].is_null()
         || host["pendingPermissionCount"] != 0
         || !host["lastEventAtMs"]
             .as_i64()
@@ -111,9 +114,19 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
     let Ok(Some(session)) = repository.get_session(project, id) else {
         return false;
     };
+    // A delayed send can be armed or firing before a queue row exists.
+    // Check both again under the send lock, including a paused queue.
+    let pending = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM delayed_sends WHERE projectId = ?1 AND sessionId = ?2 AND state IN ('armed', 'firing'))
+            OR EXISTS (SELECT 1 FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND state <> 'failed')",
+        [project, id], |row| row.get::<_, bool>(0),
+    ).unwrap_or(true);
     let now = crate::presentation::now_iso();
     let activity = crate::presentation::presentation_activity(&session, &now);
-    crate::acp::session_is_acp(&session)
+    !pending
+        && crate::coordinators::task_wait::detail(project, id).is_none()
+        && !crate::acp::channel::is_switching(project, id)
+        && crate::acp::session_is_acp(&session)
         && session["agentId"] == "codex"
         && host["nativeSessionId"].is_string()
         && session.pointer("/runtimeSettings/agentSessionId") == Some(&host["nativeSessionId"])
@@ -124,6 +137,9 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
                 )))
         && !crate::session_approval::session_awaits_approval(&session, &now)
         && crate::connectors::waiting_connector_card(&session).is_none()
+        && !crate::session_details::session_has_running_background_work(
+            state, project, id, &session,
+        )
 }
 
 /// The Native chats to release now, read from the same presentation snapshot every client reads.
@@ -190,7 +206,9 @@ fn select_targets(state: &AppState) -> Vec<(String, String, bool)> {
         };
         let codex = session["agentId"] == "codex";
         if codex {
-            if !codex_writer_due(idle_since, now_ms) {
+            if crate::coordinators::task_wait::detail(&project_id, &session_id).is_some()
+                || !codex_writer_due(idle_since, now_ms)
+            {
                 continue;
             }
         } else if !visibility_known
@@ -203,7 +221,9 @@ fn select_targets(state: &AppState) -> Vec<(String, String, bool)> {
         {
             continue;
         }
-        if (codex || !busy_pin_expired(idle_since, now_ms))
+        // Codex checks the transcript under the lock after pacing, with no stale busy timeout.
+        if !codex
+            && !busy_pin_expired(idle_since, now_ms)
             && crate::session_details::session_has_running_background_work(
                 state,
                 &project_id,

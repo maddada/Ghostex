@@ -6,7 +6,7 @@ use crate::resume_lookup::{
     expand_home, home_dir, parse_json_line, read_lines_lossy, text_from_message,
 };
 
-mod codex_lookup;
+pub(crate) mod codex_lookup;
 
 /*
 CDXC:SessionTitles 2026-07-29:
@@ -78,6 +78,11 @@ pub(crate) fn resolve_session_transcript_path(
         .filter(|value| !value.is_empty())
     {
         let expanded = expand_home(path);
+        if agent == "codex" {
+            if let Some(id) = agent_session_id.filter(|id| !id.trim().is_empty()) {
+                return codex_lookup::from_saved_path(id.trim(), &expanded);
+            }
+        }
         if expanded.is_file() {
             return Some(expanded);
         }

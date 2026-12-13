@@ -353,7 +353,7 @@ fn import_one(
         "agentId": candidate.agent,
         "title": candidate.title,
         "cwd": candidate.cwd,
-        "lifecycleState": if candidate.agent == "codex" { "sleeping" } else { "running" },
+        "lifecycleState": "running",
         "createdAt": updated,
         "lastActiveAt": updated,
         "runtimeSettings": runtime,

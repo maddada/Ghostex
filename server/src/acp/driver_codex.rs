@@ -547,6 +547,9 @@ fn desired_codex_profile(
 
 struct CodexState {
     thread_id: Option<String>,
+    // Only thread/start in this host, before any turn was attempted, can safely
+    // start over when changing permission profiles. Missing history is not a draft.
+    unprompted: bool,
     thread_path: Option<String>,
     active_turn_id: Option<String>,
     awaiting_turn_start: bool,
@@ -622,6 +625,7 @@ impl CodexState {
     ) -> Self {
         Self {
             thread_id: None,
+            unprompted: false,
             thread_path: None,
             active_turn_id: None,
             awaiting_turn_start: false,
@@ -740,6 +744,11 @@ impl CodexState {
 
     fn snapshot_json(&self) -> Value {
         let transcript_path = self.thread_path.clone().or_else(|| {
+            // A deferred host has no new path to publish. Keep the server's saved
+            // profile path instead of replacing it with a global ID search.
+            if self.child_pid == 0 {
+                return None;
+            }
             self.thread_id
                 .as_deref()
                 .and_then(|id| transcript_path_for_session("codex", id))
@@ -1316,8 +1325,7 @@ fn codex_signed_out(transport: &CodexTransport) -> bool {
 
 /// Spawn a fresh `codex app-server --stdio` process, run `initialize`/`initialized`, populate
 /// models if needed, and open/resume/fork the thread under the requested profile. Never falls back
-/// to a deny-dropping `sandboxPolicy`: if `thread/resume` fails (other than `"no rollout found"` on
-/// a thread with no turns yet), stops the child and returns `Err`.
+/// to a deny-dropping `sandboxPolicy`: a failed resume stops the child and returns `Err`.
 #[allow(clippy::too_many_arguments)]
 fn spawn_and_init_codex(
     cfg: &CodexSpawnConfig,
@@ -1750,70 +1758,78 @@ fn spawn_and_init_codex(
         )
     };
 
-    let thread_res = if let Some(resume_id) =
-        resume_thread_id.map(str::trim).filter(|s| !s.is_empty())
-    {
-        let method = if fork_session {
-            "thread/fork"
-        } else {
-            "thread/resume"
-        };
-        let resume_params = || -> Value {
-            let mut req_params = Map::new();
-            req_params.insert("threadId".to_string(), json!(resume_id));
-            // Resume may apply the model without a thread/settings/updated event.
-            if !fork_session {
-                if let Some(m) = model.as_deref().filter(|m| {
-                    !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(m)
-                }) {
-                    req_params.insert("model".to_string(), json!(m));
+    let thread_res =
+        if let Some(resume_id) = resume_thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let method = if fork_session {
+                "thread/fork"
+            } else {
+                "thread/resume"
+            };
+            let resume_params = || -> Value {
+                let mut req_params = Map::new();
+                req_params.insert("threadId".to_string(), json!(resume_id));
+                // Resume may apply the model without a thread/settings/updated event.
+                if !fork_session {
+                    if let Some(m) = model.as_deref().filter(|m| {
+                        !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(m)
+                    }) {
+                        req_params.insert("model".to_string(), json!(m));
+                    }
                 }
-            }
-            req_params.insert("cwd".to_string(), json!(cfg.cwd));
-            // We never read `thread.turns` from this reply (the transcript comes from the rollout
-            // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
-            req_params.insert("excludeTurns".to_string(), json!(true));
-            if !keep_cli_default {
-                req_params.insert("approvalPolicy".to_string(), init_approval.clone());
-                req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
-            }
-            if let Some(config) = thread_config() {
-                req_params.insert("config".to_string(), config);
-            } else if !keep_cli_default {
-                req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
-            }
-            if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
-                req_params.insert("developerInstructions".to_string(), json!(instr));
-            }
-            Value::Object(req_params)
-        };
-        let first = match transport.call(method, resume_params(), CODEX_RPC_TIMEOUT) {
-            Err(err)
-                if matches!(reason, OpenReason::Continue)
-                    && codex_thread_is_archived_error(&err) =>
+                req_params.insert("cwd".to_string(), json!(cfg.cwd));
+                // We never read `thread.turns` from this reply (the transcript comes from the rollout
+                // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
+                req_params.insert("excludeTurns".to_string(), json!(true));
+                if !keep_cli_default {
+                    req_params.insert("approvalPolicy".to_string(), init_approval.clone());
+                    req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
+                }
+                if let Some(config) = thread_config() {
+                    req_params.insert("config".to_string(), config);
+                } else if !keep_cli_default {
+                    req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
+                }
+                if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
+                    req_params.insert("developerInstructions".to_string(), json!(instr));
+                }
+                Value::Object(req_params)
+            };
+            let first = match transport.call(method, resume_params(), CODEX_RPC_TIMEOUT) {
+                Err(err)
+                    if matches!(reason, OpenReason::Continue)
+                        && codex_thread_is_archived_error(&err) =>
+                {
+                    match transport.call(
+                        "thread/unarchive",
+                        json!({ "threadId": resume_id }),
+                        CODEX_RPC_TIMEOUT,
+                    ) {
+                        Ok(reply)
+                            if reply.pointer("/thread/id").and_then(Value::as_str)
+                                == Some(resume_id) =>
+                        {
+                            transport.call(method, resume_params(), CODEX_RPC_TIMEOUT)
+                        }
+                        _ => Err(err),
+                    }
+                }
+                other => other,
+            };
+            match first {
+            Ok(res)
+                if !fork_session
+                    && res.pointer("/thread/id").and_then(Value::as_str) != Some(resume_id) =>
             {
-                match transport.call(
-                    "thread/unarchive",
-                    json!({ "threadId": resume_id }),
-                    CODEX_RPC_TIMEOUT,
-                ) {
-                    Ok(_) => transport.call(method, resume_params(), CODEX_RPC_TIMEOUT),
-                    Err(_) => Err(err),
-                }
+                Err(
+                    "Codex did not return the requested conversation. Your message was not sent."
+                        .to_string(),
+                )
             }
             other => other,
-        };
-        match first {
-            Ok(res) => Ok(res),
-            Err(err) if !fork_session && err.to_ascii_lowercase().contains("no rollout found") => {
-                // Thread has never persisted a turn yet: start a fresh thread under the new profile.
-                open_fresh_thread()
-            }
-            Err(err) => Err(err),
         }
-    } else {
-        open_fresh_thread()
-    };
+        } else {
+            open_fresh_thread()
+        };
 
     let thread_res = match thread_res {
         Ok(res) => res,
@@ -2039,6 +2055,7 @@ fn spawn_and_init_codex(
                     resume_thread_id.map(str::to_string)
                 }
             });
+        s.unprompted = resume_thread_id.is_none();
         s.thread_id = tid.clone();
         s.thread_path = thread_res
             .pointer("/thread/path")
@@ -2238,7 +2255,7 @@ fn restart_codex_process(
         s.notices.restart();
         let prof = desired_codex_profile(s.deny_mode, s.approval_level, s.read_only);
         (
-            s.thread_id.clone(),
+            s.thread_id.clone().filter(|_| !s.unprompted),
             s.approval_level,
             s.use_cli_default,
             s.read_only,
@@ -3823,7 +3840,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let mut reconnecting = false;
     let mut crash_restarts: VecDeque<Instant> = VecDeque::new();
 
-    loop {
+    'host: loop {
         if shutting_down.load(Ordering::Acquire) {
             break;
         }
@@ -4003,6 +4020,23 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             let id = cmd.get("id").and_then(Value::as_str).unwrap_or_default();
             let kind = cmd.get("kind").and_then(Value::as_str).unwrap_or_default();
             let params = cmd.get("params").cloned().unwrap_or(Value::Null);
+            // The first deferred launch is still startup. A signed-out host must
+            // hand the queued prompt to the normal sign-in flow, then stop polling
+            // (another poll would clear the startup error).
+            let first_open = process_gen.load(Ordering::Acquire) == 0;
+            let mut open_failed = |err: &str| {
+                if first_open {
+                    let auth = super::startup_error::looks_like_auth_error(err);
+                    ep.close_channel();
+                    ep.report_startup_error(spec.family, err, auth);
+                    ep.defer_batched_commands_on_restart(cmd_iter.by_ref());
+                    if auth && matches!(kind, "send" | "steer") {
+                        ep.ack(id, false, Value::Null, Some("ACP_AGENT_RESTARTING"));
+                        return;
+                    }
+                }
+                ep.ack(id, false, Value::Null, Some(err));
+            };
             match kind {
                 "state" => {
                     let snap = state
@@ -4372,7 +4406,10 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            ep.ack(id, false, Value::Null, Some(&err));
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
                             continue;
                         }
                     }
@@ -4511,7 +4548,10 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            ep.ack(id, false, Value::Null, Some(&err));
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
                             continue;
                         }
                     }
@@ -4730,7 +4770,10 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            ep.ack(id, false, Value::Null, Some(&err));
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
                             continue;
                         }
                     }

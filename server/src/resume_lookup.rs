@@ -691,9 +691,14 @@ pub(crate) fn codex_transcript_paths(
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
+            let stem = name
+                .strip_suffix(".jsonl.zst")
+                .or_else(|| name.strip_suffix(".jsonl"));
             if !kind.is_file()
-                || !name.contains(session_id)
-                || !(name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+                || stem
+                    .and_then(crate::session_chat_successor::codex_rollout_session_id)
+                    .as_deref()
+                    != Some(session_id)
             {
                 continue;
             }
