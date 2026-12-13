@@ -232,7 +232,7 @@ pub struct GhostexGpuiApp {
     /// The order the user arranged Usage > Limits' cards in, as this computer's gxserver keeps it
     /// (`limitsOrder`); None while it hasn't answered one (an older gxserver can't save one).
     pub(crate) titlebar_limits_order: Option<Vec<String>>,
-    pub(crate) titlebar_accounts_refresh_in_flight: std::collections::HashSet<String>,
+    pub(crate) titlebar_accounts_refresh_in_flight: std::collections::HashMap<String, u64>,
     pub(crate) titlebar_accounts_revision: u64,
     // Platform-neutral updater state drives the native titlebar. Sparkle owns
     // macOS delivery and Velopack owns Windows delivery; Linux only announces

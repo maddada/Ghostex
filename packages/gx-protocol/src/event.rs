@@ -270,6 +270,7 @@ pub enum ServerEvent {
     GlobalSidebarCommandsChanged(GlobalSidebarCommandsChangedFrame),
     /// No payload and no revision: refetch `/api/readNotificationFeed`.
     NotificationFeedChanged(EventHeader),
+    AccountMetersChanged(EventHeader),
     ConnectorsChanged(ConnectorsChangedFrame),
     SettingsSyncNote(SettingsSyncNoteFrame),
     ApprovalRequestsChanged(Box<ApprovalRequestsChangedFrame>),
@@ -353,6 +354,7 @@ impl ServerEvent {
                 crate::chat_extension::CHAT_EXTENSIONS_CHANGED_EVENT_TYPE
             }
             Self::GlobalSidebarCommandsChanged(_) => "globalSidebarCommandsChanged",
+            Self::AccountMetersChanged(_) => "accountMetersChanged",
             Self::NotificationFeedChanged(_) => "notificationFeedChanged",
             Self::ConnectorsChanged(_) => "connectorsChanged",
             Self::SettingsSyncNote(_) => "settingsSyncNote",
@@ -379,6 +381,7 @@ impl ServerEvent {
             Self::EventStreamReady(header)
             | Self::ServerStarted(header)
             | Self::ServerStopping(header)
+            | Self::AccountMetersChanged(header)
             | Self::NotificationFeedChanged(header) => header,
             Self::ApiRequestHandled(frame) => &frame.header,
             Self::PresentationSnapshot(frame) => &frame.header,
@@ -455,6 +458,7 @@ impl ServerEvent {
                 source.read().map(Self::ChatExtensionsChanged)
             }
             "globalSidebarCommandsChanged" => source.read().map(Self::GlobalSidebarCommandsChanged),
+            "accountMetersChanged" => source.read().map(Self::AccountMetersChanged),
             "notificationFeedChanged" => source.read().map(Self::NotificationFeedChanged),
             "connectorsChanged" => source.read().map(Self::ConnectorsChanged),
             "settingsSyncNote" => source.read().map(Self::SettingsSyncNote),

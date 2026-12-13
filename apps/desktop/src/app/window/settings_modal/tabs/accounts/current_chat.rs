@@ -90,7 +90,10 @@ impl AccountsTab {
         let chat = self.current_chat(cx)?;
         let title = account_text(&chat.title, self.hide_emails(cx));
         let (note, label, id) = if let Some(account) = target {
-            if account.provider() != chat.agent || account.status() != "ready" {
+            if account.provider() != chat.agent
+                || account.user_disabled()
+                || account.status() != "ready"
+            {
                 return None;
             }
             if chat.account.as_deref() == Some(account.id().as_str()) {

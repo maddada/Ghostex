@@ -47,7 +47,6 @@ impl AccountsTab {
             name: name.clone(),
             saved_name: name,
             indicator: account.indicator(),
-            eligible: account.eligible(),
             remove: false,
             advanced: false,
             editing: false,

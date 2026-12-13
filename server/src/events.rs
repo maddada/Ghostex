@@ -391,6 +391,7 @@ fn event_affects_tray_status(event: &Value) -> bool {
             | "settingsSyncNote"
             | "sharingChanged"
             | "connectorsChanged"
+            | "accountMetersChanged"
             | "cloudBoxesChanged"
             | "chatExtensionsChanged"
             | "extensionPanelsChanged"

@@ -562,8 +562,12 @@ pub(crate) fn handle(
                 .get("enabled")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            forget_reading(id);
-            store::update(paths, id, |account| account.user_disabled = !enabled)
+            let saved = store::update(paths, id, |account| account.user_disabled = !enabled)
+                .map_err(io_error)?;
+            if saved {
+                forget_reading(id);
+            }
+            Ok(saved)
         }
         "update" => {
             let name = params

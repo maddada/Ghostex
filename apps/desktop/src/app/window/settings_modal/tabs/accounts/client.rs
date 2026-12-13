@@ -43,6 +43,7 @@ pub(crate) struct AccountsClient {
     store: Entity<SettingsStore>,
     pub(crate) data: Option<AccountsState>,
     pub(crate) error: String,
+    pub(crate) save_error: Option<(String, String)>,
     pub(crate) busy: bool,
     pub(crate) refreshing: bool,
     generation: u64,
@@ -64,6 +65,7 @@ impl AccountsClient {
             store,
             data: None,
             error: String::new(),
+            save_error: None,
             busy: false,
             refreshing: false,
             generation: 0,
@@ -103,6 +105,7 @@ impl AccountsClient {
         self.machine = machine;
         self.data = None;
         self.error.clear();
+        self.save_error = None;
         self.start_reading(cx);
     }
 
@@ -176,6 +179,20 @@ impl AccountsClient {
         }
         self.generation += 1;
         let generation = self.generation;
+        let mutation = params["operation"] != "list";
+        if mutation {
+            self.save_error = None;
+        }
+        let edited = params["id"]
+            .as_str()
+            .or_else(|| params["firstId"].as_str())
+            .map(str::to_owned);
+        let meter_id = matches!(
+            params["operation"].as_str(),
+            Some("setTitlebar" | "setEnabled")
+        )
+        .then(|| edited.clone())
+        .flatten();
         self.pending = true;
         // A re-read of accounts already shown runs in the background and leaves every control
         // usable; only the first read and changes mark the page busy.
@@ -192,17 +209,41 @@ impl AccountsClient {
             ACCOUNTS_TIMEOUT,
             move |result, cx| {
                 let succeeded = result.is_ok();
+                let mut meter = None;
+                let mut current = false;
                 let _ = this.update(cx, |client, cx| {
                     if client.generation != generation {
                         return;
                     }
+                    current = true;
                     match result {
-                        Ok(state) => client.data = Some(AccountsState { raw: state }),
+                        Ok(state) => {
+                            let data = AccountsState { raw: state };
+                            if let Some(id) = meter_id
+                                && let Some(saved) =
+                                    data.accounts().into_iter().find(|a| a.id() == id)
+                            {
+                                // Apply only the committed row on the computer that answered.
+                                // This also covers older hosts without accountMetersChanged.
+                                meter = Some((
+                                    client.store.clone(),
+                                    json!({
+                                        "type": "accountTitlebarChanged",
+                                        "machineId": client.machine().unwrap_or("local"),
+                                        "account": saved.raw,
+                                    }),
+                                ));
+                            }
+                            client.data = Some(data);
+                        }
                         Err(error) => {
                             client.error = if error.trim().is_empty() {
                                 "Account request failed.".to_string()
                             } else {
                                 error
+                            };
+                            if let Some(id) = edited {
+                                client.save_error = Some((id, client.error.clone()));
                             }
                         }
                     }
@@ -211,7 +252,10 @@ impl AccountsClient {
                     client.pending = false;
                     cx.notify();
                 });
-                if let Some(done) = done {
+                if let Some((store, message)) = meter {
+                    super::super::super::store::store_host_message(&store, message, cx);
+                }
+                if current && let Some(done) = done {
                     done(succeeded, cx);
                 }
             },

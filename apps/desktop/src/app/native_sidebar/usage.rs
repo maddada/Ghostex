@@ -445,7 +445,7 @@ impl GhostexGpuiApp {
                             }
                             cx.stop_propagation();
                             let items = serde_json::json!([{
-                                "label": "Hide account usage",
+                                "label": "Hide all usage meters",
                                 "icon": "eye-off",
                                 "command": {
                                     "type": "command",

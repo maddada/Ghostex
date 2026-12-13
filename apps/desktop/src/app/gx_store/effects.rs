@@ -82,6 +82,7 @@ impl GxStoreHost {
                 // Approval requests made, answered or expired on this computer or any connected
                 // computer raise or dismiss the approval card (app/owner_security/ui.rs).
                 effect @ Effect::ApprovalRequestsChanged { .. } => self.app_effects.push(effect),
+                effect @ Effect::AccountMetersChanged { .. } => self.app_effects.push(effect),
                 // Connectors are this computer's (their sign-ins never leave it).
                 Effect::ConnectorsChanged { machine } if machine.is_local() => {
                     self.app_effects.push(Effect::ConnectorsChanged { machine });
@@ -143,6 +144,10 @@ impl GhostexGpuiApp {
         match effect {
             Effect::RefetchNotificationFeed { machine } => {
                 self.gx_store_refresh_notification_feed(machine, cx)
+            }
+            Effect::AccountMetersChanged { .. } => {
+                self.titlebar_accounts_revision = self.titlebar_accounts_revision.wrapping_add(1);
+                self.refresh_titlebar_accounts(cx);
             }
             // An open Settings › Connectors page reads the connectors again.
             Effect::ConnectorsChanged { .. } => {

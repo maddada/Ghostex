@@ -111,8 +111,9 @@ pub(crate) fn read(db: &Connection) -> Result<Registry, DomainStateError> {
     Ok(registry)
 }
 pub(crate) fn write(db: &Connection, value: &Registry) -> Result<(), DomainStateError> {
-    remember_user_disabled(value);
     db.execute("INSERT INTO metadata (key,value,updatedAt) VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updatedAt=excluded.updatedAt",rusqlite::params![KEY,serde_json::to_string(value).map_err(error)?,chrono::Utc::now().to_rfc3339()]).map_err(error)?;
+    // A failed save must leave discovery and switching on the last committed preference.
+    remember_user_disabled(value);
     Ok(())
 }
 pub(crate) fn error(error: impl std::fmt::Display) -> DomainStateError {
