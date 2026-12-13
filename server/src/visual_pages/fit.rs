@@ -35,6 +35,10 @@
 /// The fit's look; after the kit's style, so its narrow-screen rules win over the kit's defaults.
 pub(super) const FIT_STYLE: &str = r#"<style id="ghostex-fit">
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+/* CDXC:SessionChat 2026-12-13 WHY:
+   The kit's layout tags stay undefined. Outrank page fallbacks like gx-page:not(:defined)
+   so the grid still places normal content in its centre track and gx-wide across all three. */
+html:not([data-gx-app]) :is(gx-page,gx-questions):not([hidden],[data-gx-seen]){display:grid}
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(img,video,canvas){max-width:100%;height:auto}
 .gx-send{flex-wrap:nowrap}
 .gx-send-status{flex:1 1 0}

@@ -486,6 +486,9 @@ carry the area, as in the skeleton). `ghostex show --title "…"` overrides
   there. If a page skips `<gx-page>` and `<gx-questions>`, Ghostex still gives
   it the same 720px column automatically (and `ghostex visual check` notes it),
   so never add your own page-width wrapper.
+- Style the content inside `<gx-page>` or `<gx-questions>`. Leave their grid
+  to the kit and skip `:not(:defined)` fallbacks. These tags stay undefined
+  even when the page is ready.
 - Use `<gx-wide>` only for something wider than the column: a mockup of a
   whole window, or variants side by side. It is a centred band up to 1120px,
   and what it holds is centred as a group, so a heading lines up with the
