@@ -761,7 +761,6 @@ impl GhostexGpuiApp {
                     .items_center()
                     .overflow_y_scroll()
                     .children(top_buttons)
-                    .child(self.device_checks_entry(&appearance, cx))
                     .when_some(temporary, |column, temporary| {
                         column
                             .child(rail_dashed_line(appearance.muted))
@@ -825,6 +824,15 @@ impl GhostexGpuiApp {
             .role(gpui::Role::Button)
             .aria_label(label)
             .aria_selected(look.on)
+            .when(key == "remote", |button| {
+                // Preserve Remote's keyboard focus stop and visible ring when moved.
+                let ring = appearance.ring;
+                button.focusable().tab_stop(true).focus_visible(move |v| {
+                    v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
+                        ring, 1., true,
+                    ))
+                })
+            })
             .relative()
             .flex_shrink_0()
             .size(px(RAIL_BUTTON))

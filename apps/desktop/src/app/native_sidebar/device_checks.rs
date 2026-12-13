@@ -1,5 +1,4 @@
 //! The checks view is shared by the native and browser shells.
-use super::appearance::SidebarAppearance;
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use std::collections::BTreeMap;
 
@@ -80,59 +79,15 @@ fn muted(s: impl Into<gpui::SharedString>) -> gpui::Div {
         .child(s.into())
 }
 impl GhostexGpuiApp {
-    // CDXC:RemoteMachines 2026-12-13 DECISION: keep this control visible even when
-    // the project sidebar is hidden. The shared renderer also serves GPUI web.
-    pub(crate) fn device_checks_entry(
-        &self,
-        a: &SidebarAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let active = self.native_sidebar.checks.open;
-        let hover = a.hover;
-        let ring = a.ring;
-        div()
-            .id("device-checks-open")
-            .role(gpui::Role::Button)
-            .aria_label("Remote")
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(move |v| {
-                v.shadow(super::focus_order::sidebar_focus_ring(ring, 1., true))
-            })
-            .size(px(36.))
-            .my(px(4.))
-            .flex_none()
-            .rounded(px(9.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .when(active, |v| v.bg(a.selected))
-            .hover(move |v| v.bg(hover))
-            .child(titlebar_svg_icon(
-                "titlebar/devices.svg",
-                20.,
-                a.chrome_icon,
-            ))
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, |window, cx| {
-                super::link_chips::sidebar_style_tooltip("Remote".to_owned(), window, cx)
-            })
-            .on_click(cx.listener(|app, _, window, cx| {
-                cx.stop_propagation();
-                if app.native_sidebar.checks.open {
-                    app.close_device_checks(cx);
-                } else {
-                    let run = cx.focus_handle().tab_stop(true).tab_index(0);
-                    window.focus(&run, cx);
-                    app.native_sidebar.checks.run_focus = Some(run);
-                    app.native_sidebar.checks.legend_focus = Some(cx.focus_handle().tab_stop(true));
-                    app.native_sidebar.checks.open = true;
-                    app.sync_device_checks_visibility(cx);
-                    app.request_device_checks(false, cx);
-                    app.notify_native_sidebar(cx);
-                }
-            }))
-            .into_any_element()
+    pub(crate) fn toggle_remote_from_rail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.native_sidebar.checks.open {
+            self.close_device_checks(cx);
+            return;
+        }
+        let run = cx.focus_handle().tab_stop(true).tab_index(0);
+        window.focus(&run, cx);
+        self.native_sidebar.checks.run_focus = Some(run);
+        self.open_remote_graph(cx);
     }
 
     // A detached panel has its own app instance. Its owner can still have

@@ -37,6 +37,10 @@ impl GhostexGpuiApp {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::Usage);
             }
+            "remote" => {
+                state.available = true;
+                state.showing = self.native_sidebar.checks.open;
+            }
             // CDXC:Chief 2026-11-27 DECISION:
             // User: "icon in the rail for a Ask Ghostex AI shows red dot when it needs something lets not show dot on thhat rail icon pls". The rail's Ask Ghostex AI button draws no dot or badge in any state of its session (needs you or working); its sidebar row, notifications, Needs you and Inbox still show it.
             "mainHub" => {
@@ -221,6 +225,7 @@ impl GhostexGpuiApp {
             ),
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
+            "remote" => self.toggle_remote_from_rail(window, cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
