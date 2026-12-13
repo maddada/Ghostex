@@ -255,7 +255,12 @@ pub(crate) fn project_presentation_session(
     generated_at: &str,
 ) -> Value {
     let title = project_session_title(session);
-    let activity = presentation_activity(session, generated_at);
+    let background_only = working_only_in_background(session, generated_at);
+    let activity = if background_only {
+        "idle".to_string()
+    } else {
+        presentation_activity(session, generated_at)
+    };
     let lifecycle_state = effective_lifecycle_state(session);
     let subtitle = snapshot_subtitle(project, session);
     let mut output = Map::new();
@@ -621,7 +626,7 @@ pub(crate) fn project_presentation_session(
     insert_optional_string(
         &mut output,
         "workingStartedAt",
-        session_effective_working_started_at(session, generated_at),
+        session_effective_working_started_at(session, generated_at).filter(|_| !background_only),
     );
     insert_optional_string(
         &mut output,
@@ -692,10 +697,29 @@ pub(crate) fn session_effective_working_started_at(
 
 /// CDXC:SessionStatus 2026-09-22 DECISION:
 /// User: a Claude session whose footer still lists a background shell (or monitor) after its turn shows a grey dot in the sidebar instead of working or idle. The value is the screen detection's stable `detectedAt`, present only while the session runs and the footer still shows the line.
+///
+/// CDXC:SessionStatus 2026-12-14 WHY:
+/// A turn that ended with only background work left (`backgroundOnlySince`: Claude's Stop with background tasks, Antigravity's "will wait" reply while its build runs) has no footer line on every agent, so it is background work too: the grey dot, never the yellow working dot. The published `activity` reads idle for such a stint (`project_presentation_session`), as the chat already did (CDXC:SessionStatus 2026-11-22 in session_chat_follower/registry.rs); before, the sidebar, phone and `ghostex sessions` kept "working" while the chat said Idle (Coordinators v2, an Antigravity thread waiting on its build).
 pub(crate) fn session_background_work_detected_at(session: &Value) -> Option<String> {
-    (effective_lifecycle_state(session) == "running")
-        .then(|| crate::session_chat_compacting::session_chat_monitor_detected_at(session))
-        .flatten()
+    if effective_lifecycle_state(session) != "running" {
+        return None;
+    }
+    crate::session_chat_compacting::session_chat_monitor_detected_at(session)
+        .or_else(|| background_only_working_since(session))
+}
+
+/// When the current background-only stint began, while the session's working is only background
+/// work its agent left running after its turn ended (`working_only_in_background`).
+fn background_only_working_since(session: &Value) -> Option<String> {
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    if !working_only_in_background(session, &now) {
+        return None;
+    }
+    session_agent_activity(session)
+        .and_then(|activity| activity.get("backgroundOnlySince"))
+        .and_then(Value::as_str)
+        .filter(|since| !since.trim().is_empty())
+        .map(str::to_string)
 }
 
 pub(crate) fn session_agent_activity(session: &Value) -> Option<&Value> {
