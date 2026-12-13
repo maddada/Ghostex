@@ -1,6 +1,14 @@
 use gpui::{Bounds, FocusHandle, Pixels, Point};
 use serde_json::Value;
 
+/// The selected order is a setting value, not a keyboard shortcut or a hint.
+/// The first choice identifies its submenu even when the selected value changes.
+pub(super) fn order_menu_command(item: &Value) -> Option<&Value> {
+    let command = item["children"][0].get("command")?;
+    (item["suffix"].is_string() && ghostex_gx_core::owns_group_working_sessions_command(command))
+        .then_some(command)
+}
+
 /// Where a panel sits relative to its anchor point.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) enum SidebarMenuPlacement {
@@ -830,17 +838,15 @@ impl SidebarMenuState {
             if let Some(command) = item.get("command") {
                 return Some(command.to_string());
             }
-            let children = item.get("children")?.as_array()?;
-            if item["label"] == ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL {
+            if item["children"].is_array()
+                && item["label"] == ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL
+            {
                 return Some(format!(
                     "submenu:{}",
                     ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL
                 ));
             }
-            let command = children.first()?.get("command")?;
-            (item["suffix"].is_string()
-                && ghostex_gx_core::owns_group_working_sessions_command(command))
-            .then(|| format!("choice:{command}"))
+            order_menu_command(item).map(|command| format!("choice:{command}"))
         }
         fn collect(value: &Value, items: &mut std::collections::HashMap<String, Value>) {
             match value {
