@@ -60,7 +60,7 @@ const DISCORD_URL: &str = "https://discord.gg/df7b3G92CS";
 
 /// `KEEP_AWAKE_DURATION_OPTIONS`.
 const KEEP_AWAKE_OPTIONS: [(&str, i64); 3] =
-    [("Until turned off", 0), ("2 hours", 120), ("5 hours", 300)];
+    [("Indefinitely", 0), ("2 hours", 120), ("5 hours", 300)];
 
 fn order_menu(label: &str, icon: &str, mut choices: Vec<MenuItem>) -> MenuItem {
     for choice in &mut choices {

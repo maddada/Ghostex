@@ -270,7 +270,7 @@ How to use this file:
 
 - **Keep awake for working sessions** `keepAwakeWhileWorkingSessions` (boolean, default false): Keep the computer awake while sessions are working and for 20 minutes after. Only on macOS.
 - **Let the display sleep while Keep Awake is on** `keepAwakeAllowDisplaySleep` (boolean, default false) [power user flag]: Keep the computer awake but allow the display to turn off. Only on macOS.
-- **Keep Awake lasts** `keepAwakeDefaultDurationMinutes` (number one of 0 | 120 | 300; default 0): Choose the duration Keep Awake uses by default. Option labels: 0 = Until turned off, 120 = 2 hours, 300 = 5 hours. Only on macOS.
+- **Keep Awake lasts** `keepAwakeDefaultDurationMinutes` (number one of 0 | 120 | 300; default 0): Choose the duration Keep Awake uses by default. Option labels: 0 = Indefinitely, 120 = 2 hours, 300 = 5 hours. Only on macOS.
 - **Hide Keep Awake from the sidebar menu** `hideKeepAwakeTitlebarControl` (boolean, default false) [power user flag]: Hide the Keep Awake entry from the sidebar menu. Only on macOS.
 - **Prevent lid-close sleep** `keepAwakePreventLidSleep` (boolean, default false) [power user flag]: Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session. Only on macOS.
 - **Turn on automatically** `keepAwakeActivation` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: When Keep Awake turns itself on: when Ghostex launches or when an external display is connected. Only on macOS.

@@ -618,7 +618,7 @@ pub const GHOSTTY_THEME_SETTING_OPTIONS: &[Opt] = &[
 ];
 
 pub const KEEP_AWAKE_DURATION_OPTIONS: &[NumOpt] = &[
-    num_opt("Until turned off", 0.0),
+    num_opt("Indefinitely", 0.0),
     num_opt("2 hours", 120.0),
     num_opt("5 hours", 300.0),
 ];
