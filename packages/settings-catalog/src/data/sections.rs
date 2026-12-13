@@ -78,6 +78,8 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
             "ids",
             J::Arr(&[
                 J::Str("focusChatComposer"),
+                J::Str("replyAddToPrompt"),
+                J::Str("replySend"),
                 J::Str("focusSessionInbox"),
                 J::Str("inboxNextItem"),
                 J::Str("inboxPreviousItem"),

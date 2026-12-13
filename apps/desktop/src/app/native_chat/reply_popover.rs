@@ -1,6 +1,5 @@
 //! The transcript menu's Reply popover: a small frosted card where the menu was, with a field for
-//! the reply and its two actions, Send reply (Enter, as in the chat box) and Add to prompt
-//! (Option+Enter, Alt+Enter off a Mac). The row and the draft it leaves are the core's
+//! the reply and its two configurable actions. The row and the draft it leaves are the core's
 //! (CDXC:SessionChat 2026-10-29 DECISION on `reply_item` in
 //! `packages/gx-chat-core/src/composer/transcript_menu.rs`).
 //!
@@ -8,6 +7,7 @@
 //! It is a child window like the chat's menus because GPUI blurs only behind a whole window
 //! (frosted_overlay_window.rs), and floating cards take the frosted menu fill.
 
+mod shortcuts;
 use super::{appearance::ChatAppearance, option_menu, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -319,6 +319,7 @@ struct ReplyPopover {
     /// Current unscaled window height, tracked so we only resize when the menu height changes.
     window_height: f32,
     closed: bool,
+    pending_enter: Option<shortcuts::PendingEnter>,
     was_active: bool,
     /// True until the press that opened the card has aged out (`OPENING_PRESS`).
     settling: bool,
@@ -848,7 +849,7 @@ impl NativeChatView {
     /// or its own Q-tag pill.
     ///
     /// CDXC:SessionChat 2026-11-05 DECISION:
-    /// User: "i have to have a way to write my own answer for these questions pls (show the Reply pop up thingy for that question)". Every one-click answer pill ends with a ✎ segment that opens the transcript menu's Reply popover for that question; Send answer (Cmd+Enter) sends the typed words as the question's answer in the form's usual answer message (`inlineAnswerText`, gx-chat-core questions/inline_answers.rs), and the pill then reads Sent · Change with the words, as a pick does; Add to prompt (Enter) puts "Q12: words" at the end of the chat box, and a chat box message of only such lines goes as the same answer message and card (the SessionChat 2026-11-06 DECISION on `typed_answers` in gx-chat-core questions/inline_answers.rs). The question's own Q-tag pill opens the same popover rather than jumping (the 2026-11-05 decision on `jump_to_tag`).
+    /// User: "i have to have a way to write my own answer for these questions pls (show the Reply pop up thingy for that question)". Every one-click answer pill ends with a ✎ segment that opens the transcript menu's Reply popover for that question; Send answer (Enter or Cmd/Ctrl+Enter) sends the typed words as the question's answer in the form's usual answer message (`inlineAnswerText`, gx-chat-core questions/inline_answers.rs), and the pill then reads Sent · Change with the words, as a pick does; Add to prompt (Option/Alt+Enter) puts "Q12: words" at the end of the chat box, and a chat box message of only such lines goes as the same answer message and card (the SessionChat 2026-11-06 DECISION on `typed_answers` in gx-chat-core questions/inline_answers.rs). The question's own Q-tag pill opens the same popover rather than jumping (the 2026-11-05 decision on `jump_to_tag`).
     pub(super) fn open_question_reply(
         &mut self,
         form: Option<&str>,
@@ -1199,28 +1200,10 @@ impl ReplyPopover {
             TextareaState::new(window, cx)
                 .auto_grow(3, 3)
                 .auto_text_direction(true)
-                .submit_on_enter(true)
                 .placeholder(placeholder)
                 .default_value(typed.clone())
         });
-        // CDXC:SessionChat 2026-11-20 DECISION: User: "Enter sends the reply right away, matching
-        // the regular chat box"; Option+Enter (Alt+Enter off a Mac) adds it to the chat box (`key`
-        // below). Enter is the field's own key (GPUI runs key bindings before key-down
-        // listeners): with `submit_on_enter` a plain Enter reports `PressEnter` instead of a new
-        // line, Cmd+Enter (Ctrl+Enter off a Mac) reports it as `secondary` and sends too, as in the
-        // chat box, and Shift+Enter stays a new line.
-        let enter = cx.subscribe(&input, |popover: &mut Self, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                if popover
-                    .mention_menu
-                    .as_ref()
-                    .is_some_and(|menu| !menu.rows.is_empty())
-                {
-                    return;
-                }
-                popover.close(Some(ReplyAction::Send), true, cx);
-            }
-        });
+        let shortcuts = Self::intercept_shortcuts(window, cx);
         // Every edit is kept at once (`KEPT_REPLIES`), whatever closes the card after.
         let keep = cx.subscribe(
             &input,
@@ -1307,6 +1290,7 @@ impl ReplyPopover {
             placement,
             window_height,
             closed: false,
+            pending_enter: None,
             was_active: window.is_window_active(),
             settling: true,
             rekeys: 0,
@@ -1319,7 +1303,7 @@ impl ReplyPopover {
             mentions_dirty: false,
             dismissed_trigger: None,
             last_boosts_refresh: None,
-            _subscriptions: [activation, press, enter, keep]
+            _subscriptions: [activation, press, shortcuts, keep]
                 .into_iter()
                 .chain(observers)
                 .collect(),
@@ -1335,6 +1319,7 @@ impl ReplyPopover {
         if self.closed || self.picking || window.is_window_active() {
             return;
         }
+        self.pending_enter = None;
         if key_loss_closes(
             self.settling,
             option_menu::key_loss_is_dismissal(),
@@ -1408,7 +1393,7 @@ impl ReplyPopover {
     }
 
     /// Escape closes the mention menu first (when open), else the card without touching the chat
-    /// box; Option+Enter (Alt+Enter off a Mac) adds the reply to the chat box.
+    /// box.
     fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         if key.key == "escape" {
@@ -1418,15 +1403,6 @@ impl ReplyPopover {
                 return;
             }
             self.close(None, true, cx);
-        } else if key.key == "enter"
-            && key.modifiers.alt
-            && !key.modifiers.shift
-            && !key.modifiers.control
-            && !key.modifiers.platform
-        {
-            cx.stop_propagation();
-            window.prevent_default();
-            self.close(Some(ReplyAction::AddToPrompt), true, cx);
         }
     }
 
@@ -1994,12 +1970,14 @@ impl ReplyPopover {
         let p = &self.appearance;
         let s = p.scale;
         let (hover, _) = menu_ink_washes(p.light);
+        let shortcut = self.shortcuts(cx).hint(action);
         div()
             .id(id)
             .role(gpui::Role::Button)
-            .aria_label(match action {
-                ReplyAction::Send => format!("{label} (Enter)"),
-                ReplyAction::AddToPrompt => format!("{label} ({}+Enter)", option_key_name()),
+            .aria_label(if shortcut.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label} ({shortcut})")
             })
             .chat_cursor_pointer()
             .flex()
@@ -2011,16 +1989,10 @@ impl ReplyPopover {
             .rounded(px(6.0 * s))
             .hover(move |row| row.bg(hover))
             .child(div().flex_shrink_0().text_color(p.foreground).child(label))
-            .when(action == ReplyAction::AddToPrompt, |button| {
-                button.when_some(
-                    crate::app::window::native_modal_kit::button_tooltip(
-                        label,
-                        label,
-                        &super::keyboard::chat_chord_label("alt+enter"),
-                    ),
-                    |button, tip| button.tooltip(tip),
-                )
-            })
+            .when_some(
+                crate::app::window::native_modal_kit::button_tooltip(label, label, &shortcut),
+                |button, tip| button.tooltip(tip),
+            )
             .on_click(cx.listener(move |popover, _, _, cx| popover.close(Some(action), true, cx)))
             .into_any_element()
     }
@@ -2084,6 +2056,8 @@ impl Render for ReplyPopover {
             .font_family(p.font)
             .text_size(px(13.0 * s))
             .text_color(p.foreground)
+            .capture_key_up(cx.listener(Self::release_enter))
+            .on_modifiers_changed(cx.listener(Self::release_command))
             .on_key_down(cx.listener(Self::key))
             .child(
                 div().flex_shrink_0().px(px(4.0 * s)).pt(px(2.0 * s)).child(
@@ -2195,15 +2169,6 @@ fn action_labels(question: bool) -> (&'static str, &'static str) {
         ("Reply in chat box", "Send answer")
     } else {
         ("Add to prompt", "Send reply")
-    }
-}
-
-/// The Add to prompt key's name for a screen reader: Option on a Mac keyboard, Alt elsewhere.
-fn option_key_name() -> &'static str {
-    if super::keyboard::chat_mac_keys() {
-        "Option"
-    } else {
-        "Alt"
     }
 }
 

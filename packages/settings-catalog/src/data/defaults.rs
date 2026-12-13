@@ -988,6 +988,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         J::Obj(&[
             ("scrollChatToBottom", J::Str("ctrl+shift+down")),
             ("focusChatComposer", J::Str("")),
+            ("replyAddToPrompt", J::Str("alt+enter")),
+            ("replySend", J::Str("enter")),
             ("copyLastChatCodeBlock", J::Str("cmd+shift+;")),
             ("copyLastChatReply", J::Str("cmd+shift+c")),
             ("toggleChatSummaryMode", J::Str("ctrl+alt+s")),

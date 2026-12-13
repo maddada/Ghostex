@@ -30,6 +30,27 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &["shift+escape"],
         action: J::Obj(&[("id", J::Str("focusChatComposer")), ("kind", J::Str("focusedChatAction"))]),
     },
+    // CDXC:SessionChat 2026-12-13 DECISION: Issue #1606. Add to prompt and Send reply are independent shortcuts only in the focused inline Reply box. Keep the existing keys by default.
+    HotkeyDefinition {
+        id: "replyAddToPrompt",
+        title: "Add to prompt",
+        description: "While inline Reply has focus, add the quote and your reply to the chat box for editing.",
+        default_key: "alt+enter",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("replyAddToPrompt")), ("kind", J::Str("chatAction"))]),
+    },
+    HotkeyDefinition {
+        id: "replySend",
+        title: "Send reply",
+        description: "While inline Reply has focus, send the chat box contents with the quote and your reply.",
+        default_key: "enter",
+        windows_linux_default_key: None,
+        alternate_default_keys: &["cmd+enter"],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("replySend")), ("kind", J::Str("chatAction"))]),
+    },
     HotkeyDefinition {
         id: "focusSessionInbox",
         title: "Focus Session Inbox",

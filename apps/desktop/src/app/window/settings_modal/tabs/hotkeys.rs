@@ -177,6 +177,19 @@ fn duplicate_ids(hotkeys: &[(String, String)]) -> Vec<String> {
     for (id, chord) in hotkeys {
         let chord = normalize_hotkey_text(chord);
         // A view-scoped hotkey (Search in Files) may share an app-wide chord on purpose.
+        if ghostex_settings_catalog::hotkeys::is_reply_hotkey(id) {
+            // Both rows share one scope. An Inbox or app-wide Enter is unrelated.
+            if let Some(key) = ghostex_settings_catalog::hotkeys::reply_keystroke(
+                &chord,
+                super::super::fields::reply_platform(),
+            ) {
+                by_chord
+                    .entry(format!("reply:{key}"))
+                    .or_default()
+                    .push(id.clone());
+            }
+            continue;
+        }
         if chord.is_empty()
             || ghostex_settings_catalog::VIEW_SCOPED_HOTKEY_IDS.contains(&id.as_str())
         {
@@ -492,7 +505,12 @@ impl HotkeysTab {
                 let definition = &self.definitions[*def_idx];
                 let id = definition.id.clone();
                 let title = definition.title.clone();
-                let description = definition.description.clone();
+                let description = if *duplicate && id == "replySend" {
+                    "Choose a different shortcut. This one adds your reply to the prompt."
+                        .to_owned()
+                } else {
+                    definition.description.clone()
+                };
                 let recorder =
                     hotkey_recorder_field(self, p, row_id.clone(), value, original, *duplicate, cx);
                 let control = div()

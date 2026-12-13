@@ -10,6 +10,8 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | --- | --- | --- | --- | --- | --- | --- |
 | Scroll Chat to Bottom | `ctrl+shift+down` | `cmd+shift+down` | none |  | Scroll chat to the bottom, including while typing in the composer. | `scrollChatToBottom` |
 | Focus Chat Box | unassigned |  | none |  | Move the keyboard to the chat box of the chat session you are in. | `focusChatComposer` |
+| Add to prompt | `alt+enter` |  | none |  | While inline Reply has focus, add the quote and your reply to the chat box for editing. | `replyAddToPrompt` |
+| Send reply | `enter` |  | none |  | While inline Reply has focus, send the chat box contents with the quote and your reply. | `replySend` |
 | Focus Session Inbox | `cmd+shift+i` |  | none |  | Move the keyboard to the Session Inbox above the chat box, expanding it if folded. | `focusSessionInbox` |
 | Inbox: Next Item | `down` |  | none |  | While the Session Inbox has keyboard focus, move to the next item. | `inboxNextItem` |
 | Inbox: Previous Item | `up` |  | none |  | While the Session Inbox has keyboard focus, move to the previous item. | `inboxPreviousItem` |

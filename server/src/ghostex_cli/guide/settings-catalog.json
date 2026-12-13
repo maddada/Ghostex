@@ -11187,6 +11187,8 @@
       "default": {
         "scrollChatToBottom": "ctrl+shift+down",
         "focusChatComposer": "",
+        "replyAddToPrompt": "alt+enter",
+        "replySend": "enter",
         "copyLastChatCodeBlock": "cmd+shift+;",
         "copyLastChatReply": "cmd+shift+c",
         "toggleChatSummaryMode": "ctrl+alt+s",
@@ -17365,6 +17367,20 @@
       "retiredDefaultKeys": [
         "shift+escape"
       ],
+      "noTerminalBinding": true
+    },
+    {
+      "id": "replyAddToPrompt",
+      "title": "Add to prompt",
+      "description": "While inline Reply has focus, add the quote and your reply to the chat box for editing.",
+      "defaultKey": "alt+enter",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "replySend",
+      "title": "Send reply",
+      "description": "While inline Reply has focus, send the chat box contents with the quote and your reply.",
+      "defaultKey": "enter",
       "noTerminalBinding": true
     },
     {

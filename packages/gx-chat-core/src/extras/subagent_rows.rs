@@ -78,6 +78,7 @@ fn scope<'a>(
         quiet_expand_last: false,
         coordinator: false,
         server_answered_pages: None,
+        resource_index: None,
     }
 }
 
