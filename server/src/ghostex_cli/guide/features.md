@@ -4452,6 +4452,14 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
+When an account saved on several computers is signed out on one of them, its
+meter gets an amber dot and its usage pop-up opens with a **Computers** card:
+one row per computer, with **Sign in** on each one where it is signed out. If
+you don't use the account on a computer, point at its row and click its × (Don't
+use there): that computer stops warning until the account signs in there again,
+and it leaves the pop-up once you close it. To undo, open Settings > Accounts,
+then the account, and press **Use here again** on that computer under
+**Computers**.
 Choose **Paused** under **Use this account** to hide the account from the
 sidebar immediately. Ghostex keeps the login in Settings, stops checking usage
 and skips it for new chats and switches. Open chats keep running. If you pinned

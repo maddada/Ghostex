@@ -16,6 +16,8 @@
 //! computer goes to the one `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` names, and Kubuntu VM's to the one
 //! `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names (each a `cargo xtask test-server` env.sh), through
 //! `ghostex session-chat-rpc agentAccounts`.
+//! `machines-computers` (Accounts on this computer, scripted): Kubuntu VM's Work account is
+//! signed out and marked Not used, so Work's Computers list offers Use here again there.
 //! `machines-extensions` (Extensions, Kubuntu VM picked) and `machines-extensions-open` (Extensions
 //! on this computer with the picker open) send Kubuntu VM's `/api/machineExtensions` to the real test
 //! gxserver `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names, with its token file, as the app's tunnel
@@ -63,6 +65,7 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
         "machines-memory-remote" => {
             json!({ "initialTab": "agents", "initialMachineId": "remote-1" })
         }
+        "machines-computers" => json!({ "initialTab": "accounts" }),
         "machines-accounts-unreachable" => {
             json!({ "initialTab": "accounts", "initialMachineId": "remote-2" })
         }
@@ -86,6 +89,9 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
 
 /// Kubuntu VM's scripted gxserver; the `machines-windows*` states answer as a Windows machine.
 pub(super) fn remote_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
+    if state == "machines-computers" && path == "/api/agentAccounts" {
+        return Ok(super::settings_f1::computers_remote_accounts(params));
+    }
     if state.starts_with("machines-dictation") {
         let story = if state == "machines-dictation-openai" {
             "dictation-openai"

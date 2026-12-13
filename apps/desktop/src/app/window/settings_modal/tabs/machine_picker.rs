@@ -96,7 +96,7 @@ pub(crate) fn machine_choices(machines: &Value, states: Option<&Value>) -> Vec<M
     choices
 }
 
-fn store_choices(store: &SettingsStore) -> Vec<MachineChoice> {
+pub(crate) fn store_choices(store: &SettingsStore) -> Vec<MachineChoice> {
     machine_choices(
         &store.value("remoteMachines"),
         store.host_payload("remoteMachineConnectStates"),

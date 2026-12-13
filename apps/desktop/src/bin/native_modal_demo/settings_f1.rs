@@ -283,6 +283,24 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
     }
 }
 
+/// Kubuntu VM's accounts in the `machines-computers` preview: Work (`claude-1`) signed out there and
+/// marked Not used until Use here again clears it.
+pub(super) fn computers_remote_accounts(params: &Value) -> Value {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static NOT_USED: AtomicBool = AtomicBool::new(true);
+    if params["operation"] == "setSignInIgnored" {
+        NOT_USED.store(params["ignored"] == true, Ordering::SeqCst);
+    }
+    let mut data = accounts();
+    if let Some(accounts) = data["accounts"].as_array_mut() {
+        for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
+            account["status"] = json!("loginRequired");
+            account["signInIgnored"] = json!(NOT_USED.load(Ordering::SeqCst));
+        }
+    }
+    data
+}
+
 fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-loading" {
         return Answer::Never;
