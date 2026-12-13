@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+## 13.4.0 - 2026-12-14
+
+**Ghostex 13.4.0 is out.** Set up an account hub in a few steps, see every connection in the new Remote view, read a reply preview in notifications and send Live page answers with one press.
+
+### 🔑 Accounts, usage and connectors
+
+- **Set up a hub with a wizard.** Settings > Accounts > Hubs explains what a hub is with a picture. Choose Set up, then create a new hub on this or a connected computer, or add one you already run. From a terminal, run `ghostex accounts hub setup` and `ghostex accounts hub sign-in claude|codex`.
+- **Add account is a short wizard.** In Settings > Accounts, pick an agent from six tiles, then sign in. Grok Build, Copilot and Antigravity use their own CLI's sign-in, one account per computer.
+- **The usage pop-up shows a Computers card** when an account is signed out on another computer. Each row has a settings button that opens the account in Settings > Accounts on that computer, where Don't use there and Use here again live. Accounts that run through a hub show no Computers card.
+- **The usage pop-up fits its content** and resizes as it changes, on Linux too.
+- **Paused accounts stay out of usage meters and widgets**, on the computer and the phone.
+- **Connectors (Beta): set up Executor on your main computer from Settings**, or let an agent ask for it. You approve each install or switch to Local Executor on your computer.
+- **Grok Build usage works with the new unified Grok login**, and keeps its last reading when a check fails.
+
+### 🌐 Remote computers
+
+- **Remote has a view of its own.** Click Remote on the sidebar rail (or Settings > Remote, or Settings > Connection > Remote on the phone) to see every computer on one map. Pairing, saved computers, Tailscale and screen sharing are in tabs beside it.
+- **Connect both ways** when you pair with a code, and add the missing direction later from Remote. Check all tests every connection without starting a model.
+- **A computer's details dialog is easier to scan.** Its settings are grouped, and you pick the computer's icon from a dropdown.
+- **Turn on Remote screen for another of your computers** from its card in Remote or its dialog in Settings > Remote, or with `ghostex screen enable --computer <name>`.
+- **Remove a saved computer from Remote**, even while it is offline. Ghostex asks first and leaves the other direction alone.
+- **Permission levels for a server without the app (WSL) can be changed from a paired phone**, and same-name Windows and WSL computers are told apart.
+
+### 🧭 Coordinators and Inbox
+
+- **Inbox section headers are cleaner.** The icons are gone and the Pings and Finished counts are coloured. In progress rows open their thread, and Finished shows Mark all as read when you point at it.
+- **Copy reference and Reference in chat are on the Live page card menu**, so you can point an agent at a page.
+- **Send Live page answers with one press**, Recommended picks included. Picks you never touched still don't send.
+- **Click anywhere on a Live page choice card**, its heading or background, to pick it. Tooltips name both shortcuts.
+- **Side chats run with their main chat's permissions**, so a coordinator's side chat no longer asks before every `git log`. A coordinator's side chat also knows it is not the coordinator.
+- **Standing rules live in a coordinator's Control panel > Memory**, on the computer and the phone. A rule can apply always, after a merge, after a task is done, after you approve something, before a task is done, or when nobody owns a task. A rule an agent suggests waits until you confirm it.
+- **Threads and GBots can wait on a long task quietly.** `ghostex wait --for 2h "<what>" -- <command>` pauses idle reminders while the command runs.
+- **Hand a coordinator's work to a successor** with `ghostex coordinator handoff`, and review what moved.
+- **The Compact first boxes on the "threads stopped when Ghostex closed" card can be clicked again**, thanks to @gvastethecreator for reporting it.
+
+### 💬 Chats and notifications
+
+- **ChatGPT and Codex threads can be archived again while Ghostex has them open.** Ghostex lets go of an idle Codex chat after a minute and no longer brings an archived thread back just to show its history. Thanks to @robinebers for reporting that ChatGPT/Codex threads couldn't be archived.
+- **Notifications show a preview of the agent's reply** when it finishes. Point at a clipped field to read it all, or expand a card without opening it, on the phone too.
+- **Codex file citations open as file links** instead of raw text.
+- **The model picker keeps its controls on one row** and hides Context when an agent can't change it. Codex Plan mode is confirmed directly under the model.
+- **Add to prompt and Send reply have their own shortcuts in inline Reply.** Change them in Settings > Hotkeys.
+- **Pasted pictures in the Reply card work on the first try**, and holding Enter in Reply no longer sends your quote a second time.
+- **Drop files on the chat box** when a chat already has messages.
+- **Claude Code 2.1.346 question cards show up without hooks**, thanks to @roypadina. ([#1595](https://github.com/maddada/Ghostex/pull/1595))
+- **A custom Claude agent whose command starts your own wrapper script runs that script in Native mode too**, so account switchers work there, thanks to @roypadina. ([#1598](https://github.com/maddada/Ghostex/pull/1598))
+- **Hermes Web opens your local Hermes workspace in the sidebar.** Turn it on in Settings > Extensions > Built-in, thanks to @konton-developers. ([#1616](https://github.com/maddada/Ghostex/pull/1616))
+
+### 🩹 Fixes and polish
+
+- **Ghostex uses less memory, CPU and disk while idle.** Its database files stay small and background checks wake less often.
+- **A chat that only has background work left shows the grey dot**, not the yellow working dot, in the sidebar, on the phone and in `ghostex sessions`.
+- **Sign-ins in the side panel browser are kept after you quit** on Mac, Windows and Linux.
+- **Mac: Command-W closes the dialog in front.**
+- **Keep Awake's open-ended choice is now called Indefinitely**, and Don't Keep Awake shows a moon.
+- **Sort menus show pinned order first** and their values are easier to read.
+- **Full Codex GBots can use connector apps** that ask for approval.
+- **Dictation in a Live page no longer crashes the app.**
+
 ## 13.3.0 - 2026-12-12
 
 **Ghostex 13.3.0 is out.** Manage accounts across computers, check why a computer is unreachable and change how a coordinator works from its chat.
