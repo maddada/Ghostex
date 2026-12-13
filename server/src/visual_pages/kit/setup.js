@@ -26,7 +26,7 @@ function setup(root){
   }
   /* The reader's picks so far are kept on the host (PAGE_API's draft), so closing and reopening the page loses nothing. */
   var userTouched=false;
-  function changed(){userTouched=true;hideSkipConfirm();hideSendConfirm();syncOptions();syncSeenButton();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
+  function changed(){userTouched=true;hideSkipConfirm();syncOptions();syncSeenButton();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[];
   questions=Array.prototype.map.call(root.querySelectorAll("gx-question"),function(qe,index){return question(qe,index,used,changed);});
@@ -87,12 +87,6 @@ function setup(root){
   skipConfirm.hidden=true;skipConfirm.setAttribute("role","alertdialog");skipConfirm.setAttribute("aria-live","polite");
   skipKeep.type="button";skipGo.type="button";skipActions.append(skipKeep,skipGo);skipConfirm.append(skipMsg,skipActions);
   function hideSkipConfirm(){if(skipConfirm)skipConfirm.hidden=true;}
-  function hideSendConfirm(){if(confirmingSend)hideTip();}
-  function unchangedDefaultCount(){
-    if(seen||exported||userTouched)return 0;
-    if(boxes().some(function(b){return !!b.value.trim();}))return 0;
-    return questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;
-  }
   function skipPrompt(){
     var picked=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;
     var extraNotes=!!(notes&&notes.value.trim())||allRows.some(function(o){return !!o.note.value.trim();});
@@ -104,7 +98,7 @@ function setup(root){
   }
   function doSkipAll(){
     if(button.disabled)return;
-    hideSkipConfirm();hideSendConfirm();
+    hideSkipConfirm();
     var out={};questions.forEach(function(q){out[q.key]=SKIPPED;});
     /* Never clear picks, notes or typed text on the page; the draft keeps them until the user really sends. */
     send(out);
@@ -112,7 +106,6 @@ function setup(root){
   button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);bar.append(status,button);}else{button.append(label);bar.append(status,skipAll,button);}if(notesCard)root.append(notesCard);if(!seen)root.append(skipConfirm);root.append(bar);
   skipAll.addEventListener("click",function(){
     if(button.disabled)return;
-    hideSendConfirm();
     var prompt=skipPrompt();
     if(!prompt){doSkipAll();return;}
     if(!skipConfirm.hidden){hideSkipConfirm();return;}
@@ -125,7 +118,7 @@ function setup(root){
     if(e.key==="Escape"&&!skipConfirm.hidden){e.preventDefault();e.stopPropagation();hideSkipConfirm();skipAll.focus();}
   },true);
   var dictStop=null;
-  function lock(){if(dictStop)dictStop();hideSkipConfirm();hideSendConfirm();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{label.textContent=seen?"Seen":"Sent";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and marked seen.":"Marked seen."):"Sent to the agent.";}
+  function lock(){if(dictStop)dictStop();hideSkipConfirm();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{label.textContent=seen?"Seen":"Sent";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and marked seen.":"Marked seen."):"Sent to the agent.";}
   function reviewOnly(){
     questions.forEach(function(q){q.lock(true);});
     if(notes)notes.readOnly=true;
@@ -278,7 +271,7 @@ function setup(root){
         if(notesTitleEl)notesTitleEl.textContent=entry.by+"'s note";
         if(notesCard)notesCard.hidden=!notes.value.trim();
       }
-      hideSkipConfirm();hideSendConfirm();
+      hideSkipConfirm();
       setPreviewHidden(bar,true);
       setPreviewHidden(ownerTally,true);
       setPreviewHidden(ownerRowbar,true);
@@ -443,36 +436,11 @@ function setup(root){
     /* A send that can't reach Ghostex keeps trying with everything left as typed, and says so (PAGE_API's submit). */
     ghostex.submit(out,function(message){status.classList.add("gx-error");status.textContent=message;}).then(function(){if(sent)sent();lock();showDelivery();},function(error){button.disabled=false;syncSeenButton();status.classList.add("gx-error");status.textContent=error&&error.message||"Your answers were not sent.";});
   }
-  /* CDXC:SessionChat 2026-12-12 DECISION: Show a confirmation tooltip above or
-     below Send and require another click on that same button. */
-  function requestSend(anchor,action){
-    if(button.disabled)return;
-    hideSkipConfirm();
-    var approved=confirmingSend&&tipFor===anchor;
-    hideTip();
-    var n=unchangedDefaultCount();
-    if(n&&!approved){
-      anchor.focus({preventScroll:true});
-      if(!action){
-        action="Press "+(mac?"⌘Enter":"Ctrl+Enter");
-        anchor.scrollIntoView({block:"nearest",behavior:"instant"});
-      }
-      showTip(anchor,action+" again to send "+(n===1?"the recommended answer.":n+" recommended answers."));
-      return;
-    }
-    send(collect());
-  }
-  function clickSend(e){
-    requestSend(e.currentTarget,e.pointerType==="touch"?"Tap":e.detail?"Click":"Press Enter");
-  }
-  button.addEventListener("click",clickSend);
-  /* Holding Enter must not confirm the first press. */
+  /* CDXC:SessionChat 2026-12-13 DECISION: "i dont like needing to hit send twice when i keep the default answers selected ... I wanna hit the send just once pls." One press of Send (or Cmd/Ctrl+Enter) sends, Recommended picks included: the press is the user's own action. Supersedes the 2026-12-12 confirmation tooltip that asked for a second press. Untouched picks still never send on their own (retire.rs, draft_carry.rs). */
+  button.addEventListener("click",function(){if(!button.disabled)send(collect());});
   document.addEventListener("keydown",function(e){
     if(e.key!=="Enter"||e.isComposing||button.disabled)return;
-    if(e.repeat&&confirmingSend){e.preventDefault();return;}
-    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){
-      e.preventDefault();if(!e.repeat)requestSend(confirmingSend?tipFor:button);
-    }
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(!e.repeat)send(collect());}
   });
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
   var stepAt=-1,stepAnswer=-1;

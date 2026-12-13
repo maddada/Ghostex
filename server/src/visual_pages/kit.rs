@@ -788,28 +788,22 @@ if(window.__gxReadOnly)addEventListener("pointerdown",function(e){
   dismissReviewTip=e.pointerType==="touch"&&tipFor&&tipFor.classList.contains("gx-review-info")&&tipFor.contains(e.target);
 },true);
 /* Tooltips: any element with `data-gx-tip` (and optional `data-gx-tip-keys`, key caps split by spaces; `data-gx-tip-more` and `data-gx-tip-more-keys` add a second action on a row of its own) gets the app's tooltip bubble on hover or keyboard focus, never the browser's own `title` box. One bubble in the top layer, placed above its control (below when there is no room) and kept inside the window; found through shadow roots too, so the floating window's picture viewer uses it. */
-var tip=null,tipFor=null,tipNext=null,tipTimer=0,confirmingSend=false;
+var tip=null,tipFor=null,tipNext=null,tipTimer=0;
 function tipTarget(e){var path=e.composedPath?e.composedPath():[e.target];for(var i=0;i<path.length;i++){var n=path[i];if(n&&n.nodeType===1&&n.hasAttribute("data-gx-tip"))return n;}return null;}
-function showTip(target,confirmation){
-  if(confirmingSend&&!confirmation)return;
-  var label=confirmation||target.getAttribute("data-gx-tip");if(!label||target.disabled||!document.body)return;
-  var rows=[[label,""]];
-  if(!confirmation){
-    var keys=(target.getAttribute("data-gx-tip-keys")||"").trim();
-    var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
-    /* CDXC:Tooltips 2026-12-13 DECISION: "doesn't have an action next to the hotkey" — name both actions in a two-row tooltip. Keep the 2026-12-12 shortcut-only rule for a single visible button label. */
-    if(!(more&&moreKeys)&&target.matches("button,[role=button]")){
-      var face=target.querySelector('.gx-btn-state[aria-hidden="false"]>span')||target;
-      if(face.innerText&&face.innerText.trim()===label.trim()&&face.scrollWidth<=face.clientWidth)label="";
-    }
-    rows=label||keys?[[label,keys]]:[];
-    if(more&&moreKeys)rows.push([more,moreKeys]);
-    if(!rows.length){hideTip();return;}
+function showTip(target){
+  var label=target.getAttribute("data-gx-tip");if(!label||target.disabled||!document.body)return;
+  var keys=(target.getAttribute("data-gx-tip-keys")||"").trim();
+  var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
+  /* CDXC:Tooltips 2026-12-13 DECISION: "doesn't have an action next to the hotkey" — name both actions in a two-row tooltip. Keep the 2026-12-12 shortcut-only rule for a single visible button label. */
+  if(!(more&&moreKeys)&&target.matches("button,[role=button]")){
+    var face=target.querySelector('.gx-btn-state[aria-hidden="false"]>span')||target;
+    if(face.innerText&&face.innerText.trim()===label.trim()&&face.scrollWidth<=face.clientWidth)label="";
   }
+  var rows=label||keys?[[label,keys]]:[];
+  if(more&&moreKeys)rows.push([more,moreKeys]);
+  if(!rows.length){hideTip();return;}
   if(!tip){tip=document.createElement("div");tip.id="gx-tip";tip.setAttribute("role","tooltip");if(tip.showPopover)tip.setAttribute("popover","manual");}
   if(!tip.isConnected)document.body.append(tip);
-  confirmingSend=!!confirmation;
-  tip.setAttribute("aria-live",confirmingSend?"polite":"off");
   tip.textContent="";tip.classList.toggle("gx-tip-rows",rows.length>1);
   rows.forEach(function(row){var line=rows.length>1?el("div","gx-tip-row"):tip;if(row[0])line.append(el("span","gx-tip-label",row[0]));
     if(row[1]){var caps=el("span","gx-tip-keys");row[1].split(/\s+/).forEach(function(k){caps.append(el("kbd",null,k));});line.append(caps);}
@@ -826,32 +820,19 @@ function placeTip(target){
   if(y<m)y=Math.min(r.bottom+gap,Math.max(m,vh-h-m));
   tip.style.left=Math.round(x)+"px";tip.style.top=Math.round(y)+"px";
 }
-function hideTip(){confirmingSend=false;clearTimeout(tipTimer);tipNext=null;if(tipFor){tipFor.removeAttribute("aria-describedby");tipFor=null;}if(tip)tip.classList.remove("gx-tip-on");}
+function hideTip(){clearTimeout(tipTimer);tipNext=null;if(tipFor){tipFor.removeAttribute("aria-describedby");tipFor=null;}if(tip)tip.classList.remove("gx-tip-on");}
 /* Followed on every move, not only `pointerover`: Chromium skips the boundary events when the pointer jumps onto a control in another shadow root (the picture viewer's buttons). */
 function hover(e){
-  if(confirmingSend||e.pointerType==="touch")return;var t=tipTarget(e);if(t===tipFor||(t&&t===tipNext))return;hideTip();
+  if(e.pointerType==="touch")return;var t=tipTarget(e);if(t===tipFor||(t&&t===tipNext))return;hideTip();
   if(t){tipNext=t;tipTimer=setTimeout(function(){tipNext=null;showTip(t);},350);}
 }
 document.addEventListener("pointerover",hover,true);
 document.addEventListener("pointermove",hover,true);
-document.addEventListener("pointerout",function(e){if(!e.relatedTarget&&!confirmingSend)hideTip();},true);
+document.addEventListener("pointerout",function(e){if(!e.relatedTarget)hideTip();},true);
 document.addEventListener("focusin",function(e){var t=tipTarget(e);if(t&&t.matches(":focus-visible"))showTip(t);},true);
 document.addEventListener("focusout",function(e){if(e.target===tipFor||tipTarget(e)===tipFor)hideTip();},true);
-/* A send is armed only while its confirmation is showing. Keep it through the
-   second press on the same button, including a tap on its label. */
-addEventListener("pointerdown",function(e){if(!confirmingSend||!tipFor.contains(e.target))hideTip();},true);
-["scroll","resize"].forEach(function(name){addEventListener(name,function(){
-  if(!confirmingSend){hideTip();return;}
-  var r=tipFor.getBoundingClientRect();
-  if(!r.width||r.bottom<=0||r.top>=innerHeight)hideTip();else placeTip(tipFor);
-},true);});
-addEventListener("wheel",function(){if(!confirmingSend)hideTip();},true);
-document.addEventListener("keydown",function(e){
-  if(e.key==="Escape"){
-    if(confirmingSend){e.preventDefault();e.stopPropagation();}
-    hideTip();
-  }
-},true);
+["pointerdown","scroll","resize","wheel"].forEach(function(name){addEventListener(name,hideTip,true);});
+document.addEventListener("keydown",function(e){if(e.key==="Escape")hideTip();},true);
 /* A control whose tip text changes while it shows (the picture viewer's Copy) redraws it. */
 window.__ghostexTips={refresh:function(target){if(target&&target===tipFor)showTip(target);}};
 
