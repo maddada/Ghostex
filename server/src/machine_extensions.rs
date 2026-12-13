@@ -26,8 +26,8 @@ use crate::server::AppState;
 
 pub(crate) const MACHINE_EXTENSIONS_ENDPOINT: &str = "/api/machineExtensions";
 
-/// The header a computer's relay sends with a `/api/machineExtensions` call one of the user's own
-/// callers there made (connected_computers/relay.rs). The receiving computer trusts a connected
+/// The header a computer's relay sends with a call to a route [`takes_relayed_user`] names, made by
+/// one of the user's own callers there (connected_computers/relay.rs). The receiving computer trusts a connected
 /// computer's `set` only with it.
 pub(crate) const RELAYED_FROM_USER_HEADER: &str = "x-ghostex-relayed-from-user";
 
@@ -68,9 +68,12 @@ pub(crate) fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -
 }
 
 /// The routes a computer's relay vouches for when one of the user's own callers there sent the
-/// call: these switches, and setting up a CLIProxyAPI hub (accounts/hub/setup/).
+/// call: these switches, setting up a CLIProxyAPI hub (accounts/hub/setup/), and Remote screen's
+/// switch (remote_screen/switch.rs).
 pub(crate) fn takes_relayed_user(path: &str) -> bool {
-    path == MACHINE_EXTENSIONS_ENDPOINT || path == crate::accounts::hub::setup::ENDPOINT
+    path == MACHINE_EXTENSIONS_ENDPOINT
+        || path == crate::accounts::hub::setup::ENDPOINT
+        || path == crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT
 }
 
 /// Drops any `relayedFromUser` a caller put in the body of a route [`takes_relayed_user`] names,
@@ -238,6 +241,52 @@ fn not_saved_here(state: &AppState, patch: &Map<String, Value>) -> (&'static str
     }
 }
 
+/// Saves a user-only switch's `patch` through the app's own settings save (or gxserver's, on a
+/// computer without the app) and waits until the settings file holds it, so the answer is the new
+/// state. Shared with Remote screen's switch (remote_screen/switch.rs).
+pub(crate) async fn save_user_switch(
+    state: &AppState,
+    patch: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let mut payload = Map::new();
+    payload.insert("patch".into(), Value::Object(patch.clone()));
+    payload.insert("source".into(), json!(SETTINGS_SOURCE));
+    if let Err(failure) = crate::server::save_settings_patch(state, payload, SAVE_TIMEOUT_MS).await
+    {
+        let (code, message) = if failure.code == "dependencyUnavailable" {
+            not_saved_here(state, patch)
+        } else {
+            ("internalError", failure.message)
+        };
+        return Err(DomainStateError { code, message });
+    }
+    // The app saves on its own thread: wait until the file says so, so the answer is the new state.
+    let started = Instant::now();
+    let confirmed = loop {
+        let saved = settings(state);
+        let done = patch.iter().all(|(key, value)| {
+            saved
+                .as_ref()
+                .and_then(|settings| settings.get(key))
+                .is_some_and(|saved| saved == value)
+        });
+        if done || started.elapsed() >= CONFIRM_TIMEOUT {
+            break done;
+        }
+        tokio::time::sleep(CONFIRM_POLL).await;
+    };
+    if !confirmed {
+        return Err(DomainStateError {
+            code: "internalError",
+            message: format!(
+                "Ghostex on {} took the change but its settings don't show it yet. Check again in a moment.",
+                crate::connected_computers::this_computer_name()
+            ),
+        });
+    }
+    Ok(())
+}
+
 async fn set(
     state: &AppState,
     caller: &Principal,
@@ -269,44 +318,13 @@ async fn set(
 pub(crate) async fn apply(state: &AppState, id: &str, on: bool) -> Result<(), DomainStateError> {
     let id = id.to_string();
     let patch = switch_patch(&id, on)?;
-    let mut payload = Map::new();
-    payload.insert("patch".into(), Value::Object(patch.clone()));
-    payload.insert("source".into(), json!(SETTINGS_SOURCE));
-    if let Err(failure) = crate::server::save_settings_patch(state, payload, SAVE_TIMEOUT_MS).await
-    {
-        let (code, message) = if failure.code == "dependencyUnavailable" {
-            not_saved_here(state, &patch)
-        } else {
-            ("internalError", failure.message)
-        };
-        audit(&id, on, crate::audit::Outcome::Failed(message.clone()));
-        return Err(DomainStateError { code, message });
-    }
-    // The app saves on its own thread: wait until the file says so, so the answer is the new state.
-    let started = Instant::now();
-    let confirmed = loop {
-        let saved = settings(state);
-        let done = patch.iter().all(|(key, value)| {
-            saved
-                .as_ref()
-                .and_then(|settings| settings.get(key))
-                .is_some_and(|saved| saved == value)
-        });
-        if done || started.elapsed() >= CONFIRM_TIMEOUT {
-            break done;
-        }
-        tokio::time::sleep(CONFIRM_POLL).await;
-    };
-    if !confirmed {
-        let message = format!(
-            "Ghostex on {} took the change but its settings don't show it yet. Check again in a moment.",
-            crate::connected_computers::this_computer_name()
+    if let Err(error) = save_user_switch(state, &patch).await {
+        audit(
+            &id,
+            on,
+            crate::audit::Outcome::Failed(error.message.clone()),
         );
-        audit(&id, on, crate::audit::Outcome::Failed(message.clone()));
-        return Err(DomainStateError {
-            code: "internalError",
-            message,
-        });
+        return Err(error);
     }
     audit(&id, on, crate::audit::Outcome::Done);
     Ok(())

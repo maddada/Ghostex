@@ -385,6 +385,20 @@ impl GhostexGpuiApp {
         let edit = id.clone();
         let forget = id.clone();
         let screen_ready = self.remote_screen_open_available(&id);
+        // Remote screen off there: Turn on asks that computer to switch it on instead of showing
+        // the steps to do it there (Q1513, CDXC:RemoteScreen 2026-12-14 in
+        // app/remote_screen_state.rs).
+        let can_turn_on = self.remote_screen_can_turn_on(&id);
+        if can_turn_on {
+            panel = panel.child(muted(format!(
+                "Remote screen is off on {name}. Turn it on from here; agent screen control stays off."
+            )));
+        }
+        #[cfg(not(ghostex_web))]
+        let turning_on = self.remote_screen_turning_on(&id);
+        #[cfg(ghostex_web)]
+        let turning_on = false;
+        let turn_on = id.clone();
         panel
             .child(
                 h_flex()
@@ -392,23 +406,47 @@ impl GhostexGpuiApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
-                    .child(
-                        button("Open screen", 0, Look::Primary, None)
-                            .aria_description(if screen_ready {
-                                "Screen sharing is on. The owner may need to approve."
-                            } else {
-                                "Shows the setup and approval steps."
-                            })
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                #[cfg(not(ghostex_web))]
-                                if app.remote_screen_open_available(&screen) {
-                                    app.remote_screen_open(screen.clone(), cx);
-                                    return;
-                                }
-                                app.native_sidebar.checks.screen_help = Some(screen.clone());
-                                cx.notify();
-                            })),
-                    )
+                    .when(can_turn_on, |row| {
+                        row.child(
+                            button(
+                                if turning_on {
+                                    "Turning on…"
+                                } else {
+                                    "Turn on Remote screen"
+                                },
+                                0,
+                                Look::Primary,
+                                None,
+                            )
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    #[cfg(not(ghostex_web))]
+                                    app.remote_screen_turn_on(turn_on.clone(), cx);
+                                    #[cfg(ghostex_web)]
+                                    let _ = (app, &turn_on, cx);
+                                },
+                            )),
+                        )
+                    })
+                    .when(!can_turn_on, |row| {
+                        row.child(
+                            button("Open screen", 0, Look::Primary, None)
+                                .aria_description(if screen_ready {
+                                    "Screen sharing is on. The owner may need to approve."
+                                } else {
+                                    "Shows the setup and approval steps."
+                                })
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    #[cfg(not(ghostex_web))]
+                                    if app.remote_screen_open_available(&screen) {
+                                        app.remote_screen_open(screen.clone(), cx);
+                                        return;
+                                    }
+                                    app.native_sidebar.checks.screen_help = Some(screen.clone());
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(
                         action("Edit", 0)
                             .aria_label(format!("Edit {name}"))

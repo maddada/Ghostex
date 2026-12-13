@@ -154,6 +154,11 @@ export type GxserverEndpointPath =
    */
   | '/api/cliproxyHubSetup'
   /**
+   * Remote screen turned on or off on that computer from another of yours (Turn on on its card in
+   * Remote, `ghostex screen enable --computer`), server/src/remote_screen/switch.rs.
+   */
+  | '/api/remoteScreenSwitch'
+  /**
    * CDXC:AgentProviders 2026-12-03 SEE-ALSO: Claude Code's auto memory and Codex's memories on
    * that computer (server/src/agent_memory.rs), for the Memory group in Settings > Agents.
    */

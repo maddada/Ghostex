@@ -65,6 +65,9 @@ pub(crate) struct GpuiRemoteGxserverCapabilities {
     /// The daemon has Remote screen's calls (`remoteScreen`); whether it is turned on there is
     /// its `/api/remoteScreenStatus` (app/remote_screen_state.rs).
     pub(crate) remote_screen: bool,
+    /// The daemon lets you turn its Remote screen on or off from here (`remoteScreenSwitch`,
+    /// server/src/remote_screen/switch.rs), so its card offers Turn on while it is off there.
+    pub(crate) remote_screen_switch: bool,
     /// The `protocolVersion` the daemon answers health with, `None` when it does not say.
     pub(crate) protocol_version: Option<u64>,
     /// The running daemon (server id, process id and start time), `None` when the answer does not

@@ -211,6 +211,22 @@ pub(super) async fn route_control_http(
                 }
             }
         }
+        crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT => {
+            match crate::domain::read_domain_rpc_params(&body_json) {
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+                Ok(params) => {
+                    match crate::remote_screen::remote_screen_switch(&state, &caller, &params).await
+                    {
+                        Ok(result) => routed_json(
+                            Some(endpoint.path),
+                            StatusCode::OK,
+                            rpc_success(request_id, result),
+                        ),
+                        Err(error) => domain_error_response(endpoint.path, request_id, error),
+                    }
+                }
+            }
+        }
         crate::chief::CHIEF_ENDPOINT => {
             crate::chief::handle_chief_http(&state, &caller, endpoint.path, request_id, &body_json)
                 .await

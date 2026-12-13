@@ -586,8 +586,8 @@ pub(crate) fn access_off_message(computer: &super::ConnectedComputer) -> String 
 
 /// The header that tells the other computer one of the user's own callers here sent `forwarded`,
 /// if any: a message's `userSend` mark (`user_send`), or a built-in extension switch the user
-/// flips there (CDXC:Extensions 2026-12-03 in machine_extensions.rs) or a CLIProxyAPI hub setup the
-/// user runs there (accounts/hub/setup/). Only this relay sets either.
+/// flips there (CDXC:Extensions 2026-12-03 in machine_extensions.rs) or a CLIProxyAPI hub setup or
+/// Remote screen switch the user runs there (accounts/hub/setup/, remote_screen/switch.rs). Only this relay sets either.
 pub(crate) fn relayed_user_header(
     forwarded: &str,
     caller: &Principal,

@@ -7,8 +7,9 @@
 //! of the controls page), with the rows as drawn there: Allow remote screen, Screen capture
 //! permission, File transfers, Allow agents to use this screen and the always allowed devices with
 //! Remove. The rows under the switch hide while it is off (the Settings dependent-row rule). A
-//! connected computer's dialog shows "Remote screen" with Open screen only while that computer has
-//! Remote screen on (Q665).
+//! connected computer's dialog shows "Remote screen" with Open screen while that computer has
+//! Remote screen on (Q665), and with Turn on while it is off there (Q1513, CDXC:RemoteScreen
+//! 2026-12-14 in app/remote_screen_state.rs).
 //! SEE-ALSO: apps/desktop/src/app/remote_screen_state.rs, server/src/remote_screen/endpoint.rs,
 //! packages/settings-catalog/src/pages/remote.rs (`remote_screen`).
 
@@ -467,8 +468,13 @@ fn approved_devices_row(
 
 /// The connected computers whose Open screen shows (`remoteMachineConnectStates`'s `remoteScreen`).
 pub(super) fn read_open_machines(message: &Value) -> std::collections::HashSet<String> {
+    read_machine_ids(message, "remoteScreen")
+}
+
+/// A list of machine ids in the app's `remoteMachineConnectStates` message.
+pub(super) fn read_machine_ids(message: &Value, key: &str) -> std::collections::HashSet<String> {
     message
-        .get("remoteScreen")
+        .get(key)
         .and_then(Value::as_array)
         .map(|ids| {
             ids.iter()
@@ -479,17 +485,19 @@ pub(super) fn read_open_machines(message: &Value) -> std::collections::HashSet<S
 }
 
 /// "Remote screen" with Open screen in a connected computer's dialog, while that computer has
-/// Remote screen on (Q665).
+/// Remote screen on (Q665), or with Turn on while it is off there and lets you turn it on from here
+/// (Q1513, CDXC:RemoteScreen 2026-12-14 in app/remote_screen_state.rs).
 pub(super) fn open_screen_panel(
     tab: &RemoteTab,
     t: &RemoteTokens,
     machine_id: &str,
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
-    if !tab.remote_screen_machines.contains(machine_id)
-        || tab.connect_states.get(machine_id).map(String::as_str) != Some("connected")
-    {
+    if tab.connect_states.get(machine_id).map(String::as_str) != Some("connected") {
         return None;
+    }
+    if !tab.remote_screen_machines.contains(machine_id) {
+        return turn_on_panel(tab, t, machine_id, cx);
     }
     let open_id = machine_id.to_string();
     Some(
@@ -522,6 +530,62 @@ pub(super) fn open_screen_panel(
                 move |tab: &mut RemoteTab, _window, cx| {
                     tab.post(
                         json!({ "type": "openRemoteScreen", "machineId": open_id }),
+                        cx,
+                    );
+                },
+                cx,
+            ))
+            .into_any_element(),
+    )
+}
+
+/// "Remote screen" with Turn on in a connected computer's dialog while it is off there.
+fn turn_on_panel(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    machine_id: &str,
+    cx: &mut Context<RemoteTab>,
+) -> Option<AnyElement> {
+    if !tab.remote_screen_off_machines.contains(machine_id) {
+        return None;
+    }
+    let turning_on = tab.remote_screen_turning_on.contains(machine_id);
+    let turn_on_id = machine_id.to_string();
+    Some(
+        h_flex()
+            .id("remote-machine-turn-on-screen")
+            .w_full()
+            .min_w_0()
+            .gap(px(12.0))
+            .p(px(12.0))
+            .items_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .border_1()
+            .border_color(hsla(t.edge(0.76)))
+            .child(titled(
+                t,
+                "Remote screen",
+                "Off on this computer. Turn it on to see and control its screen from here."
+                    .to_string(),
+            ))
+            .child(compact_button(
+                &t.p,
+                "remote-machine-turn-on-screen-button",
+                if turning_on {
+                    "Turning on…"
+                } else {
+                    "Turn on"
+                },
+                Some(settings_icon(ICON_DEVICE_DESKTOP, 14.0, t.p.foreground).into_any_element()),
+                Look::Filled,
+                28.0,
+                13.0,
+                None,
+                turning_on,
+                None,
+                move |tab: &mut RemoteTab, _window, cx| {
+                    tab.post(
+                        json!({ "type": "turnOnRemoteScreen", "machineId": turn_on_id }),
                         cx,
                     );
                 },

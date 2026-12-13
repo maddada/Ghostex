@@ -654,7 +654,7 @@ fn session_json(info: &helper::ScreenSessionInfo) -> Value {
     })
 }
 
-fn status_json(state: &AppState, enabled: bool) -> Value {
+pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
     let session = helper::current();
     json!({
         "enabled": enabled,
