@@ -8202,20 +8202,21 @@ agents, a connection from either side is enough.
   Remote brings saved computers and Device checks together. Choose a node to
   edit a machine or open its screen. Advanced opens the settings for this
   computer. Settings > Remote > Open Remote leads back to the same graph.
-  Auto-mesh suggests missing links between reporting computers. Connect all
-  reviews those suggestions. Drag between two nodes to review just one pair.
-  On a phone paired to the computers, Check all, then Connect all. Review
-  the named pairs before confirming. Existing, disabled and uncertain links
-  are skipped. Auto-mesh suggests pairs in the current view. Turning it off
-  leaves existing access untouched. The desktop cannot approve for two other
-  computers. Remote screen has its own permission on the host.
-
-  Choose the Remote icon in the left rail (Tab, then Enter), or
-  Settings > Connection > Remote on your phone. The Connections sheet
-  has a shortcut to the same section. Check all asks each
-  directly connected computer for a report. Follow the graph from left to
-  right. Select an arrow or result to highlight a single direction. An arrow back needs
-  a separate report. A missing report leaves that direction untested.
+  Choose Remote in the left rail or Settings > Connection > Remote on a
+  phone. Check all asks directly connected computers for reports. Select
+  an arrow for its direction or drag between computers to review a pair.
+  One-way means only the named source has a confirmed saved connection.
+  To add the reverse, choose One-way, then Connect both ways on the
+  source computer or a phone paired to both. Review the named return
+  direction and approve when asked. The existing direction stays in place.
+  Both ways describes saved connections. Check each arrow for reachability.
+  Recheck after pairing. An old or missing report cannot prove a missing
+  direction. Reconnect or update Ghostex there and retry. A browser can
+  show fewer reports than the desktop. Use the desktop or a paired phone.
+  Review missing connections shows confirmed gaps without pairing anything.
+  Display options > Show suggestions changes only the hint in this view.
+  Screen sharing and Agent access have separate permissions. The info
+  button explains the arrows. Technical details shows service checks.
   Each computer checks its own services and eligible saved tunnels. A port
   listening locally does not prove a login. An approved backup tunnel can
   answer a Ghostex health request without verifying identity or agent access.

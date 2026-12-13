@@ -461,6 +461,7 @@ impl GhostexGpuiApp {
             }
             .await;
             progress(&this, cx, result.map(|()| None));
+            let _ = this.update(cx, |app, cx| app.recheck_remote_after_pairing(cx));
         })
         .detach();
     }
