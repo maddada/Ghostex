@@ -630,6 +630,7 @@ fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
     state.questions.answer_request = Some(AnswerRequest {
         request_id,
         prompt_key: state.questions.prompt_key.clone(),
+        notice_key: state.questions.active_notice_key.clone(),
         answer_kind: kind,
         submitted: AnswerDrafts::new(),
         content_key: None,
@@ -777,6 +778,7 @@ pub(crate) fn advance(state: &mut ChatState, prompt: &InteractivePrompt) -> Vec<
     state.questions.answer_request = Some(AnswerRequest {
         request_id,
         prompt_key: state.questions.prompt_key.clone(),
+        notice_key: None,
         answer_kind: "question".to_string(),
         submitted: indexed_drafts(&drafts),
         content_key: state.questions.question_content_key.clone(),

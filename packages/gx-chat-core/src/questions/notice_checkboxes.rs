@@ -29,3 +29,32 @@ pub fn decorate(object: &mut Map<String, Value>) {
         object.insert("checkboxes".to_string(), Value::Array(vec![single]));
     }
 }
+
+/// CDXC:Coordinators 2026-12-13 WHY: #1576. A sleeping coordinator has no screen
+/// follower to redraw the stopped-threads card after gxserver saves a tick. Apply
+/// the acknowledged value and prepare the inverse answer for the next click.
+/// A later frame still replaces the whole notice as usual.
+pub(super) fn compact_saved(notice: &mut Value, params: &Value) {
+    if notice["kind"] != "threadsStoppedByRestart" {
+        return;
+    }
+    let (Some(project), Some(session), Some(checked)) = (
+        params["threadProjectId"].as_str(),
+        params["threadSessionId"].as_str(),
+        params["checked"].as_bool(),
+    ) else {
+        return;
+    };
+    let Some(rows) = notice.get_mut("checkboxes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if let Some(row) = rows.iter_mut().find(|row| {
+        let answer = &row["answer"];
+        answer["kind"] == "compactFirst"
+            && answer["threadProjectId"] == project
+            && answer["threadSessionId"] == session
+    }) {
+        row["checked"] = Value::Bool(checked);
+        row["answer"]["checked"] = Value::Bool(!checked);
+    }
+}
