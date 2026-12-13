@@ -855,6 +855,7 @@ impl Render for AccountUsagePanel {
         let panel = cx.entity().downgrade();
         let reported = self.reported_height.clone();
         let body_height = self.body_height.clone();
+        let scroll = self.scroll.clone();
         let body = v_flex()
             .relative()
             .w_full()
@@ -880,9 +881,15 @@ impl Render for AccountUsagePanel {
                         if folding {
                             return;
                         }
-                        let height = TITLEBAR_POPUP_READING_HEADER_HEIGHT
-                            + bounds.size.height.as_f32()
-                            + 2.0;
+                        // CDXC:AgentProviders 2026-12-13 WHY:
+                        // User: the popup stopped short of the room the window had and scrolled,
+                        // cutting off the history chart. The body's own bounds could read the
+                        // scroll area's height instead of the content's, so the popup stayed at its
+                        // first estimate; the scroll area's overflow tells the content's real height.
+                        let viewport = scroll.bounds().size.height.as_f32();
+                        let overflow = scroll.max_offset().y.as_f32().max(0.0);
+                        let content = bounds.size.height.as_f32().max(viewport + overflow);
+                        let height = TITLEBAR_POPUP_READING_HEADER_HEIGHT + content + 2.0;
                         if (reported.get() - height).abs() > 0.5 {
                             reported.set(height);
                             let panel = panel.clone();
