@@ -43,7 +43,8 @@ struct StatusesKind {
     element: &'static str,
     more: &'static str,
     mark: &'static str,
-    icon: &'static str,
+    /// The count's colour: Finished's green (`status_look`), else the header's gray.
+    green_count: bool,
 }
 
 fn statuses_kind(id: &str) -> StatusesKind {
@@ -55,7 +56,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses-suggestions",
             more: "work-dock-statuses-suggestions-more",
             mark: "work-dock-statuses-suggestions-mark-read",
-            icon: SUGGESTION_ICON,
+            green_count: false,
         },
         "finished" => StatusesKind {
             id: Some("finished"),
@@ -64,7 +65,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses-finished",
             more: "work-dock-statuses-finished-more",
             mark: "work-dock-statuses-finished-mark-read",
-            icon: STATUS_ICON,
+            green_count: true,
         },
         _ => StatusesKind {
             id: None,
@@ -73,7 +74,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses",
             more: "work-dock-statuses-more",
             mark: "work-dock-statuses-mark-read",
-            icon: STATUS_ICON,
+            green_count: false,
         },
     }
 }
@@ -160,13 +161,6 @@ impl NativeChatView {
                     .text_color(p.foreground)
             })
             .child(
-                svg()
-                    .path(kind.icon)
-                    .flex_shrink_0()
-                    .size(px(13.0 * s))
-                    .text_color(p.card_muted),
-            )
-            .child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -176,7 +170,11 @@ impl NativeChatView {
                     .child(dock_group_label(&text(value, "label"), p))
                     .child(crate::app::element::count_badge(
                         value["count"].as_u64().unwrap_or(0).to_string(),
-                        p.foreground,
+                        if kind.green_count {
+                            super::work_cards::status_look("finished", p).1
+                        } else {
+                            p.foreground
+                        },
                         s,
                     )),
             )

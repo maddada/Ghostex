@@ -1796,7 +1796,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     //
     // CDXC:Coordinators 2026-11-24 DECISION:
     // User: combine the Handled and Done drawers into one collapsed "Recent" drawer (green
-    // circle-check header icon, ordered after Snoozed), sorted newest first, keeping each row's
+    // circle-check header icon, dropped 2026-12-13: CDXC:Coordinators on native_chat dock_group_label;
+    // ordered after Snoozed), sorted newest first, keeping each row's
     // distinct icon and right-side content, with "Archive all" archiving everything in Recent.
     let newest_turn = turns.len().checked_sub(1);
     let mut done_entries: Vec<(i64, Value)> = Vec::new();

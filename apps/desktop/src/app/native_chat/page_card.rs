@@ -545,6 +545,7 @@ impl NativeChatView {
                 is_shared,
                 export_url.clone(),
                 &other_browser_url,
+                &title,
             ),
             None => other_browser_row(&other_browser_url).into_iter().collect(),
         };
@@ -918,7 +919,11 @@ impl NativeChatView {
         } = page;
         let page_title = title.clone();
         let expand_aria = format!("Expand page {title}");
-        let menu_rows: Vec<Value> = other_browser_row(&url).into_iter().collect();
+        let mut menu_rows: Vec<Value> = page_id
+            .as_deref()
+            .map(|page_id| page_reference_rows(page_id, &title))
+            .unwrap_or_default();
+        menu_rows.extend(other_browser_row(&url));
         let opened_page = page_id.clone();
         let open = move |cx: &mut App| {
             let url = url.clone();
@@ -1096,7 +1101,8 @@ pub(super) const PAGE_CARD_HOST_COMMAND: &str = "pageCardHost";
 /// The toggle key of a page card's ⋯ menu (menu_toggle.rs).
 const PAGE_MENU_TRIGGER: &str = "chat-page-card-more";
 
-/// The rows of a page card's ⋯ menu: Star or Unstar, Share link (the desktop only) and Export.
+/// The rows of a page card's ⋯ menu: Star or Unstar, Copy reference and Reference in chat, Share
+/// link (the desktop only), Export and the other-browser row.
 ///
 /// CDXC:SessionChat 2026-12-09 DECISION:
 /// User, on the Answered Live page cards page (W167): "please move the share/export/favorite buttons to be in a 3 button menu on the top right of the card in the chat". The footer keeps Open and its state chips (Answered, Withdrawn, Shared, For later); a starred page keeps a small yellow star beside the ⋯ so the state still shows. The phone's ⋯ moved to the same corner (PageCard.tsx).
@@ -1107,12 +1113,14 @@ fn page_menu_rows(
     is_shared: bool,
     export_url: Option<String>,
     page_url: &str,
+    title: &str,
 ) -> Vec<Value> {
     let mut rows = vec![json!({
         "label": if starred { "Unstar page" } else { "Star page" },
         "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
         "command": {"type": "pageStar", "id": page_id, "starred": !starred},
     })];
+    rows.extend(page_reference_rows(page_id, title));
     #[cfg(not(ghostex_web))]
     if let Some((share_page_id, title)) = share_target {
         rows.push(json!({
@@ -1153,6 +1161,33 @@ fn page_menu_rows(
     }
     rows.extend(other_browser_row(page_url));
     rows
+}
+
+/// Copy reference and Reference in chat for a Live page: `[<label of its title>](page:<id>)` for
+/// both (gx-chat-core `item_references::page_link`), the pill gxserver quotes for the agent (the
+/// page's title, file and open questions, server/src/chat_item_quotes/page.rs). Empty when the id
+/// is not one a `page:` link can carry. The phone's page ⋯ has the same pair (`pageMenuRows` in
+/// CardMoreMenu.tsx).
+///
+/// CDXC:SessionChat 2026-12-13 DECISION:
+/// User, on a Live page card's ⋯ menu: "i can't reference a page in the chat box and can't copy a reference here, pls add those". The card's menu gets the one pair of names every surface uses (CDXC:SessionChat 2026-11-25 in item_references.rs), which the 2026-12-09 move of the card's buttons into the ⋯ menu had left out on the desktop.
+fn page_reference_rows(page_id: &str, title: &str) -> Vec<Value> {
+    let Some(link) = ghostex_gx_chat_core::transcript::item_references::page_link(title, page_id)
+    else {
+        return Vec::new();
+    };
+    vec![
+        json!({
+            "label": "Copy reference",
+            "iconPath": "titlebar/hash.svg",
+            "command": {"type": "copyText", "text": link},
+        }),
+        json!({
+            "label": "Reference in chat",
+            "iconPath": "titlebar/quote.svg",
+            "command": {"type": "appendToDraft", "text": link, "inline": true},
+        }),
+    ]
 }
 
 /// The one-time "open this page in the other browser" row of a page card's menu: Open in
