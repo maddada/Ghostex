@@ -162,6 +162,19 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 
     match start_result {
         Ok(()) => {
+            #[cfg(target_os = "macos")]
+            cx.on_app_quit(|_| {
+                // Start the last writes before GPUI drops its windows. A flush callback
+                // needs the CEF UI thread, so never block that thread waiting for it.
+                CEF_GLOBAL_REQUEST_CONTEXT.with(|cached| {
+                    if let Some(context) = cached.borrow().as_ref() {
+                        flush_persistent_cookies(context);
+                    }
+                });
+                flush_workspace_cookies();
+                async {}
+            })
+            .detach();
             *state = CefRuntimeState::Active {
                 _platform: platform_runtime,
                 _app: runtime_app,
@@ -894,6 +907,23 @@ pub(crate) fn cef_origins_match(lhs: &str, rhs: &str) -> bool {
 #[cfg(target_os = "windows")]
 pub(crate) fn register_windows_shutdown(cx: &gpui::App) {
     cx.on_app_quit(|_| async { shutdown() }).detach();
+}
+
+/// CDXC:Browser 2026-12-13 WHY:
+/// AppKit can terminate inside Chromium's nested loop (cef/macos.rs), before the shutdown
+/// after Application::run. CEF 158 lost even persistent cookies written ten seconds before
+/// such an exit in isolation. Ask CEF to commit while its loop is still running, after main
+/// page loads and sign-in popups, then again at quit for updates without a navigation.
+/// Use the originating context. An empty cache path is an intentionally temporary profile.
+#[cfg(target_os = "macos")]
+pub(super) fn flush_persistent_cookies(context: &cef::RequestContext) {
+    use cef::ImplCookieManager as _;
+
+    if CefString::from(&context.cache_path()).as_slice().is_some()
+        && let Some(cookies) = context.cookie_manager(None)
+    {
+        cookies.flush_store(None);
+    }
 }
 
 #[allow(dead_code)]
