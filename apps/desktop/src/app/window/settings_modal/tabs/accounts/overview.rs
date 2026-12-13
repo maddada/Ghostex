@@ -17,9 +17,8 @@ use super::widgets::{account_badge, account_logo, account_text};
 use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
@@ -133,7 +132,7 @@ impl AccountsTab {
                         SizedButtonSize::Sm,
                         false,
                         None,
-                        |page: &mut Self, _window, cx| page.select_pane(Pane::AddPick, cx),
+                        |page: &mut Self, _window, cx| page.open_add_wizard(cx),
                         cx,
                     )
                 });
@@ -212,7 +211,10 @@ impl AccountsTab {
                     | Pane::AddHub
                     | Pane::SetUpHub
                     | Pane::HubWizard
+                    | Pane::AddWizard
+                    | Pane::Add(_)
                     | Pane::AddUsage(_)
+                    | Pane::Added(_)
             )
         );
         let (label, target) = match back {
@@ -264,7 +266,7 @@ impl AccountsTab {
         }
         self.reset_navigation(cx);
         self.install_then_sign_in.clear();
-        self.chat_login = None;
+        self.leave_cli_login_step(cx);
         self.pane = None;
         self.open_menu = None;
         cx.notify();
@@ -295,41 +297,18 @@ impl AccountsTab {
                 Some(account) => self.render_added(p, &account, data, window, cx),
                 None => div().into_any_element(),
             },
-            Pane::Purpose(provider) => {
-                if data.accounts().iter().any(|a| a.registered()) {
-                    back = Some(("Back", Pane::AddPick));
-                }
-                self.render_purpose(p, provider, data, cx)
-            }
-            Pane::ChatLogin(provider) => self.render_chat_login(p, provider, window, cx),
             Pane::Add(provider) => {
-                if data.listed(provider).is_empty() {
-                    back = Some(("Back", Pane::Purpose(provider)));
-                } else {
-                    back = Some(("Back", Pane::AddPick));
+                if self.add_wizard_step_two {
+                    back = Some(("Back", Pane::AddWizard));
                 }
-                let installed = data
-                    .helper(provider)
-                    .is_some_and(|helper| helper["installed"] == true);
-                let installing = self.helpers.tools.iter().any(|tool| {
-                    tool.provider() == *provider
-                        && tool.running_action().as_deref() == Some("install")
-                });
-                if !installed
-                    && (self.helper_offers_install(provider)
-                        || installing
-                        || self.install_then_sign_in.contains(provider))
-                {
-                    self.render_install_and_sign_in(p, provider, cx)
-                } else {
-                    self.render_add_pane(p, provider, data, window, cx)
-                }
+                self.render_add_step(p, provider, data, window, cx)
             }
-            Pane::AddPick => self.render_add_pick(p, data, cx),
-            Pane::AddUsagePick => self.render_add_usage_pick(p, data, cx),
+            Pane::AddWizard => self.render_add_wizard_pane(p, data, cx),
             Pane::AddUsage(provider) => {
-                back = Some(("Back", Pane::AddUsagePick));
-                self.render_add_usage_pane(p, provider, window, cx)
+                if self.add_wizard_step_two {
+                    back = Some(("Back", Pane::AddWizard));
+                }
+                self.render_cli_login_step(p, provider, window, cx)
             }
             Pane::AddHub => {
                 if self.hub_wizard_step_two {
@@ -519,14 +498,24 @@ impl AccountsTab {
                 sections.push(("accounts-usage-only".into(), section.into_any_element()));
             }
         }
-        // Nothing saved yet: the page lands on picking the agent (Q1 "Agent first").
+        // Nothing saved yet: the page lands on Add account's first step (Q1 "Agent first").
         if !any_saved
             && usage.is_empty()
             && !self.sign_ins_denied(cx)
             && data.hubs().is_none_or(|hubs| hubs.is_empty())
         {
-            let pick = self.render_add_pick(p, data, cx);
-            sections.push(("accounts-choose-agent".into(), pick));
+            let pick = self.render_add_wizard_pane(p, data, cx);
+            sections.push((
+                "accounts-choose-agent".into(),
+                div()
+                    .w_full()
+                    .rounded(px(MODAL_RADIUS_SECTION))
+                    .border_1()
+                    .border_color(hsla(p.hairline))
+                    .bg(hsla(p.raised))
+                    .child(pick)
+                    .into_any_element(),
+            ));
         } else {
             if let Some(chat) = self.chat_row(p, None, cx) {
                 sections.push((
@@ -625,6 +614,7 @@ impl AccountsTab {
                     move |page: &mut Self, _window, cx| {
                         // Straight to the pane: `select_pane` would start the add over.
                         page.pane = Some(Pane::Add(provider));
+                        page.add_wizard_step_two = true;
                         cx.notify();
                     },
                     cx,
@@ -649,7 +639,7 @@ impl AccountsTab {
             .map(IntoElement::into_any_element)
     }
 
-    /// Refresh and Track usage under the account sections.
+    /// Refresh, with when usage was last read, under the account sections.
     fn render_overview_foot(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
         let (busy, refreshing) = {
             let client = self.client.read(cx);
@@ -694,21 +684,6 @@ impl AccountsTab {
             },
             cx,
         );
-        let usage = (!self.offered_usage_providers(cx).is_empty()).then(|| {
-            settings_sized_button(
-                p,
-                "accounts-overview-track-usage",
-                "Track usage",
-                Some("modals/settings/chart-bar.svg"),
-                None,
-                SizedButtonVariant::Ghost,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.select_pane(Pane::AddUsagePick, cx),
-                cx,
-            )
-        });
         h_flex()
             .w_full()
             .gap(px(6.0))
@@ -720,8 +695,6 @@ impl AccountsTab {
                     .child(updated),
             )
             .child(refresh)
-            .child(div().flex_1())
-            .children(usage)
             .into_any_element()
     }
 
@@ -1006,7 +979,8 @@ impl AccountsTab {
     }
 
     /// The receipt after a sign-in adds an account: what was saved, Use this account (already
-    /// Automatically, Q4) to change before leaving, and where to go next.
+    /// Automatically, Q4) to change before leaving, and Add another or Done (the end of Add
+    /// account's wizard, add_wizard.rs).
     pub(crate) fn render_added(
         &mut self,
         p: &SettingsPalette,
@@ -1026,12 +1000,14 @@ impl AccountsTab {
             )
         } else if usage_only {
             (
-                format!("{label} usage added"),
-                "Only usage shows. This login is never used to switch chats.".to_string(),
+                "Account added".to_string(),
+                format!(
+                    "Its usage shows here and in the sidebar. Ghostex keeps one {label} account per computer."
+                ),
             )
         } else {
             (
-                format!("{label} saved"),
+                "Account added".to_string(),
                 format!(
                     "{} Chats already open keep their accounts.",
                     if account.user_disabled() {
@@ -1088,20 +1064,17 @@ impl AccountsTab {
                 cx,
             ));
         }
-        let view_id = account.id();
         buttons.push(settings_sized_button(
             p,
-            "accounts-added-view",
-            "View account",
+            "accounts-added-another",
+            "Add another",
             None,
             None,
             SizedButtonVariant::Outline,
             SizedButtonSize::Default,
             false,
             None,
-            move |page: &mut Self, _window, cx| {
-                page.select_pane(Pane::Account(view_id.clone()), cx)
-            },
+            |page: &mut Self, _window, cx| page.open_add_wizard(cx),
             cx,
         ));
         buttons.push(settings_sized_button(
@@ -1466,71 +1439,5 @@ pub(crate) fn focused_stage(
                     )
                 }),
         )
-        .into_any_element()
-}
-
-/// A large clickable choice: mark, name and note, and a chevron.
-pub(crate) fn destination(
-    p: &SettingsPalette,
-    id: SharedString,
-    mark: AnyElement,
-    title: String,
-    note: Option<String>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    h_flex()
-        .id(id)
-        .w_full()
-        .min_h(px(56.0))
-        .px(px(14.0))
-        .py(px(10.0))
-        .gap(px(12.0))
-        .items_center()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(p.hairline))
-        .bg(hsla(p.raised))
-        .cursor_pointer()
-        .hover(|this| this.bg(hsla(p.raised_hover)))
-        .on_click(on_click)
-        .child(
-            div()
-                .size(px(40.0))
-                .rounded(px(10.))
-                .bg(hsla(p.foreground_alpha(0.04)))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(mark),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(19.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(p.foreground))
-                        .child(title),
-                )
-                .children(note.map(|note| {
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .text_color(hsla(p.muted))
-                        .child(note)
-                })),
-        )
-        .child(settings_icon(
-            "modals/settings/chevron-right.svg",
-            14.0,
-            p.muted,
-        ))
         .into_any_element()
 }

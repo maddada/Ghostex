@@ -1,6 +1,8 @@
 //! Grok Build: the plan usage of the CLI signed in on this computer. Prefer its
 //! own plan report. Older builds need a direct billing read with their existing
-//! sign-in. Ghostex never signs in, renews or saves Grok Build credentials.
+//! sign-in. Ghostex never renews or saves Grok Build credentials. Since 2026-12-14
+//! Add account runs Grok Build's own `grok login` when it is signed out (cli_login.rs,
+//! Q1508), which replaces telling the user to run it; the sign-in stays Grok Build's.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
 //! User: "we need to get usage for cursor account and show it please but from grok build instead
@@ -52,7 +54,7 @@ const IDENTITY: &str = "grok:this-computer";
 pub(super) const FALLBACK_NAME: &str = "Signed in on this computer";
 
 const SIGNED_OUT: &str =
-    "Grok Build isn't signed in on this computer. Run `grok login`, then try again.";
+    "Grok Build isn't signed in on this computer. Sign it in from Settings > Accounts.";
 const EXPIRED: &str = "Grok Build's sign-in on this computer has expired. Open Grok Build so it renews it, then Refresh.";
 const TEAM: &str = "This Grok Build sign-in is a team's, which has no personal usage limit.";
 const NO_USAGE: &str = "Grok Build didn't report this plan's usage.";
@@ -178,6 +180,14 @@ fn read_plan() -> Result<(SignedIn, Reading), Failure> {
         },
         reading,
     ))
+}
+
+/// Who Grok Build is signed in as on this computer: its sign-in's email, else its name. The token
+/// that comes with them is dropped unread.
+pub(super) fn who() -> Option<String> {
+    let login = login().ok()?;
+    let shown = display_name(&login.email, &login.name);
+    (shown != FALLBACK_NAME).then_some(shown)
 }
 
 /// The entry's row title: the email Grok Build's sign-in names, else its name.

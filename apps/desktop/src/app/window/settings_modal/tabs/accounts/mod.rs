@@ -1,17 +1,17 @@
 //! The Accounts page, its own entry on the Settings rail: the Overview / Rules / Privacy / Tools /
 //! Hubs tabs and the focused pane every task opens in (`overview.rs`), an account's details
-//! (`editor.rs`), the rules (`rules.rs`), Add account (`manager.rs`), the sign-in flows
-//! (`connect.rs`), Claude Swap / Codex Swap (`helper_tools.rs`), and the Connect your accounts
-//! guide.
+//! (`editor.rs`), the rules (`rules.rs`), Add account's wizard (`add_wizard.rs`, `manager.rs`),
+//! the sign-in flows (`connect.rs`), Claude Swap / Codex Swap (`helper_tools.rs`), and the Connect
+//! your accounts guide.
 //!
 //! CDXC:Settings 2026-09-28 WHY:
 //! The page reads and changes accounts through the Settings host's gxserver call
 //! (`/api/agentAccounts`) instead of the React page's `fetch` with the injected bootstrap, so it
 //! works without CEF. Only this computer is offered, as the desktop's React page did
 //! (`getAccountsConnections()` had one connection there).
+mod add_wizard;
 mod agent_reads;
 mod antigravity_sign_in;
-mod chat_login;
 mod claude_ai_wait;
 pub(crate) mod client;
 mod cliproxy_guide;
@@ -145,13 +145,19 @@ pub(crate) struct AccountsTab {
     pub(crate) hub_wizard_have: bool,
     /// The open Set up a hub or Add a hub pane is the wizard's second step, so Back returns to it.
     pub(crate) hub_wizard_step_two: bool,
+    /// The agent picked on Add account's first step (`add_wizard.rs`).
+    pub(crate) add_wizard_pick: &'static str,
+    /// The open sign-in step was reached from Add account's first step, so Back returns to it.
+    pub(crate) add_wizard_step_two: bool,
+    /// Add account's sign-in step for an agent with one account per computer: where its own CLI's
+    /// sign-in stands (`add_wizard.rs`).
+    pub(crate) cli_login: Option<add_wizard::CliLoginStep>,
     /// The machine whose accounts the page shows (the machine picker's pick); `None` is this
     /// computer. Changing it starts the page over on that machine.
     shown_machine: Option<String>,
     /// The sign-ins row's Details are open (What Ghostex reads).
     pub(crate) sign_ins_details: bool,
     change_access: bool,
-    chat_login: Option<chat_login::Login>,
     /// The tab shown while no focused pane is open (`overview.rs`).
     pub(crate) view: AccountsView,
     /// The agent the Rules tab shows.
@@ -175,17 +181,14 @@ pub(crate) enum Pane {
     Account(String),
     /// A provider's rules for new sessions and limits.
     Rules(&'static str),
-    Purpose(&'static str),
-    ChatLogin(&'static str),
-    /// A Claude or Codex Add account sign-in.
+    /// Add account's second step for Claude or Codex: another saved account's sign-in.
     Add(&'static str),
-    /// Add account's agent picker.
-    AddPick,
-    /// Track usage only: the usage-only meters to pick from.
-    AddUsagePick,
+    /// Add account's first step: the agent to add (`add_wizard.rs`).
+    AddWizard,
     /// The receipt after a sign-in added this account (its id).
     Added(String),
-    /// A Cursor, Antigravity or Copilot sign-in.
+    /// Add account's second step for Grok Build, Copilot, Antigravity or Cursor: its own CLI's
+    /// sign-in on this computer, then its usage entry (`add_wizard.rs`).
     AddUsage(&'static str),
     /// Add a CLIProxyAPI hub.
     AddHub,
@@ -280,6 +283,9 @@ impl AccountsTab {
             pending_hub_sign_in: None,
             hub_wizard_have: false,
             hub_wizard_step_two: false,
+            add_wizard_pick: "claude",
+            add_wizard_step_two: false,
+            cli_login: None,
             commit_inputs: HashSet::new(),
             claude_ai_polling: false,
             pending_reconnect: None,
@@ -290,7 +296,6 @@ impl AccountsTab {
             shown_machine: None,
             sign_ins_details: false,
             change_access: false,
-            chat_login: None,
             view: AccountsView::Overview,
             rules_provider: "claude",
             install_then_sign_in: HashSet::new(),
@@ -380,7 +385,7 @@ impl AccountsTab {
             self.duplicate = None;
             self.connected = None;
             self.flows.clear();
-            self.chat_login = None;
+            self.cli_login = None;
             self.install_then_sign_in.clear();
             self.editors.clear();
             self.setups.clear();
@@ -621,12 +626,15 @@ impl AccountsTab {
         self.hub_wizard_step_two = matches!(pane, Pane::SetUpHub | Pane::AddHub)
             && (self.pane == Some(Pane::HubWizard)
                 || (self.hub_wizard_step_two && self.pane.as_ref() == Some(&pane)));
+        self.add_wizard_step_two = matches!(pane, Pane::Add(_) | Pane::AddUsage(_))
+            && (self.pane == Some(Pane::AddWizard)
+                || (self.add_wizard_step_two && self.pane.as_ref() == Some(&pane)));
         self.reset_navigation(cx);
         if !matches!(pane, Pane::Add(_)) {
             self.install_then_sign_in.clear();
         }
-        if !matches!(pane, Pane::ChatLogin(_)) {
-            self.chat_login = None;
+        if self.pane.as_ref() != Some(&pane) {
+            self.leave_cli_login_step(cx);
         }
         if self.pane.as_ref() == Some(&pane) {
             return;
@@ -762,11 +770,8 @@ impl AccountsTab {
                 account.id() == *id
                     && (account.usage_only() || providers.contains(&account.provider().as_str()))
             }),
-            Pane::Rules(provider)
-            | Pane::Purpose(provider)
-            | Pane::ChatLogin(provider)
-            | Pane::Add(provider) => providers.contains(provider),
-            Pane::AddPick | Pane::AddUsage(_) | Pane::AddUsagePick => true,
+            Pane::Rules(provider) | Pane::Add(provider) => providers.contains(provider),
+            Pane::AddWizard | Pane::AddUsage(_) => true,
             Pane::AddHub => data.hubs().is_some(),
             Pane::SetUpHub | Pane::HubWizard => true,
             Pane::Hub(id) => data.hub(id).is_some(),
@@ -1044,7 +1049,6 @@ impl Render for AccountsTab {
             self.install_then_sign_in.clear();
             self.flows.clear();
             self.pending_job = None;
-            self.chat_login = None;
         }
         // An account toast's Open Accounts (and the preview) still name a provider's rules pane.
         if !denied

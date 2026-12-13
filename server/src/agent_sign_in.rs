@@ -196,6 +196,14 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             takes_code: false,
             status_asks_account: false,
         },
+        // CDXC:AgentProviders 2026-12-14 DECISION: Q1508 ("Yes, like Claude and Codex", one account per computer for every agent but Claude and Codex: "i just want to manage logging in using their cli basically if user isn't logged in already"). Settings › Accounts' Add account signs the Copilot CLI in with its own device sign-in, `copilot login --device-code` (Copilot CLI 1.0.121): it prints "To authenticate, visit https://github.com/login/device and enter code XXXX-XXXX", waits, and exits once the code is entered on GitHub; the step shows that code. It has no status command: whether it is signed in is read from its own state file (agent_sign_in_copilot.rs), so `status` is never run.
+        "copilot" => SignInCommands {
+            executable: "copilot",
+            status: &[],
+            login: &["login", "--device-code"],
+            takes_code: false,
+            status_asks_account: false,
+        },
         // CDXC:Onboarding 2026-11-21 DECISION: User: Antigravity is "one of the fully supported options in the onboarding". `agy` has no status command: `agy models` lists the models only when signed in ("Please sign in to view available models" otherwise, exit 1; agy 1.5.13).
         // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it"), after the user's real try: "not work. needs me enter code for antigravity but no input box there". Google's sign-in for agy ends on `antigravity.google/oauth-callback`, a page that shows a code to paste back into agy; nothing returns to this computer by itself. So the sign-in runs `agy acp --login` (agy's own "Log in with Google interactively, then exit (ACP terminal auth)", agy 1.5.20): it prints the link on one line, opens no browser, reads one line (the code, or the whole address of the last page) and exits, failing with "couldn't log in: …" on a refused code. It replaces a plain `agy`, whose menu needed an Enter, whose screen broke the link into indented rows Ghostex could not read, and which never exited after a refused code. `--cli_dir_name ghostex-acp` puts its log beside the Native chat's; the sign-in itself is the one every agy on this computer shares (the system keyring).
         "antigravity" => SignInCommands {
@@ -242,8 +250,19 @@ fn login_for(
             arguments.push("--device-auth");
             (Kind::DeviceCode, arguments, false)
         }
+        // The code goes on GitHub's page, which Settings opens itself.
+        "copilot" => (Kind::DeviceCode, arguments, true),
         _ if commands.takes_code => (Kind::Code, arguments, how.from_another_device),
         _ => (Kind::Browser, arguments, false),
+    }
+}
+
+/// The code a device sign-in printed for the person to enter on the agent's page.
+fn device_code(agent_id: &str, screen: &str) -> Option<String> {
+    if agent_id == "copilot" {
+        crate::agent_sign_in_copilot::user_code(screen)
+    } else {
+        one_time_code(screen)
     }
 }
 
@@ -475,6 +494,24 @@ pub(crate) fn dispatch(
         .to_string();
     let home = state.paths.home_dir.clone();
     let operation = params.get("operation").and_then(Value::as_str);
+    // Copilot's sign-in shows a code to enter on GitHub, which only Settings › Accounts' Add
+    // account draws (accounts/usage_only/cli_login.rs): setup's panel keeps answering "can't tell"
+    // for it, as before Copilot had a sign-in here.
+    if agent_id == "copilot" {
+        return match operation {
+            Some("status" | "check" | "cancel") => Ok(json!({
+                "agentId": agent_id,
+                "signedIn": null,
+                "signingIn": false,
+                "signInUrl": null,
+                "signInFailed": false,
+                "needsUpdate": null,
+            })),
+            _ => Err(bad(
+                "Sign Copilot in from Settings > Accounts > Add account.",
+            )),
+        };
+    }
     // The private profile answers for itself first: off, or on a computer that cannot run it,
     // nothing is started or made (`profile_answer`).
     if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
@@ -529,6 +566,26 @@ pub(crate) const SIGN_IN_OPEN: &str = "A sign-in is open. Finish or cancel it fi
 pub(crate) fn start_antigravity_from_settings(home: &Path, how: Start) -> Result<bool, String> {
     antigravity_ready_to_sign_in(home)?;
     start(home, "antigravity", how).map_err(|error| error.message)
+}
+
+/// Settings › Accounts' Add account (accounts/usage_only/cli_login.rs): the agent's sign-in on the
+/// computer's own login, as `/api/agentSignIn` answers it.
+pub(crate) fn accounts_status(home: &Path, agent_id: &str, now: bool) -> Value {
+    status_reading(home, agent_id, now, false)
+}
+
+/// Settings › Accounts' Add account: runs the agent CLI's own login when the CLI reads signed out,
+/// or follows the one that already runs. `Ok(true)` when it reads signed in and nothing started.
+pub(crate) fn start_from_accounts(home: &Path, agent_id: &str) -> Result<bool, String> {
+    let mut how = Start::from(Origin::Settings);
+    if is_antigravity(agent_id) {
+        how.if_signed_in = IfSignedIn::Finish;
+        return start_antigravity_from_settings(home, how);
+    }
+    if reading(home, agent_id, true).signed_in == Some(true) {
+        return Ok(true);
+    }
+    start(home, agent_id, how).map_err(|error| error.message)
 }
 
 /// A running Switch Google account's page and the id its code answers, taken out of a status
@@ -1298,6 +1355,10 @@ pub(crate) fn read_signed_in(home: &Path, agent_id: &str) -> Option<bool> {
     }
     let commands = commands(agent_id)?;
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)?;
+    // No status command: the CLI's own state file says who is signed in.
+    if agent_id == "copilot" {
+        return Some(crate::agent_sign_in_copilot::signed_in(home));
+    }
     let mut command = crate::platform::process::background_command(executable);
     command
         .args(commands.status)
@@ -1553,7 +1614,7 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
             let screen = terminal.text();
             let url = sign_in_url(&reader_id, &screen, kind);
             let user_code = (kind == Kind::DeviceCode)
-                .then(|| one_time_code(&screen))
+                .then(|| device_code(&reader_id, &screen))
                 .flatten();
             let screen_before = std::mem::replace(&mut last_screen, screen.clone());
             let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1754,6 +1815,7 @@ fn sign_in_url(agent_id: &str, output: &str, kind: Kind) -> Option<String> {
         "claude" => &["claude.com", "claude.ai", "anthropic.com"],
         "codex" => &["openai.com", "chatgpt.com"],
         "grok" => &["x.ai"],
+        "copilot" => &["github.com"],
         _ => &[],
     };
     output.split_whitespace().find_map(|word| {

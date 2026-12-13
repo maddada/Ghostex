@@ -4,9 +4,11 @@
 //!
 //! CDXC:AgentProviders 2026-11-05 DECISION:
 //! User picked "Usage only for now" for Cursor (Q1336) and asked: "lets do gemini and copilot usage also ... just to show usage". These accounts never run, switch or pick a session, so they are kept apart from the Claude and Codex registry (`model::Provider`, which every launch and switch rule reads) and answered under their own `usageAccounts` key, which the launcher, the switch menus and the new-thread picker never read.
+//! Since 2026-12-14 (Q1508, cli_login.rs) Grok Build, Copilot and Antigravity are their own CLI's one login per computer, which Add account signs in when it is signed out and which their sessions run on; the entries stay out of the Claude and Codex registry and still never switch a session.
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/accounts/ (Settings), apps/desktop/src/app/titlebar/account_usage.rs (the sidebar meters), apps/mobile/app/src/chat/native/composer/AccountsPanel.tsx (the phone).
 
 mod antigravity;
+mod cli_login;
 mod copilot;
 mod cursor;
 mod grok;
@@ -496,8 +498,25 @@ pub(crate) fn handle(
             .get("accountId")
             .and_then(Value::as_str)
             .map(str::to_string);
+        // One Cursor and one Copilot account per computer (Q1508, cli_login.rs); entries saved
+        // before that stay. Grok Build and Antigravity have one identity per computer anyway.
+        if again.is_none() && matches!(provider, UsageProvider::Cursor | UsageProvider::Copilot) {
+            if cli_login::saved_entry(paths, provider).is_some() {
+                let label = if provider == UsageProvider::Cursor {
+                    "Cursor"
+                } else {
+                    "Copilot"
+                };
+                return Err(DomainStateError::bad_request(format!(
+                    "{label} is already added on this computer. To use another {label} account, remove this one first."
+                )));
+            }
+        }
         let job = signin::start(paths, provider, field(params, "owner")?, again)?;
         return Ok(Handled::Answer(json!({ "usageSignIn": job })));
+    }
+    if let Some(answer) = cli_login::handle(paths, operation, params) {
+        return answer.map(Handled::Answer);
     }
     if operation.starts_with("usageSignIn") {
         let job = signin::operate(
