@@ -158,6 +158,9 @@ impl GhostexGpuiApp {
             ..Default::default()
         };
         crate::crash_report::note_ui_open("titlebarPopup", &format!("{kind:?}"));
+        let owner_window = self
+            .main_window_handle
+            .unwrap_or_else(|| gpui::Window::window_handle(window));
         let popup_window = match cx.open_window(options, {
             let content = content.clone();
             move |popup_window, cx| {
@@ -174,7 +177,14 @@ impl GhostexGpuiApp {
                         cx.reduce_motion(),
                     );
                 }
-                GpuiTitlebarPopupWindow::new(main_app, kind, content, popup_window, cx)
+                GpuiTitlebarPopupWindow::new(
+                    main_app,
+                    owner_window,
+                    kind,
+                    content,
+                    popup_window,
+                    cx,
+                )
             }
         }) {
             Ok(popup_window) => popup_window,

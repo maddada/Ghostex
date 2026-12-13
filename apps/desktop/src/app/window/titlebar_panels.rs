@@ -114,6 +114,7 @@ pub(crate) struct GpuiTitlebarPopupWindow {
 impl GpuiTitlebarPopupWindow {
     pub(crate) fn new(
         main_app: gpui::WeakEntity<GhostexGpuiApp>,
+        owner_window: gpui::AnyWindowHandle,
         kind: GpuiTitlebarPopupKind,
         content: GpuiTitlebarPopupContent,
         window: &mut Window,
@@ -168,6 +169,27 @@ impl GpuiTitlebarPopupWindow {
                         this.close_from_popup_window(cx);
                     },
                 )),
+                // CDXC:Notifications 2026-12-13 WHY: The focused chat input's deeper
+                // Escape binding otherwise interrupts the agent before the dropdown can
+                // cancel. This subscription lives only as long as this bell popup.
+                GpuiTitlebarPopupContent::Reading(_)
+                    if kind == GpuiTitlebarPopupKind::Notifications =>
+                {
+                    let app = main_app.clone();
+                    Some(cx.intercept_keystrokes(move |event, window, cx| {
+                        let key = &event.keystroke;
+                        let target = gpui::Window::window_handle(window);
+                        if key.key != "escape"
+                            || key.modifiers.modified()
+                            || (target != owner_window && target != popup_window)
+                            || super::text_field_menu::takes_keystroke(key)
+                        {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        close_titlebar_popup_window(&app, popup_window, kind, cx);
+                    }))
+                }
                 GpuiTitlebarPopupContent::Reading(_) => None,
                 GpuiTitlebarPopupContent::RemoteSites(_) => None,
                 GpuiTitlebarPopupContent::CollabShare(_) => None,
