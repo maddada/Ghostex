@@ -2,6 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
@@ -106,6 +107,116 @@ impl TailLineAccumulator {
         self.bytes = 0;
         self.oversized = false;
     }
+}
+
+/// Maximum extra bytes and lines scanned backwards past the message page window solely to
+/// recover a turn `lifecycle` or Codex `usage` record when a long tool burst pushes it earlier.
+/// Without this cap, a 100–584 MB tool-burst file scans all the way back to byte 0 (~400 ms).
+const EXTRA_BACKWARD_SCAN_MAX_BYTES: u64 = 4 * 1024 * 1024;
+const EXTRA_BACKWARD_SCAN_MAX_LINES: usize = 1_000;
+
+#[inline]
+fn bytes_contain_ascii(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    if let Ok(text) = std::str::from_utf8(haystack) {
+        if let Ok(pattern) = std::str::from_utf8(needle) {
+            return text.contains(pattern);
+        }
+    }
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+/// Fast byte-level prefilter used ONLY past the page window when looking solely for `lifecycle`
+/// and/or Codex `usage`. Returns `false` only when the JSON line cannot match either target,
+/// skipping `serde_json::from_str::<Value>` on multi-kilobyte tool-output rows.
+fn extra_scan_bytes_may_match(
+    bytes: &[u8],
+    codex: bool,
+    need_usage: bool,
+    decode_lifecycle: Option<SessionChatLifecycleDecoder>,
+    need_lifecycle: bool,
+) -> bool {
+    if need_usage
+        && [
+            b"token_count".as_slice(),
+            b"token_usage_record".as_slice(),
+            b"turn_context".as_slice(),
+            b"session_meta".as_slice(),
+        ]
+        .iter()
+        .any(|needle| bytes_contain_ascii(bytes, needle))
+    {
+        return true;
+    }
+    if !need_lifecycle {
+        return false;
+    }
+    let Some(decoder) = decode_lifecycle else {
+        return false;
+    };
+    if codex
+        || std::ptr::fn_addr_eq(
+            decoder,
+            decode_codex_turn_lifecycle as SessionChatLifecycleDecoder,
+        )
+    {
+        return bytes_contain_ascii(bytes, b"event_msg");
+    }
+    if std::ptr::fn_addr_eq(
+        decoder,
+        decode_claude_turn_lifecycle as SessionChatLifecycleDecoder,
+    ) {
+        if bytes_contain_ascii(bytes, b"interrupted") {
+            return true;
+        }
+        if bytes_contain_ascii(bytes, b"\"type\":\"progress\"")
+            || bytes_contain_ascii(bytes, b"\"type\": \"progress\"")
+            || bytes_contain_ascii(bytes, b"\"type\":\"file-history-snapshot\"")
+            || bytes_contain_ascii(bytes, b"\"type\": \"file-history-snapshot\"")
+        {
+            return false;
+        }
+        if bytes_contain_ascii(bytes, b"\"type\":\"tool_result\"")
+            || bytes_contain_ascii(bytes, b"\"type\": \"tool_result\"")
+        {
+            return false;
+        }
+        if bytes_contain_ascii(bytes, b"\"stop_reason\":\"tool_use\"")
+            || bytes_contain_ascii(bytes, b"\"stop_reason\": \"tool_use\"")
+            || bytes_contain_ascii(bytes, b"\"stop_reason\":null")
+            || bytes_contain_ascii(bytes, b"\"stop_reason\": null")
+        {
+            return false;
+        }
+        return true;
+    }
+    if std::ptr::fn_addr_eq(
+        decoder,
+        decode_freebuff_turn_lifecycle as SessionChatLifecycleDecoder,
+    ) || std::ptr::fn_addr_eq(
+        decoder,
+        decode_acp_turn_lifecycle as SessionChatLifecycleDecoder,
+    ) || std::ptr::fn_addr_eq(
+        decoder,
+        decode_zcode_turn_lifecycle as SessionChatLifecycleDecoder,
+    ) {
+        return bytes_contain_ascii(bytes, b"lifecycle");
+    }
+    if std::ptr::fn_addr_eq(
+        decoder,
+        crate::session_chat_opencode::decode_lifecycle as SessionChatLifecycleDecoder,
+    ) {
+        return bytes_contain_ascii(bytes, b"opencodeLifecycle");
+    }
+    if std::ptr::fn_addr_eq(
+        decoder,
+        crate::session_chat_muse::decode_lifecycle as SessionChatLifecycleDecoder,
+    ) {
+        return bytes_contain_ascii(bytes, b"museLifecycle");
+    }
+    true
 }
 
 pub(crate) fn find_last_complete_line_end(file: &File, end: u64) -> std::io::Result<u64> {
@@ -217,6 +328,7 @@ pub fn read_session_chat_transcript_tail_file(
 
     let mut decode_line = |accumulator: &mut TailLineAccumulator,
                            line_offset: u64,
+                           extra_scan_only: bool,
                            newest_first: &mut Vec<(SessionChatMessage, u64)>,
                            lifecycle: &mut Option<SessionChatTurnLifecycle>,
                            ignore_next_malformed_record: &mut bool,
@@ -227,6 +339,17 @@ pub fn read_session_chat_transcript_tail_file(
         let Some(line) = accumulator.take_line() else {
             return;
         };
+        if extra_scan_only
+            && !extra_scan_bytes_may_match(
+                line.as_bytes(),
+                codex,
+                codex && !found_usage.get(),
+                decode_lifecycle,
+                decode_lifecycle.is_some() && lifecycle.is_none(),
+            )
+        {
+            return;
+        }
         let Ok(parsed_value) = serde_json::from_str::<Value>(&line) else {
             if *ignore_next_malformed_record {
                 *ignore_next_malformed_record = false;
@@ -254,10 +377,7 @@ pub fn read_session_chat_transcript_tail_file(
         }
         // A long tool burst can put the latest usage before the message page.
         // Continue looking for stats without retaining another page of messages.
-        if *stable_message_count > limit
-            && !branch.keep_scanning(line_offset)
-            && !needs_pre_compaction_row(*stable_message_count, newest_first)
-        {
+        if extra_scan_only {
             return;
         }
         let decoded = match record {
@@ -321,6 +441,8 @@ pub fn read_session_chat_transcript_tail_file(
     // OLDER than the branch. `keep_scanning` holds the scan open while the
     // branch scanner is still waiting for a row it has to reach.
     let mut scanning = true;
+    let mut extra_scan_start: Option<u64> = None;
+    let mut extra_scan_lines: usize = 0;
     while cursor > 0 && scanning {
         let start = cursor.saturating_sub(TAIL_CHUNK_BYTES as u64);
         let length = (cursor - start) as usize;
@@ -333,28 +455,57 @@ pub fn read_session_chat_transcript_tail_file(
                 continue;
             }
             let line_offset = start + index as u64 + 1;
-            accumulator.retain_part(&buffer[index + 1..segment_end], &mut oversized_record_count);
-            if accumulator.oversized {
-                accumulator.reset();
-            } else {
-                decode_line(
-                    &mut accumulator,
-                    line_offset,
-                    &mut newest_first,
-                    &mut lifecycle,
-                    &mut ignore_next_malformed_record,
-                    &mut malformed_record_count,
-                    &mut branch,
-                    &mut queue_ops,
-                    &mut stable_message_count,
-                );
+            let extra_scan_only = stable_message_count > limit
+                && !branch.keep_scanning(line_offset)
+                && !needs_pre_compaction_row(stable_message_count, &newest_first);
+            let slice = &buffer[index + 1..segment_end];
+            if extra_scan_only {
+                extra_scan_start.get_or_insert(line_offset);
+                extra_scan_lines += 1;
             }
+            let skip_single_part = extra_scan_only
+                && accumulator.parts.is_empty()
+                && !accumulator.oversized
+                && !extra_scan_bytes_may_match(
+                    slice,
+                    codex,
+                    codex && !found_usage.get(),
+                    decode_lifecycle,
+                    decode_lifecycle.is_some() && lifecycle.is_none(),
+                );
+            if !skip_single_part {
+                accumulator.retain_part(slice, &mut oversized_record_count);
+                if accumulator.oversized {
+                    accumulator.reset();
+                } else {
+                    decode_line(
+                        &mut accumulator,
+                        line_offset,
+                        extra_scan_only,
+                        &mut newest_first,
+                        &mut lifecycle,
+                        &mut ignore_next_malformed_record,
+                        &mut malformed_record_count,
+                        &mut branch,
+                        &mut queue_ops,
+                        &mut stable_message_count,
+                    );
+                }
+            }
+            let within_extra_budget = extra_scan_lines < EXTRA_BACKWARD_SCAN_MAX_LINES
+                && extra_scan_start.is_none_or(|started| {
+                    started.saturating_sub(line_offset) < EXTRA_BACKWARD_SCAN_MAX_BYTES
+                });
             scanning = stable_message_count <= limit
                 || needs_pre_compaction_row(stable_message_count, &newest_first)
                 || branch.keep_scanning(line_offset)
-                // A long tool burst can push the turn's start outside the visible page.
-                || (end_offset.is_none() && decode_lifecycle.is_some() && lifecycle.is_none())
-                || (codex && end_offset.is_none() && !found_usage.get());
+                // A long tool burst can push the turn's start or usage outside the visible page;
+                // look back up to EXTRA_BACKWARD_SCAN_MAX_{BYTES,LINES} past the page window.
+                || (within_extra_budget
+                    && ((end_offset.is_none()
+                        && decode_lifecycle.is_some()
+                        && lifecycle.is_none())
+                        || (codex && end_offset.is_none() && !found_usage.get())));
             segment_end = index;
         }
         if segment_end > 0 {
@@ -363,9 +514,13 @@ pub fn read_session_chat_transcript_tail_file(
         cursor = start;
     }
     if cursor == 0 && !accumulator.parts.is_empty() && scanning {
+        let extra_scan_only = stable_message_count > limit
+            && !branch.keep_scanning(0)
+            && !needs_pre_compaction_row(stable_message_count, &newest_first);
         decode_line(
             &mut accumulator,
             0,
+            extra_scan_only,
             &mut newest_first,
             &mut lifecycle,
             &mut ignore_next_malformed_record,
@@ -716,14 +871,15 @@ pub enum SessionChatTailPage {
 }
 
 /// Answered from the last read of the same rows while the file is unchanged
-/// (session_chat_tail_cache.rs, GitHub #668).
+/// (session_chat_tail_cache.rs, GitHub #668). Returns an `Arc` so cache hits never deep-clone
+/// the page's messages.
 #[track_caller]
 pub fn read_session_chat_tail_page(
     agent: SessionChatTranscriptAgent,
     file_path: &Path,
     limit: usize,
     before_offset: Option<u64>,
-) -> std::io::Result<SessionChatTailPage> {
+) -> std::io::Result<Arc<SessionChatTailPage>> {
     if agent == SessionChatTranscriptAgent::OpenCode && before_offset.is_none() {
         crate::session_chat_opencode::refresh_for_path(file_path);
     }

@@ -26,18 +26,17 @@ pub(crate) fn transcript_pending_question_prompt(
         crate::file_memo::FileMemo<Option<crate::session_chat::SessionChatInteractivePrompt>>,
     > = std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
     MEMO.get_or_read(&path, || {
-        let crate::session_chat::SessionChatTailPage::Page { messages, .. } =
-            crate::session_chat::read_session_chat_tail_page(
-                transcript_agent,
-                &path,
-                SESSION_CHAT_PROMPT_SCAN_LIMIT,
-                None,
-            )
-            .ok()?
-        else {
+        let page = crate::session_chat::read_session_chat_tail_page(
+            transcript_agent,
+            &path,
+            SESSION_CHAT_PROMPT_SCAN_LIMIT,
+            None,
+        )
+        .ok()?;
+        let crate::session_chat::SessionChatTailPage::Page { messages, .. } = &*page else {
             return None;
         };
-        crate::session_chat::scan_transcript_prompt_state(&messages)
+        crate::session_chat::scan_transcript_prompt_state(messages)
             .pending()
             .cloned()
     })

@@ -483,14 +483,16 @@ fn transcript_activity(
     let Some(path) = path.file() else {
         return (None, None);
     };
-    let messages = match crate::session_chat_tail::read_session_chat_tail_page(
+    let page = crate::session_chat_tail::read_session_chat_tail_page(
         agent,
         path,
         QUIET_TAIL_ROWS,
         None,
-    ) {
-        Ok(SessionChatTailPage::Page { messages, .. }) => messages,
-        _ => Vec::new(),
+    )
+    .ok();
+    let messages: &[SessionChatMessage] = match page.as_deref() {
+        Some(SessionChatTailPage::Page { messages, .. }) => messages.as_slice(),
+        _ => &[],
     };
     let newest_row = messages
         .iter()
@@ -686,8 +688,8 @@ fn transcript_tail(
             )
             .ok()
         })
-        .and_then(|page| match page {
-            SessionChatTailPage::Page { messages, .. } => Some(messages),
+        .and_then(|page| match &*page {
+            SessionChatTailPage::Page { messages, .. } => Some(messages.clone()),
             SessionChatTailPage::NotFound => None,
         })
         .unwrap_or_default()

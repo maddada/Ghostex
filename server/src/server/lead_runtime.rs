@@ -87,12 +87,16 @@ fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<T
     let mut messages = Vec::new();
     let mut before = None;
     for _ in 0..TURN_MAX_PAGES {
-        let Ok(SessionChatTailPage::Page {
+        let Ok(page_arc) = read_session_chat_tail_page(agent, &path, TURN_PAGE_ROWS, before)
+        else {
+            break;
+        };
+        let SessionChatTailPage::Page {
             messages: page,
             has_more,
             before_offset,
             ..
-        }) = read_session_chat_tail_page(agent, &path, TURN_PAGE_ROWS, before)
+        } = &*page_arc
         else {
             break;
         };
@@ -100,13 +104,13 @@ fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<T
             .iter()
             .find_map(|message| message.timestamp)
             .is_some_and(|at| at < floor);
-        let mut older = page;
+        let mut older = page.clone();
         older.append(&mut messages);
         messages = older;
-        if reached || !has_more {
+        if reached || !*has_more {
             break;
         }
-        before = Some(before_offset);
+        before = Some(*before_offset);
     }
     cache.rows = turn_rows(&messages);
     cache.read_for = Some((stamp, owed_ms));

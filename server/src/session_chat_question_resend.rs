@@ -85,8 +85,9 @@ pub(crate) fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    match crate::session_chat::read_session_chat_tail_page(agent, &path, SCAN_LIMIT, None).ok()? {
-        SessionChatTailPage::Page { messages, .. } => Some(messages),
+    let page = crate::session_chat::read_session_chat_tail_page(agent, &path, SCAN_LIMIT, None).ok()?;
+    match &*page {
+        SessionChatTailPage::Page { messages, .. } => Some(messages.clone()),
         _ => None,
     }
 }
