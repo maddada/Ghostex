@@ -65,8 +65,11 @@ impl NativeChatView {
         let choices = mark["choices"].as_array().cloned().unwrap_or_default();
         let count = choices.len();
         let gutter = super::markdown_style::LIST_GUTTER * s * depth as f32;
-        let stacked =
-            self.inline_answers_overflow(&choices, sent, picked, clickable, gutter, p, cx);
+        // Five or more answers are separate chips that wrap (gx-chat-core `CHIP_CHOICES`, the
+        // SessionChat 2026-12-14 decision there): Ghostex AI's getting-started picks.
+        let chips = mark["chips"] == true;
+        let stacked = !chips
+            && self.inline_answers_overflow(&choices, sent, picked, clickable, gutter, p, cx);
         let segments = choices.iter().enumerate().map(|(index, choice)| {
             let label = choice["label"].as_str().unwrap_or_default().to_string();
             let chosen = sent && picked == Some(index as u64);
@@ -85,9 +88,16 @@ impl NativeChatView {
                 .when(stacked, |segment| {
                     segment.w_full().min_h(px(24.0 * s)).py(px(4.0 * s))
                 })
+                .when(chips, |segment| {
+                    segment
+                        .h(px(28.0 * s))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(edge)
+                })
                 .text_size(px(12.5 * s))
                 .font_weight(FontWeight::SEMIBOLD)
-                .when(index > 0 && !stacked, |segment| {
+                .when(index > 0 && !stacked && !chips, |segment| {
                     segment.border_l_1().border_color(edge)
                 })
                 .when(index > 0 && stacked, |segment| {
@@ -143,12 +153,20 @@ impl NativeChatView {
                     segment.min_h(px(24.0 * s)).py(px(4.0 * s))
                 })
                 .px(px(9.0 * s))
+                .when(chips, |segment| {
+                    segment
+                        .h(px(28.0 * s))
+                        .px(px(11.0 * s))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(edge)
+                })
                 .when(!stacked, |segment| segment.flex_none())
                 .when(stacked, |segment| segment.w_full())
                 .text_size(px(12.5 * s))
                 .text_color(p.card_muted)
                 .bg(p.foreground.opacity(0.035))
-                .when(count > 0 && !stacked, |segment| {
+                .when(count > 0 && !stacked && !chips, |segment| {
                     segment.border_l_1().border_color(edge)
                 })
                 .when(count > 0 && stacked, |segment| {
@@ -171,7 +189,7 @@ impl NativeChatView {
                 .when(stacked, |segment| {
                     segment.child(div().flex_1().min_w_0().child("Write your own answer"))
                 })
-                .when(stacked && has_reply_draft, |segment| {
+                .when((stacked || chips) && has_reply_draft, |segment| {
                     segment.child(super::reply_popover::reply_draft_dot_inset(p))
                 })
                 .when(!stacked, |segment| {
@@ -191,15 +209,20 @@ impl NativeChatView {
         let pill = div()
             .id(gpui::SharedString::from(format!("inline-answers:{key}")))
             .flex()
-            .when(!stacked, |pill| pill.flex_none())
-            .when(stacked, |pill| pill.flex_col().w_full())
-            .rounded(px(8.0 * s))
-            .border_1()
-            .border_color(edge)
-            .overflow_hidden()
+            .when(chips, |pill| {
+                pill.flex_wrap().w_full().min_w_0().gap(px(6.0 * s))
+            })
+            .when(!chips, |pill| {
+                pill.when(!stacked, |pill| pill.flex_none())
+                    .when(stacked, |pill| pill.flex_col().w_full())
+                    .rounded(px(8.0 * s))
+                    .border_1()
+                    .border_color(edge)
+                    .overflow_hidden()
+            })
             .children(segments)
             .children(own);
-        let pill = if !stacked && has_reply_draft {
+        let pill = if !stacked && !chips && has_reply_draft {
             div()
                 .relative()
                 .flex_none()

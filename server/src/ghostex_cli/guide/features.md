@@ -6457,7 +6457,10 @@ drawn with its computer icon, this computer first.
   waits in the chat box with **Start**, so nothing runs (and nothing is spent)
   until you press Start or send a message; until then you can switch its agent
   or model in place. A model or effort you pick in its chat is kept for its next
-  chats on that agent.
+  chats on that agent. Its first reply greets you and offers the setup steps
+  (your projects, a theme, settings, your phone, another computer, Boosts and
+  Autopilot, a short tour) as a row of chips: tap one and it does that step,
+  then offers the rest the same way.
 - **Its welcome card**: while its chat is empty, Ghostex AI shows a little
   ghost with a clipboard instead of the usual welcome. New to Ghostex, you get
   **First steps** (add your first project, sign in to Claude or Codex, start

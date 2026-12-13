@@ -226,7 +226,8 @@ mentions `ghostex-answer:`; older versions show plain links.
   or a page (its playbook). Links on a line or
   sub-bullet of their own take the nearest line above that names their tag
   (else their parent bullet) as the question.
-- The chat draws the answers as a small pill under the question. One tap sends
+- The chat draws the answers as a small pill under the question; a question
+  takes at most eight, and five or more show as a row of chips. One tap sends
   them back as a normal message in the same envelope a form's answers use,
   keyed by the tag, with the question as its title:
   `<ghostex-page-answers page="…" title="PR #414: Review and merge it?">{"Q901": "Yes"}</ghostex-page-answers>`.
