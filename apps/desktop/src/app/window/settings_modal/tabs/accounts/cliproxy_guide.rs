@@ -150,6 +150,16 @@ impl AccountsTab {
         .detach();
     }
 
+    /// Folds or unfolds the CLIProxyAPI card, remembered for this run.
+    fn toggle_cliproxy_card(&mut self, cx: &mut Context<Self>) {
+        self.cliproxy_card_collapsed = !self.cliproxy_card_collapsed;
+        CLIPROXY_CARD_EXPANDED_THIS_RUN.store(
+            !self.cliproxy_card_collapsed,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        cx.notify();
+    }
+
     /// Collapsible card in Settings > Accounts explaining when CLIProxyAPI is better than
     /// built-in account management, with one-click enable, setup instructions, and machine
     /// switching / hub connection controls.
@@ -193,7 +203,7 @@ impl AccountsTab {
             "modals/settings/chevron-down.svg"
         };
 
-        // CDXC:AgentProviders 2026-12-13 DECISION: User: "how can we not have 2 buttons that kind of mean the same thing next to each other". The automatic setup is this card's one main action (Set up for me), Manage hub once a hub is added; the manual steps sit inside the card under "Or set it up by hand". The button sits beside the toggle area, not inside it, so pressing it never folds the card.
+        // CDXC:AgentProviders 2026-12-13 DECISION: User: "how can we not have 2 buttons that kind of mean the same thing next to each other". The card has one main action, Set up (Manage hub once a hub is added); the manual steps sit inside the card under "Or set it up by hand". The button sits beside the toggle area, not inside it, so pressing it never folds the card. Later the same day, of the card's top row: "the chevron must be on the far right side and the call to action is Setup"; Set up opens the hub wizard (`hub_wizard.rs`) and the chevron is last, folding the card as the row does.
         let setup_status = self.hub_setup.status.clone();
         let main_action = if setup_status == super::hub_setup::SetupStatus::Running {
             settings_sized_button(
@@ -227,14 +237,14 @@ impl AccountsTab {
             settings_sized_button(
                 p,
                 "accounts-cliproxy-set-up",
-                "Set up for me",
+                "Set up",
                 Some("modals/settings/server.svg"),
                 None,
                 SizedButtonVariant::Primary,
                 SizedButtonSize::Sm,
                 false,
                 None,
-                |page: &mut Self, _window, cx| page.open_hub_setup(cx),
+                |page: &mut Self, _window, cx| page.open_hub_wizard(cx),
                 cx,
             )
         };
@@ -251,12 +261,7 @@ impl AccountsTab {
             .cursor_pointer()
             .hover(|this| this.bg(hsla(p.foreground_alpha(0.03))))
             .on_click(cx.listener(|page, _: &ClickEvent, _window, cx| {
-                page.cliproxy_card_collapsed = !page.cliproxy_card_collapsed;
-                CLIPROXY_CARD_EXPANDED_THIS_RUN.store(
-                    !page.cliproxy_card_collapsed,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
-                cx.notify();
+                page.toggle_cliproxy_card(cx)
             }))
             .child(settings_icon("modals/settings/server.svg", 16.0, p.foreground))
             .child(
@@ -282,15 +287,28 @@ impl AccountsTab {
                         )
                     }),
             )
-            .child(badge)
+            .child(badge);
+        let chevron = h_flex()
+            .id("accounts-cliproxy-card-chevron")
+            .flex_none()
+            .size(px(28.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .cursor_pointer()
+            .hover(|this| this.bg(hsla(p.foreground_alpha(0.06))))
+            .on_click(
+                cx.listener(|page, _: &ClickEvent, _window, cx| page.toggle_cliproxy_card(cx)),
+            )
             .child(settings_icon(chevron, 14.0, p.muted));
         let header = h_flex()
             .w_full()
             .items_center()
-            .pr(px(14.0))
+            .pr(px(10.0))
             .gap(px(4.0))
             .child(toggle)
-            .child(main_action);
+            .child(main_action)
+            .child(chevron);
 
         let mut card = v_flex()
             .id("accounts-cliproxy-card")
@@ -438,7 +456,7 @@ impl AccountsTab {
                         .text_size(px(12.5))
                         .line_height(px(18.5))
                         .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr("Set up for me installs CLIProxyAPI on this or a connected computer (or takes over the one running there) and connects your computers to it.")),
+                        .child(ghostex_i18n::tr("Set up asks whether you already run a hub. If not, Ghostex installs CLIProxyAPI on this or a connected computer (or takes over the one running there) and connects your computers to it.")),
                 )
                 .child(
                     div()

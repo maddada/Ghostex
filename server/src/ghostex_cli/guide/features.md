@@ -4557,7 +4557,10 @@ or over SSH; agent sessions can't): it installs CLIProxyAPI on that computer and
 runs it as a background service, or takes over a hub already running there as
 one (its old config is kept beside it, it gets new keys, old client keys keep
 working), turns the extension on and adds the hub on both computers without
-printing a key; without `--computer` it sets the hub up on this computer. It
+printing a key; without `--computer` it sets the hub up on this computer. In
+Settings > Accounts > Hubs, **Set up** on the CLIProxyAPI card asks whether you
+already run a hub: **Create a new hub** (recommended) runs the same setup on this
+or a connected computer, and **I already have one** opens the form above. It
 listens on the computer's Tailscale address unless `--listen local`. Ghostex
 never copies your Claude Swap or Codex Swap logins into a hub. Both keys stay sealed on the computer and are never synced. With the
 management key, the hub's accounts show under it with usage bars, each one gets
