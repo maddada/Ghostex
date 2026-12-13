@@ -52,7 +52,6 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
     "sessionTitleGenerationAgent",
     "sessionTitleGenerationModel",
     "sessionTitleGenerationEffort",
-    "agentAcceptAllEnabled",
     "agentSessionMode",
     "agentDefaultModels",
     "agentDefaultEfforts",

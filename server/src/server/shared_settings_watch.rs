@@ -208,7 +208,10 @@ pub(crate) fn handle_read_shared_settings_http(
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
-        rpc_success(request_id, json!({ "settings": settings })),
+        rpc_success(
+            request_id,
+            json!({ "settings": settings, "serverId": state.metadata.server_id }),
+        ),
     )
 }
 

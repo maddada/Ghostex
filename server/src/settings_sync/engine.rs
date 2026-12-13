@@ -61,8 +61,17 @@ pub(super) fn with_engine<T>(
         code: "unavailable",
         message: format!("Settings sync waits: {error}"),
     })?;
-    let loaded = SyncStore::load(&db)?;
+    let mut loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
+    // Forget old values and undo actions together. Leaving a baseline would export a deletion.
+    use super::categories::is_permission_setting;
+    loaded.entries.retain(|key, _| !is_permission_setting(key));
+    for baseline in loaded.value_baselines.values_mut() {
+        baseline.retain(|key, _| !is_permission_setting(key));
+    }
+    loaded
+        .notes
+        .retain(|note| !is_permission_setting(&note.conflict.lost.key));
     let mut engine = Engine {
         state,
         db: &db,

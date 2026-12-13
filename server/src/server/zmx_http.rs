@@ -757,6 +757,22 @@ pub(crate) async fn handle_renderer_command_http(
     // ghostex actions dispatch updateSettingsPatch` inside a session cannot turn on "Let agents
     // open and switch pages without asking".
     if action == "updateSettingsPatch" {
+        // New phones echo the identity read with this level. A changed route must not
+        // apply a confirmation for Windows to its WSL server or vice versa.
+        if payload
+            .remove("expectedServerId")
+            .is_some_and(|id| id.as_str() != Some(state.metadata.server_id.as_str()))
+        {
+            return routed_json(
+                Some(endpoint_path),
+                StatusCode::BAD_REQUEST,
+                rpc_error(
+                    "badRequest",
+                    "The selected computer changed. Check its permission level again.",
+                    Some(request_id),
+                ),
+            );
+        }
         let is_user = caller.is_owner_device()
             && !(matches!(caller, crate::security::Principal::LocalAgent)
                 && crate::audit::token_file_names_session());
