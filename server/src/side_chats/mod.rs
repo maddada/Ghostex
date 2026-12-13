@@ -11,7 +11,7 @@ mod panel;
 
 pub(crate) use digest::{bring_back_fork_message, bring_back_message};
 pub(crate) use launch::{
-    ask_before_edits_command, mark_fork_params, parent_of, parent_role, side_chat_title,
+    mark_fork_params, parent_of, parent_role, side_chat_title, starting_permissions_command,
     without_auto_approve, PARENT_KEY,
 };
 pub use panel::insert_side_chats;

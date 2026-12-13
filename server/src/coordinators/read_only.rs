@@ -22,7 +22,7 @@
 //! `start-thread --read-only` help and features.md say a command can still change files, and the
 //! "asks before it edits or runs anything" above no longer holds for commands.
 //! SEE-ALSO: server/src/side_chats/launch.rs (`without_auto_approve`, the same stripping a side
-//! chat's ask-before-edits uses), server/src/agents/launch_plan.rs (first launch),
+//! chat's wake uses), server/src/agents/launch_plan.rs (first launch),
 //! server/src/agents/resume_plan.rs (every later one).
 
 use serde_json::{Map, Value};

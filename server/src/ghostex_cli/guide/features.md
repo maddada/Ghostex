@@ -2883,8 +2883,8 @@ box's More actions puts a Side Chat pill in the chat box (typing `/btw` or `/sid
 on its own and pressing Enter does the same); sending a message with the pill, or
 typing `/btw <question>` or `/side <question>`, forks the session into a side chat
 that starts with that question, even while the main agent is still working. The main agent never sees it. A side chat knows the conversation up to
-that point, works in the same folder, and starts in ask-before-edits (Manual for
-Claude, Ask for approval for Codex) whatever mode the main session runs in. It
+that point, works in the same folder, and runs with the main session's permissions (never
+more), so it asks about exactly what the main session would ask about. It
 opens as a tab in the side panel (its own chat screen on the phone), and you can
 keep talking in it. Side chats are not sessions in the sidebar: the main chat's
 **Side chats** pill, in the strip at the top of the chat box, lists them, and its

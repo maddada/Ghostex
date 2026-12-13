@@ -576,11 +576,16 @@ fn resume_input_for(
             })
         })
         .or_else(|| base_command.clone());
-    // A side chat wakes in ask-before-edits as it started (CDXC:SideChats 2026-11-02 in
-    // server/src/side_chats/launch.rs).
-    let runtime_command = match (agent_id.as_deref(), crate::side_chats::parent_of(session)) {
-        (Some(agent_id), Some(_)) => runtime_command
-            .map(|command| crate::side_chats::ask_before_edits_command(&command, agent_id)),
+    // A side chat wakes with the permissions it started with, its main session's (CDXC:SideChats
+    // 2026-12-14 in server/src/side_chats/launch.rs).
+    let side_chat_start_command = crate::side_chats::parent_of(session)
+        .and_then(|_| session.pointer("/launchSettings/agentLaunchPlan/command"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let runtime_command = match (agent_id.as_deref(), side_chat_start_command) {
+        (Some(agent_id), Some(start_command)) => runtime_command.map(|command| {
+            crate::side_chats::starting_permissions_command(&command, &start_command, agent_id)
+        }),
         _ => runtime_command,
     };
     // A read-only coordinator thread wakes in its read-only mode as it started (CDXC:Coordinators
@@ -670,9 +675,7 @@ fn resume_input_for(
         None => command,
     });
     let acp_read_only = crate::coordinators::is_read_only_thread(Some(&runtime_settings));
-    let force_ask = acp_read_only
-        || crate::side_chats::parent_of(session).is_some()
-        || crate::agents::is_gbot_api_chat(Some(&runtime_settings));
+    let force_ask = acp_read_only || crate::agents::is_gbot_api_chat(Some(&runtime_settings));
     let acp_approval_level = if force_ask {
         Some(crate::acp::AcpApprovalLevel::Ask)
     } else {

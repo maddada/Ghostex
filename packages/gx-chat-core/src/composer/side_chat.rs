@@ -89,7 +89,7 @@ pub const SIDE_CHAT_NOTE_OPEN: &str = "<ghostex-side-chat>";
 pub const SIDE_CHAT_NOTE_CLOSE: &str = "</ghostex-side-chat>";
 
 /// What a side chat's agent is told before the user's first question.
-const SIDE_CHAT_NOTE: &str = "You are in a side chat beside the main session you were forked from. The main session may still be working in this same folder, and its last turn may be unfinished in what you can see. Answer the user's questions here; do not continue or redo the main session's task, and ask before you change files.";
+const SIDE_CHAT_NOTE: &str = "You are in a side chat beside the main session you were forked from. The main session may still be working in this same folder, and its last turn may be unfinished in what you can see. Answer the user's questions here; do not continue or redo the main session's task, and do not change files unless the user asks you to.";
 
 /// What the main session is, for the side chat's note: a coordinator's side chat and a thread's
 /// side chat each inherit a role they must not act in.
