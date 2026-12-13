@@ -565,7 +565,7 @@ fn turn_on_panel(
             .child(titled(
                 t,
                 "Remote screen",
-                "Off on this computer. Turn it on to see and control its screen from here."
+                "Off on that computer. Turn it on to see and control its screen from here."
                     .to_string(),
             ))
             .child(compact_button(
