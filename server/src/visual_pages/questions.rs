@@ -176,7 +176,7 @@ fn tags_of(questions: &[PageQuestion]) -> Vec<String> {
 }
 
 /// Whether a question on the page still has no answer in the reader's draft: its kit writes every
-/// question's key into the draft (`collect()` in kit.rs), as `"skipped"` while a question has no
+/// question's key into the draft (`collect()` in kit/setup.js), as `"skipped"` while a question has no
 /// pick and no text, so a key that is missing or skipped is a question left. False once the page
 /// was sent, and for a page with no questions unless it waits to be marked seen. The desktop's page window reads it for the dot on a
 /// hidden page's tab in the chat header (apps/desktop/src/app/visual_page_hidden.rs).
