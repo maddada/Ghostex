@@ -44,6 +44,9 @@ A user reported "a lot of reconnects" between app and remote. The forwarder was 
 
 pub(crate) const GPUI_EASY_CONNECT_FORWARD_HOST: &str = "127.0.0.1";
 pub(crate) const GPUI_EASY_CONNECT_DEFAULT_SSH_PORT: u16 = 22;
+/// How long a connect waits for `tailcat forward` to bind its loopback port before launching SSH
+/// (whose `ConnectTimeout=8` would otherwise burn out while tailcat is still starting).
+const GPUI_EASY_CONNECT_LISTENING_WAIT: Duration = Duration::from_secs(15);
 
 struct EasyConnectForward {
     address_blob: String,
@@ -248,14 +251,17 @@ pub(crate) fn gpui_remote_machine_config_with_easy_connect_forward(
     let Some(address) = config.easy_connect_address.clone() else {
         return Err("The saved machine is missing its Easy Connect address.".to_string());
     };
-    // A connect through a forwarder nothing rides on (no terminal of this machine, no tunnel)
-    // dials with a fresh helper, as every connect did before the forwarder outlived its connection:
-    // an unused helper may have lost the machine with nothing to show it.
-    with_registry(|registry| {
-        if let Some(forward) = registry.running.get(config.remote_machine_id.as_str()) {
-            forward.forward.refresh_idle_client();
-        }
+    // Probe an idle forwarder OUTSIDE the registry lock: a healthy client stays alive (saving a
+    // 1-8 s tailcat rendezvous), while an unresponsive one is refreshed before SSH dials.
+    let existing_handle = with_registry(|registry| {
+        registry
+            .running
+            .get(config.remote_machine_id.as_str())
+            .map(|forward| forward.forward.handle())
     });
+    if let Some(handle) = existing_handle {
+        handle.refresh_idle_client();
+    }
     let local_port = gpui_start_easy_connect_forward(
         config.remote_machine_id.as_str(),
         address.as_str(),
@@ -263,6 +269,22 @@ pub(crate) fn gpui_remote_machine_config_with_easy_connect_forward(
         // The forwarded port is SSH, whose server speaks first.
         ForwardProbe::ServerSpeaksFirst,
     )?;
+    // Wait for `tailcat forward` to bind and listen BEFORE starting `ssh` so SSH's
+    // `ConnectTimeout=8` never burns out waiting for tailcat startup.
+    let active_handle = with_registry(|registry| {
+        registry
+            .running
+            .get(config.remote_machine_id.as_str())
+            .map(|forward| forward.forward.handle())
+    });
+    if let Some(handle) = active_handle
+        && !handle.wait_until_listening(GPUI_EASY_CONNECT_LISTENING_WAIT)
+    {
+        return Err(
+            "Easy Connect forwarder did not become ready in time. Reconnect to try again."
+                .to_string(),
+        );
+    }
     config.ssh_host = GPUI_EASY_CONNECT_FORWARD_HOST.to_string();
     config.ssh_port = Some(local_port);
     Ok(config)

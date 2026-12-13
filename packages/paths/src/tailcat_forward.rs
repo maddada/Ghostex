@@ -42,6 +42,8 @@ const CLIENT_STABLE_AFTER: Duration = Duration::from_secs(30);
 pub const SUSPECT_AFTER: Duration = Duration::from_secs(6);
 /// How long the link's own check waits for the far side before the client counts as carrying nothing.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
+/// How long an idle-refresh liveness probe waits for the far side before replacing the client.
+const IDLE_REFRESH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// A client that never carried a byte is given this long from its first unanswered connection: a
 /// first rendezvous over a relay takes up to about ten seconds.
 const NEVER_CARRIED_TIMEOUT: Duration = Duration::from_secs(20);
@@ -185,6 +187,7 @@ struct Shared {
     shutdown: AtomicBool,
     /// The owner asked for a fresh client.
     refresh: AtomicBool,
+    probe: ForwardProbe,
     connections: Mutex<HashMap<u64, LiveConnection>>,
     client: (Mutex<ClientState>, Condvar),
     health: Health,
@@ -238,6 +241,7 @@ impl TailcatForward {
         let shared = Arc::new(Shared {
             shutdown: AtomicBool::new(false),
             refresh: AtomicBool::new(false),
+            probe: spec.probe,
             connections: Mutex::new(HashMap::new()),
             client: (Mutex::default(), Condvar::new()),
             health: Health {
@@ -272,18 +276,26 @@ impl TailcatForward {
         self.shared.live_connections()
     }
 
-    /// Starts a fresh tailcat client when no connection rides on the current one, and says whether
-    /// it did. A client that sat unused may have lost the far side without anything to show it
-    /// (CDXC:RemotePairing 2026-11-10 at the top of this file), and a fresh one costs nobody a
-    /// connection, so an owner about to dial through an idle link asks for this first.
-    pub fn refresh_idle_client(&self) -> bool {
-        if self.shared.live_connections() > 0 {
-            return false;
+    /// A lightweight handle for probing or awaiting readiness outside a registry lock.
+    pub fn handle(&self) -> TailcatForwardHandle {
+        TailcatForwardHandle {
+            shared: Arc::clone(&self.shared),
         }
-        // New connections wait for the next client from here on.
-        self.shared.client_state().port = None;
-        self.shared.refresh.store(true, Ordering::SeqCst);
-        true
+    }
+
+    /// Waits up to `timeout` for the supervised `tailcat forward` client to publish its loopback
+    /// listen port. Calling this before spawning `ssh` keeps `ssh`'s `ConnectTimeout` from
+    /// expiring while `tailcat forward` is still binding.
+    pub fn wait_until_listening(&self, timeout: Duration) -> bool {
+        wait_for_client_timeout(&self.shared, timeout).is_some()
+    }
+
+    /// Starts a fresh tailcat client when no connection rides on the current one AND the current
+    /// client fails a quick responsiveness probe (or is not yet listening), and says whether it
+    /// triggered a refresh. A healthy idle client is kept alive instead of forcing a brand-new
+    /// tailcat rendezvous on every reconnect.
+    pub fn refresh_idle_client(&self) -> bool {
+        refresh_idle_client_shared(&self.shared)
     }
 
     /// Ends the link: its tailcat client and every connection it carries. Returns at once; the
@@ -319,6 +331,64 @@ impl TailcatForward {
             let _ = thread.join();
         }
     }
+}
+
+/// Cloneable handle to a running [`TailcatForward`] so callers can probe an idle client or wait
+/// for the helper to bind without holding a global registry lock.
+#[derive(Clone)]
+pub struct TailcatForwardHandle {
+    shared: Arc<Shared>,
+}
+
+impl TailcatForwardHandle {
+    pub fn wait_until_listening(&self, timeout: Duration) -> bool {
+        wait_for_client_timeout(&self.shared, timeout).is_some()
+    }
+
+    pub fn refresh_idle_client(&self) -> bool {
+        refresh_idle_client_shared(&self.shared)
+    }
+}
+
+fn refresh_idle_client_shared(shared: &Shared) -> bool {
+    if shared.live_connections() > 0 || shared.stopping() {
+        return false;
+    }
+    let port = shared.client_state().port;
+    let Some(port) = port else {
+        // No client has published a listen port yet (either starting up or already restarting);
+        // do not kill a fresh startup in flight.
+        return false;
+    };
+    // Probe the listening client directly before tearing it down. `break_on_relayed_answer` is
+    // `false` because an idle client has no pending relayed send; only bytes (or close) on this
+    // probe connection prove the far side still answers.
+    if matches!(
+        probe_client_with_timeout(
+            port,
+            shared.probe,
+            shared,
+            IDLE_REFRESH_PROBE_TIMEOUT,
+            false
+        ),
+        ProbeOutcome::Answered
+    ) {
+        shared.health.note_answered();
+        return false;
+    }
+    // Re-check after the probe: a connection may have opened meanwhile, or the link may be
+    // stopping, or the client may already have been replaced.
+    if shared.live_connections() > 0 || shared.stopping() {
+        return false;
+    }
+    let mut state = shared.client_state();
+    if state.port != Some(port) {
+        return false;
+    }
+    // New connections wait for the next client from here on.
+    state.port = None;
+    shared.refresh.store(true, Ordering::SeqCst);
+    true
 }
 
 /// Ends the client started as `pid`: on Unix that is the lifeline shell, whose process group holds
@@ -823,6 +893,16 @@ enum ProbeOutcome {
 /// Opens one connection through the client and waits up to [`PROBE_TIMEOUT`] for the far side to
 /// say anything or to close it.
 fn probe_client(port: u16, probe: ForwardProbe, shared: &Shared) -> ProbeOutcome {
+    probe_client_with_timeout(port, probe, shared, PROBE_TIMEOUT, true)
+}
+
+fn probe_client_with_timeout(
+    port: u16,
+    probe: ForwardProbe,
+    shared: &Shared,
+    timeout: Duration,
+    break_on_relayed_answer: bool,
+) -> ProbeOutcome {
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = crate::loopback_connect::connect_timeout(&address, Duration::from_secs(2))
     else {
@@ -839,14 +919,14 @@ fn probe_client(port: u16, probe: ForwardProbe, shared: &Shared) -> ProbeOutcome
     if stream.set_read_timeout(Some(CLIENT_POLL_INTERVAL)).is_err() {
         return ProbeOutcome::Aborted;
     }
-    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let mut buffer = [0u8; 64];
     let outcome = loop {
         if shared.stopping() {
             break ProbeOutcome::Aborted;
         }
         // A byte on any relayed connection meanwhile proves the client as well.
-        if shared.health.unanswered_for().is_none() {
+        if break_on_relayed_answer && shared.health.unanswered_for().is_none() {
             break ProbeOutcome::Answered;
         }
         match stream.read(&mut buffer) {
@@ -881,7 +961,11 @@ fn forward_listen_port(line: &str) -> Option<u16> {
 
 /// The tailcat client's loopback port, waiting up to `CLIENT_READY_TIMEOUT` for it to listen.
 fn wait_for_client(shared: &Shared) -> Option<u16> {
-    let deadline = Instant::now() + CLIENT_READY_TIMEOUT;
+    wait_for_client_timeout(shared, CLIENT_READY_TIMEOUT)
+}
+
+fn wait_for_client_timeout(shared: &Shared, timeout: Duration) -> Option<u16> {
+    let deadline = Instant::now() + timeout;
     let mut state = shared.client_state();
     loop {
         if shared.stopping() {

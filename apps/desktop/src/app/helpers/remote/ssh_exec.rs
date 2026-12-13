@@ -27,6 +27,18 @@ pub(crate) fn gpui_run_remote_ssh(
     )
 }
 
+/// Runs a non-interactive POSIX command through `/bin/sh -lc` rather than `/bin/zsh -lic`,
+/// avoiding interactive `.zshrc` startup cost on self-contained connect/status probes.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn gpui_run_remote_ssh_posix_sh(
+    config: &GpuiRemoteMachineConfig,
+    remote_command: &str,
+    timeout: Duration,
+) -> GpuiRemoteProcessResult {
+    let command = gpui_posix_sh_remote_command(remote_command);
+    gpui_run_remote_ssh_raw(config, command.as_str(), timeout)
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn gpui_run_remote_ssh_in_execution_target(
     config: &GpuiRemoteMachineConfig,
@@ -613,6 +625,11 @@ pub(crate) fn gpui_login_shell_remote_command(command: &str) -> String {
     format!(
         "if [ -x /bin/zsh ]; then exec /bin/zsh -lic {quoted_command}; elif command -v zsh >/dev/null 2>&1; then exec zsh -lic {quoted_command}; else exec /bin/sh -lc {quoted_command}; fi"
     )
+}
+
+pub(crate) fn gpui_posix_sh_remote_command(command: &str) -> String {
+    let quoted_command = gpui_shell_single_quote(command);
+    format!("exec /bin/sh -lc {quoted_command}")
 }
 
 /// The options every tunnel's ssh process runs with.
