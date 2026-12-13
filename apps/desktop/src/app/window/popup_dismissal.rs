@@ -395,7 +395,7 @@ fn close_unless_kept<V: super::native_modal_kit::ModalCornerClose>(
     cx: &mut Context<V>,
 ) {
     if !this.keeps_open_on_click_away(window, cx) {
-        this.close_from_corner(window, cx);
+        this.close_on_click_away(window, cx);
     }
 }
 
