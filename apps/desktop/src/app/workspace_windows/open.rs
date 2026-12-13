@@ -270,6 +270,23 @@ pub(crate) fn open_workspace_window(
                 support_logs::append_startup_timing("firstFrame", facts);
                 // Warm system speech voices off the UI thread so Settings opens immediately.
                 crate::app::read_aloud::warm_voice_options();
+                // Register the vendored terminal Nerd Font faces and tree-sitter grammars after
+                // first paint so neither blocks pre-window startup. Any Terminal, Chat, or Docs
+                // view opening earlier also registers them synchronously on demand.
+                cx.defer(|cx| {
+                    crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
+                });
+                let grammar_warmup = cx
+                    .background_executor()
+                    .spawn(async { crate::app::native_docs::grammars::register() });
+                cx.spawn(async move |cx| {
+                    grammar_warmup.await;
+                    let _ = cx.update(|cx| {
+                        crate::app::native_docs::code_grammars::install(cx);
+                        cx.refresh_windows();
+                    });
+                })
+                .detach();
             }
             view_for_cef.update(cx, |app, cx| {
                 if reopen_popups {

@@ -511,10 +511,10 @@ fn main() {
         // (element/page_keys.rs).
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         crate::app::element::page_keys::install(cx);
-        crate::app::native_docs::grammars::register();
-        // SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir and PowerShell colour once their
-        // grammars are downloaded, the first time one is needed (native_docs/code_grammars.rs).
-        crate::app::native_docs::code_grammars::install(cx);
+        // Docs grammars (`native_docs::grammars::register`, `code_grammars::install`) initialize
+        // `LanguageRegistry::singleton()` with 26+ tree-sitter grammars (~6 ms on M5 Pro), so they
+        // warm off the main thread right after `firstFrame` (workspace_windows/open.rs) and run
+        // synchronously on demand if a Docs/Chat/Agents Hub view highlights earlier.
         // CDXC:Clipboard 2026-11-14 WHY: the terminal's copy and paste keys work in every text
         // field as they do in the terminal: the CUA keys (Ctrl+Insert / Shift+Insert) on Windows
         // and Linux, and on Linux Ghostty's Ctrl+Shift+C / Ctrl+Shift+V too. Ghostex tags its
@@ -585,9 +585,10 @@ fn main() {
             );
             let _ = app_icon::apply_persisted_source_id(&source_id);
         }
-        // The GPUI terminal engine draws with the vendored JetBrains Mono
-        // Nerd Font faces; register them before any window renders.
-        terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
+        // The vendored JetBrains Mono Nerd Font faces (~8.7 MB unpacked off-thread by
+        // `prewarm_gpui_terminal_engine_fonts` above) are registered with the OS text system after
+        // `firstFrame` (workspace_windows/open.rs) and on demand before the first Terminal, Chat,
+        // or Docs view renders, keeping ~6 ms of CoreText registration off the pre-window path.
         // Native app menu bar (macOS installMainMenu parity); menu actions
         // dispatch through the focused window's normal action chain.
         cx.set_menus(ghostex_gpui_main_menus_for_source_focus(false));

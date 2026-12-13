@@ -92,9 +92,13 @@ fn log_event(event: &str, details: serde_json::Value) {
     );
 }
 
-/// Starts listening for the pack's languages; called once at start-up, after
-/// `gpui_component::init`.
+/// Starts listening for the pack's languages; idempotent per process, called once `LanguageRegistry`
+/// is warmed after `firstFrame` (after `gpui_component::init`).
 pub(crate) fn install(cx: &mut App) {
+    static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if INSTALLED.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let (sender, receiver) = futures::channel::oneshot::channel::<()>();
     let sender = std::sync::Mutex::new(Some(sender));
     LanguageRegistry::singleton().on_missing_language(Arc::new(move |name| {

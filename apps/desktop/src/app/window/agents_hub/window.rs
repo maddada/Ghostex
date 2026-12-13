@@ -594,6 +594,7 @@ impl GpuiAgentsHubModalWindow {
         let Some(content) = self.active_file_content(&file) else {
             return;
         };
+        crate::app::native_docs::grammars::register();
         let language = editor_language(&file.language);
         if let Some(editor) = self.editor.as_mut() {
             if editor.path == file.path && editor.loaded == content {

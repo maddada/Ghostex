@@ -6,32 +6,37 @@
 
 use gpui_component::highlighter::{LanguageConfig, LanguageRegistry};
 
-/// Adds the Dockerfile and HCL grammars to the editor's highlighter, once at start-up,
-/// so a ```dockerfile fence in chat colours too.
+/// Adds the Dockerfile and HCL grammars to the editor's highlighter once per process,
+/// so a ```dockerfile fence in chat or a Docs/Agents Hub editor colours seamlessly.
+/// Thread-safe and idempotent so startup can warm it off the main thread after `firstFrame`
+/// while any view opening earlier can call it synchronously on demand.
 pub(crate) fn register() {
-    let registry = LanguageRegistry::singleton();
-    registry.register(
-        "dockerfile",
-        &LanguageConfig::new(
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        let registry = LanguageRegistry::singleton();
+        registry.register(
             "dockerfile",
-            tree_sitter::Language::new(tree_sitter_containerfile::LANGUAGE),
-            // A RUN line's shell and a heredoc's JSON, YAML or TOML.
-            vec!["bash".into(), "json".into(), "yaml".into(), "toml".into()],
-            tree_sitter_containerfile::HIGHLIGHTS_QUERY,
-            tree_sitter_containerfile::INJECTIONS_QUERY,
-            "",
-        ),
-    );
-    // The HCL crate ships no highlight query; this one is nvim-treesitter's (Apache-2.0).
-    registry.register(
-        "hcl",
-        &LanguageConfig::new(
+            &LanguageConfig::new(
+                "dockerfile",
+                tree_sitter::Language::new(tree_sitter_containerfile::LANGUAGE),
+                // A RUN line's shell and a heredoc's JSON, YAML or TOML.
+                vec!["bash".into(), "json".into(), "yaml".into(), "toml".into()],
+                tree_sitter_containerfile::HIGHLIGHTS_QUERY,
+                tree_sitter_containerfile::INJECTIONS_QUERY,
+                "",
+            ),
+        );
+        // The HCL crate ships no highlight query; this one is nvim-treesitter's (Apache-2.0).
+        registry.register(
             "hcl",
-            tree_sitter::Language::new(tree_sitter_hcl::LANGUAGE),
-            Vec::new(),
-            include_str!("grammars/hcl-highlights.scm"),
-            "",
-            "",
-        ),
-    );
+            &LanguageConfig::new(
+                "hcl",
+                tree_sitter::Language::new(tree_sitter_hcl::LANGUAGE),
+                Vec::new(),
+                include_str!("grammars/hcl-highlights.scm"),
+                "",
+                "",
+            ),
+        );
+    });
 }
