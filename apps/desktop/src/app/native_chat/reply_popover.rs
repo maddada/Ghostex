@@ -319,6 +319,7 @@ struct ReplyPopover {
     /// Current unscaled window height, tracked so we only resize when the menu height changes.
     window_height: f32,
     closed: bool,
+    pending_enter: Option<shortcuts::PendingEnter>,
     was_active: bool,
     /// True until the press that opened the card has aged out (`OPENING_PRESS`).
     settling: bool,
@@ -1289,6 +1290,7 @@ impl ReplyPopover {
             placement,
             window_height,
             closed: false,
+            pending_enter: None,
             was_active: window.is_window_active(),
             settling: true,
             rekeys: 0,
@@ -1317,6 +1319,7 @@ impl ReplyPopover {
         if self.closed || self.picking || window.is_window_active() {
             return;
         }
+        self.pending_enter = None;
         if key_loss_closes(
             self.settling,
             option_menu::key_loss_is_dismissal(),
@@ -2053,6 +2056,8 @@ impl Render for ReplyPopover {
             .font_family(p.font)
             .text_size(px(13.0 * s))
             .text_color(p.foreground)
+            .capture_key_up(cx.listener(Self::release_enter))
+            .on_modifiers_changed(cx.listener(Self::release_command))
             .on_key_down(cx.listener(Self::key))
             .child(
                 div().flex_shrink_0().px(px(4.0 * s)).pt(px(2.0 * s)).child(
