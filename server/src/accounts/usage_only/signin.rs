@@ -192,6 +192,8 @@ fn save(
                 if follow_name {
                     account.name = super::antigravity::display_name("", &account.email);
                 }
+            } else if provider == UsageProvider::Grok {
+                super::grok::sync_identity(account, &signed_in.name, &signed_in.email);
             } else if !signed_in.email.is_empty() {
                 account.email = signed_in.email;
             }

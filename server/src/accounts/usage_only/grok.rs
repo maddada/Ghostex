@@ -37,6 +37,7 @@ use super::signin::{Progress, SignedIn};
 use super::store::{Credential, UsageAccount};
 use super::{Detail, Reading};
 use crate::accounts::model::UsageWindow;
+use crate::paths::GxserverPaths;
 
 const NAME: &str = "Grok Build";
 /// Grok Build's own default for `GROK_CLI_CHAT_PROXY_BASE_URL` (its docs, 02-authentication.md).
@@ -188,8 +189,37 @@ pub(super) fn display_name(email: &str, name: &str) -> String {
         .to_string()
 }
 
-pub(crate) fn read(_account: &UsageAccount) -> Result<(Reading, Option<Credential>), Failure> {
-    read_plan().map(|(_, reading)| (reading, None))
+fn follows_login(account: &UsageAccount) -> bool {
+    let name = account.name.trim();
+    name.is_empty()
+        || name.eq_ignore_ascii_case(FALLBACK_NAME)
+        || name.eq_ignore_ascii_case(account.email.trim())
+}
+
+/// The entry belongs to this computer. A unified reading has no verified email,
+/// so retire the old email and its automatic label together. Keep a custom name.
+pub(super) fn sync_identity(account: &mut UsageAccount, name: &str, email: &str) {
+    if follows_login(account) {
+        account.name = name.to_owned();
+    }
+    account.email = email.to_owned();
+}
+
+pub(crate) fn read(
+    paths: &GxserverPaths,
+    account: &UsageAccount,
+) -> Result<(Reading, Option<Credential>), Failure> {
+    let (current, reading) = read_plan()?;
+    if account.email != current.email || (follows_login(account) && account.name != current.name) {
+        // Recheck the label under the store lock in case it changed during the probe.
+        super::store::update(paths, &account.id, |saved| {
+            sync_identity(saved, &current.name, &current.email)
+        })
+        .map_err(|_| {
+            Failure::Unavailable("Ghostex couldn't update the Grok Build account.".into())
+        })?;
+    }
+    Ok((reading, None))
 }
 
 fn read_with(login: &Login) -> Result<Reading, Failure> {

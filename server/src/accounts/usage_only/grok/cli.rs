@@ -4,8 +4,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{
-    dollars, http, instant, plan_name, Detail, Failure, Reading, UsageWindow, EXPIRED, NO_USAGE,
-    SIGNED_OUT, TEAM,
+    dollars, http, instant, Detail, Failure, Reading, UsageWindow, EXPIRED, NO_USAGE, SIGNED_OUT,
+    TEAM,
 };
 use crate::managed_tools::run::{job_path, output_within, Unfinished};
 
@@ -84,7 +84,13 @@ pub(super) fn read() -> Result<Option<Reading>, Failure> {
         .env("NoDefaultCurrentDirectoryInExePath", "1");
     let output = match output_within(command, Duration::from_secs(10)) {
         Ok(output) => output,
-        Err(Unfinished::Start) => return Ok(None),
+        // Resolution succeeded. A broken interpreter or an inaccessible binary
+        // says nothing about the CLI's login, even when no legacy file exists.
+        Err(Unfinished::Start) => {
+            return Err(Failure::Unavailable(
+                "Ghostex couldn't start Grok Build. Check the installation and try again.".into(),
+            ))
+        }
         Err(Unfinished::TimedOut(_)) => {
             return Err(Failure::Unavailable(
                 "Grok Build took too long to report usage. Try again shortly.".into(),
@@ -109,8 +115,22 @@ fn parse(success: bool, stdout: &str, stderr: &str) -> Result<Option<Reading>, F
         reply["error"].as_str().unwrap_or_default(),
         if reply.is_null() { stdout } else { "" },
     ]
-    .join(" ")
+    .join("\n")
     .to_ascii_lowercase();
+    // A proxy can also demand authentication (HTTP 407). Only the CLI's
+    // explicit sign-out responses invalidate an otherwise good reading.
+    if message.contains("proxy authentication required") || reply["statusCode"] == 407 {
+        return Err(Failure::Unavailable(NO_USAGE.into()));
+    }
+    let signed_out = message.lines().any(|line| {
+        let line = line.trim();
+        let line = line.strip_prefix("error:").unwrap_or(line).trim_start();
+        let line = line
+            .strip_prefix("you are ")
+            .or_else(|| line.strip_prefix("you're "))
+            .unwrap_or(line);
+        line.starts_with("not signed in") || line.starts_with("not logged in")
+    });
     if matches!(
         status,
         "signedOut"
@@ -121,9 +141,7 @@ fn parse(success: bool, stdout: &str, stderr: &str) -> Result<Option<Reading>, F
             | "not_logged_in"
             | "unauthenticated"
             | "loginRequired"
-    ) || message.contains("not signed in")
-        || message.contains("not logged in")
-        || message.contains("authentication required")
+    ) || signed_out
     {
         return Err(Failure::NeedsSignIn(SIGNED_OUT.into()));
     }
@@ -170,6 +188,19 @@ fn parse(success: bool, stdout: &str, stderr: &str) -> Result<Option<Reading>, F
         return Ok(None);
     }
     Err(Failure::Unavailable(NO_USAGE.into()))
+}
+
+// A plan label goes to every client. Never copy arbitrary CLI text into it.
+fn plan_label(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "free" => Some("Free"),
+        "supergrok" => Some("SuperGrok"),
+        "heavy" | "supergrok heavy" | "supergrok_heavy" | "supergrok-heavy" | "supergrokheavy" => {
+            Some("SuperGrok Heavy")
+        }
+        "the x subscription" => Some("The X Subscription"),
+        _ => None,
+    }
 }
 
 fn quota(reply: &Value) -> Result<Reading, Failure> {
@@ -221,8 +252,8 @@ fn quota(reply: &Value) -> Result<Reading, Failure> {
         }],
         plan: reply["plan"]
             .as_str()
-            .filter(|name| name.len() <= 64 && !name.contains(char::is_control))
-            .and_then(plan_name),
+            .and_then(plan_label)
+            .map(str::to_string),
         details,
     })
 }

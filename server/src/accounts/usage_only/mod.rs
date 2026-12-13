@@ -258,7 +258,7 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
         UsageProvider::Cursor => cursor::read(account),
         UsageProvider::Copilot => copilot::read(account),
         UsageProvider::Antigravity => antigravity::read(paths, account),
-        UsageProvider::Grok => grok::read(account),
+        UsageProvider::Grok => grok::read(paths, account),
         UsageProvider::Gemini => Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
     };
     let previous = reading(&account.id);
@@ -404,7 +404,7 @@ pub(crate) fn rows(
         let paths = paths.clone();
         std::thread::spawn(move || refresh(&paths, &account));
     }
-    // A read names the account it found (Antigravity after a sign-in or Switch Google account), so
+    // A read may update the account it found (Antigravity or Grok Build), so
     // the names and emails are read again after the reads above, not from before them.
     let identities: std::collections::HashMap<String, (String, String)> = {
         let _lock = store::lock();
