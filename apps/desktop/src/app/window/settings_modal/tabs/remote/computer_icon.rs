@@ -524,6 +524,16 @@ fn icon_menu(
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
     let p = t.p.nested_dialog();
+    // The menu's own fill can be dark under a light page (an art theme's menu), so its ink
+    // follows that fill rather than the page's.
+    let fill = p.popup_background;
+    let dark_fill = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b < 0.5;
+    let ink = if dark_fill {
+        gpui::rgb(0xfafafa)
+    } else {
+        p.foreground
+    };
+    let muted = css_fade(ink, 0.6);
     let highlight = state.highlight;
     let hover = p.popup_hover;
     let picked_index = |tab: &RemoteTab, cx: &gpui::App, index: usize| -> Option<IconEntry> {
@@ -566,7 +576,7 @@ fn icon_menu(
                 close_dropdown(tab, icon_dropdown_state, cx);
                 choose(tab, index, window, cx);
             }))
-            .child(settings_icon(icon.asset, 16.0, t.foreground))
+            .child(settings_icon(icon.asset, 16.0, ink))
             .into_any_element()
     };
     let heading = |text: &'static str| {
@@ -578,7 +588,7 @@ fn icon_menu(
             .text_size(px(12.0))
             .line_height(px(16.0))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(hsla(t.muted))
+            .text_color(hsla(muted))
             .child(text)
             .into_any_element()
     };
@@ -606,12 +616,18 @@ fn icon_menu(
                             close_dropdown(tab, icon_dropdown_state, cx);
                             choose(tab, index, window, cx);
                         }))
-                        .child(settings_icon(default_asset, 16.0, t.foreground))
-                        .child(div().flex_1().min_w_0().child("Use the system logo"))
+                        .child(settings_icon(default_asset, 16.0, ink))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(hsla(ink))
+                                .child("Use the system logo"),
+                        )
                         .child(
                             div()
                                 .text_size(px(12.0))
-                                .text_color(hsla(t.muted))
+                                .text_color(hsla(muted))
                                 .child(default_label),
                         )
                         .into_any_element(),
