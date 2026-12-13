@@ -1046,9 +1046,13 @@ fn connected_for_pairing(_: &GhostexGpuiApp, _: &str) -> bool {
 }
 const MESH_KEY: &str = "Arrow = direction. Solid = checked. Dashed = unverified. Red = failed. One-way and Both ways describe saved links. Select an arrow for details.";
 fn card_fill() -> gpui::Hsla {
-    crate::app::native_chat::appearance::ChatAppearance::current(&Value::Null)
-        .composer_background_opaque()
-        .alpha(1.)
+    // Remote lives in the workspace. Use the same glass and Chat box role as
+    // the inline composer, including any alpha supplied by the user's theme.
+    crate::app::native_chat::appearance::ChatAppearance::current_with_glass(
+        &Value::Null,
+        crate::app::helpers::window_glass_active(),
+    )
+    .composer_background
 }
 
 impl GhostexGpuiApp {

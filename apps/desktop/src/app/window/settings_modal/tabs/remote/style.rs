@@ -44,6 +44,8 @@ pub(super) const ICON_SHIELD: &str = "modals/settings/shield.svg";
 #[derive(Clone, Copy)]
 pub(crate) struct RemoteTokens {
     pub(super) p: SettingsPalette,
+    /// `--app-card-active`.
+    pub(super) card_active: Rgba,
     /// `--app-border`.
     pub(super) border: Rgba,
     /// `--app-muted`.
@@ -65,6 +67,11 @@ impl RemoteTokens {
         if p.light {
             return Self {
                 p: *p,
+                card_active: if p.glass {
+                    modal_rgba(0x000000, 0.06)
+                } else {
+                    rgb(0xefefef)
+                },
                 border: modal_rgba(0x000000, 0.12),
                 muted: rgb(0x717171),
                 foreground,
@@ -77,6 +84,11 @@ impl RemoteTokens {
         }
         Self {
             p: *p,
+            card_active: if p.glass {
+                modal_rgba(0xffffff, 0.10)
+            } else {
+                rgb(0x2a2a2a)
+            },
             border: modal_rgba(0xffffff, 0.11),
             muted: p.muted,
             foreground,
@@ -88,12 +100,9 @@ impl RemoteTokens {
         }
     }
 
-    /// Keep artwork behind the panel, including while a saved computer is hovered.
+    /// `color-mix(in srgb, var(--app-card-active) <weight>, transparent)`.
     pub(super) fn card(&self, weight: f32) -> Rgba {
-        Rgba {
-            a: 1.,
-            ..css_mix(self.foreground, 0.10 * weight, self.background)
-        }
+        css_fade(self.card_active, weight)
     }
 
     /// `color-mix(in srgb, var(--app-border) <weight>, transparent)`.
