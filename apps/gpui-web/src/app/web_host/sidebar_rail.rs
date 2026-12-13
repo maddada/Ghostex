@@ -16,6 +16,10 @@ impl GhostexGpuiApp {
         let mut state = RailItemState::default();
         match key {
             "search" | "settings" | "theme" => state.available = true,
+            "remote" => {
+                state.available = true;
+                state.showing = self.native_sidebar.checks.open;
+            }
             "mainHub" => {
                 state.available = true;
             }
@@ -60,6 +64,7 @@ impl GhostexGpuiApp {
                 self.open_app_modal_from_bridge(json!({ "modal": "settings", "type": "open" }), cx)
             }
             "theme" => self.open_web_theme_editor_modal(cx),
+            "remote" => self.toggle_remote_from_rail(window, cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),

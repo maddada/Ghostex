@@ -618,6 +618,26 @@ pub fn pin_gbots_on_saved_rail_pins(
     true
 }
 
+/// Remote used to sit just above ⋯, outside the saved list. Insert it at the same
+/// spot once, keeping the user's pins, separators and bottom group in their order.
+/// An existing pin in either group already records the user's chosen position.
+pub fn pin_remote_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin == "remote") {
+        return false;
+    }
+    let at = pins
+        .iter()
+        .position(|pin| pin == "slot:bottom")
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::from("remote"));
+    true
+}
+
 /// The look settings whose default changed on 2026-11-20 (the user's own dark look became the
 /// default), each with the default it had before.
 pub const DARK_LOOK_2026_11_20_OLD_DEFAULTS: &[(&str, J)] = &[

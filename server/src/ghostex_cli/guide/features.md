@@ -8203,9 +8203,11 @@ agents, a connection from either side is enough.
   Remote brings saved computers and Device checks together. Choose a node to
   edit a machine or open its screen. Advanced opens the settings for this
   computer. Settings > Remote > Open Remote leads back to the same graph.
-  Choose Remote in the left rail or Settings > Connection > Remote on a
-  phone. Check all asks directly connected computers for reports. Select
-  an arrow for its direction or drag between computers to review a pair.
+  Click Remote on the left rail. On desktop, drag it to either group, above
+  or below a separator. If you unpin it, open it or pin it again from the
+  rail's ⋯ menu. On a phone, choose Settings > Connection > Remote.
+  Check all asks directly connected computers for reports. Select an arrow
+  for its direction or drag between computers to review a pair.
   One-way means only the named source has a confirmed saved connection.
   To add the reverse, choose One-way, then Connect both ways on the
   source computer or a phone paired to both. Review the named return

@@ -580,6 +580,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("autopilot"),
             J::Str("claude"),
             J::Str("grok"),
+            J::Str("remote"),
             J::Str("usage"),
             J::Str("settings"),
         ]),
