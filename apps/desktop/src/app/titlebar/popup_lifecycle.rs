@@ -137,7 +137,11 @@ impl GhostexGpuiApp {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(popup_bounds)),
             display_id,
-            focus: !cfg!(any(target_os = "macos", target_os = "windows")),
+            // The usage popup has an X11 owner (below), and an owned popup that takes focus on map
+            // deactivates the main window, which dismisses it at once. It needs no focus: the
+            // main window forwards its keys (`forward_account_usage_key`).
+            focus: !cfg!(any(target_os = "macos", target_os = "windows"))
+                && !matches!(kind, GpuiTitlebarPopupKind::AccountUsage(_)),
             show: true,
             kind: WindowKind::PopUp,
             is_movable: false,
@@ -147,6 +151,16 @@ impl GhostexGpuiApp {
             // Without the app's class Omarchy's Hyprland lets clicks raise the main window over it
             // (CDXC:PlatformSupport 2026-11-17 on `gpui_platform_window_app_id`).
             app_id: crate::gpui_platform_window_app_id(),
+            // CDXC:AgentProviders 2026-12-13 WHY:
+            // The usage popup refits after it opens (its content and the "More model limits"
+            // list), moving up as it grows to stay above its tile. X11 moves a popup only relative
+            // to an explicit owner (`set_x11_frame_in_parent`); without one it only resized, so it
+            // grew down over the tiles and off screen. Other dropdowns keep no owner, which keeps
+            // their focus behaviour.
+            #[cfg(target_os = "linux")]
+            x11_parent: matches!(kind, GpuiTitlebarPopupKind::AccountUsage(_))
+                .then_some(self.main_window_handle)
+                .flatten(),
             // Under window glass the dropdown blurs what is behind it, rounded to its 8px panel.
             // A popover that fits itself opens without its glass and turns it on as it fades in,
             // once it has fitted itself to its content (`reveal_titlebar_popup`).

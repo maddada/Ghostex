@@ -888,9 +888,22 @@ impl Render for AccountUsagePanel {
                         // first estimate; the scroll area's overflow tells the content's real height.
                         let viewport = scroll.bounds().size.height.as_f32();
                         let overflow = scroll.max_offset().y.as_f32().max(0.0);
-                        let content = bounds.size.height.as_f32().max(viewport + overflow);
+                        // Only while it overflows: otherwise the body's own height, so the popup
+                        // can also shrink (collapsing a list, an empty history).
+                        let content = if overflow > 0.5 {
+                            bounds.size.height.as_f32().max(viewport + overflow)
+                        } else {
+                            bounds.size.height.as_f32()
+                        };
                         let height = TITLEBAR_POPUP_READING_HEADER_HEIGHT + content + 2.0;
-                        if (reported.get() - height).abs() > 0.5 {
+                        // CDXC:AgentProviders 2026-12-13 WHY:
+                        // Expanding "More model limits" or history loading left the popup at its
+                        // old size: a resize request could be lost while the measured height stayed
+                        // "reported", so nothing asked again. The popup's real height is compared
+                        // too; fitting to an unchanged frame is a no-op, so a popup capped by the
+                        // window settles instead of looping.
+                        let actual = window.viewport_size().height.as_f32();
+                        if (reported.get() - height).abs() > 0.5 || (actual - height).abs() > 0.5 {
                             reported.set(height);
                             let panel = panel.clone();
                             window.defer(cx, move |window, cx| {

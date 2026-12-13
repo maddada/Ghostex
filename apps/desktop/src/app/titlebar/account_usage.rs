@@ -668,7 +668,26 @@ impl GhostexGpuiApp {
     /// Re-places the open usage popup for its panel's measured `height`: above its tile, as tall
     /// as the content or the room there (CDXC:AgentProviders 2026-10-30 on
     /// `account_usage_popup_frame`). Moved where the platform can move a window, else resized.
+    /// CDXC:AgentProviders 2026-12-13 WHY:
+    /// The panel asks for its fit while its own popup window is being drawn (a deferred callback,
+    /// or its render while the resets list folds), so reading or resizing that window failed
+    /// silently: on Linux the popup kept its first estimate, 17px short on opening and unchanged
+    /// when "More model limits" opened. The fit runs from a task, once the popup window is free.
     pub(crate) fn fit_account_usage_popup(
+        &mut self,
+        id: ExtensionId,
+        height: f32,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |app, cx| {
+                app.fit_account_usage_popup_now(id, height, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn fit_account_usage_popup_now(
         &mut self,
         id: ExtensionId,
         height: f32,
@@ -706,6 +725,10 @@ impl GhostexGpuiApp {
         if current == Some(frame.size) {
             return;
         }
+        // Linux has no native parent view (`window_native_view` is None) but places the popup
+        // relative to its owner by itself, so it moves as well as resizes and stays above the tile.
+        let parent = parent
+            .or(cfg!(all(target_os = "linux", not(ghostex_web))).then_some(std::ptr::null_mut()));
         let moved = parent.is_some_and(|parent| {
             crate::app::native_chat::child_window::move_child_window(popup, parent, frame, cx)
         });
