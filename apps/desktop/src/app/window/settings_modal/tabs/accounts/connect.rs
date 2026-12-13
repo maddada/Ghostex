@@ -1243,7 +1243,12 @@ impl AccountsTab {
 }
 
 /// A rounded box with an icon, a bold line and a muted line ("Waiting for you to sign in…").
-fn notice_box(p: &SettingsPalette, icon: AnyElement, title: String, detail: String) -> AnyElement {
+pub(super) fn notice_box(
+    p: &SettingsPalette,
+    icon: AnyElement,
+    title: String,
+    detail: String,
+) -> AnyElement {
     h_flex()
         .w_full()
         .items_start()
@@ -1279,7 +1284,7 @@ fn notice_box(p: &SettingsPalette, icon: AnyElement, title: String, detail: Stri
 }
 
 /// The green check of a finished sign-in.
-fn check_mark() -> AnyElement {
+pub(super) fn check_mark() -> AnyElement {
     div()
         .size(px(18.0))
         .rounded_full()

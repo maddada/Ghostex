@@ -179,7 +179,8 @@ fn save(
     if let Some(again) = again {
         if again != id {
             return Err(Failure::Unavailable(
-                "That's a different account. Sign in to this one, or use Add account.".into(),
+                "That's a different account. Sign in to this one, or remove it and add the other."
+                    .into(),
             ));
         }
     }

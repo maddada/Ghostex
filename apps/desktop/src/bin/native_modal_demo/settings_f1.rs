@@ -32,8 +32,13 @@
 //! `accounts-reconnect` (its sign-in waiting), `accounts-code` (waiting with the code box and
 //! Details open), `accounts-connected`, `accounts-wrong` (signed in to another account),
 //! `accounts-blockers` (Codex sessions to pause), `accounts-defaults` / `accounts-rules` (Claude
-//! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-pick` (Add account's provider
-//! list), `accounts-add-antigravity` (Add Antigravity), `accounts-add-grok` (Add Grok Build),
+//! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-wizard` (Add account's first step;
+//! `accounts-add-pick` is the same), `accounts-add-wizard-codex` (Codex's sign-in as step 2),
+//! `accounts-add-wizard-grok-signin` (Grok Build's own login waiting in the browser),
+//! `accounts-add-wizard-copilot-code` (the Copilot CLI's GitHub code),
+//! `accounts-add-wizard-copilot-usage` (then Copilot's usage code),
+//! `accounts-add-wizard-antigravity` (Antigravity's code box), `accounts-add-wizard-done` (the
+//! receipt), `accounts-add-antigravity` / `accounts-add-grok` (their step 2 already signed in),
 //! `accounts-grok` (the Grok Build entry), `accounts-grok-signed-out`, `accounts-add-waiting`, `accounts-menu` (the
 //! helper's ⋯ menu), `accounts-guide`, `accounts-connect` (a sign-in in progress),
 //! `accounts-uninstall`, `accounts-error`, `accounts-loading`, `accounts-empty` (no saved

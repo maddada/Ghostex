@@ -4422,8 +4422,12 @@ account new chats start on, and what happens at a limit), **Privacy**, **Tools**
 and each account shows its 5-hour and weekly usage with reset times, or "Sign in
 needed" with **Reconnect** when its login stopped working; usage-only accounts
 sit under Usage only. Turned-off accounts (Paused) sit at the bottom.
-**Add account** starts by picking the agent (Claude or Codex), with Track usage
-only for Grok Build, Cursor, Copilot and Antigravity, and CLIProxyAPI hub. With nothing saved yet, that choice is the page itself. Every task
+**Add account** is a two-step wizard: pick the agent from its tiles (Claude and
+Codex for chats; Cursor, Antigravity, Grok Build and Copilot for usage), press
+**Continue**, then sign in (**Back** returns to the tiles). The line under the
+tiles, **Set up a hub**, sets up a CLIProxyAPI hub instead. With nothing saved
+yet, the first step is the page itself. After the sign-in, **Account added**
+offers **Add another** and **Done**. Every task
 (adding an account, a sign-in, an account's details) takes the whole page, with
 **Back to accounts** above it. **Manage** on an account opens its details: its
 usage bars and reset times, **Edit name & badge**, **Use this account** (Automatically: Ghostex may start sessions on
@@ -4478,11 +4482,9 @@ the account's email filled in, Settings shows "Waiting for you to sign in…" (a
 box for a sign-in code appears only if the browser shows one, and the sign-in
 log stays under Details), and the account shows Connected with fresh usage when
 you finish. If the browser signed in to another account, Settings names it and
-offers Try again or adding it as a new account. Pick an agent, then choose
-**Save a Claude account** or **Save a Codex account** to see usage and switch
-accounts. **Sign in to chat** uses the agent's own login on that computer
-without adding a saved account. For another account, choose **Add account**
-and pick the agent. The browser opens right away. Choose **Open browser
+offers Try again or adding it as a new account. Claude and Codex can keep
+several accounts on one computer: choose **Add account**, pick the agent and
+press **Continue**, and the browser opens right away. Choose **Open browser
 again** if you closed it, or **Finish later** and **Resume sign-in** from
 Overview. Signing in to a saved identity keeps one copy and its preferences.
 When Claude Swap or Codex Swap isn't installed yet, **Install & sign in**
@@ -4490,11 +4492,12 @@ installs it and then opens the browser. Nothing needs typing first: pick the
 account in the browser (Codex needs Codex Swap 0.3.6 or later for this;
 Settings offers the update). The new account starts on Use this account
 Automatically and shows in the sidebar; the screen after it saved can change
-that, start a chat on it, or open the account. Chats already running keep their
+that, start a chat on it, or add another. Chats already running keep their
 accounts. Claude and Codex accounts always share chat history between a
 provider's accounts, so a conversation carries on with another account when one
 runs out. Logins that Claude Swap or Codex Swap already keep on the computer are
-listed under the providers with an Add button.
+listed on the sign-in step with an Add button; the browser then waits for
+**Sign in with browser**.
 Each computer keeps its own logins. With a remote machine saved in Settings ›
 Remote, the **Machine** picker at the top of Settings › Accounts shows another
 connected computer's accounts and usage, and you can add, reconnect and set
@@ -4505,9 +4508,15 @@ chat's Accounts & limits panel of a session on another computer opens Settings
 › Accounts on that computer. When that computer can't be reached, Accounts says
 so instead of offering a sign-in that can't work. The phone's accounts screen
 works the same way for each paired computer.
-**Cursor and Copilot** accounts only show usage: Ghostex never runs or
-switches a session on them. Cursor signs in in the browser; Copilot
-shows a code to type on GitHub's page. They show their plan's use
+**Cursor, Copilot, Grok Build and Antigravity** keep one account per computer
+and only show usage: Ghostex never switches a session between accounts of
+theirs. Their **Add account** step checks the agent's own CLI on the computer:
+signed in, it says as whom and adds that account; signed out, Ghostex runs the
+CLI's own sign-in and adds the account when it finishes, and the CLI keeps that
+login for its sessions. Cursor signs in in the browser. Copilot shows a code to
+type on GitHub's page (with the Copilot CLI signed out, first the CLI's code,
+then one more for its usage). A second Cursor or Copilot account is refused:
+remove the first one to add another. Cursor and Copilot show their plan's use
 of the billing month, labelled Mo (with Cursor's Auto and API split and extra
 usage spend, and Copilot's chat and premium requests, on the account's page).
 **Grok Build** (Add account > Grok Build) shows the plan usage of the Grok Build
@@ -4515,10 +4524,11 @@ CLI (`grok`) signed in on this computer, the same numbers its `/usage` shows: th
 shared weekly limit (7d, or Mo for a monthly plan) with its reset, the plan
 (SuperGrok, SuperGrok Heavy), and pay-as-you-go spend and prepaid balance when
 the plan has them. A Cursor plan moved into Grok Build shows here too. Ghostex
-uses Grok Build's own sign-in and never signs in, renews or saves it: run `grok
-login` to sign in or change the account. When that sign-in is missing or has
-expired, the entry says so with **Check again**; opening Grok Build renews an
-expired one. A team sign-in has no personal limit to show. The Cursor entry
+uses Grok Build's own sign-in and never renews or saves it: when Grok Build is
+signed out, Add account runs `grok login` for you and your browser opens; to
+change the account, run `grok login` in a terminal. When that sign-in is missing
+or has expired, the entry says so with **Sign in**, which runs the same login;
+opening Grok Build renews an expired one. A team sign-in has no personal limit to show. The Cursor entry
 keeps reading a Cursor sign-in of its own.
 **Antigravity** (Add account > Antigravity, on Linux, macOS and Windows) shows the 5-hour and weekly limits of the Antigravity CLI (`agy` 1.5.8 or
 newer) signed in on this computer, for Gemini and for Claude and GPT. Ghostex
@@ -4526,8 +4536,8 @@ never signs in to Google or reads a token for it: about once an hour, while the
 meter shows, it starts agy in the background with none of your MCP servers,
 plugins or skills, and keeps the numbers agy shows its own status line. Refresh
 in the usage popup or on the phone reads again at once (at most once a minute);
-an agent's refresh waits for the hourly read. A signed-out entry shows **Sign
-in**: Google's sign-in opens in your browser, and the entry shows a box where you
+an agent's refresh waits for the hourly read. Adding it while agy is signed out,
+or a signed-out entry's **Sign in**, opens Google's sign-in in your browser, and the entry shows a box where you
 paste the code the page's last step shows, then press **Continue**. Its ⋯ menu
 has **Switch Google account**, the same steps with another Google account; you
 stay signed in to the old account until the new code is accepted, and a
@@ -4538,7 +4548,8 @@ account too. A sign-in a chat started shows in the same box, so the code can go
 in either place. Antigravity works with one account per computer, the one
 signed in there. Using Antigravity regularly in Ghostex is safe as per the
 latest Google policy (1 December 2026). Switching between several accounts on
-one computer isn't recommended, since it can get an account banned. To use
+one computer isn't recommended, since Google doesn't allow it (unlike Claude
+and Codex, which allow several accounts). To use
 another account, sign it in on another computer and run a coordinator's
 threads there. The phone's Usage page lists the entry too, and the phone's
 Accounts screen has **Sign in** for it when Antigravity is signed out (Google's
@@ -4559,7 +4570,7 @@ terminal on that computer, over SSH too, with `ghostex extensions builtin
 cliproxyapi on`, or from a computer connected to it in Settings > Remote with
 `--computer <name>` (a link made with `ghostex computers add` can't switch it);
 only the user can, so an agent asked to turn it on gives the user the command;
-nothing about it shows while it is off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
+nothing about it shows while it is off): **I already have one** in Set up a hub (from the line under Add account's tiles, or **Set up** on the Hubs tab) adds a CLIProxyAPI you run yourself, with its
 address, one of its client keys (`api-keys` in its config) and, optionally, its
 management key and a name. To have Ghostex set the hub up instead, run
 `ghostex accounts hub setup --computer <name>` from a terminal (outside Ghostex

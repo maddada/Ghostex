@@ -175,14 +175,37 @@ impl AccountsTab {
             "accounts-defaults" | "accounts-rules" => self.pane = Some(Pane::Rules("claude")),
             "accounts-add" => self.pane = Some(Pane::Add("claude")),
             "accounts-add-codex" => self.pane = Some(Pane::Add("codex")),
-            "accounts-add-pick" => self.pane = Some(Pane::AddPick),
-            "accounts-added" => self.pane = Some(Pane::Added("claude-1".into())),
-            "accounts-add-usage-pick" => self.pane = Some(Pane::AddUsagePick),
+            // Add account's wizard: step 1, each agent's step 2, and the receipt.
+            "accounts-add-pick" | "accounts-add-wizard" => self.pane = Some(Pane::AddWizard),
+            "accounts-added" | "accounts-add-wizard-done" => {
+                self.pane = Some(Pane::Added("claude-1".into()))
+            }
+            "accounts-add-wizard-codex" => {
+                self.pane = Some(Pane::Add("codex"));
+                self.add_wizard_step_two = true;
+                self.flows.insert(
+                    "setup:codex:new".into(),
+                    flow(
+                        "",
+                        Some(job(
+                            "codex",
+                            "",
+                            "signingIn",
+                            json!({ "email": null, "url": "https://auth.openai.com/oauth/authorize", "output": "Opening the sign-in page in your browser…" }),
+                        )),
+                        false,
+                    ),
+                );
+            }
+            "accounts-add-wizard-grok-signin"
+            | "accounts-add-wizard-copilot-code"
+            | "accounts-add-wizard-copilot-usage"
+            | "accounts-add-wizard-antigravity"
+            | "accounts-add-antigravity"
+            | "accounts-add-grok" => self.preview_cli_login(state),
             "accounts-privacy" => self.view = AccountsView::Privacy,
             "accounts-tools" => self.view = AccountsView::Tools,
             "accounts-hubs-view" => self.view = AccountsView::Hubs,
-            "accounts-add-antigravity" => self.pane = Some(Pane::AddUsage("antigravity")),
-            "accounts-add-grok" => self.pane = Some(Pane::AddUsage("grok")),
             "accounts-grok" | "accounts-grok-signed-out" => {
                 self.pane = Some(Pane::Account("grok-1".into()))
             }
@@ -301,6 +324,80 @@ impl AccountsTab {
                 self.preview_draft("claude-1", |draft| draft.remove = true, cx);
             }
             _ => {}
+        }
+    }
+
+    /// Add account's second step of an agent that keeps one account per computer, as gxserver's
+    /// `cliLogin` would report it: Grok Build waiting in the browser, Copilot's GitHub code (then
+    /// its usage code), Antigravity's code box, and an Antigravity or Grok Build already signed in.
+    fn preview_cli_login(&mut self, state: &str) {
+        let (provider, view, started): (&'static str, Value, bool) = match state {
+            "accounts-add-wizard-grok-signin" => (
+                "grok",
+                json!({
+                    "provider": "grok", "cli": "grok", "installed": true, "signedIn": false,
+                    "signingIn": true, "kind": "browser", "startedFrom": "settings",
+                    "url": "https://accounts.x.ai/oauth2/auth?client_id=preview",
+                }),
+                true,
+            ),
+            "accounts-add-wizard-copilot-code" => (
+                "copilot",
+                json!({
+                    "provider": "copilot", "cli": "copilot", "installed": true, "signedIn": false,
+                    "signingIn": true, "kind": "deviceCode", "startedFrom": "settings",
+                    "url": "https://github.com/login/device", "userCode": "8F3A-21CD",
+                }),
+                true,
+            ),
+            "accounts-add-wizard-copilot-usage" => (
+                "copilot",
+                json!({
+                    "provider": "copilot", "cli": "copilot", "installed": true, "signedIn": true,
+                    "who": "octocat", "signingIn": false,
+                }),
+                true,
+            ),
+            "accounts-add-wizard-antigravity" => (
+                "antigravity",
+                json!({
+                    "provider": "antigravity", "cli": "agy", "installed": true, "signedIn": false,
+                    "signingIn": true, "kind": "code", "takesCode": true,
+                    "signInId": "preview-sign-in", "startedFrom": "settings",
+                    "url": "https://accounts.google.com/o/oauth2/auth?client_id=preview",
+                }),
+                true,
+            ),
+            "accounts-add-antigravity" => (
+                "antigravity",
+                json!({
+                    "provider": "antigravity", "cli": "agy", "installed": true, "signedIn": true,
+                    "signingIn": false,
+                }),
+                false,
+            ),
+            _ => (
+                "grok",
+                json!({
+                    "provider": "grok", "cli": "grok", "installed": true, "signedIn": true,
+                    "who": "dev@example.com", "signingIn": false,
+                }),
+                false,
+            ),
+        };
+        self.pane = Some(Pane::AddUsage(provider));
+        self.add_wizard_step_two = true;
+        self.cli_login = Some(super::add_wizard::CliLoginStep::preview(
+            provider, view, started,
+        ));
+        if state == "accounts-add-wizard-copilot-usage" {
+            self.usage_sign_in = Some(super::usage_flow::UsageSignIn::preview(
+                "copilot",
+                json!({
+                    "id": "preview-copilot-usage", "provider": "copilot", "status": "waiting",
+                    "url": "https://github.com/login/device", "userCode": "D41B-77EF",
+                }),
+            ));
         }
     }
 }
