@@ -86,57 +86,13 @@ fn add_separator_row(label: &str, section: RailSection) -> Value {
     })
 }
 
-fn push_position_rows(
-    rows: &mut Vec<Value>,
-    key: &str,
-    section: RailSection,
-    index: usize,
-    len: usize,
-) {
-    if index > 0 {
-        rows.push(json!({
-            "label": "Move up",
-            "icon": "arrow-up",
-            "command": command("moveUp", key),
-            "checked": false,
-            "disabled": false,
-        }));
-    }
-    if index + 1 < len {
-        rows.push(json!({
-            "label": "Move down",
-            "icon": "arrow-down",
-            "command": command("moveDown", key),
-            "checked": false,
-            "disabled": false,
-        }));
-    }
-    match section {
-        RailSection::Top => rows.push(json!({
-            "label": "Move to bottom",
-            "icon": "chevron-down",
-            "command": command("moveToBottom", key),
-            "checked": false,
-            "disabled": false,
-        })),
-        RailSection::Bottom => rows.push(json!({
-            "label": "Move to top",
-            "icon": "chevron-up",
-            "command": command("moveToTop", key),
-            "checked": false,
-            "disabled": false,
-        })),
-    }
-}
-
 impl GhostexGpuiApp {
-    /// The ⋯ menu: every item that applies here and is not on the rail, under its group, each with
-    /// its pin (shown on hover, "Pin to rail"), plus Links and Layout (separators) on desktop, then
-    /// Appearance.
+    /// CDXC:Sidebar 2026-12-13 DECISION:
+    /// The user marked only the Go to, Links and Layout headings, Add separator at bottom and Remove separators for removal from ⋯. This supersedes the 2026-11-26 bulk removal row. Keep adding at either end from the background menu.
     pub(crate) fn sidebar_rail_more_menu(&self, cx: &gpui::App) -> Value {
         let layout = sidebar_rail_layout_now();
         let mut rows = Vec::new();
-        // Appearance ends the menu, after Links and Layout (CDXC:Sidebar 2026-11-25 on gx-core
+        // Appearance ends the menu, after the links and Add separator (CDXC:Sidebar 2026-11-25 on gx-core
         // `RAIL_MENU_GROUPS`).
         let (last, first): (Vec<&str>, Vec<&str>) = RAIL_MENU_GROUPS
             .into_iter()
@@ -145,40 +101,18 @@ impl GhostexGpuiApp {
             self.push_sidebar_rail_menu_group(&mut rows, group, &layout, cx);
         }
         self.push_sidebar_rail_extension_rows(&mut rows, &layout);
-        // The user's links and Add link… under their own heading (app/custom_links/), plus
-        // Layout separators. A page in a browser cannot edit rail pins or open custom links.
         #[cfg(not(ghostex_web))]
         {
-            rows.push(
-                json!({ "label": "Links", "heading": true, "checked": false, "disabled": false }),
-            );
+            // Keep links out of a preceding Agents or Extensions group without adding a leading divider.
+            if rows.iter().any(|row| row["heading"] == true) {
+                rows.push(json!({ "separator": true }));
+            }
             rows.extend(
                 crate::app::custom_links::custom_link_menu_rows_now()
                     .into_iter()
                     .filter_map(|row| with_link_pin(row, &layout)),
             );
-            rows.push(
-                json!({ "label": "Layout", "heading": true, "checked": false, "disabled": false }),
-            );
             rows.push(add_separator_row("Add separator", RailSection::Top));
-            rows.push(add_separator_row(
-                "Add separator at bottom",
-                RailSection::Bottom,
-            ));
-            // CDXC:Sidebar 2026-11-26 DECISION:
-            // User (#775, "fix both"): separators could only be removed from their own right-click
-            // menu, so a rail whose right-click failed kept them for good. Layout also offers
-            // Remove separators, which takes every separator off the rail at once; it shows only
-            // while the rail has one.
-            if layout.all().iter().any(|key| is_rail_separator_key(key)) {
-                rows.push(json!({
-                    "label": "Remove separators",
-                    "icon": "trash",
-                    "command": { "type": SIDEBAR_RAIL_COMMAND_TYPE, "op": "removeSeparators" },
-                    "checked": false,
-                    "disabled": false,
-                }));
-            }
         }
         for group in last {
             self.push_sidebar_rail_menu_group(&mut rows, group, &layout, cx);
@@ -209,7 +143,11 @@ impl GhostexGpuiApp {
         if items.is_empty() {
             return;
         }
-        rows.push(json!({ "label": group, "heading": true, "checked": false, "disabled": false }));
+        if group != "Go to" {
+            rows.push(
+                json!({ "label": group, "heading": true, "checked": false, "disabled": false }),
+            );
+        }
         for item in items {
             let pinned = layout.contains(item.key);
             let (icon, agent_icon) = menu_icon(item.key);
@@ -305,7 +243,7 @@ impl GhostexGpuiApp {
     }
 
     /// The right-click menu of a rail entry:
-    /// - A separator: Move up / Move down, Move to top / Move to bottom, Add separator, Remove.
+    /// - A separator: Remove, plus Move to top for a bottom separator.
     /// - A pinned link: Edit…, Change icon…, Add separator, Unpin from rail.
     /// - A pinned built-in rail item or extension view: Add separator, Unpin from rail.
     /// - A temporary (unpinned) rail item: Pin to rail, Pin to bottom.
@@ -314,23 +252,18 @@ impl GhostexGpuiApp {
         let pos = layout.position(key);
         if is_rail_separator_key(key) {
             let mut rows = Vec::new();
-            if let Some((section, index)) = pos {
-                push_position_rows(
-                    &mut rows,
-                    key,
-                    section,
-                    index,
-                    layout.section(section).len(),
-                );
+            // CDXC:Sidebar 2026-12-13 DECISION:
+            // The user marked Move up, Move down, Move to bottom and Add separator. Keep the unmarked Move to top on bottom separators and leave drag reordering available throughout the rail.
+            if matches!(pos, Some((RailSection::Bottom, _))) {
+                rows.push(json!({
+                    "label": "Move to top",
+                    "icon": "chevron-up",
+                    "command": command("moveToTop", key),
+                    "checked": false,
+                    "disabled": false,
+                }));
+                rows.push(json!({ "separator": true }));
             }
-            rows.push(json!({
-                "label": "Add separator",
-                "icon": "plus",
-                "command": command("addSeparator", key),
-                "checked": false,
-                "disabled": false,
-            }));
-            rows.push(json!({ "separator": true }));
             // Asks "Are you sure?" in its own row (gx-core confirm_in_place.rs).
             rows.push(json!({
                 "label": "Remove",
@@ -388,7 +321,7 @@ impl GhostexGpuiApp {
             // User (screenshot of a pinned icon's right-click menu): remove Move up, Move down
             // and Move to bottom, keep Add separator; then "Remove from links too". A pinned
             // item's or link's menu has no Move rows (a link keeps Edit… and Change icon…):
-            // dragging reorders it. Only a separator's menu keeps them.
+            // dragging reorders it.
             rows.push(json!({
                 "label": "Add separator",
                 "icon": "plus",

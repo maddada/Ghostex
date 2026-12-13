@@ -959,8 +959,7 @@ impl GhostexGpuiApp {
     }
 
     /// A thin horizontal divider line in the rail (`sep:<id>`): disabled (not clickable),
-    /// draggable to reorder like any pinned icon (top or bottom), and right-clickable for Move,
-    /// Add separator and Remove.
+    /// draggable like a pinned icon and right-clickable for Remove or, in the bottom group, Move to top.
     fn render_sidebar_rail_separator(
         &self,
         key: String,
