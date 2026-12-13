@@ -38,6 +38,7 @@ pub(super) async fn route_connectors_http(
         "/api/disconnectComposioApp" => Some(disconnect_composio_app),
         "/api/listComposioTools" => Some(list_composio_tools),
         "/api/callComposioTool" => Some(call_composio_tool),
+        "/api/requestExecutorSetup" => None,
         "/api/executorSetup" => Some(crate::connectors::executor_setup),
         "/api/installExecutorCli" => Some(install_executor_cli),
         "/api/signInExecutorCli" => Some(sign_in_executor_cli),
@@ -140,6 +141,26 @@ pub(super) async fn route_connectors_http(
         if let Err(error) = bind_connector_agent_caller(&caller, &mut params) {
             return Ok(domain_error_response(endpoint.path, request_id, error));
         }
+    }
+    if endpoint.path == "/api/requestExecutorSetup" {
+        // Keep the authenticated requester and never send this through the main-computer relay.
+        let result = tokio::task::spawn_blocking(move || {
+            crate::connectors::request_executor_setup(&state, &caller, params)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(DomainStateError::corrupt_state(
+                "Executor setup stopped unexpectedly.",
+            ))
+        });
+        return Ok(match result {
+            Ok(value) => routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, value),
+            ),
+            Err(error) => domain_error_response(endpoint.path, request_id, error),
+        });
     }
     let Some(action) = action else {
         let result = if endpoint.path == "/api/waitConnectorAgentTools" {

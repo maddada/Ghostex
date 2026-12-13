@@ -10789,25 +10789,29 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   added in Settings › Connectors, and removing one is yours there too (or
   from a terminal outside Ghostex on a computer where the app holds no
   owner key yet). The map shows each connection by its name.
-- Executor is the second way Connectors links apps, next to Composio, through
-  the Executor CLI installed on this computer (Executor 2; Ghostex uses the
-  one on your PATH or in `~/.executor` and never downloads its own copy).
-  Its one sign-in is the computer's: every workspace's agents and every other
-  harness that uses the CLI share it. Install in Settings › Connectors runs
-  Executor's own installer, Sign in signs the CLI in to executor.sh (it shows
-  a code and opens your browser; Self-hosted… takes the https address of your
-  own Executor), and Sign out signs it out for everything on the computer.
-  For a Local Executor (Executor's own service running on this computer,
-  `executor serve`, which has no sign-in), pick This computer instead (or run
-  `ghostex connectors executor this-computer`): agents then use it without a
-  sign-in, and Stop using (or `sign-out`) stops that. Otherwise, until the CLI
-  is signed in, agents get no Executor tools. Apps and
-  their accounts are added in Executor itself (Manage in Executor in Settings
-  > Connectors opens it); agents reach them only through Ghostex's
+- Ask for Executor from a chat running on your main computer for connectors.
+  Check its name and ID with `ghostex connectors main`. For local apps run
+  `ghostex connectors executor setup --server-id <id> --local`. Confirm the
+  computer and all-workspace change with your device lock in the Ghostex app on
+  an owner computer (the phone can't approve this yet). Deny cancels. The
+  request expires in ten minutes.
+  If Executor 2 is missing, run setup without a mode for a separate signed
+  installation, then ask for Local. Only use `--hosted` for executor.sh.
+- Executor and Composio are separate ways to connect apps. Ghostex uses the
+  computer's Executor 2 CLI from PATH or its installer folder. Choosing Local
+  pins Ghostex to this hub's loopback service for all workspaces. It starts
+  when needed and may download dependencies. No hosted login is needed.
+  Existing hosted credentials stay in place for other CLI clients. Stopping
+  local use can restore the hosted account. Check `local`, `usable` and
+  `appsError` with `ghostex connectors executor status`. A local dashboard
+  address only works on the hub itself.
+- Hosted Executor uses the computer's shared CLI sign-in. Match the code on
+  executor.sh and select Model for approvals. Signing out of a hosted account
+  also signs out other users of this CLI. Local and hosted apps and provider
+  accounts are separate. Add them in Executor. Agents use Ghostex's
   `executor_*` tools, so Ghostex's cards and rules answer Executor's
   approvals. `ghostex connectors executor` shows the CLI's version, sign-in,
-  approval mode and apps; Ghostex needs Executor's model approval mode, the
-  default. Apps the old built-in Executor had are listed once, so you can add
+  approval mode and apps. Hosted accounts need Model approval mode. Apps the old built-in Executor had are listed once, so you can add
   them again in Executor; their data is deleted after 30 days or with Remove.
   Rules set for the old built-in Executor's tools were dropped when Ghostex
   moved to the CLI, so they don't carry over to an app of the same name.

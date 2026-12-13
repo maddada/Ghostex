@@ -278,6 +278,9 @@ impl ApprovalStore {
                 saved
                     .requests
                     .into_iter()
+                    // A restart cancels both Executor setup actions. Never trust an older daemon's
+                    // plain decision or a restored copy of a spent approval.
+                    .filter(|stored| !stored.request.action.is_executor_setup())
                     .map(|stored| (stored.request.id.clone(), stored))
                     .collect(),
             )),
@@ -300,7 +303,11 @@ impl ApprovalStore {
         };
         let mut saved = SavedRequests {
             version: 1,
-            requests: requests.values().cloned().collect(),
+            requests: requests
+                .values()
+                .filter(|stored| !stored.request.action.is_executor_setup())
+                .cloned()
+                .collect(),
         };
         saved
             .requests
@@ -537,6 +544,28 @@ impl ApprovalStore {
         own_ok: bool,
         understands: &[String],
     ) -> Result<ApprovalRequest, ApprovalError> {
+        self.decide(id, by, now_ms, own_ok, understands, None)
+    }
+
+    /// Only the live card whose signature the server verified may be approved this way.
+    pub(crate) fn approve_executor(
+        &self,
+        verified: &ApprovalRequest,
+        by: &Principal,
+        now_ms: u64,
+    ) -> Result<ApprovalRequest, ApprovalError> {
+        self.decide(&verified.id, by, now_ms, false, &[], Some(verified))
+    }
+
+    fn decide(
+        &self,
+        id: &str,
+        by: &Principal,
+        now_ms: u64,
+        own_ok: bool,
+        understands: &[String],
+        verified: Option<&ApprovalRequest>,
+    ) -> Result<ApprovalRequest, ApprovalError> {
         let mut requests = self.lock();
         self.sweep_and_save(&mut requests, now_ms);
         let stored = requests.get_mut(id).ok_or(ApprovalError::NotFound)?;
@@ -544,6 +573,15 @@ impl ApprovalStore {
             ApprovalStatus::Pending => {}
             ApprovalStatus::Expired => return Err(lapsed(stored)),
             other => return Err(ApprovalError::NotPending(other.clone())),
+        }
+        if stored.request.action.is_executor_setup() {
+            if verified != Some(&stored.request)
+                || !matches!(by, Principal::Owner { .. } | Principal::Device { .. })
+            {
+                return Err(ApprovalError::Mismatch);
+            }
+        } else if verified.is_some() {
+            return Err(ApprovalError::Mismatch);
         }
         if stored.requester == *by && !own_ok {
             return Err(ApprovalError::OwnRequest);
@@ -561,10 +599,32 @@ impl ApprovalStore {
             .take(8)
             .cloned()
             .collect();
-        stored.request.expires_at_ms = now_ms + APPROVED_TTL_MS;
+        let spend_by = now_ms + APPROVED_TTL_MS;
+        stored.request.expires_at_ms = if verified.is_some() {
+            stored.request.expires_at_ms.min(spend_by)
+        } else {
+            spend_by
+        };
         let approved = stored.request.clone();
         self.save(&requests);
         Ok(approved)
+    }
+
+    /// Withdraw just this caller's installation, including an unspent grant.
+    pub(crate) fn cancel_executor(
+        &self,
+        id: &str,
+        caller: &Principal,
+        now_ms: u64,
+    ) -> Result<ApprovalRequest, ApprovalError> {
+        {
+            let requests = self.lock();
+            let stored = requests.get(id).ok_or(ApprovalError::NotFound)?;
+            if !stored.request.action.is_executor_setup() || &stored.requester != caller {
+                return Err(ApprovalError::Mismatch);
+            }
+        }
+        self.deny(id, caller, now_ms)
     }
 
     /// Denying needs no signature: saying no only closes a door.
@@ -609,6 +669,9 @@ impl ApprovalStore {
             .get_mut(id)
             .filter(|stored| stored.open_to(caller))
             .ok_or(ApprovalError::NotFound)?;
+        if stored.request.action.is_executor_setup() && &stored.requester != caller {
+            return Err(ApprovalError::Mismatch);
+        }
         let lapsed_error = lapsed(stored);
         let request = &mut stored.request;
         if request.action != action.action

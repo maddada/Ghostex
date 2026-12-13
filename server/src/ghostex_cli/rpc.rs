@@ -365,7 +365,7 @@ pub(crate) fn where_to_approve(status: &Value) -> Option<String> {
 CDXC:Security 2026-11-08 WHY:
 An agent or the user's own terminal can only ask for a sensitive action (GitHub #495): gxserver answers `approvalRequired` and shows the request on the computer and phone. The CLI says so on stderr, waits for the answer (`--no-wait` returns at once), and repeats the same call with the approval id, which gxserver spends only on that exact change.
 */
-fn wait_for_approval(
+pub(super) fn wait_for_approval(
     target: &Target,
     message: &str,
     response: &Value,
@@ -384,6 +384,10 @@ fn wait_for_approval(
         .pointer("/approval/summary")
         .and_then(Value::as_str)
         .unwrap_or("this change");
+    let executor_setup = matches!(
+        response.pointer("/approval/action").and_then(Value::as_str),
+        Some("installExecutor" | "useLocalExecutor")
+    );
     let status = request_gxserver_envelope(
         target,
         crate::security::SECURITY_STATUS_ENDPOINT,
@@ -393,6 +397,7 @@ fn wait_for_approval(
     .ok()
     .and_then(|envelope| envelope.get("result").cloned());
     match status.as_ref().and_then(where_to_approve) {
+        _ if executor_setup => eprintln!("Waiting for the owner to approve in the Ghostex app on an owner computer. {summary} Ctrl+C only stops waiting."),
         Some(place) => eprintln!(
             "Waiting for your approval: {summary}. Approve it {place}, where it shows as a card while Ghostex is open. (Ctrl+C to stop waiting.)"
         ),
@@ -414,6 +419,16 @@ fn wait_for_approval(
             .unwrap_or_default();
         match status {
             "approved" => return Ok(id),
+            "denied" if executor_setup => {
+                return Err(CliError::Other(
+                    "The Executor request was denied or cancelled.".into(),
+                ))
+            }
+            "consumed" if executor_setup => {
+                return Err(CliError::Other(
+                    "This Executor request was already used. Check status.".into(),
+                ))
+            }
             "denied" => return Err(CliError::Other(format!("You denied this: {summary}."))),
             "expired" | "consumed" => {
                 return Err(CliError::Other(format!(

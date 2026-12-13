@@ -590,12 +590,15 @@ impl GhostexGpuiApp {
             crate::app::helpers::gpui_remote_machine_name_from_settings(machine)
                 .unwrap_or_else(|| machine.to_string())
         });
-        let require_presence = match machine_id.as_deref() {
-            None => super::plain::asks_presence_first(&Transport::Local),
-            Some(machine) => self
-                .gpui_remote_gxserver_request_target(machine)
-                .is_none_or(|target| super::plain::asks_presence_first(&Transport::Remote(target))),
-        };
+        let require_presence = request.action.is_executor_setup()
+            || match machine_id.as_deref() {
+                None => super::plain::asks_presence_first(&Transport::Local),
+                Some(machine) => self
+                    .gpui_remote_gxserver_request_target(machine)
+                    .is_none_or(|target| {
+                        super::plain::asks_presence_first(&Transport::Remote(target))
+                    }),
+            };
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id,

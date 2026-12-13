@@ -9,6 +9,8 @@ mod legacy;
 mod local;
 mod paths;
 mod relay;
+mod request;
+pub(crate) use request::request_setup;
 mod setup;
 mod signin;
 pub(crate) use setup::setup;

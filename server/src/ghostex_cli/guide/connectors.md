@@ -106,7 +106,36 @@ These stay yours, in Settings › Connectors (an agent opens it for you with
 - The Ask / Allow / Never rules for what agents may change (Rules).
 - Removing a connection, disconnecting an app or signing out.
 - Adding a service to a Claude login (Map), and claude.ai's own pages.
-- Executor's install, a self-hosted Executor and This computer (Executor).
+- A self-hosted Executor, This computer and installing Executor directly.
+
+### Local or hosted Executor from chat
+
+Use a chat running on the intended computer, even when viewing that chat on a
+Mac or phone. Run `ghostex connectors main` there first. Check the name,
+`serverId` and `thisComputer: true`. A different hub is refused. Never change the
+hub or sign out just to set this up.
+
+- For local apps, use `ghostex connectors executor setup --server-id <id> --local`.
+  The owner sees the name and ID on a one-time request. Approval selects that
+  computer's local Executor for every Ghostex workspace. It can start its
+  background service and fetch dependencies. It keeps any hosted sign-in.
+  No executor.sh login or hosted approval mode is needed.
+- If Executor 2 is missing, ask separately with
+  `ghostex connectors executor setup --server-id <id>` for installation only,
+  then repeat the local request. Never bypass a refusal.
+- Only if the user wants hosted executor.sh, use `--hosted`. Match the code
+  above chat and choose Model on executor.sh. If Local is pinned, only the
+  owner can stop local use. Never replace a failed local request with login.
+
+Keep the command running. Approve in the Ghostex app on an owner computer,
+using the device lock (the phone can't approve this yet). Deny declines.
+Requests expire after ten minutes. To withdraw, use
+`ghostex connectors executor setup --server-id <id> --cancel <request-id>`.
+
+Check `ghostex connectors executor status` for `local`, `usable` and `appsError`.
+Local apps and their provider accounts are separate from hosted ones. The
+dashboard at `127.0.0.1:4312` belongs to the hub. Opening that address on a
+different computer reaches the wrong machine. Do not expose or forward it.
 
 Send the user to Settings › Connectors instead of setting things up when they
 want to see everything at once, when a step above is theirs, or when a

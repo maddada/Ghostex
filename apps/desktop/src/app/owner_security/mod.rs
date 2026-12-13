@@ -21,6 +21,7 @@
 //! door's calls alone (pairing codes and Approve, [`door_token`]), which gxserver keeps from the
 //! token file once this computer has an owner device.
 
+mod executor_install;
 pub(crate) mod handover;
 pub(crate) mod plain;
 pub(crate) mod re_added;
@@ -2259,6 +2260,9 @@ pub(crate) fn approve_request(
     transport: &Transport,
     request: &ApprovalRequest,
 ) -> Result<(), String> {
+    if request.action.is_executor_setup() {
+        return executor_install::approve(transport, request);
+    }
     if let Some(answer) = plain::server_approvals(transport).filter(|answer| answer.plain) {
         return plain::approve_plain(transport, request, answer.require_presence);
     }
@@ -2436,6 +2440,9 @@ pub(crate) fn approve_own_call(transport: &Transport, status: u16, body: &str) -
     }
     let request: ApprovalRequest =
         serde_json::from_value(envelope.get("approval")?.clone()).ok()?;
+    if request.action.is_executor_setup() {
+        return None; // Only an explicit click on the approval card can start this.
+    }
     plain::note_own_request(&request.id);
     // One system prompt at a time, whatever asks: a second call meanwhile returns its answer.
     if PROMPT_OPEN

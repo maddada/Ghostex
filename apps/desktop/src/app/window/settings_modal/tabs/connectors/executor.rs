@@ -123,13 +123,24 @@ impl ConnectorsTab {
                 |page: &mut Self, _window, cx| page.executor_sign_out(cx),
                 cx,
             );
+            // CDXC:Connectors 2026-12-13 WHY: choosing Local may succeed even
+            // when its first dependency download fails. Never report it as ready then.
+            let (status, line) = if flag(executor, "usable") {
+                (
+                    ListItemStatus::Success,
+                    "Using local apps on the connectors computer. Stopping local use may restore a saved hosted account.",
+                )
+            } else {
+                (
+                    ListItemStatus::Warning,
+                    "Local Executor is selected but unavailable. Check the service on the connectors computer. Ghostex won’t switch to hosted apps.",
+                )
+            };
             return settings_list_item_wrapped_with_status(
                 p,
-                ListItemStatus::Success,
+                status,
                 title,
-                detail(
-                    "Using the Local Executor on this computer (executor serve), which has no sign-in. If agents get no Executor tools, check that it is running.",
-                ),
+                detail(line),
                 Some(stop),
             );
         }
@@ -222,7 +233,7 @@ impl ConnectorsTab {
         );
         let error = text(executor, "error");
         let line = if error.is_empty() {
-            "Not signed in. Agents get Executor's tools once you sign in, or pick This computer for a Local Executor (executor serve on this computer, no sign-in).".to_string()
+            "Choose This computer for local apps without signing in. Sign in connects to hosted executor.sh.".to_string()
         } else {
             error
         };
