@@ -14,7 +14,6 @@ use super::super::super::store::store_machine_gxserver_rpc;
 use super::editor::DETAIL_INSET;
 use super::list::list_item;
 use super::{AccountsTab, Pane};
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, Task, div, px,
@@ -294,76 +293,6 @@ impl AccountsTab {
         self.pending_hub_sign_in = None;
         self.select_pane(Pane::Hub(hub_id.clone()), cx);
         self.start_hub_oauth(hub_id, provider, cx);
-    }
-
-    /// The Hubs tab's Set up a hub row: always there, since the setup turns CLIProxyAPI on
-    /// itself; while a setup runs or after it ends, it says so.
-    pub(crate) fn render_hub_setup_entry(
-        &mut self,
-        p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let detail = match &self.hub_setup.status {
-            SetupStatus::Running => format!("Setting up the hub on {}…", self.hub_setup.target_name),
-            SetupStatus::Done => format!("The hub on {} is set up.", self.hub_setup.target_name),
-            SetupStatus::Failed(_) => format!("The setup on {} didn't finish.", self.hub_setup.target_name),
-            SetupStatus::Idle => "Ghostex installs CLIProxyAPI on this or a connected computer, or takes over the one running there, and connects your computers to it.".to_string(),
-        };
-        let label = match self.hub_setup.status {
-            SetupStatus::Idle => "Set up a hub",
-            _ => "Show the setup",
-        };
-        h_flex()
-            .id("accounts-hub-setup-entry")
-            .w_full()
-            .gap(px(12.0))
-            .px(px(14.0))
-            .py(px(12.0))
-            .items_center()
-            .rounded(px(MODAL_RADIUS_SECTION))
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .bg(hsla(p.raised))
-            .child(settings_icon(
-                "modals/settings/server.svg",
-                16.0,
-                p.foreground,
-            ))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(p.foreground))
-                            .child(ghostex_i18n::tr("Set up a CLIProxyAPI hub for me")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .line_height(px(16.0))
-                            .text_color(hsla(p.muted))
-                            .child(ghostex_i18n::tr(&detail).to_string()),
-                    ),
-            )
-            .child(settings_sized_button(
-                p,
-                "accounts-hub-setup-open",
-                label,
-                None,
-                None,
-                SizedButtonVariant::Primary,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.open_hub_setup(cx),
-                cx,
-            ))
-            .into_any_element()
     }
 
     /// The preview binary's Set up a hub states (preview.rs): before, while and after a setup.

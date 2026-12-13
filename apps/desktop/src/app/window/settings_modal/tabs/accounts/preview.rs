@@ -144,7 +144,12 @@ impl AccountsTab {
             "accounts-cliproxy-guide" => self.open_cliproxy_guide(window, cx),
             "accounts-hub-account" => self.pane = Some(Pane::HubAccount("hub-preview:a1".into())),
             "accounts-hub-add" => self.pane = Some(Pane::AddHub),
-            "accounts-hub-setup-entry" => self.view = AccountsView::Hubs,
+            // The Hubs tab with no hub yet: the CLIProxyAPI card folded, or open.
+            "accounts-cliproxy-setup" => self.view = AccountsView::Hubs,
+            "accounts-cliproxy-setup-open" => {
+                self.view = AccountsView::Hubs;
+                self.cliproxy_card_collapsed = false;
+            }
             "accounts-hub-setup" | "accounts-hub-setup-running" | "accounts-hub-setup-done" => {
                 self.preview_hub_setup(&state, cx);
                 self.pane = Some(Pane::SetUpHub);
