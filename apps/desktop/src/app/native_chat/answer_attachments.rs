@@ -128,13 +128,9 @@ impl NativeChatView {
         }
         let start = super::byte_offset_to_utf16_clamped(&text, range.start);
         let end = super::byte_offset_to_utf16_clamped(&text, range.end);
-        if let Some(result) = self.runtime.as_ref().and_then(|runtime| {
-            runtime.query(
-                "removeChatReference",
-                vec![json!(text), json!(start), json!(end)],
-                Duration::from_millis(500),
-            )
-        }) {
+        if let Some(result) =
+            super::clipboard::remove_chat_reference(&[json!(text), json!(start), json!(end)])
+        {
             self.apply_answer_edit(&active, &input, result, window, cx);
         }
     }

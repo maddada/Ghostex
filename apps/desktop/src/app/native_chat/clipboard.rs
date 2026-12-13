@@ -292,6 +292,14 @@ pub(super) fn insert_answer_attachments(
     serde_json::to_value(&edit).ok()
 }
 
+/// `removeChatReference(current, start, end)` as `{text, caret}`, computed in place for the same
+/// reason as [`insert_answer_attachments`]: a pill's remove must not do nothing while the chat
+/// host thread is busy.
+pub(super) fn remove_chat_reference(arguments: &[serde_json::Value]) -> Option<serde_json::Value> {
+    let edit = ghostex_gx_chat_core::query::chat_reference_removal(arguments)?;
+    serde_json::to_value(&edit).ok()
+}
+
 /// The uploading tiles of composer pastes, counted by the view itself.
 ///
 /// CDXC:Clipboard 2026-11-06 WHY: the tile used to wait for the chat host to count the paste
@@ -369,7 +377,10 @@ impl PasteTiles {
 
 #[cfg(test)]
 mod tests {
-    use super::{PasteTiles, SAVE_RETRY_DELAYS, insert_answer_attachments, with_retries};
+    use super::{
+        PasteTiles, SAVE_RETRY_DELAYS, insert_answer_attachments, remove_chat_reference,
+        with_retries,
+    };
     use serde_json::json;
     use std::cell::{Cell, RefCell};
 
@@ -418,6 +429,18 @@ mod tests {
             |_| -> std::future::Ready<()> { panic!("no wait expected") },
         ));
         assert_eq!(result, Ok(1));
+    }
+
+    #[test]
+    fn a_picture_reference_is_removed_without_the_chat_host() {
+        let text = "see [Image #1](/tmp/a.png) now";
+        let start = "see ".encode_utf16().count();
+        let end = "see [Image #1](/tmp/a.png)".encode_utf16().count();
+        let result =
+            remove_chat_reference(&[json!(text), json!(start), json!(end)]).expect("an edit");
+        let left = result["text"].as_str().expect("text");
+        assert!(!left.contains("/tmp/a.png"), "{left}");
+        assert!(result["caret"].as_u64().is_some());
     }
 
     #[test]
