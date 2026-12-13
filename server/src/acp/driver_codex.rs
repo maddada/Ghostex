@@ -918,6 +918,13 @@ struct CodexProcess {
     transport: Arc<CodexTransport>,
 }
 
+/// Only an operation on the conversation may bring it out of Codex's archive.
+#[derive(Clone, Copy)]
+enum OpenReason {
+    Maintenance,
+    Continue,
+}
+
 struct CodexSpawnConfig {
     prog: String,
     argv: Vec<String>,
@@ -1176,6 +1183,7 @@ fn restart_codex_until_settled(
             child_pid,
             active_transport,
             process_gen,
+            OpenReason::Continue,
         )?;
         if !state
             .lock()
@@ -1315,6 +1323,7 @@ fn spawn_and_init_codex(
     cfg: &CodexSpawnConfig,
     resume_thread_id: Option<&str>,
     fork_session: bool,
+    reason: OpenReason,
     approval_level: AcpApprovalLevel,
     use_cli_default: bool,
     read_only: bool,
@@ -1779,10 +1788,10 @@ fn spawn_and_init_codex(
             Value::Object(req_params)
         };
         let first = match transport.call(method, resume_params(), CODEX_RPC_TIMEOUT) {
-            // A thread archived in Codex (`codex archive`, or the Codex app) refuses resume and
-            // fork until it is unarchived; the user asked to continue it, so unarchive and retry
-            // once.
-            Err(err) if codex_thread_is_archived_error(&err) => {
+            Err(err)
+                if matches!(reason, OpenReason::Continue)
+                    && codex_thread_is_archived_error(&err) =>
+            {
                 match transport.call(
                     "thread/unarchive",
                     json!({ "threadId": resume_id }),
@@ -2202,6 +2211,7 @@ fn restart_codex_process(
     child_pid: &Arc<AtomicU32>,
     active_transport: &Arc<Mutex<Option<Arc<CodexTransport>>>>,
     process_gen: &Arc<AtomicU64>,
+    reason: OpenReason,
 ) -> Result<(), String> {
     let new_gen = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -2239,6 +2249,7 @@ fn restart_codex_process(
         cfg,
         resume_id.as_deref(),
         false,
+        reason,
         level,
         use_cli_default,
         read_only,
@@ -2359,10 +2370,9 @@ fn apply_codex_approval_level(
         s.approval_level = desired;
         s.use_cli_default = false;
         s.read_only = effective_read_only;
+        // Reconnecting clients can resend a preference before there is a writer.
         must_restart
-            || proc_opt.is_none()
-            || next_profile != s.active_profile
-            || s.fatal_error.is_some()
+            || (proc_opt.is_some() && (next_profile != s.active_profile || s.fatal_error.is_some()))
     };
 
     if need_reload {
@@ -2374,6 +2384,7 @@ fn apply_codex_approval_level(
             child_pid,
             active_transport,
             process_gen,
+            OpenReason::Maintenance,
         )?;
     }
     Ok(())
@@ -3535,6 +3546,7 @@ fn spawn_codex_stdout_reader(
     });
 }
 
+/// CDXC:AgentProviders 2026-12-13 WHY: Codex 0.177.3 holds an exclusive writer from thread/resume until its app-server exits, even when idle. Restoring the host to show history must neither block ChatGPT's Archive nor unarchive a thread. Send, steer and rewind open it on demand. Fresh sessions and explicit forks still need their new identity immediately.
 pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let cwd_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cwd_path.to_string_lossy().to_string();
@@ -3706,33 +3718,46 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let shutting_down = Arc::new(AtomicBool::new(false));
     let child_pid = Arc::new(AtomicU32::new(0));
     let active_transport: Arc<Mutex<Option<Arc<CodexTransport>>>> = Arc::new(Mutex::new(None));
-    let process_gen = Arc::new(AtomicU64::new(1));
+    // A restored host can answer state and preference requests from the saved identity.
+    // Keep generation one (including its sign-in check) for the first actual child.
+    let deferred = parsed
+        .resume_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && !parsed.fork_session);
+    let process_gen = Arc::new(AtomicU64::new(u64::from(deferred.is_none())));
 
-    let mut proc_opt = match spawn_and_init_codex(
-        &spawn_cfg,
-        parsed.resume_session_id.as_deref(),
-        parsed.fork_session,
-        initial_approval_level,
-        use_cli_default,
-        parsed.read_only,
-        init_profile,
-        &state,
-        &activity,
-        &child_pid,
-        &active_transport,
-        &process_gen,
-        1,
-    ) {
-        Ok(proc) => Some(proc),
-        Err(err) => {
-            eprintln!("{err}");
-            super::host::report_driver_startup_error(
-                endpoint.as_ref(),
-                spec.family,
-                &err,
-                super::startup_error::looks_like_auth_error(&err),
-            );
-            return 1;
+    let mut proc_opt = if let Some(id) = deferred {
+        state.lock().unwrap_or_else(|p| p.into_inner()).thread_id = Some(id.to_owned());
+        None
+    } else {
+        match spawn_and_init_codex(
+            &spawn_cfg,
+            parsed.resume_session_id.as_deref(),
+            parsed.fork_session,
+            OpenReason::Continue,
+            initial_approval_level,
+            use_cli_default,
+            parsed.read_only,
+            init_profile,
+            &state,
+            &activity,
+            &child_pid,
+            &active_transport,
+            &process_gen,
+            1,
+        ) {
+            Ok(proc) => Some(proc),
+            Err(err) => {
+                eprintln!("{err}");
+                super::host::report_driver_startup_error(
+                    endpoint.as_ref(),
+                    spec.family,
+                    &err,
+                    super::startup_error::looks_like_auth_error(&err),
+                );
+                return 1;
+            }
         }
     };
 
@@ -3826,6 +3851,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 &child_pid,
                 &active_transport,
                 &process_gen,
+                OpenReason::Maintenance,
             ) {
                 Ok(()) => {
                     println!(
@@ -3878,6 +3904,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     &child_pid,
                     &active_transport,
                     &process_gen,
+                    OpenReason::Maintenance,
                 ) {
                     eprintln!("[Codex Native] Failed to restart after stalled retries: {err}");
                 }
@@ -4027,6 +4054,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &child_pid,
                             &active_transport,
                             &process_gen,
+                            OpenReason::Maintenance,
                         ) {
                             eprintln!(
                                 "[Codex Native] Warning: could not restart Codex after stop: {err}"
@@ -4321,6 +4349,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 &child_pid,
                                 &active_transport,
                                 &process_gen,
+                                OpenReason::Maintenance,
                             ) {
                                 ep.ack(id, false, Value::Null, Some(&err));
                                 continue;
@@ -4472,6 +4501,20 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .map(str::trim)
                         .unwrap_or_default()
                         .to_string();
+                    if !message_id.is_empty() && proc_opt.is_none() {
+                        if let Err(err) = restart_codex_until_settled(
+                            &mut proc_opt,
+                            &spawn_cfg,
+                            &state,
+                            &activity,
+                            &child_pid,
+                            &active_transport,
+                            &process_gen,
+                        ) {
+                            ep.ack(id, false, Value::Null, Some(&err));
+                            continue;
+                        }
+                    }
                     let Some(proc) = proc_opt.as_ref().filter(|_| !message_id.is_empty()) else {
                         ep.ack(id, false, Value::Null, Some("REWIND_NOT_FOUND"));
                         continue;
@@ -4664,6 +4707,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 &child_pid,
                                 &active_transport,
                                 &process_gen,
+                                OpenReason::Maintenance,
                             ) {
                                 ep.ack(id, false, Value::Null, Some(&err));
                                 continue;

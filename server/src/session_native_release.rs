@@ -128,6 +128,12 @@ pub fn idle_since_ms(
     .max()
 }
 
+/// CDXC:SessionSleep 2026-12-13 WHY: Even idle, a Native Codex writer blocks Archive in
+/// other apps. Allow a minute for follow-ups. Visibility does not imply a write in progress.
+pub(crate) fn codex_writer_due(idle_since_ms: i64, now_ms: i64) -> bool {
+    now_ms - idle_since_ms >= MINUTE_MS
+}
+
 /// Whether a chat idle since `idle_since_ms` is due for release now.
 pub fn release_due(idle_since_ms: i64, shown: bool, memory_pressure: bool, now_ms: i64) -> bool {
     now_ms - idle_since_ms >= idle_minutes(shown, memory_pressure) * MINUTE_MS

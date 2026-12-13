@@ -73,11 +73,36 @@ pub(super) fn find(session_id: &str) -> Option<PathBuf> {
             return super::newest_file(entry.candidates.clone());
         }
     }
-    let candidates = homes
+    let mut candidates = homes
         .iter()
         .flat_map(|home| codex_transcript_paths(home, session_id, None))
         .filter(|path| path.is_file())
         .collect::<Vec<_>>();
+    // Archive moves a rollout out of sessions/. An old path must not turn a saved
+    // conversation into an empty draft on the next read or send.
+    if candidates.is_empty() {
+        for home in &homes {
+            let Ok(entries) = std::fs::read_dir(home.join("archived_sessions")) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                let Some(stem) = name.to_str().and_then(|n| {
+                    n.strip_suffix(".jsonl.zst")
+                        .or_else(|| n.strip_suffix(".jsonl"))
+                }) else {
+                    continue;
+                };
+                if crate::session_chat_successor::codex_rollout_session_id(stem).as_deref()
+                    == Some(session_id)
+                    && entry.file_type().is_ok_and(|t| t.is_file())
+                {
+                    candidates.extend(crate::codex_rollout_archive::readable_rollout(&path));
+                }
+            }
+        }
+    }
     let result = super::newest_file(candidates.clone());
     *cached = (candidates.len() <= MAX_CANDIDATES).then(|| LookupResult {
         fetched_at: Instant::now(),
