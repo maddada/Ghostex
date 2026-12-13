@@ -20,19 +20,13 @@ impl NativeChatView {
         self.async_answer_echo.error = error;
         if !paths.is_empty() {
             let current = input.read(cx).value().to_string();
-            let result = self.runtime.as_ref().and_then(|runtime| {
-                runtime.query(
-                    "insertAnswerAttachments",
-                    vec![
-                        json!(current),
-                        json!(paths),
-                        json!(original),
-                        json!(start),
-                        json!(end),
-                    ],
-                    Duration::from_millis(500),
-                )
-            });
+            let result = super::clipboard::insert_answer_attachments(&[
+                json!(current),
+                json!(paths),
+                json!(original),
+                json!(start),
+                json!(end),
+            ]);
             if let Some(result) = result {
                 self.apply_answer_edit(&key, &input, result, window, cx);
             } else {

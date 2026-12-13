@@ -16,7 +16,6 @@ use super::{clipboard::PasteInto, state::NativeChatView};
 use gpui::{App, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, Window};
 use gpui_component::input::TextareaState;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 /// The dictation target that names the Reply card's field (`DictationControl::target`); form box
 /// keys are `<form>:<slot>`, which this can never be.
@@ -122,19 +121,13 @@ impl NativeChatView {
             } else {
                 original.clone()
             };
-            let result = self.runtime.as_ref().and_then(|runtime| {
-                runtime.query(
-                    "insertAnswerAttachments",
-                    vec![
-                        json!(current),
-                        json!(paths),
-                        json!(original),
-                        json!(start),
-                        json!(end),
-                    ],
-                    Duration::from_millis(500),
-                )
-            });
+            let result = super::clipboard::insert_answer_attachments(&[
+                json!(current),
+                json!(paths),
+                json!(original),
+                json!(start),
+                json!(end),
+            ]);
             match result.as_ref().and_then(|result| {
                 Some((
                     result["text"].as_str()?.to_owned(),
