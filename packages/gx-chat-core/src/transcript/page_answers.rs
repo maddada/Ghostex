@@ -293,6 +293,54 @@ pub fn page_answers_in<'a>(
     found
 }
 
+impl super::presentation::ProjectionScope<'_> {
+    /// CDXC:SessionChat 2026-12-13 WHY:
+    /// A worker's Live page sends its answers straight to the worker. Its coordinator gets
+    /// the saved status in the resource index, often without a new transcript row. Both the
+    /// full and cached projections need that status before the next thumbnail retry.
+    pub(super) fn page_states(
+        &self,
+        answers: &[PageAnswers],
+    ) -> (Vec<String>, Vec<super::open_questions::Asker>) {
+        use super::open_questions::AskerKind;
+
+        let mut ids: Vec<&str> = answers
+            .iter()
+            .map(|answer| answer.page_id.as_str())
+            .collect();
+        if let Some(confirmed) = self.server_answered_pages {
+            for id in confirmed {
+                if !ids.iter().any(|known| known.eq_ignore_ascii_case(id)) {
+                    ids.push(id);
+                }
+            }
+        }
+        let mut known: std::collections::HashSet<_> = ids.iter().copied().collect();
+        let indexed = self.resource_index.map(|index| index.settled_pages());
+        let mut askers = Vec::with_capacity(self.askers.len());
+        for asker in &self.askers {
+            let page = asker.kind == AskerKind::Page;
+            // A draft count, a shared tag or a withdrawal cannot confirm a submission.
+            if page
+                && indexed.is_some_and(|pages| pages.get(&asker.id) == Some(&"answered"))
+                && known.insert(&asker.id)
+            {
+                ids.push(&asker.id);
+            }
+            let mut asker = asker.clone();
+            asker.answered = known.contains(asker.id.as_str())
+                || asker.answered_in_words()
+                || (page
+                    && self
+                        .server_answered_pages
+                        .is_some_and(|pages| pages.contains(&asker.id.to_ascii_lowercase())));
+            askers.push(asker);
+        }
+        let ids = ids.into_iter().map(str::to_owned).collect();
+        (ids, askers)
+    }
+}
+
 fn clip(text: String) -> String {
     if text.chars().count() <= MAX_VALUE_CHARS {
         return text;
