@@ -4551,9 +4551,15 @@ cliproxyapi on`, or from a computer connected to it in Settings > Remote with
 only the user can, so an agent asked to turn it on gives the user the command;
 nothing about it shows while it is off): Add account > CLIProxyAPI hub adds a CLIProxyAPI you run yourself, with its
 address, one of its client keys (`api-keys` in its config) and, optionally, its
-management key and a name. Ghostex stays hands-off: it never installs, starts or
-reconfigures CLIProxyAPI, and never copies your Claude Swap or Codex Swap logins
-into it. Both keys stay sealed on the computer and are never synced. With the
+management key and a name. To have Ghostex set the hub up instead, run
+`ghostex accounts hub setup --computer <name>` from a terminal (outside Ghostex
+or over SSH; agent sessions can't): it installs CLIProxyAPI on that computer and
+runs it as a background service, or takes over a hub already running there as
+one (its old config is kept beside it, it gets new keys, old client keys keep
+working), turns the extension on and adds the hub on both computers without
+printing a key; without `--computer` it sets the hub up on this computer. It
+listens on the computer's Tailscale address unless `--listen local`. Ghostex
+never copies your Claude Swap or Codex Swap logins into a hub. Both keys stay sealed on the computer and are never synced. With the
 management key, the hub's accounts show under it with usage bars, each one gets
 a usage meter at the bottom of the sidebar (Show usage in the sidebar in its
 pane turns it off), and **Add account** on the hub's pane lets you sign a Claude
@@ -4587,7 +4593,10 @@ and continues by itself. `ghostex accounts hub add --address <url>
 --client-key-file <path|->` adds a hub from a terminal on the computer that
 uses it, reading keys only from a file or standard input (for example piped
 over `ssh` from the hub), never from the command line; `ghostex accounts hub`
-lists hubs and their accounts, `update` and `remove` change them.
+lists hubs and their accounts, `update` and `remove` change them, and
+`ghostex accounts hub sign-in claude|codex [<hub>]` signs an account into a hub
+from the terminal (`--no-browser` prints the page to open anywhere and takes the
+address its last page ends on).
 `ghostex extensions builtin cliproxyapi off` turns it off again (saved hubs are
 kept). Setting: `cliProxyApiEnabled`.
 Each Codex login is its own account with its own name and settings, also when

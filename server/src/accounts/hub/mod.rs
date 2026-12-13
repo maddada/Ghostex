@@ -8,12 +8,16 @@
 //! User picked option B on the CLIProxyAPI page ("A, plus the hub's accounts"): the hub is a launch target and its accounts show with read-only meters, "and make the ui for it not show unless user picks to enable cliproxyapi in extensions (build in extension)". While the extension is off gxserver answers no hubs, refuses hub edits and hub launches, so no client can show any of it. Ghostex only points at a hub the user runs: it never installs or starts CLIProxyAPI, never copies Claude Swap or Codex Swap logins into it, never changes the hub's accounts and never redeems a Codex reset through it.
 //!
 //! CDXC:AgentProviders 2026-11-24 DECISION:
-//! Amended to allow one sign-in flow (`signin.rs`): when the user clicks Add account for a configured hub in Settings > Accounts, Ghostex on the browser's computer briefly listens on `127.0.0.1:54545` (Claude `/callback`) or `127.0.0.1:1455` (Codex `/auth/callback`), asks the hub's management API for the OAuth URL, catches the single callback, forwards code and state to `/v0/management/oauth-callback`, and refreshes the hub's account list. Ghostex still never installs, starts or reconfigures CLIProxyAPI, never copies Claude Swap or Codex Swap logins into it, never downloads/deletes/edits hub credentials, and never redeems a Codex reset through it.
+//! Amended to allow one sign-in flow (`signin.rs`): when the user clicks Add account for a configured hub in Settings > Accounts, Ghostex on the browser's computer briefly listens on `127.0.0.1:54545` (Claude `/callback`) or `127.0.0.1:1455` (Codex `/auth/callback`), asks the hub's management API for the OAuth URL, catches the single callback, forwards code and state to `/v0/management/oauth-callback`, and refreshes the hub's account list. Ghostex never copies Claude Swap or Codex Swap logins into it, never downloads/deletes/edits hub credentials, and never redeems a Codex reset through it.
+//!
+//! CDXC:AgentProviders 2026-12-13 DECISION:
+//! User (Q1479, after the "Share logins across computers" page): "im leaning towards just using cliproxyapi instead. i want to set it up but thro cli headlessly on remote machine". Asked whether this replaces "Ghostex never installs, starts or reconfigures CLIProxyAPI", they picked "Yes, Ghostex may set it up", only when they run the command themselves. `ghostex accounts hub setup [--computer <name>]` (setup/) installs CLIProxyAPI or takes over one already running, writes its config with new keys, runs it as a background service and connects the computers to it; agent sessions and Ghostex terminal panes are refused, as for hub add. The rest of the rules above still hold.
 //! SEE-ALSO: packages/settings-catalog/src/data/official_extensions.rs (`cliProxyApi`), server/src/accounts/endpoint.rs (`cliproxyHubs`), server/src/agents/launch_plan.rs (On the hub), server/src/accounts/recovery.rs (the wait), apps/desktop/src/app/window/settings_modal/tabs/accounts/hubs.rs.
 
 mod client;
 pub(crate) mod cooldown;
 pub(crate) mod launch;
+pub(crate) mod setup;
 pub(crate) mod sidebar;
 mod signin;
 mod store;

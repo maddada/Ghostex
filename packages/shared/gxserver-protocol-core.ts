@@ -148,6 +148,12 @@ export type GxserverEndpointPath =
    */
   | '/api/machineExtensions'
   /**
+   * Sets up or takes over a CLIProxyAPI hub on that computer for `ghostex accounts hub setup`
+   * (server/src/accounts/hub/setup/); only the owner's own terminal, or a computer the owner's app
+   * connected relaying the owner's own call, may.
+   */
+  | '/api/cliproxyHubSetup'
+  /**
    * CDXC:AgentProviders 2026-12-03 SEE-ALSO: Claude Code's auto memory and Codex's memories on
    * that computer (server/src/agent_memory.rs), for the Memory group in Settings > Agents.
    */

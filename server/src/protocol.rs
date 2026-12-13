@@ -1167,6 +1167,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // nobody out (every request reaches the router as a local one), so machine_extensions.rs
         // checks the caller (CDXC:Extensions 2026-11-21 and 2026-12-03 there).
         crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => remote_allowed(path),
+        // `ghostex accounts hub setup`: like machineExtensions above, reachable through a
+        // connected computer's relay; accounts/hub/setup/ checks the caller.
+        crate::accounts::hub::setup::ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
         // picked on another computer's app reads and writes Claude's and Codex's own settings files
         // here; like machineExtensions above, every request reaches the router as a local one, so

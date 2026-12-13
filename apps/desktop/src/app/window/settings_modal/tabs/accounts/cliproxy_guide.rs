@@ -544,6 +544,13 @@ impl AccountsTab {
             cx,
         );
 
+        let setup_cmd = self.copy_command_block(
+            p,
+            "cliproxy-guide-setup".into(),
+            "ghostex accounts hub setup --computer <name>",
+            cx,
+        );
+
         let body = vec![
             warning_box,
             step(vec![
@@ -554,6 +561,13 @@ impl AccountsTab {
                 paragraph(
                     "If you only have 1 to 2 accounts on 1 to 2 machines, Ghostex's built-in account management is simpler and needs no extra server.",
                 ),
+            ]),
+            step(vec![
+                heading("Or let Ghostex set it up"),
+                paragraph(
+                    "On Linux and macOS, run this in a terminal outside Ghostex, with the always-on machine's name as Settings > Remote shows it (leave out --computer to use this machine). It installs CLIProxyAPI there and keeps it running, or takes over the one already running, and connects both machines to it. Then skip to step 5, or sign accounts in from the terminal with ghostex accounts hub sign-in claude or codex.",
+                ),
+                setup_cmd,
             ]),
             step(vec![
                 heading("1. Install CLIProxyAPI on your always-on machine"),

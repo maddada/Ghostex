@@ -132,6 +132,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // CDXC:Extensions 2026-12-04 DECISION:
     // User decision Q453 ("Keep --computer, add the owner check"): a linked computer may switch CLIProxyAPI and GBots here through --computer, only when relayed from its owner. `ghostex extensions builtin <id> [on|off] --computer <name>`: anyone the relay lets through reads the switches; a `set` changes one only when the relay vouches it came from the user there and the owner's app connected that computer here (`app_connected` in registry.rs, `may_switch_with` in machine_extensions.rs). A server link from `ghostex computers add` is refused: its card only asked to link the two computers' agents.
     crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT,
+    // `ghostex accounts hub setup --computer <name>`: sets up or takes over a CLIProxyAPI hub
+    // there, under the same owner check as the switches above (accounts/hub/setup/).
+    crate::accounts::hub::setup::ENDPOINT,
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {
