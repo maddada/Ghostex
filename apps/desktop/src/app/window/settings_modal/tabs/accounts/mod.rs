@@ -22,6 +22,7 @@ mod details_usage;
 mod editor;
 mod guide;
 mod helper_tools;
+mod hub_setup;
 mod hubs;
 mod list;
 mod manager;
@@ -133,6 +134,10 @@ pub(crate) struct AccountsTab {
     pub(crate) hub_oauth_seq: u64,
     /// The hub account id whose inline Remove confirmation is open (`hubs.rs`).
     pub(crate) hub_account_remove: Option<String>,
+    /// Set up a hub (`hub_setup.rs`), kept while the pane is closed.
+    pub(crate) hub_setup: hub_setup::HubSetup,
+    /// A Sign in its result asked for, run once this computer's accounts list the hub.
+    pub(crate) pending_hub_sign_in: Option<hub_setup::PendingHubSignIn>,
     /// The machine whose accounts the page shows (the machine picker's pick); `None` is this
     /// computer. Changing it starts the page over on that machine.
     shown_machine: Option<String>,
@@ -177,6 +182,8 @@ pub(crate) enum Pane {
     AddUsage(&'static str),
     /// Add a CLIProxyAPI hub.
     AddHub,
+    /// Set up a CLIProxyAPI hub on this or a connected computer (`hub_setup.rs`).
+    SetUpHub,
     /// A saved CLIProxyAPI hub (its id).
     Hub(String),
     /// One account a hub pools (its row id), read only.
@@ -260,6 +267,8 @@ impl AccountsTab {
             hub_oauth: None,
             hub_oauth_seq: 0,
             hub_account_remove: None,
+            hub_setup: hub_setup::HubSetup::default(),
+            pending_hub_sign_in: None,
             commit_inputs: HashSet::new(),
             claude_ai_polling: false,
             pending_reconnect: None,
@@ -745,6 +754,7 @@ impl AccountsTab {
             | Pane::Add(provider) => providers.contains(provider),
             Pane::AddPick | Pane::AddUsage(_) | Pane::AddUsagePick => true,
             Pane::AddHub => data.hubs().is_some(),
+            Pane::SetUpHub => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
         };
@@ -914,6 +924,7 @@ impl Render for AccountsTab {
         self.sync_active(cx);
         self.apply_preview_state(window, cx);
         self.start_pending_reconnect(cx);
+        self.drive_pending_hub_sign_in(cx);
         let (p, search, searching) = {
             let store = self.store.read(cx);
             (

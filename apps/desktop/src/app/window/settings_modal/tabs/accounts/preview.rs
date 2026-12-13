@@ -144,6 +144,11 @@ impl AccountsTab {
             "accounts-cliproxy-guide" => self.open_cliproxy_guide(window, cx),
             "accounts-hub-account" => self.pane = Some(Pane::HubAccount("hub-preview:a1".into())),
             "accounts-hub-add" => self.pane = Some(Pane::AddHub),
+            "accounts-hub-setup-entry" => self.view = AccountsView::Hubs,
+            "accounts-hub-setup" | "accounts-hub-setup-running" | "accounts-hub-setup-done" => {
+                self.preview_hub_setup(&state, cx);
+                self.pane = Some(Pane::SetUpHub);
+            }
             "accounts-editor-actions" | "accounts-advanced" => {
                 self.pane = Some(Pane::Account("claude-1".into()));
                 self.preview_draft("claude-1", |draft| draft.advanced = true, cx);

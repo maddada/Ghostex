@@ -18,7 +18,7 @@ mod service;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -36,6 +36,31 @@ pub(crate) const ENDPOINT: &str = "/api/cliproxyHubSetup";
 const REFUSAL: &str = "Only you can set up a CLIProxyAPI hub: run ghostex accounts hub setup from a terminal outside Ghostex or over SSH, or from a computer connected to this one with --computer. Agent sessions and Ghostex terminal panes can't.";
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// What the running (or last) setup has done so far, for `action: "progress"`: Settings >
+/// Accounts shows it while the setup call is still open. Never holds a key.
+static PROGRESS: Mutex<String> = Mutex::new(String::new());
+
+/// Adds `text` as the setup's managed-tools log writes it: whole lines, or download chunks that
+/// redraw their line with `\r`.
+fn progress_text(text: &str) {
+    if let Ok(mut progress) = PROGRESS.lock() {
+        progress.push_str(text);
+    }
+}
+
+fn progress(line: &str) {
+    progress_text(&format!("{line}\n"));
+}
+
+/// The progress so far as lines, each as its last redraw left it.
+fn progress_lines() -> Vec<String> {
+    let text = PROGRESS.lock().map(|text| text.clone()).unwrap_or_default();
+    text.split('\n')
+        .filter_map(|line| line.rsplit('\r').find(|part| !part.trim().is_empty()))
+        .map(|line| line.trim().to_string())
+        .collect()
+}
 
 /// Clears [`RUNNING`] when the setup ends, however it ends.
 struct Running;
@@ -110,6 +135,12 @@ pub(crate) async fn dispatch(
             message: REFUSAL.to_string(),
         });
     }
+    if params.get("action").and_then(Value::as_str) == Some("progress") {
+        return Ok(json!({
+            "running": RUNNING.load(Ordering::SeqCst),
+            "lines": progress_lines(),
+        }));
+    }
     let options = Options::read(params)?;
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Err(DomainStateError::bad_request(
@@ -117,6 +148,10 @@ pub(crate) async fn dispatch(
         ));
     }
     let running = Running;
+    if let Ok(mut text) = PROGRESS.lock() {
+        text.clear();
+    }
+    progress("Turning on the CLIProxyAPI extension…");
     let from_another_computer = matches!(caller, Principal::Peer { .. });
     if let Err(error) = crate::machine_extensions::apply(state, CLI_PROXY_API, true).await {
         audit(crate::audit::Outcome::Failed(error.message.clone()));
@@ -238,11 +273,7 @@ fn set_up(
     options: &Options,
     from_another_computer: bool,
 ) -> Result<Value, String> {
-    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
-    let log = {
-        let lines = lines.clone();
-        Log::new(move |line| lines.lock().unwrap().push(line))
-    };
+    let log = Log::new(|text| progress_text(&text));
     let client_key = random_key();
     let management_key = random_key();
     let moved = match (&options.listen, options.port) {
@@ -252,6 +283,10 @@ fn set_up(
     let existing = service::find_existing();
     let (binary, version, config_path, adopted, backup, listen, note) = match existing {
         Some(existing) => {
+            log.line(&format!(
+                "Found a hub already running as {}; taking it over.",
+                existing.name
+            ));
             let text = std::fs::read_to_string(&existing.config).map_err(|error| {
                 format!(
                     "Found the hub service {}, but could not read its config {}: {error}",
@@ -273,7 +308,7 @@ fn set_up(
             let changed = config::adopt(&text, &client_key, &management_key, listen.as_ref())?;
             let backup = back_up(&existing.config)?;
             write_private(&existing.config, &changed)?;
-            log.line(&format!("Took over the hub service {}.", existing.name));
+            log.line("Saved a copy of its config and gave it new keys. Restarting it…");
             service::restart(&existing.name)?;
             let version = install::version_of(&existing.binary).unwrap_or_default();
             (
@@ -305,17 +340,21 @@ fn set_up(
                     listen.host, listen.port
                 ));
             }
+            log.line("No hub runs here yet; getting the newest CLIProxyAPI…");
             let (binary, version) = install::ensure(&log)?;
             write_private(
                 &config_path,
                 &config::fresh(&listen, &client_key, &management_key, &folder),
             )?;
+            log.line("Wrote its config. Starting it as a background service…");
             let note = service::install_and_start(&binary, &config_path)?;
             (binary, version, config_path, false, None, listen, note)
         }
     };
     let address = address_of(&listen);
+    log.line(&format!("Waiting for the hub to answer at {address}…"));
     wait_until_up(&address, &client_key)?;
+    log.line("The hub answers.");
     let accounts = super::client::auth_files(&address, &management_key)
         .map(|files| files.len())
         .unwrap_or(0);
@@ -332,7 +371,13 @@ fn set_up(
             "The hub listens on 127.0.0.1, so only this computer can reach it. Run setup again with --listen tailscale to reach it from your other computers.".into(),
         );
     }
-    let log_lines = lines.lock().unwrap().clone();
+    if connected_here {
+        log.line(&format!(
+            "Added it to the hub list on {}.",
+            crate::connected_computers::this_computer_name()
+        ));
+    }
+    let log_lines = progress_lines();
     Ok(json!({
         "computer": crate::connected_computers::this_computer_name(),
         "label": label,

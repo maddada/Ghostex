@@ -30,6 +30,10 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
         // Hub, GBots, CLIProxyAPI); its gxserver lets only the owner's apps flip them
         // (server/src/machine_extensions.rs).
         "/api/machineExtensions" => &["action", "id", "on"],
+        // Settings › Accounts' Set up a hub with that machine picked (tabs/accounts/hub_setup.rs):
+        // that computer sets up or takes over its own CLIProxyAPI hub
+        // (server/src/accounts/hub/setup/), which only the owner's apps may ask for.
+        "/api/cliproxyHubSetup" => &["action", "label", "listen", "connectHere"],
         // The Memory group in Settings › Agents with that machine picked (tabs/agents/memory.rs):
         // that computer's Claude and Codex memory settings (server/src/agent_memory.rs).
         "/api/agentMemory" => &["action", "agent", "on"],
@@ -171,6 +175,7 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                 matches!(key.as_str(), "fresh" | "includeDesktopControl")
                     || (matches!(path, "/api/machineExtensions" | "/api/agentMemory")
                         && key == "on")
+                    || (path == "/api/cliproxyHubSetup" && key == "connectHere")
                     || (accounts && ACCOUNT_SWITCHES.contains(&key.as_str()))
             }
             // Dictate's settings patch; gxserver checks every field and the overall size above
