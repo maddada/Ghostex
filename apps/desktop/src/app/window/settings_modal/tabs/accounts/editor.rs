@@ -398,6 +398,7 @@ impl AccountsTab {
             );
         }
         blocks.extend(self.detail_usage(p, account, window, cx));
+        blocks.extend(self.render_computers_section(p, account, cx));
         blocks.push(self.render_detail_rows(p, account, accounts, &draft, busy, hide, window, cx));
         v_flex()
             .id(SharedString::from(format!("account-{id}-detail")))

@@ -678,6 +678,32 @@ pub(crate) mod titlebar {
         pub(crate) fn account_display_name(account: &Value) -> String {
             account["name"].as_str().unwrap_or("").to_string()
         }
+
+        /// The usage pop-up's account: the preview shows names as they are.
+        pub(crate) fn popup_account(account: &Value) -> Value {
+            account.clone()
+        }
+
+        pub(crate) fn account_display_text(value: &str) -> String {
+            value.to_string()
+        }
+
+        /// app/titlebar/account_usage.rs's logos, from the same artwork.
+        pub(crate) fn account_logo_svg(codex: bool) -> &'static str {
+            if codex {
+                include_str!("../../../assets/account-usage/codex.svg")
+            } else {
+                ghostex_gx_core::agent_logo_svg("claude").expect("the Claude agent logo")
+            }
+        }
+
+        /// The preview's accounts are Claude and Codex only.
+        pub(crate) fn usage_only_icon(_provider: &str) -> std::sync::Arc<gpui::Image> {
+            std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Svg,
+                account_logo_svg(false).as_bytes().to_vec(),
+            ))
+        }
     }
 }
 
@@ -710,6 +736,29 @@ pub(crate) mod render {
 
 pub(crate) mod window {
     pub(crate) use crate::native_modal_kit;
+
+    /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
+    pub(crate) mod popup_frame {
+        use gpui::{AnyElement, IntoElement, ParentElement, Styled};
+
+        pub(crate) fn popup_open_frame_held<F>(
+            frame: F,
+            content: impl IntoElement,
+            held: bool,
+            _at_once: bool,
+            _reduce_motion: bool,
+        ) -> AnyElement
+        where
+            F: Styled + ParentElement + IntoElement + 'static,
+        {
+            let frame = frame.child(content);
+            if held {
+                frame.opacity(0.0).into_any_element()
+            } else {
+                frame.into_any_element()
+            }
+        }
+    }
     /// The kit's controls where the app's own window module re-exports them, for the Automate
     /// dialog's files (native_modal_demo/automation_dialog.rs).
     #[allow(unused_imports)]
