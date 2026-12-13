@@ -1566,9 +1566,8 @@ impl GhostexGpuiApp {
                                                     .overflow_hidden()
                                                     .whitespace_nowrap()
                                                     .text_ellipsis()
-                                                    .when(!order_value, |hint| {
-                                                        hint.text_size(px(11.0 * scale)).opacity(0.6)
-                                                    })
+                                                    .opacity(if order_value { 0.8 } else { 0.6 })
+                                                    .when(!order_value, |hint| hint.text_size(px(11.0 * scale)))
                                                     .child(suffix.to_owned()),
                                             )
                                         }),
