@@ -4225,11 +4225,11 @@ row and starts on its own default model,
 a **+** at the row's right end that opens Settings > Agents (on the phone, the
 computer's Agent CLIs) to install or turn on more, the models of the chosen tab (starred ones
 first, in alphabetical order, then the rest in their usual order),
-and along the bottom a button each for the reasoning level (brain), the context
-window (chart bars) and Fast mode (bolt). Clicking the context window or Fast
-mode button switches it; the reasoning button opens a short list to the side. A
-button the current model has no choice for is dimmed: reasoning and context
-window read Default, and Fast mode reads Off. Grok Build's fast model (Grok 4.7
+and a row of controls along the bottom. Use the brain to choose reasoning,
+the bolt to switch Fast mode and the map to switch Codex Plan mode. The chart
+bars appear only when you can switch context windows. When space is tight,
+the buttons keep their icons and drop the values. Hover to read a value.
+Unavailable reasoning and Fast controls stay dimmed. Grok Build's fast model (Grok 4.7
 Fast) is not its own row: pick Grok 4.7 and switch Fast mode on or off. Auto, where an agent offers it,
 sits at the top of that agent's list, below any starred models. A tab with more
 than six models (OpenCode and Pi, for example) has a search field above

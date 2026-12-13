@@ -1,6 +1,7 @@
 use super::super::window::ChatOptionMenuPanel;
+use super::footer::{BUTTON_PADDING, ICON_SIZE, VALUE_GAP, compact_buttons};
 use super::style::{
-    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, ERROR_HEIGHT, HINTS_HEIGHT, ITEM_RADIUS, LIST_HEIGHT,
+    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, ERROR_HEIGHT, HINTS_HEIGHT, ITEM_RADIUS, MIN_LIST_HEIGHT,
     Palette, ROW_GAP, SEARCH_HEIGHT, TRAIT_ROW_HEIGHT, button_lines,
 };
 use crate::app::helpers::ThrottledAnimationExt as _;
@@ -10,6 +11,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, svg, uniform_list,
 };
+use gpui_component::ElementExt as _;
 use gpui_component::input::Input;
 use serde_json::{Value, json};
 
@@ -422,6 +424,7 @@ impl ChatOptionMenuPanel {
         shake: f32,
         appearance: &ChatAppearance,
         palette: &Palette,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let scale = appearance.scale;
@@ -442,11 +445,16 @@ impl ChatOptionMenuPanel {
             .flex()
             .flex_col()
             .gap(px(BUTTON_GAP * scale));
+        let tops = &self.model_menu.as_ref()?.button_tops;
+        tops.borrow_mut()
+            .resize(traits.len(), gpui::Pixels::default());
         let per_line = button_lines(traits.len()).1.max(1);
         for (line, settings) in traits.chunks(per_line).enumerate() {
+            let compact = compact_buttons(settings, appearance, window);
             let mut buttons = div().flex().gap(px(BUTTON_GAP * scale));
             for (offset, setting) in settings.iter().enumerate() {
                 let index = line * per_line + offset;
+                let icon_only = compact[offset];
                 let disabled = setting["disabled"] == true || view["disabled"] == true;
                 let label = setting["label"].as_str().unwrap_or_default().to_owned();
                 let value = setting["valueLabel"]
@@ -457,6 +465,7 @@ impl ChatOptionMenuPanel {
                     Some("reasoning") => Some("titlebar/brain.svg"),
                     Some("context") => Some("titlebar/chart-bar.svg"),
                     Some("fast") => Some("titlebar/bolt.svg"),
+                    Some("plan") => Some("titlebar/map.svg"),
                     Some("account") => Some("titlebar/user.svg"),
                     _ => None,
                 };
@@ -464,9 +473,8 @@ impl ChatOptionMenuPanel {
                     .as_str()
                     .and_then(super::keys::button_letter);
                 let shaking = setting["id"] == "effort" && shake != 0.0;
-                // Fast mode reads as a switch: lit in the pill's marker tone when on, dimmed when off.
-                let fast = setting["icon"] == "fast";
-                let on = fast
+                let switch = matches!(setting["icon"].as_str(), Some("fast" | "plan"));
+                let on = switch
                     && setting["choices"].as_array().is_some_and(|choices| {
                         choices
                             .iter()
@@ -474,7 +482,7 @@ impl ChatOptionMenuPanel {
                     });
                 let tone = if on {
                     palette.on
-                } else if fast {
+                } else if switch {
                     palette.muted
                 } else {
                     palette.text
@@ -487,7 +495,7 @@ impl ChatOptionMenuPanel {
                     (false, Some(letter)) => format!("{label}: {value}, shortcut {letter}"),
                     (false, None) => format!("{label}: {value}"),
                 };
-                let tooltip = if value.is_empty() || letter.is_some() {
+                let tooltip = if value.is_empty() || (letter.is_some() && !icon_only) {
                     label.clone()
                 } else {
                     format!("{label}: {value}")
@@ -501,14 +509,18 @@ impl ChatOptionMenuPanel {
                 };
                 let wraps = hint.is_some();
                 // CDXC:SessionChat 2026-09-24 DECISION:
-                // User: the footer's values ("Default", "Medium") must not be cut short. Reasoning, Context Window and Fast keep their full width and grow into the spare room; only the Account button and labelled option buttons give way and truncate.
+                // Keep these values whole. The compact version uses the icon alone.
                 let keeps_width = matches!(
                     setting["icon"].as_str(),
-                    Some("reasoning" | "context" | "fast")
+                    Some("reasoning" | "context" | "fast" | "plan")
                 );
+                let button_tops = tops.clone();
                 buttons = buttons.child(
                     div()
                         .id(("model-menu-setting", index))
+                        .on_prepaint(move |bounds, _, _| {
+                            button_tops.borrow_mut()[index] = bounds.top();
+                        })
                         .role(gpui::Role::MenuItem)
                         .aria_label(spoken)
                         .aria_expanded(open == Some(index))
@@ -521,14 +533,15 @@ impl ChatOptionMenuPanel {
                             }
                         })
                         .h(px(TRAIT_ROW_HEIGHT * scale))
-                        .px(px(6.0 * scale))
+                        .px(px(if icon_only { 2.5 } else { BUTTON_PADDING } * scale))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap(px(6.0 * scale))
+                        .gap(px(VALUE_GAP * scale))
                         .rounded(px(ITEM_RADIUS * scale))
                         .text_size(px(12.0 * scale))
                         .opacity(if disabled { 0.42 } else { 1.0 })
+                        .when(on, |button| button.bg(palette.on.opacity(0.14)))
                         .when(lit, |button| button.bg(palette.ink(0.11)))
                         .when(shaking, |button| button.relative().left(px(shake * scale)))
                         // CDXC:SessionChat 2026-12-12 DECISION: User (W406, Q1466) picked "Key cap after the label" for the Reasoning, Context and Fast tooltips, noting "remove the word \": High\"": the tooltip names the button ("Reasoning") with its hotkey as the app's key cap on the right, and no value, which the button already shows.
@@ -577,10 +590,21 @@ impl ChatOptionMenuPanel {
                                     .child(
                                         svg()
                                             .path(path)
-                                            .size(px(14.0 * scale))
+                                            .size(px(ICON_SIZE * scale))
                                             .text_color(if on { palette.on } else { palette.muted })
-                                            .when(fast && !on, |icon| icon.opacity(0.6)),
+                                            .when(switch && !on, |icon| icon.opacity(0.6)),
                                     )
+                                    .when(on && icon_only, |icon| {
+                                        icon.child(
+                                            svg()
+                                                .absolute()
+                                                .right(px(-5.0 * scale))
+                                                .bottom(px(-5.0 * scale))
+                                                .path("titlebar/check.svg")
+                                                .size(px(9.0 * scale))
+                                                .text_color(palette.on),
+                                        )
+                                    })
                                     // CDXC:SessionChat 2026-12-12 DECISION: User (W406, on the R / C / F circles): "don't show the R letter on the button itself please just show it in the tooltip when hovering. and remove empty space between icon and text". The buttons draw no hotkey letter and keep only the usual gap between icon and value; the letter is named in the button's tooltip only.
                                     .when(hint.is_some(), |icon| {
                                         icon.child(
@@ -601,7 +625,9 @@ impl ChatOptionMenuPanel {
                                     .child(label.clone()),
                             ),
                         })
-                        .child(div().min_w_0().truncate().text_color(tone).child(value)),
+                        .when(!icon_only && !value.is_empty(), |button| {
+                            button.child(div().min_w_0().truncate().text_color(tone).child(value))
+                        }),
                 );
             }
             tray = tray.child(buttons);
@@ -867,14 +893,11 @@ impl ChatOptionMenuPanel {
         let count = state.rows().len();
         let fold = state.fold_stop();
         let split = state.fold_split();
-        // The list's room: the card's list area less its padding and, while it is shut, the
-        // Legacy models row pinned under it.
         let pinned_fold = state.has_fold() && split.is_none();
-        let list_room = LIST_HEIGHT - 8.0 - if pinned_fold { 28.0 } else { 0.0 };
         let list = if count == 0 {
             div()
                 .px(px(8.0 * scale))
-                .py(px(24.0 * scale))
+                .py(px(6.0 * scale))
                 .text_size(px(12.0 * scale))
                 .text_color(palette.muted)
                 .text_center()
@@ -936,10 +959,8 @@ impl ChatOptionMenuPanel {
                         .collect()
                 }),
             )
-            // Its height is its rows' (or the room it is given, when they do not fit).
-            .with_sizing_behavior(gpui::ListSizingBehavior::Infer)
-            .w_full()
-            .max_h(px(list_room * scale))
+            .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
+            .size_full()
             .px(px(4.0 * scale))
             .track_scroll(&scroll)
             .into_any_element()
@@ -959,6 +980,8 @@ impl ChatOptionMenuPanel {
             .border_color(palette.border)
             .bg(palette.surface)
             .overflow_hidden()
+            // Only scroll the card itself if even one model and the fixed controls cannot fit.
+            .overflow_y_scroll()
             .font_family(appearance.font.clone())
             .text_color(palette.text)
             .text_size(px(13.0 * scale))
@@ -1042,8 +1065,10 @@ impl ChatOptionMenuPanel {
             })
             .child(
                 div()
-                    .flex_shrink_0()
-                    .h(px(LIST_HEIGHT * scale))
+                    // The popup may be shorter than requested. Keep the footer in view by
+                    // giving the scrolling models only the room left by the other rows.
+                    .flex_1()
+                    .min_h(px(MIN_LIST_HEIGHT * scale))
                     .py(px(4.0 * scale))
                     .bg(palette.ink(0.02))
                     // Picks wait while the agent cannot take one; the rows say so by dimming.
@@ -1052,7 +1077,7 @@ impl ChatOptionMenuPanel {
                     .flex_col()
                     // CDXC:AgentModelCatalog 2026-11-12 DECISION:
                     // User: "please align legacy models item to the bottom of the picker always". The shut Legacy models row is pinned to the bottom of the list's room, right above the footer buttons, however short the list; the models scroll above it. Opened, it stays the last thing after the current models and its models are listed under it (the list draws it then, above).
-                    .child(div().flex_1().min_h_0().child(list))
+                    .child(div().flex_1().min_h_0().overflow_hidden().child(list))
                     .when(pinned_fold, |area| {
                         let legacy = view["legacy"].as_object().cloned().unwrap_or_default();
                         let index = fold.unwrap_or(count);
@@ -1073,18 +1098,24 @@ impl ChatOptionMenuPanel {
                 shake,
                 &appearance,
                 &palette,
+                window,
                 cx,
             ))
             .child(match degraded_note {
                 Some(note) => render_degraded_note(note, &appearance, &palette),
-                None => render_key_hints(effort_keys, &appearance, &palette),
+                None => render_key_hints(
+                    effort_keys,
+                    window.viewport_size().width < px(CARD_WIDTH * scale),
+                    &appearance,
+                    &palette,
+                ),
             })
             .into_any_element()
     }
 }
 
 /// A coordinator picker's quiet note, in the key reminder's place along the card's bottom edge
-/// (same height, so the card never moves), while the highlighted pick may give a degraded
+/// while the highlighted pick may give a degraded
 /// experience.
 ///
 /// CDXC:Coordinators 2026-11-18 DECISION: GitHub #665, user: "let's just show a warning in the model picker if it's a low end model ... just say you might get degraded experience that's all". A small amber mark and muted words, never red and never a dialog. SEE-ALSO: gx-protocol `coordinator_model_may_degrade` (the rule).
@@ -1097,7 +1128,8 @@ fn render_degraded_note(
     div()
         .id("model-menu-degraded-note")
         .flex_shrink_0()
-        .h(px(HINTS_HEIGHT * scale))
+        .min_h(px(HINTS_HEIGHT * scale))
+        .py(px(3.0 * scale))
         .px(px(10.0 * scale))
         .border_t_1()
         .border_color(palette.ink(0.08))
@@ -1123,9 +1155,11 @@ fn render_degraded_note(
 /// CDXC:SessionChat 2026-12-12 DECISION: User (W406): "remove \"default and session\" hotkeys from being mentioned here in the model picker please". Enter and Option+Enter are not listed; they still work (Enter picks the way Settings > Chat > Picking a model says, Option+Enter does the other), as do click and right-click.
 fn render_key_hints(
     effort_keys: bool,
+    narrow: bool,
     appearance: &ChatAppearance,
     palette: &Palette,
 ) -> AnyElement {
+    // A narrow card can wrap the shortcuts. Let the list give up room for the extra line.
     let hints: [(&str, &str); 4] = [
         ("↑↓", "model"),
         ("←→", "effort"),
@@ -1135,8 +1169,9 @@ fn render_key_hints(
     let scale = appearance.scale;
     div()
         .flex_shrink_0()
-        .h(px(HINTS_HEIGHT * scale))
-        .px(px(10.0 * scale))
+        .min_h(px(HINTS_HEIGHT * scale))
+        .py(px(3.0 * scale))
+        .px(px(if narrow { 5.0 } else { 10.0 } * scale))
         .border_t_1()
         .border_color(palette.ink(0.08))
         .flex()
@@ -1144,7 +1179,7 @@ fn render_key_hints(
         .items_center()
         .content_center()
         .justify_center()
-        .gap_x(px(12.0 * scale))
+        .gap_x(px(if narrow { 8.0 } else { 12.0 } * scale))
         .gap_y(px(2.0 * scale))
         .text_size(px(11.0 * scale))
         .text_color(palette.muted)

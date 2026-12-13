@@ -658,17 +658,25 @@ impl ChatOptionMenu {
                 return;
             }
         };
-        let height = px((metrics.chrome()
+        let preferred_height = px((metrics.chrome()
             + heights.iter().sum::<f32>()
             + metrics.gap * (rows.len().saturating_sub(1)) as f32)
-            * scale)
-        .min(available.size.height - px(24.0 * scale));
+            * scale);
+        let height = preferred_height.min(available.size.height - px(24.0 * scale));
         let margin = px(12.0 * scale);
         // A composer menu that opens upward keeps to the room above its trigger, so a tall one
         // (the Approvals menu with a long command) scrolls inside instead of dropping over the
         // chat box and its pills. Only when that room is too small does it open below.
         let room_above = anchor.top() - px(4.0 * scale) - (available.top() + margin);
-        let height = if side.is_some() && room_above >= px(MIN_ROOM_ABOVE * scale) {
+        // A model picker needs room for its fixed rows plus at least one model. If the
+        // space above the composer is smaller, use the same placement as other short panes.
+        let min_room = if rows.first().is_some_and(|row| row["modelMenu"].is_object()) {
+            (preferred_height - px(super::model_menu::LIST_SHRINK * scale))
+                .max(px(MIN_ROOM_ABOVE * scale))
+        } else {
+            px(MIN_ROOM_ABOVE * scale)
+        };
+        let height = if side.is_some() && room_above >= min_room {
             height.min(room_above)
         } else {
             height

@@ -86,7 +86,7 @@ pub struct ModelMenuTrait {
     pub value_label: Option<String>,
     pub disabled: Option<bool>,
     pub choices: Vec<ModelMenuTraitChoice>,
-    /// The glyph drawn beside the value: `reasoning`, `context` or `fast`.
+    /// The glyph drawn beside the value: `reasoning`, `context`, `fast` or `plan`.
     pub icon: Option<&'static str>,
     /// Present when the button has at most two values: the one a click moves to.
     pub toggle: Option<(String, bool)>,
@@ -144,12 +144,9 @@ fn trait_icon(id: &str) -> Option<&'static str> {
     }
 }
 
-/// CDXC:SessionChat 2026-09-22 DECISION:
-/// User: "always show the 3 bottom buttons in all cases, make them disabled when they don't make
-/// sense and say Default for options that don't have options, or N/A where makes sense."
-/// A model with one reasoning level or one context window runs on its default, so those read
-/// Default; an agent or model without a fast mode reads Off (the user asked for Off rather than
-/// N/A on 2026-09-22, which supersedes the N/A this comment carried).
+/// CDXC:SessionChat 2026-12-13 DECISION:
+/// Q1589: "if context can't be changed please don't show it". This supersedes the 2026-09-22
+/// always-visible rule for Context only. Reasoning and Fast still show their disabled defaults.
 fn unavailable(id: &str, label: &str, value_label: &str) -> ModelMenuTrait {
     ModelMenuTrait {
         id: id.to_string(),
@@ -179,7 +176,7 @@ fn as_button(mut trait_row: ModelMenuTrait) -> ModelMenuTrait {
     } else {
         None
     };
-    trait_row.icon = trait_icon(&trait_row.id);
+    trait_row.icon = trait_row.icon.or_else(|| trait_icon(&trait_row.id));
     trait_row.toggle = next;
     trait_row
 }
@@ -232,7 +229,13 @@ fn option(
                         exit_plan: Some(*exit_plan),
                     },
                 ],
-                icon: None,
+                // The terminal and native Codex Plan toggles use different option ids.
+                // A permission menu may also be called mode, but is a list, not a toggle.
+                icon: matches!(
+                    descriptor.id.as_str(),
+                    "mode" | crate::menus::option_menu::NATIVE_PLAN_MODE_ID
+                )
+                .then_some("plan"),
                 toggle: None,
                 hint: None,
             })
@@ -309,8 +312,8 @@ pub fn model_menu_traits(
             .and_then(|index| option(&others[index], catalog))
             .unwrap_or_else(|| unavailable("effort", "Reasoning", "Default")),
     );
-    traits.push(match entry {
-        Some(entry) if !entry.variants.is_empty() => ModelMenuTrait {
+    if let Some(entry) = entry.filter(|entry| entry.variants.len() > 1) {
+        traits.push(ModelMenuTrait {
             id: "context".to_string(),
             label: "Context Window".to_string(),
             value_label: entry
@@ -333,9 +336,8 @@ pub fn model_menu_traits(
             icon: None,
             toggle: None,
             hint: None,
-        },
-        _ => unavailable("context", "Context Window", "Default"),
-    });
+        });
+    }
     traits.push(
         fast.and_then(|index| option(&others[index], catalog))
             .unwrap_or_else(|| {
