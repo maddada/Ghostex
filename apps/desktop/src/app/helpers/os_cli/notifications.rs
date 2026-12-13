@@ -410,6 +410,13 @@ pub(crate) fn gpui_deliver_macos_session_attention_notification(
     let Ok(title) = std::ffi::CString::new(candidate.title.as_str()) else {
         return GpuiMacOSNotificationDeliveryResult::Failed;
     };
+    let subtitle = match candidate.subtitle.as_deref() {
+        Some(value) => match std::ffi::CString::new(value) {
+            Ok(value) => Some(value),
+            Err(_) => return GpuiMacOSNotificationDeliveryResult::Failed,
+        },
+        None => None,
+    };
     let Ok(body) = std::ffi::CString::new(candidate.body.as_str()) else {
         return GpuiMacOSNotificationDeliveryResult::Failed;
     };
@@ -424,6 +431,9 @@ pub(crate) fn gpui_deliver_macos_session_attention_notification(
         GhostexGpuiDeliverSessionAttentionNotification(
             session_id.as_ptr(),
             title.as_ptr(),
+            subtitle
+                .as_ref()
+                .map_or(std::ptr::null(), |value| value.as_ptr()),
             body.as_ptr(),
             icon_data_url
                 .as_ref()
@@ -475,10 +485,19 @@ pub(crate) fn gpui_show_linux_session_attention_notification(
     candidate: GpuiSessionAttentionNotificationCandidate,
     cx: &gpui::App,
 ) {
+    let body = match candidate
+        .subtitle
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(subtitle) => format!("{subtitle}\n{}", candidate.body),
+        None => candidate.body,
+    };
     cx.show_system_notification(gpui::SystemNotification {
         tag: candidate.session_id.into(),
         title: candidate.title.into(),
-        body: candidate.body.into(),
+        body: body.into(),
         actions: Vec::new(),
     });
 }

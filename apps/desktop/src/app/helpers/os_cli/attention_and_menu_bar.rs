@@ -15,6 +15,7 @@ pub(crate) struct GpuiSessionAttentionNotificationCandidate {
     pub(crate) body: String,
     pub(crate) icon_data_url: Option<String>,
     pub(crate) session_id: String,
+    pub(crate) subtitle: Option<String>,
     pub(crate) title: String,
 }
 
@@ -107,11 +108,34 @@ pub(crate) fn gpui_session_attention_notification_candidates(
                 },
                 icon_data_url: project.icon_data_url.clone(),
                 session_id: session.session_id.clone(),
+                subtitle: None,
                 title: session.title.clone(),
             });
         }
     }
     candidates
+}
+
+/// Applies an agent's final reply excerpt to a session attention notification candidate
+/// (GitHub #1609): moves the project label into `subtitle` and places the plain-text excerpt in
+/// `body` so macOS "Show previews" hides it normally when previews are disabled. When no excerpt
+/// is available, leaves the candidate unchanged (project label in `body`, no `subtitle`).
+pub(crate) fn apply_reply_preview_to_attention_candidate(
+    candidate: &mut GpuiSessionAttentionNotificationCandidate,
+    reply_preview: Option<&str>,
+) {
+    let Some(preview) = reply_preview
+        .map(|text| text.replace('\0', ""))
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+    else {
+        return;
+    };
+    let project_label = candidate.body.trim();
+    if !project_label.is_empty() && candidate.subtitle.is_none() {
+        candidate.subtitle = Some(project_label.to_string());
+    }
+    candidate.body = preview;
 }
 
 /// CDXC:Tray 2026-12-06 DECISION: user picked a helper program gxserver starts and stops for the
@@ -258,4 +282,45 @@ pub(crate) fn gpui_macos_named_app_exists(app_name: &str) -> bool {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn gpui_macos_named_app_exists(_app_name: &str) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_reply_preview_moves_project_to_subtitle_and_sets_body() {
+        let mut candidate = GpuiSessionAttentionNotificationCandidate {
+            body: "No project".to_string(),
+            icon_data_url: None,
+            session_id: "s1".to_string(),
+            subtitle: None,
+            title: "Fix login redirect".to_string(),
+        };
+        apply_reply_preview_to_attention_candidate(
+            &mut candidate,
+            Some("Fixed the redirect check.\nAll tests pass."),
+        );
+        assert_eq!(candidate.title, "Fix login redirect");
+        assert_eq!(candidate.subtitle.as_deref(), Some("No project"));
+        assert_eq!(candidate.body, "Fixed the redirect check.\nAll tests pass.");
+    }
+
+    #[test]
+    fn apply_reply_preview_keeps_project_body_when_preview_absent_or_blank() {
+        let mut candidate = GpuiSessionAttentionNotificationCandidate {
+            body: "Ghostex".to_string(),
+            icon_data_url: None,
+            session_id: "s1".to_string(),
+            subtitle: None,
+            title: "Build check".to_string(),
+        };
+        apply_reply_preview_to_attention_candidate(&mut candidate, None);
+        assert_eq!(candidate.subtitle, None);
+        assert_eq!(candidate.body, "Ghostex");
+
+        apply_reply_preview_to_attention_candidate(&mut candidate, Some("  \0 \n "));
+        assert_eq!(candidate.subtitle, None);
+        assert_eq!(candidate.body, "Ghostex");
+    }
 }

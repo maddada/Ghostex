@@ -86,6 +86,8 @@ export interface GxserverPresentationAttentionState {
   handoverNeedsYou?: boolean;
   /** gxserver's verdict on whether this attention alerts (packages/gx-core/src/alert_rule.rs); absent on an older daemon. */
   alerts?: boolean;
+  /** Short plain-text excerpt of the agent's final reply for desktop completion banners (GitHub #1609); absent on an older daemon. */
+  replyPreview?: string;
 }
 
 export interface GxserverPresentationSessionActions {

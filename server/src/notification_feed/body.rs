@@ -86,7 +86,7 @@ pub(crate) fn newest_reply_markdown(session: &Value) -> Option<String> {
     let (message, text) = messages
         .iter()
         .rev()
-        .filter(|message| !message.queued)
+        .filter(|message| !message.queued && message.role != SessionChatRole::System)
         .map(|message| (message, text_of(message)))
         .find(|(_, text)| !text.is_empty())?;
     (message.role == SessionChatRole::Assistant).then_some(text)

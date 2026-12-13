@@ -67,6 +67,12 @@ impl GhostexGpuiApp {
             crate::app::gx_store::system_notification_session(&candidate.session_id)
                 .is_none_or(|session| self.gx_store_attention_alerts(&session, cx))
         });
+        for candidate in &mut attention_notifications {
+            let preview = crate::app::gx_store::system_notification_session(&candidate.session_id)
+                .and_then(|session| self.gx_store.core.presentation().session(&session))
+                .and_then(|row| row.attention.as_ref()?.reply_preview.clone());
+            apply_reply_preview_to_attention_candidate(candidate, preview.as_deref());
+        }
         self.sidebar_session_status_indicators_snapshot_seen = true;
         self.sidebar_session_status_indicators = next_state;
         self.apply_gpui_menu_bar_status_item_state();

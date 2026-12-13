@@ -634,14 +634,19 @@ int32_t GhostexGpuiDeliverSettingsTestNotification(void) {
 }
 
 int32_t GhostexGpuiDeliverSessionAttentionNotification(
-    const char *sessionId, const char *title, const char *body,
-    const char *iconDataUrl) {
+    const char *sessionId, const char *title, const char *subtitle,
+    const char *body, const char *iconDataUrl) {
   /*
    CDXC:Notifications 2026-06-26-06:56:
    Real GPUI session attention notifications use UserNotifications directly from
-   the sanitized Rust status model. Content is limited to bounded session title
-   and project-title-or-Ghostex body, sound remains nil, and the click payload
-   is only the bounded session id used by the existing sidebar focus route.
+   the sanitized Rust status model. Sound remains nil, and the click payload is
+   only the bounded session id used by the existing sidebar focus route.
+
+   CDXC:Notifications 2026-12-13:
+   GitHub #1609: completion banners keep the chat title in `content.title`, put
+   the project label in `content.subtitle` when present, and place the
+   plain-text reply excerpt in `content.body` so macOS "Show previews" hides it
+   automatically when previews are off.
 
    CDXC:Notifications 2026-06-26-07:22:
    The optional project icon is part of the same sanitized attention candidate
@@ -681,6 +686,11 @@ int32_t GhostexGpuiDeliverSessionAttentionNotification(
   content.title = GhostexGpuiTrimmedNotificationString(
       GhostexGpuiNotificationStringFromCString(title),
       @"Session needs attention");
+  NSString *notificationSubtitle = GhostexGpuiTrimmedNotificationString(
+      GhostexGpuiNotificationStringFromCString(subtitle), @"");
+  if (notificationSubtitle.length > 0) {
+    content.subtitle = notificationSubtitle;
+  }
   content.body = GhostexGpuiTrimmedNotificationString(
       GhostexGpuiNotificationStringFromCString(body), @"Ghostex");
   content.categoryIdentifier = GhostexGpuiSessionAttentionNotificationCategory;
