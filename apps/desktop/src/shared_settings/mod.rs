@@ -53,6 +53,7 @@ pub(crate) mod session_tags_default;
 pub(crate) mod setups_split;
 pub(crate) mod sidebar_rail_bell;
 pub(crate) mod snapshot;
+pub(crate) mod startup_migrations;
 pub(crate) mod terminal_layout;
 pub(crate) mod types;
 
