@@ -181,6 +181,7 @@ impl GhostexGpuiApp {
                     body,
                     icon_data_url: None,
                     session_id: session.to_sidebar_session_id(),
+                    subtitle: None,
                     title,
                 },
             ],

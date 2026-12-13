@@ -660,6 +660,10 @@ pub struct AttentionState {
     /// daemon, where a client decides from the row itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerts: Option<bool>,
+    /// Short plain-text excerpt of the agent's final reply for desktop completion banners
+    /// (GitHub #1609). Absent when no reply text is available or on an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_preview: Option<String>,
 }
 
 /// Health of the zmx title watcher.
@@ -1567,6 +1571,7 @@ mod tests {
             "kind": "finished",
             "workingStartedAt": STARTED_AT,
             "notificationId": "row-1",
+            "replyPreview": "Fixed the redirect.",
         })
     }
 
@@ -1581,6 +1586,7 @@ mod tests {
         assert_eq!(attention.kind, None);
         assert_eq!(attention.working_started_at, None);
         assert_eq!(attention.notification_id, None);
+        assert_eq!(attention.reply_preview, None);
         assert_eq!(
             serde_json::to_value(&attention).expect("serialize"),
             older_attention,
@@ -1603,6 +1609,10 @@ mod tests {
         assert_eq!(attention.kind, Some(AttentionKind::Finished));
         assert_eq!(attention.working_started_at.as_deref(), Some(STARTED_AT));
         assert_eq!(attention.notification_id.as_deref(), Some("row-1"));
+        assert_eq!(
+            attention.reply_preview.as_deref(),
+            Some("Fixed the redirect.")
+        );
         assert_eq!(
             serde_json::to_value(&attention).expect("serialize"),
             full_attention()

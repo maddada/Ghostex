@@ -178,6 +178,7 @@ fn page_notification_candidate(
         body,
         icon_data_url: None,
         session_id: format!("{BROWSER_PAGE_NOTIFICATION_PREFIX}{}", target.simple()),
+        subtitle: None,
         title,
     }
 }
