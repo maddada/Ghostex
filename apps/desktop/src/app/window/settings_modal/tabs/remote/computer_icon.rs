@@ -1,15 +1,19 @@
-//! A computer's icon picker, under This computer and in a saved computer's dialog: a grid of the
-//! icons a computer can wear (gx-core computer_icons.rs), the first tile going back to its
+//! A computer's icon picker, under This computer and in a saved computer's dialog: a dropdown of
+//! the icons a computer can wear (gx-core computer_icons.rs), its first row going back to its
 //! system's logo, then the systems' logos, then the plain icons. A pick is saved on that computer, by its gxserver, through the app
 //! (gx_store/computer_icons.rs), so every device that reaches it shows the same icon.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::{
+    DropdownAlign, DropdownState, close_dropdown, icon, searchable_dropdown_shell_at,
+    settings_icon, toggle_dropdown,
+};
 use super::RemoteTab;
 use super::style::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px, svg,
+    Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
@@ -34,6 +38,9 @@ pub(crate) struct ComputerIcons {
     short_name_inputs: HashMap<String, Entity<InputState>>,
     /// The placeholder each field was last given (its computer's default short name).
     short_name_placeholders: HashMap<String, String>,
+    /// The icon dropdown, open for one computer at a time (`dropdown_machine`).
+    dropdown: DropdownState,
+    dropdown_machine: Option<String>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -275,24 +282,75 @@ pub(super) fn computer_short_name_field(
 /// The drawing a computer wears unpicked until the app says its system.
 const UNKNOWN_DEFAULT_ASSET: &str = "titlebar/device-desktop.svg";
 
-/// The icon grid for `machine_id` (`local` for this computer). A saved computer that is not
-/// connected shows its grid faded with a line saying why.
-pub(super) fn computer_icon_picker(
-    tab: &RemoteTab,
-    t: &RemoteTokens,
-    machine_id: &str,
-    cx: &mut Context<RemoteTab>,
-) -> AnyElement {
+/// One entry of the icon dropdown: `None` goes back to the system's logo.
+type IconEntry = Option<&'static ghostex_gx_core::computer_icons::ComputerIcon>;
+
+/// Whether an icon is one of the systems' logos (the dropdown's first grid).
+fn is_system_logo(icon: &ghostex_gx_core::computer_icons::ComputerIcon) -> bool {
+    icon.asset.starts_with("titlebar/brand-")
+}
+
+/// The dropdown's entries the filter keeps, in the order they are drawn: the system logo row,
+/// then the logos, then the other icons.
+fn icon_entries(query: &str) -> Vec<IconEntry> {
+    let query = query.trim().to_lowercase();
+    let keeps = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+    let mut entries: Vec<IconEntry> = Vec::new();
+    if keeps("Use the system logo default") {
+        entries.push(None);
+    }
+    let icons = ghostex_gx_core::computer_icons::COMPUTER_ICONS.iter();
+    entries.extend(
+        icons
+            .clone()
+            .filter(|icon| is_system_logo(icon) && keeps(icon.label))
+            .map(Some),
+    );
+    entries.extend(
+        icons
+            .filter(|icon| !is_system_logo(icon) && keeps(icon.label))
+            .map(Some),
+    );
+    entries
+}
+
+fn icon_dropdown_state(tab: &mut RemoteTab) -> &mut DropdownState {
+    &mut tab.computer_icons.dropdown
+}
+
+impl RemoteTab {
+    fn toggle_computer_icon_dropdown(
+        &mut self,
+        machine_id: &str,
+        selected: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.computer_icons.dropdown_machine.as_deref() != Some(machine_id) {
+            self.computer_icons.dropdown.open = false;
+        }
+        self.computer_icons.dropdown_machine = Some(machine_id.to_string());
+        toggle_dropdown(
+            self,
+            icon_dropdown_state,
+            "Search icons",
+            selected,
+            window,
+            cx,
+        );
+    }
+}
+
+/// The icon picked for `machine_id`: the app's last word, or for a saved computer the icon last
+/// read there until the app sends a fresher one.
+fn picked_id(tab: &RemoteTab, machine_id: &str, cx: &gpui::App) -> Option<String> {
     let local = machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
-    let enabled = local || tab.computer_icons.connected.contains(machine_id);
-    let picked = tab
-        .computer_icons
+    tab.computer_icons
         .picked
         .get(machine_id)
         .cloned()
         .flatten()
         .or_else(|| {
-            // A saved computer's icon as last read there, until the app sends a fresher one.
             (!local)
                 .then(|| {
                     tab.remote_machines(cx)
@@ -305,78 +363,146 @@ pub(super) fn computer_icon_picker(
                         .map(str::to_string)
                 })
                 .flatten()
-        });
-    let default_asset: SharedString = tab
+        })
+}
+
+/// The drawing `machine_id` wears now: its picked icon, or its system's logo.
+pub(super) fn computer_icon_asset(
+    tab: &RemoteTab,
+    machine_id: &str,
+    cx: &gpui::App,
+) -> &'static str {
+    picked_id(tab, machine_id, cx)
+        .as_deref()
+        .and_then(ghostex_gx_core::computer_icons::computer_icon)
+        .map(|icon| icon.asset)
+        .or_else(|| tab.computer_icons.default_asset(machine_id))
+        .unwrap_or(UNKNOWN_DEFAULT_ASSET)
+}
+
+/// The icon dropdown for `machine_id` (`local` for this computer): a trigger showing the current
+/// icon and its name, opening a menu with a search line, "Use the system logo", and the icons in
+/// two grids (the systems' logos, then the other icons). A saved computer that is not connected
+/// shows the trigger faded with a line saying why.
+///
+/// CDXC:RemoteMachines 2026-12-14 DECISION: User, of the computer dialog's 34-button icon grid:
+/// "i want dropdown for icons not this crap we have now". The icon is one compact dropdown, here
+/// and under This computer.
+pub(super) fn computer_icon_picker(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    machine_id: &str,
+    window: &Window,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let local = machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
+    let enabled = local || tab.computer_icons.connected.contains(machine_id);
+    let picked = picked_id(tab, machine_id, cx);
+    let picked_icon = picked
+        .as_deref()
+        .and_then(ghostex_gx_core::computer_icons::computer_icon);
+    let default_asset: &'static str = tab
         .computer_icons
         .default_asset(machine_id)
-        .unwrap_or(UNKNOWN_DEFAULT_ASSET)
-        .into();
-    let tile = |key: String,
-                label: &'static str,
-                asset: SharedString,
-                icon: Option<&'static str>,
-                selected: bool,
-                cx: &mut Context<RemoteTab>| {
-        let machine = machine_id.to_string();
-        div()
-            .id(SharedString::from(format!(
-                "computer-icon-{machine_id}-{key}"
-            )))
-            .size(px(32.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(7.0))
-            .border_1()
-            .border_color(hsla(if selected { t.p.primary } else { t.edge(0.92) }))
-            .when(selected, |tile| tile.bg(hsla(t.card(0.9))))
-            .when(enabled, |tile| {
-                tile.cursor_pointer()
-                    .hover(move |tile| tile.bg(hsla(t.card(0.6))))
-                    .on_click(cx.listener(move |tab, _: &ClickEvent, _window, cx| {
-                        tab.pick_computer_icon(&machine, icon, cx);
-                    }))
-            })
-            .tooltip(super::super::super::fields::tooltip_text(label))
-            .child(
-                svg()
-                    .path(asset)
-                    .size(px(16.0))
-                    .text_color(hsla(if selected { t.foreground } else { t.muted })),
-            )
-            .into_any_element()
+        .unwrap_or(UNKNOWN_DEFAULT_ASSET);
+    let default_label = ghostex_gx_core::computer_icons::COMPUTER_ICONS
+        .iter()
+        .find(|icon| icon.asset == default_asset)
+        .map_or("System logo", |icon| icon.label);
+    let (asset, label, is_default) = match picked_icon {
+        Some(icon) => (icon.asset, icon.label, false),
+        None => (default_asset, default_label, true),
     };
-    let mut tiles = vec![tile(
-        "default".to_string(),
-        "Default",
-        default_asset,
-        None,
-        picked.is_none(),
-        cx,
-    )];
-    for icon in ghostex_gx_core::computer_icons::COMPUTER_ICONS.iter() {
-        tiles.push(tile(
-            icon.id.to_string(),
-            icon.label,
-            icon.asset.into(),
-            Some(icon.id),
-            picked.as_deref() == Some(icon.id),
+    let p = t.p.nested_dialog();
+    let state = &tab.computer_icons;
+    let open =
+        enabled && state.dropdown.open && state.dropdown_machine.as_deref() == Some(machine_id);
+    let query = if open {
+        state.dropdown.query(cx)
+    } else {
+        String::new()
+    };
+    let entries = icon_entries(&query);
+    let selected = entries.iter().position(|entry| match entry {
+        None => picked_icon.is_none(),
+        Some(icon) => Some(icon.id) == picked_icon.map(|icon| icon.id),
+    });
+    let trigger_bounds = state.dropdown.trigger_bounds.clone();
+    let machine = machine_id.to_string();
+    let trigger = h_flex()
+        .id(SharedString::from(format!(
+            "computer-icon-trigger-{machine_id}"
+        )))
+        .w_full()
+        .min_w_0()
+        .h(px(32.0))
+        .px(px(10.0))
+        .gap(px(8.0))
+        .items_center()
+        .rounded(px(MODAL_RADIUS_CONTROL))
+        .border_1()
+        .border_color(hsla(if open { p.muted } else { p.hairline }))
+        .bg(hsla(p.input_background()))
+        .when(enabled, |trigger| {
+            trigger
+                .cursor_pointer()
+                .hover(move |trigger| trigger.border_color(hsla(p.foreground_alpha(0.22))))
+                .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
+                    tab.toggle_computer_icon_dropdown(&machine, selected, window, cx);
+                }))
+        })
+        .when(!enabled, |trigger| trigger.opacity(0.5))
+        .child(settings_icon(asset, 16.0, t.foreground).flex_shrink_0())
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(14.0))
+                .text_color(hsla(t.foreground))
+                .child(label)
+                .when(is_default, |line| {
+                    line.child(div().text_color(hsla(t.muted)).child("(default)"))
+                }),
+        )
+        .child(
+            settings_icon(
+                if open {
+                    "modals/settings/chevron-up.svg"
+                } else {
+                    icon::CHEVRON_DOWN
+                },
+                14.0,
+                t.muted,
+            )
+            .flex_shrink_0(),
+        );
+    let menu = open.then(|| {
+        icon_menu(
+            t,
+            &entries,
+            default_asset,
+            default_label,
+            &tab.computer_icons.dropdown,
+            window,
             cx,
-        ));
-    }
+        )
+    });
     v_flex()
         .w_full()
         .min_w_0()
         .gap(px(6.0))
         .child(
-            h_flex()
+            div()
                 .w_full()
-                .flex_wrap()
-                .gap(px(6.0))
-                .when(!enabled, |grid| grid.opacity(0.5))
-                .children(tiles),
+                .on_children_prepainted(move |bounds, _window, _cx| {
+                    trigger_bounds.set(bounds.first().copied());
+                })
+                .child(trigger),
         )
+        .children(menu.flatten())
         .when(!enabled, |picker| {
             picker.child(detail(
                 t,
@@ -385,4 +511,178 @@ pub(super) fn computer_icon_picker(
             ))
         })
         .into_any_element()
+}
+
+/// The open menu: the system logo row and the two grids, under the shared dropdown's search line.
+fn icon_menu(
+    t: &RemoteTokens,
+    entries: &[IconEntry],
+    default_asset: &'static str,
+    default_label: &'static str,
+    state: &DropdownState,
+    window: &Window,
+    cx: &mut Context<RemoteTab>,
+) -> Option<AnyElement> {
+    let p = t.p.nested_dialog();
+    // The menu's own fill can be dark under a light page (an art theme's menu), so its ink
+    // follows that fill rather than the page's.
+    let fill = p.popup_background;
+    let dark_fill = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b < 0.5;
+    let ink = if dark_fill {
+        gpui::rgb(0xfafafa)
+    } else {
+        p.foreground
+    };
+    let muted = css_fade(ink, 0.6);
+    let highlight = state.highlight;
+    let hover = p.popup_hover;
+    let picked_index = |tab: &RemoteTab, cx: &gpui::App, index: usize| -> Option<IconEntry> {
+        icon_entries(&tab.computer_icons.dropdown.query(cx))
+            .get(index)
+            .copied()
+    };
+    let choose = move |tab: &mut RemoteTab,
+                       index: usize,
+                       _window: &mut Window,
+                       cx: &mut Context<RemoteTab>| {
+        let Some(entry) = picked_index(tab, cx, index) else {
+            return;
+        };
+        let Some(machine) = tab.computer_icons.dropdown_machine.clone() else {
+            return;
+        };
+        tab.pick_computer_icon(&machine, entry.map(|icon| icon.id), cx);
+    };
+    let tile = |index: usize,
+                icon: &'static ghostex_gx_core::computer_icons::ComputerIcon,
+                cx: &mut Context<RemoteTab>| {
+        let highlighted = highlight == Some(index);
+        div()
+            .id(SharedString::from(format!(
+                "computer-icon-option-{}",
+                icon.id
+            )))
+            .size(px(32.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .when(highlighted, |tile| tile.bg(hsla(hover)))
+            .hover(move |tile| tile.bg(hsla(hover)))
+            .tooltip(super::super::super::fields::tooltip_text(icon.label))
+            .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
+                close_dropdown(tab, icon_dropdown_state, cx);
+                choose(tab, index, window, cx);
+            }))
+            .child(settings_icon(icon.asset, 16.0, ink))
+            .into_any_element()
+    };
+    let heading = |text: &'static str| {
+        div()
+            .w_full()
+            .px(px(8.0))
+            .pt(px(8.0))
+            .pb(px(4.0))
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(hsla(muted))
+            .child(text)
+            .into_any_element()
+    };
+    let mut children: Vec<AnyElement> = Vec::new();
+    let mut systems: Vec<AnyElement> = Vec::new();
+    let mut others: Vec<AnyElement> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        match entry {
+            None => {
+                let highlighted = highlight == Some(index);
+                children.push(
+                    h_flex()
+                        .id("computer-icon-option-default")
+                        .w_full()
+                        .min_h(px(32.0))
+                        .px(px(8.0))
+                        .gap(px(8.0))
+                        .items_center()
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .text_size(px(13.0))
+                        .when(highlighted, |row| row.bg(hsla(hover)))
+                        .hover(move |row| row.bg(hsla(hover)))
+                        .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
+                            close_dropdown(tab, icon_dropdown_state, cx);
+                            choose(tab, index, window, cx);
+                        }))
+                        .child(settings_icon(default_asset, 16.0, ink))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(hsla(ink))
+                                .child("Use the system logo"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(hsla(muted))
+                                .child(default_label),
+                        )
+                        .into_any_element(),
+                );
+            }
+            Some(icon) if is_system_logo(icon) => systems.push(tile(index, icon, cx)),
+            Some(icon) => others.push(tile(index, icon, cx)),
+        }
+    }
+    let grid = |tiles: Vec<AnyElement>| {
+        h_flex()
+            .w_full()
+            .px(px(4.0))
+            .gap(px(3.0))
+            .flex_wrap()
+            .children(tiles)
+            .into_any_element()
+    };
+    if !systems.is_empty() {
+        children.push(heading("Systems"));
+        children.push(grid(systems));
+    }
+    if !others.is_empty() {
+        children.push(heading("Devices and symbols"));
+        children.push(grid(others));
+    }
+    let body = (!entries.is_empty()).then(|| {
+        v_flex()
+            .id("computer-icon-menu-list")
+            .w_full()
+            .min_h_0()
+            .p(px(4.0))
+            .pb(px(8.0))
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .track_scroll(&state.scroll)
+            .children(children)
+            .into_any_element()
+    });
+    // Above the computer dialog's overlay (priority 2).
+    searchable_dropdown_shell_at(
+        3,
+        &p,
+        "computer-icon-menu".into(),
+        state,
+        icon_dropdown_state,
+        entries.len(),
+        body,
+        "No icon matches.",
+        DropdownAlign::Start,
+        Some(300.0),
+        false,
+        None,
+        std::rc::Rc::new(choose),
+        window,
+        cx,
+    )
 }
