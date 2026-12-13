@@ -235,6 +235,13 @@ impl HeldSender {
     }
 }
 
+// Keep the sender in the key just as the in-memory duplicate check does.
+// A handoff receipt contains only this digest, never the held text.
+fn held_key_for_sender(id: &str, from: Option<&Value>) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(json!([id, from]).to_string().as_bytes()))
+}
+
 /// A handoff can merge two live inboxes. The caller holds a write transaction,
 /// so do not wait for a sender that may itself be waiting to write.
 pub(crate) fn merge_held_for_handoff(
@@ -242,16 +249,23 @@ pub(crate) fn merge_held_for_handoff(
     from: (&str, &str),
     to: (&str, &str),
     dry_run: bool,
-) -> Result<Option<usize>, DomainStateError> {
+) -> Result<Option<Vec<String>>, DomainStateError> {
     let _guard = held_mutex().try_lock().map_err(|_| {
         DomainStateError::bad_request("Held messages are changing. Retry the handoff.")
     })?;
     let source = read_held(db, from.0, from.1);
     if source.is_empty() {
-        return Ok(Some(0));
+        return Ok(Some(Vec::new()));
     }
+    let mut keys = Vec::with_capacity(source.len());
     let mut both = read_held(db, to.0, to.1);
-    for note in &source {
+    for (index, note) in source.iter().enumerate() {
+        let key = if let Some(id) = note["sendRequestId"].as_str() {
+            held_key_for_sender(id, note.get("from"))
+        } else {
+            held_key_for_sender(&index.to_string(), Some(note))
+        };
+        keys.push(key);
         if note["sendRequestId"].as_str().is_some_and(|id| {
             both.iter().any(|n| {
                 n["sendRequestId"].as_str() == Some(id) && n.get("from") == note.get("from")
@@ -275,7 +289,7 @@ pub(crate) fn merge_held_for_handoff(
         write_held(db, to.0, to.1, &both)?;
         write_held(db, from.0, from.1, &[])?;
     }
-    Ok(Some(source.len()))
+    Ok(Some(keys))
 }
 
 /// A restored session is a new row: what was held for the closed one moves to it
@@ -335,11 +349,26 @@ fn hold(
     }
     let mut held = read_held(db, project_id, session_id);
     // The same id from the same sender: another sender who guesses an id never stops this one.
-    let repeated = message.request_id.is_some_and(|id| {
-        held.iter().any(|note| {
-            note["sendRequestId"].as_str() == Some(id) && note.get("from") == message.from.as_ref()
-        })
-    });
+    // The original inbox may already be empty after transfer, and the
+    // successor may already have consumed its copy when a sender retries.
+    let moved = if let Some(id) = message.request_id {
+        let since = (chrono::Utc::now() - chrono::Duration::hours(24))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        db.query_row("SELECT EXISTS(SELECT 1 FROM handoff_imported_items
+            WHERE itemKind='heldNote' AND sourceFingerprint=?1 AND importedAt>=?2
+            AND ((sourceProjectId=?3 AND sourceSessionId=?4) OR (targetProjectId=?3 AND targetSessionId=?4)))",
+            rusqlite::params![held_key_for_sender(id,message.from.as_ref()),since,project_id,session_id],|r|r.get::<_,bool>(0))
+            .map_err(|e|DomainStateError::corrupt_state(e.to_string()))?
+    } else {
+        false
+    };
+    let repeated = moved
+        || message.request_id.is_some_and(|id| {
+            held.iter().any(|note| {
+                note["sendRequestId"].as_str() == Some(id)
+                    && note.get("from") == message.from.as_ref()
+            })
+        });
     if !repeated {
         let bytes: usize = held
             .iter()

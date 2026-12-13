@@ -494,12 +494,15 @@ pub(crate) fn transfer_supplementary_handoff_state(
             target_ref: None,
         });
     }
-    if let Some(src_held_count) = held.filter(|n| *n > 0) {
-        held_with_next_moved = src_held_count;
+    for key in held.into_iter().flatten() {
+        if !options.dry_run {
+            record_imported_item(db, source_key, dest_key, "heldNote", &key, dest_ref, hid)?;
+        }
+        held_with_next_moved += 1;
         receipt.moved.push(ReceiptEntry {
             kind: "heldNote".to_string(),
-            id: format!("held-with-next:{}", source_key.1),
-            title: format!("{src_held_count} held --with-next message(s)"),
+            id: format!("held:{key}"),
+            title: "Held message".to_string(),
             state: Some("held".to_string()),
             reason: "movedHeldWithNext".to_string(),
             owner: dest_ref.to_string(),

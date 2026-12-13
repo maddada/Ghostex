@@ -404,7 +404,9 @@ pub(crate) async fn handle_role_handoff_http(
                     ));
                 }
                 let import_preview = if let Some(ref tk) = target_key {
-                    let opts = import_options_from_params(&params_clone, true, None);
+                    // Exercise the same handoff-only checks as transfer, without
+                    // persisting any import key or receipt during this dry run.
+                    let opts = import_options_from_params(&params_clone, true, Some("preview".into()));
                     let (val, _, _) = run_coordinator_import(
                         &run_state,
                         &db,
