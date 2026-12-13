@@ -817,6 +817,12 @@ impl NativeChatView {
                         .await
                     {
                         Ok(Some(target)) => Some(target),
+                        Ok(None)
+                            if config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                                && config.remote.is_none() =>
+                        {
+                            return None;
+                        }
                         Ok(None) => config.remote,
                         Err(_) => return None,
                     };

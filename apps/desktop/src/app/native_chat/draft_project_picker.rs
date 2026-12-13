@@ -359,7 +359,10 @@ impl NativeChatView {
     /// Quietly fetches `/api/draftWorktree` for a pending target project on the same computer so
     /// the setup bar shows that project's real branches and worktrees before Send.
     fn prewarm_pending_target_tray(&mut self, target_project_id: String, cx: &mut Context<Self>) {
-        if self.config.session_id.is_empty() {
+        if self.config.session_id.is_empty()
+            || (self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && self.config.remote.is_none())
+        {
             return;
         }
         let generation = self.pending_target_tray_generation;
@@ -439,6 +442,11 @@ impl NativeChatView {
                 "targetProjectId": target.project_id,
                 "folderBranch": request,
             });
+            if self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && self.config.remote.is_none()
+            {
+                return true;
+            }
             let remote = self.config.remote.clone();
             let target_project_id = target.project_id.clone();
             cx.spawn(async move |chat, cx| {
@@ -487,12 +495,17 @@ impl NativeChatView {
                     "targetProjectId": target.project_id,
                     "remember": Value::Object(remember),
                 });
-                let remote = self.config.remote.clone();
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = super::rpc::request(remote, "/api/draftWorktree", &params).await;
-                    })
-                    .detach();
+                if self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID
+                    || self.config.remote.is_some()
+                {
+                    let remote = self.config.remote.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ =
+                                super::rpc::request(remote, "/api/draftWorktree", &params).await;
+                        })
+                        .detach();
+                }
             }
         }
         cx.notify();

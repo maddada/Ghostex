@@ -797,7 +797,8 @@ impl NativeChatView {
             // picture by its bytes, up to its size cap); anything it cannot take that way (a
             // session on another computer, a type this build does not decode, a file it may not
             // read) still goes through the core, which also says why a picture is unavailable.
-            let local = self.config.remote.is_none();
+            let local = self.config.remote.is_none()
+                && self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID;
             let read = cx.background_executor().spawn({
                 let path = path.clone();
                 async move { local.then(|| read_local_picture(&path)).flatten() }

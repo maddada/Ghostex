@@ -252,6 +252,11 @@ impl NativeChatView {
         prompt_ids: Vec<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+            && self.config.remote.is_none()
+        {
+            return;
+        }
         if !self.retried_delivery_notices.insert(notice_id) {
             return;
         }
