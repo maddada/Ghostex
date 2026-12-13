@@ -133,6 +133,11 @@ pub(super) fn dock_group_line(p: &ChatAppearance) -> AnyElement {
 /// "please make the font size for snoozed and recnt same as font size for regualr needs you items
 /// ... same for the ones under them (only change the dimming of the text color please". Supersedes
 /// Q4969 C's small label and D's smaller row titles: only the colour sets them apart.
+///
+/// CDXC:Coordinators 2026-12-13 DECISION: User, of the Inbox section headers: no icons on the
+/// headers ("we keep icons for the items inside each section just remove icons for the headers"),
+/// and colour only on the count: Pings pink, Finished green, Suggestions, Snoozed and Recent gray;
+/// blocked rows keep their red icon under Pings. Supersedes the green check on Recent (2026-11-24).
 pub(super) fn dock_group_label(label: &str, p: &ChatAppearance) -> gpui::Div {
     div()
         .text_size(px(PROSE_SIZE * p.scale))
@@ -1297,13 +1302,6 @@ impl NativeChatView {
                     .text_color(p.foreground)
             })
             .child(
-                svg()
-                    .path("modals/settings/moon.svg")
-                    .flex_shrink_0()
-                    .size(px(13.0 * s))
-                    .text_color(p.card_muted),
-            )
-            .child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -1361,7 +1359,6 @@ impl NativeChatView {
         let (motion, turn) = self.dock_fold(DOCK_RECENT_MOTION, open, cx);
         let line_above = above && (open || motion.is_some() || *open_above);
         *open_above = open || motion.is_some();
-        let (done_icon, done_color) = status_look("finished", p);
         let line = div()
             .id("work-dock-recent")
             .role(gpui::Role::Button)
@@ -1384,13 +1381,6 @@ impl NativeChatView {
                     .bg(p.foreground.opacity(0.04))
                     .text_color(p.foreground)
             })
-            .child(
-                svg()
-                    .path(done_icon)
-                    .flex_shrink_0()
-                    .size(px(13.0 * s))
-                    .text_color(done_color),
-            )
             .child(
                 div()
                     .flex_1()
