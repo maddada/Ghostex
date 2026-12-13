@@ -373,7 +373,7 @@ impl GhostexGpuiApp {
     /// Keep Awake runtime, stop the app-owned code-server and remote tunnels,
     /// and deliberately never stop gxserver. The remote tunnels close in the
     /// returned wait, after every Live page saved over them (visual_page_quit.rs).
-    /// CEF owns the Browser store and requests cookie flushes separately on macOS
+    /// CEF owns the Browser store and requests cookie flushes separately
     /// (cef/shell/lifecycle.rs). Never copy cookies or site storage into shell state.
     pub(crate) fn flush_gpui_quit_persistence(
         &mut self,

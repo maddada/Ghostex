@@ -275,7 +275,6 @@ wrap_load_handler! {
                 }
                 return;
             }
-            #[cfg(target_os = "macos")]
             if self.page_metadata_handler.is_some()
                 && let Some(host) = browser.and_then(|browser| browser.host())
                 && let Some(context) = host.request_context()

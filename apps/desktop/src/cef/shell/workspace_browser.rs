@@ -252,7 +252,6 @@ pub(crate) fn clear_workspace_browser_site_cookies(profile: &str, urls: &[&str])
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 pub(super) fn flush_workspace_cookies() {
     WORKSPACE_CONTEXTS.with(|contexts| {
         for entry in contexts.borrow().values() {
