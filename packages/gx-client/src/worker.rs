@@ -194,11 +194,13 @@ impl Worker {
         let use_nonblocking = self.waker.is_some();
         #[cfg(not(unix))]
         let use_nonblocking = false;
+        let compress = !matches!(self.config.machine, ghostex_gx_core::MachineId::Local);
         let (lost, server_starting) = match socket::connect(
             &self.endpoint,
             &self.config.auth_token,
             handshake_timeout(&self.config.machine),
             use_nonblocking,
+            compress,
         ) {
             Err(error) => {
                 let starting = error.ends_with("HTTP 503");
@@ -206,8 +208,13 @@ impl Worker {
             }
             Ok(mut socket) => {
                 bump(&self.stats.connects);
-                let leave =
-                    self.read_socket(&mut socket, agent, resubscribes, &mut acknowledged_at);
+                let leave = self.read_socket(
+                    &mut socket,
+                    agent,
+                    resubscribes,
+                    &mut acknowledged_at,
+                    compress,
+                );
                 // Best effort: the daemon notices a vanished client either way.
                 let _ = socket.close(None);
                 let _ = socket.flush();
@@ -230,6 +237,7 @@ impl Worker {
         agent: &ureq::Agent,
         resubscribes: &mut Resubscribes,
         acknowledged_at: &mut Option<Instant>,
+        compress: bool,
     ) -> Leave {
         #[cfg(unix)]
         if let Some(waker) = &self.waker {
@@ -247,6 +255,7 @@ impl Worker {
         let mut ack_deadline = Some(Instant::now() + ack_timeout);
         // When the read loop last got a whole message, for `subscribe_ack_overdue`.
         let mut last_message_at = None;
+        let mut inflater = compress.then(socket::FrameInflater::new);
         loop {
             loop {
                 match self.commands.try_recv() {
@@ -296,10 +305,33 @@ impl Worker {
             }
             let text = match message {
                 Ok(Message::Text(text)) => text,
-                // The daemon sends text; a binary frame is accepted when it is UTF-8 JSON.
-                Ok(Message::Binary(bytes)) => match String::from_utf8(bytes.to_vec()) {
-                    Ok(text) => text.into(),
-                    Err(_) => continue,
+                // Compressed remote streams carry raw-deflated UTF-8 JSON in binary frames;
+                // uncompressed streams accept plain UTF-8 binary frames too.
+                Ok(Message::Binary(bytes)) => match inflater.as_mut() {
+                    Some(state) => {
+                        let first_binary = state.bytes_in() == 0;
+                        match state.inflate(&bytes) {
+                            Ok(text) => text.into(),
+                            Err(error) => {
+                                let plain = first_binary
+                                    .then(|| String::from_utf8(bytes.to_vec()).ok())
+                                    .flatten()
+                                    .filter(|text| text.trim_start().starts_with('{'));
+                                if let Some(plain) = plain {
+                                    inflater = None;
+                                    plain.into()
+                                } else {
+                                    return Leave::Lost(format!(
+                                        "could not inflate the event stream frame: {error}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    None => match String::from_utf8(bytes.to_vec()) {
+                        Ok(text) => text.into(),
+                        Err(_) => continue,
+                    },
                 },
                 Ok(Message::Ping(_)) => {
                     // The pong is queued by the read; push it out now rather than with the next
@@ -468,7 +500,8 @@ impl Worker {
             // daemon only closes a socket that falls 256 frames behind. Both events then reach
             // the host in one burst, so the store's first loaded state already knows which
             // projects are chat projects.
-            match http::list_projects(agent, &self.endpoint, &self.config.auth_token) {
+            let compress = !matches!(self.config.machine, ghostex_gx_core::MachineId::Local);
+            match http::list_projects(agent, &self.endpoint, &self.config.auth_token, compress) {
                 Ok(projects) => {
                     bump(&self.stats.domain_project_reads);
                     self.send(ClientOutput::Event(Event::DomainProjectsRead {

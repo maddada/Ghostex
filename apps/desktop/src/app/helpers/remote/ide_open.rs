@@ -339,7 +339,7 @@ fn gpui_remote_gxserver_post_on_connection(
         None => crate::app::owner_security::cached_remote_owner_token(target),
     };
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nx-gxserver-compress: gzip\r\nAccept-Encoding: gzip\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
         owner_token.as_deref().unwrap_or(target.token.as_str()),
         body.len()
     );

@@ -2672,6 +2672,7 @@ dependencies = [
 name = "ghostex-gx-chat-client"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "ghostex-gx-protocol",
  "ghostex-paths",
  "js-sys",
@@ -2696,6 +2697,7 @@ dependencies = [
 name = "ghostex-gx-client"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "ghostex-gx-core",
  "ghostex-gx-protocol",
  "ghostex-paths",

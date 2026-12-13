@@ -191,16 +191,45 @@ pub(crate) fn reconnect_delay_ms(attempts: usize) -> u64 {
 
 /// `ws://<host>:<port>/api/events?protocolVersion=1&stream=sessionChat`, from `http://<host>:<port>`
 /// (`https` becomes `wss`). The token is added by the caller only where a header cannot carry it.
-pub(crate) fn events_url(base_url: &str) -> Option<String> {
+///
+/// When `deflate` is true (remote native links), appends `encoding=deflate` so daemons with
+/// `linkCompression` send deflated binary frames; older daemons ignore the parameter and send
+/// plain text frames. When `catalog_revision` is set, appends `catalogRevision=<rev>` so daemons
+/// with `modelCatalogRevision` skip resending an unchanged catalog.
+pub(crate) fn events_url_with_options(
+    base_url: &str,
+    deflate: bool,
+    catalog_revision: Option<&str>,
+) -> Option<String> {
     let base = base_url.trim().trim_end_matches('/');
     let rest = base
         .strip_prefix("http://")
         .map(|rest| ("ws://", rest))
         .or_else(|| base.strip_prefix("https://").map(|rest| ("wss://", rest)))?;
-    Some(format!(
+    let mut url = format!(
         "{}{}{GXSERVER_EVENTS_PATH}?protocolVersion={GXSERVER_PROTOCOL_VERSION}&stream={GXSERVER_EVENTS_STREAM_SESSION_CHAT}",
         rest.0, rest.1
-    ))
+    );
+    if deflate {
+        url.push_str("&encoding=deflate");
+    }
+    if let Some(revision) = catalog_revision.filter(|rev| {
+        !rev.is_empty()
+            && rev
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    }) {
+        url.push_str("&catalogRevision=");
+        url.push_str(revision);
+    }
+    Some(url)
+}
+
+/// One routed socket message plus the optional `catalogRevision` carried on
+/// `agentModelCatalogChanged` frames.
+pub(crate) struct RoutedFrame {
+    pub(crate) inbound: Inbound,
+    pub(crate) catalog_revision: Option<String>,
 }
 
 /// Routes one socket message, or `None` when it is not for anyone this socket follows.
@@ -209,15 +238,27 @@ pub(crate) fn events_url(base_url: &str) -> Option<String> {
 /// chat types, string `projectId` / `sessionId` / `serverId`, numeric `epoch` / `seq`, and this
 /// build's protocol version. Anything else (the `eventStreamReady` header, a frame for a
 /// conversation unfollowed a moment ago) is dropped here.
-pub(crate) fn route(machine_id: &str, text: &str, followers: &Followers) -> Option<Inbound> {
+pub(crate) fn route_with_revision(
+    machine_id: &str,
+    text: &str,
+    followers: &Followers,
+) -> Option<RoutedFrame> {
     let frame: Value = serde_json::from_str(text).ok()?;
     let object = frame.as_object()?;
     let kind = object.get("type")?.as_str()?;
     if kind == MODEL_CATALOG_CHANGED {
         let catalog = object.get("catalog")?.clone();
-        return Some(Inbound::ModelCatalog {
-            machine_id: machine_id.to_string(),
-            catalog,
+        let catalog_revision = object
+            .get("catalogRevision")
+            .and_then(Value::as_str)
+            .filter(|rev| !rev.is_empty())
+            .map(str::to_string);
+        return Some(RoutedFrame {
+            inbound: Inbound::ModelCatalog {
+                machine_id: machine_id.to_string(),
+                catalog,
+            },
+            catalog_revision,
         });
     }
     if kind == CHAT_VIEW_CHANGED {
@@ -226,11 +267,14 @@ pub(crate) fn route(machine_id: &str, text: &str, followers: &Followers) -> Opti
         if !followers.contains_key(&(project_id.clone(), session_id.clone())) {
             return None;
         }
-        return Some(Inbound::Frame {
-            machine_id: machine_id.to_string(),
-            project_id,
-            session_id,
-            frame,
+        return Some(RoutedFrame {
+            inbound: Inbound::Frame {
+                machine_id: machine_id.to_string(),
+                project_id,
+                session_id,
+                frame,
+            },
+            catalog_revision: None,
         });
     }
     if !FRAME_TYPES.contains(&kind)
@@ -246,10 +290,13 @@ pub(crate) fn route(machine_id: &str, text: &str, followers: &Followers) -> Opti
     if !followers.contains_key(&(project_id.clone(), session_id.clone())) {
         return None;
     }
-    Some(Inbound::Frame {
-        machine_id: machine_id.to_string(),
-        project_id,
-        session_id,
-        frame,
+    Some(RoutedFrame {
+        inbound: Inbound::Frame {
+            machine_id: machine_id.to_string(),
+            project_id,
+            session_id,
+            frame,
+        },
+        catalog_revision: None,
     })
 }

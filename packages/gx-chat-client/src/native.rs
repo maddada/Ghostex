@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use flate2::{Decompress, FlushDecompress, Status};
 use ghostex_gx_protocol::{GXSERVER_PROTOCOL_VERSION, GXSERVER_PROTOCOL_VERSION_HEADER};
 #[cfg(unix)]
 use ghostex_paths::socket_waker::{write_with_timeout, SocketWaker};
@@ -262,6 +263,7 @@ fn spawn(
         backlog,
         followers,
         endpoint: state.endpoint.clone(),
+        catalog_revision: None,
         attempts: 0,
     };
     if let Err(error) = thread::Builder::new()
@@ -301,8 +303,9 @@ struct ReadAhead {
     frames: VecDeque<Utf8Bytes>,
     /// The wire bytes in `frames`.
     bytes: usize,
-    /// The oldest frame, already routed, that the backlog had no room for yet, and its wire size.
-    routed: Option<(usize, Inbound)>,
+    /// The oldest frame, already routed, that the backlog had no room for yet, its wire size,
+    /// and any `catalogRevision` it carried.
+    routed: Option<(usize, Inbound, Option<String>)>,
     /// Whether the socket's read timeout is the short one (`HELD_READ_TIMEOUT`).
     short_reads: bool,
 }
@@ -336,6 +339,9 @@ struct Link {
     ahead: ReadAhead,
     followers: Followers,
     endpoint: Endpoint,
+    /// Last `catalogRevision` admitted to the host for this machine, sent on reconnect so
+    /// `gxserver` skips resending an unchanged model catalog.
+    catalog_revision: Option<String>,
     /// Failed or dropped connections in a row, reset on every successful open.
     attempts: usize,
 }
@@ -363,14 +369,17 @@ impl Link {
                     }
                 }
             }
+            let compress = self.machine_id != LOCAL_MACHINE_ID;
             let end = match connect(
                 &self.endpoint,
                 handshake_timeout(&self.machine_id),
                 self.uses_waker(),
+                compress,
+                self.catalog_revision.as_deref(),
             ) {
                 Ok(mut socket) => {
                     self.attempts = 0;
-                    let end = self.serve(&mut socket);
+                    let end = self.serve(&mut socket, compress);
                     // Best effort: gxserver drops a vanished client's followers either way.
                     let _ = socket.close(None);
                     let _ = socket.flush();
@@ -460,8 +469,8 @@ impl Link {
         }
     }
 
-    fn serve(&mut self, socket: &mut WebSocket<Counted>) -> End {
-        let end = self.serve_reading(socket);
+    fn serve(&mut self, socket: &mut WebSocket<Counted>, compress: bool) -> End {
+        let end = self.serve_reading(socket, compress);
         // What was read before the socket ended still reaches the host in order, as it did when
         // every frame went straight over; a stopping host gets nothing more.
         if !matches!(end, End::Stop) {
@@ -477,15 +486,19 @@ impl Link {
     /// dropped here, against the followers as they are now.
     fn hand_over(&mut self, flush: bool) {
         loop {
-            let (bytes, inbound) = match self.ahead.routed.take() {
+            let (bytes, inbound, catalog_revision) = match self.ahead.routed.take() {
                 Some(routed) => routed,
                 None => {
                     let Some(text) = self.ahead.frames.pop_front() else {
                         return;
                     };
                     self.ahead.bytes -= text.len();
-                    match wire::route(&self.machine_id, text.as_str(), &self.followers) {
-                        Some(inbound) => (text.len(), inbound),
+                    match wire::route_with_revision(
+                        &self.machine_id,
+                        text.as_str(),
+                        &self.followers,
+                    ) {
+                        Some(routed) => (text.len(), routed.inbound, routed.catalog_revision),
                         None => continue,
                     }
                 }
@@ -499,23 +512,29 @@ impl Link {
                 .place
                 .try_admit(bytes, inbound, |inbound| sink(inbound))
             else {
+                if let Some(revision) = catalog_revision {
+                    self.catalog_revision = Some(revision);
+                }
                 if let Some(update) = position_update {
                     wire::apply_position_update(&mut self.followers, update);
                 }
                 continue;
             };
             if !flush && self.ahead.bytes < READ_AHEAD_BYTES {
-                self.ahead.routed = Some((bytes, inbound));
+                self.ahead.routed = Some((bytes, inbound, catalog_revision));
                 return;
             }
             self.ahead.place.admit(bytes, || sink(inbound));
+            if let Some(revision) = catalog_revision {
+                self.catalog_revision = Some(revision);
+            }
             if let Some(update) = position_update {
                 wire::apply_position_update(&mut self.followers, update);
             }
         }
     }
 
-    fn serve_reading(&mut self, socket: &mut WebSocket<Counted>) -> End {
+    fn serve_reading(&mut self, socket: &mut WebSocket<Counted>, compress: bool) -> End {
         #[cfg(unix)]
         if let Some(waker) = &self.waker {
             waker.drain();
@@ -531,6 +550,7 @@ impl Link {
             }
         }
         let mut liveness = (self.machine_id != LOCAL_MACHINE_ID).then(|| Liveness::new(socket));
+        let mut inflater = compress.then(FrameInflater::new);
         loop {
             if let Some(liveness) = liveness.as_mut() {
                 if liveness.check(socket).is_err() {
@@ -620,9 +640,29 @@ impl Link {
             }
             let text = match socket.read() {
                 Ok(Message::Text(text)) => text,
-                Ok(Message::Binary(bytes)) => match String::from_utf8(bytes.to_vec()) {
-                    Ok(text) => text.into(),
-                    Err(_) => continue,
+                Ok(Message::Binary(bytes)) => match inflater.as_mut() {
+                    Some(state) => {
+                        let first_binary = state.bytes_in() == 0;
+                        match state.inflate(&bytes) {
+                            Ok(text) => text.into(),
+                            Err(()) => {
+                                let plain = first_binary
+                                    .then(|| String::from_utf8(bytes.to_vec()).ok())
+                                    .flatten()
+                                    .filter(|text| text.trim_start().starts_with('{'));
+                                if let Some(plain) = plain {
+                                    inflater = None;
+                                    plain.into()
+                                } else {
+                                    return End::Lost;
+                                }
+                            }
+                        }
+                    }
+                    None => match String::from_utf8(bytes.to_vec()) {
+                        Ok(text) => text.into(),
+                        Err(_) => continue,
+                    },
                 },
                 Ok(Message::Ping(_)) => {
                     // The pong is queued by the read; push it now, since this socket rarely writes.
@@ -753,6 +793,58 @@ enum ConnectFailure {
     Other,
 }
 
+/// One socket's raw deflate decoder matching `server/src/server/link_compression.rs`'s
+/// `FrameDeflater` (raw deflate stream sync-flushed after every frame).
+struct FrameInflater {
+    decompressor: Decompress,
+}
+
+impl FrameInflater {
+    fn new() -> Self {
+        Self {
+            decompressor: Decompress::new(false),
+        }
+    }
+
+    fn bytes_in(&self) -> u64 {
+        self.decompressor.total_in()
+    }
+
+    fn inflate(&mut self, input: &[u8]) -> Result<String, ()> {
+        let mut out = Vec::with_capacity(input.len().saturating_mul(4).max(1024));
+        let mut consumed = 0usize;
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            let before_in = self.decompressor.total_in();
+            let before_out = self.decompressor.total_out();
+            let status = self
+                .decompressor
+                .decompress(&input[consumed..], &mut chunk, FlushDecompress::Sync)
+                .map_err(|_| ())?;
+            let read_in = (self.decompressor.total_in() - before_in) as usize;
+            let wrote_out = (self.decompressor.total_out() - before_out) as usize;
+            consumed += read_in;
+            if wrote_out > 0 {
+                if out.len().saturating_add(wrote_out) > MAX_MESSAGE_BYTES {
+                    return Err(());
+                }
+                out.extend_from_slice(&chunk[..wrote_out]);
+            }
+            match status {
+                Status::StreamEnd => break,
+                Status::Ok | Status::BufError => {
+                    if (consumed >= input.len() && wrote_out == 0)
+                        || (read_in == 0 && wrote_out == 0)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        String::from_utf8(out).map_err(|_| ())
+    }
+}
+
 /// Opens the chat-only event stream. The token travels in the `Authorization` header, never in the
 /// URL. Only `http://` endpoints are served: every native endpoint is a loopback daemon or the
 /// loopback end of a remote machine's SSH forward.
@@ -760,8 +852,11 @@ fn connect(
     endpoint: &Endpoint,
     handshake_timeout: Duration,
     use_nonblocking: bool,
+    deflate: bool,
+    catalog_revision: Option<&str>,
 ) -> Result<WebSocket<Counted>, ConnectFailure> {
-    let url = wire::events_url(&endpoint.base_url).ok_or(ConnectFailure::Other)?;
+    let url = wire::events_url_with_options(&endpoint.base_url, deflate, catalog_revision)
+        .ok_or(ConnectFailure::Other)?;
     let authority = endpoint
         .base_url
         .trim()
