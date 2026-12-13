@@ -4247,7 +4247,7 @@
       "default": 0,
       "options": [
         {
-          "label": "Until turned off",
+          "label": "Indefinitely",
           "value": "0"
         },
         {

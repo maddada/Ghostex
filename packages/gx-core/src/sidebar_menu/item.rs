@@ -42,8 +42,8 @@ pub struct MenuSecondary {
 /// can add a tick and grey a row but can never take either back. Leaving them out made unticking a
 /// tag filter keep its tick, both sort modes read as ticked, and a project menu that was open
 /// while its last session went idle refuse the Close Inactive click it was still showing greyed.
-/// The other flags are written only when true because nothing refreshes them: a row's label,
-/// tick and enabled state are the only three that change under an open panel.
+/// The other flags are written only when true because nothing refreshes them. Sort & Filter
+/// also refreshes each order submenu's suffix with its current choice.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MenuItem {
     pub label: Option<String>,

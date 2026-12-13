@@ -1440,6 +1440,7 @@ impl GhostexGpuiApp {
                 // accessibility tree, so cua-driver (and VoiceOver) could press only the few rows
                 // that had one; the release smoke test drives Move to New Group, Ungroup, Close
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
+                let order_value = super::menu_state::order_menu_command(item).is_some();
                 let accessible_label = (!heading).then(|| match item["suffix"].as_str() {
                     Some(suffix) => format!("{label} {suffix}"),
                     None => label.clone(),
@@ -1518,6 +1519,7 @@ impl GhostexGpuiApp {
                                     h_flex()
                                         .min_w_0()
                                         .overflow_hidden()
+                                        .when(order_value, |row| row.w_full().justify_between())
                                         .gap(px(4.0 * scale))
                                         .child(
                                             div()
@@ -1564,8 +1566,8 @@ impl GhostexGpuiApp {
                                                     .overflow_hidden()
                                                     .whitespace_nowrap()
                                                     .text_ellipsis()
-                                                    .text_size(px(11.0 * scale))
-                                                    .opacity(0.6)
+                                                    .opacity(if order_value { 0.8 } else { 0.6 })
+                                                    .when(!order_value, |hint| hint.text_size(px(11.0 * scale)))
                                                     .child(suffix.to_owned()),
                                             )
                                         }),
