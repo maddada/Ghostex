@@ -94,13 +94,18 @@ pub(crate) fn take_back(state: &AppState, project_id: &str, session_id: &str, id
     refresh_soon(state, project_id, session_id);
 }
 
-/// [`refresh`] on a thread of its own, so a caller that holds a send or a queue never waits on the
-/// transcript read, and never holds its own locks while the ledger's are taken.
+/// [`refresh`] on a bounded blocking worker, so a caller that holds a send or a queue never waits on
+/// the transcript read, and never holds its own locks while the ledger's are taken.
 pub(crate) fn refresh_soon(state: &AppState, project_id: &str, session_id: &str) {
     let (state, project_id, session_id) = (
         state.clone(),
         project_id.to_string(),
         session_id.to_string(),
     );
-    std::thread::spawn(move || refresh(&state, &project_id, &session_id, None));
+    let work = move || refresh(&state, &project_id, &session_id, None);
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(work);
+    } else {
+        std::thread::spawn(work);
+    }
 }

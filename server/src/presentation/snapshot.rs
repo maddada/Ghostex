@@ -1,14 +1,234 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
+use crate::constants::GXSERVER_PROTOCOL_VERSION;
 use crate::delayed_sends::{
     insert_delayed_send_presentation_payload, insert_delayed_send_session_projection,
 };
 use crate::domain::{DomainRepository, DomainStateError};
+use crate::events::EventPayload;
 
 use super::*;
+
+const PRESENTATION_SNAPSHOT_CACHE_TTL: Duration = Duration::from_secs(5);
+const MAX_CACHED_SNAPSHOT_DATABASES: usize = 4;
+
+type FileStamp = Option<(u128, u64)>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DbFileStamp {
+    db: FileStamp,
+    wal: FileStamp,
+}
+
+impl DbFileStamp {
+    fn read(db_path: &str) -> Self {
+        let stamp = |path: &Path| -> FileStamp {
+            let meta = std::fs::metadata(path).ok()?;
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |elapsed| elapsed.as_nanos());
+            Some((modified, meta.len()))
+        };
+        let wal_path = format!("{db_path}-wal");
+        Self {
+            db: stamp(Path::new(db_path)),
+            wal: stamp(Path::new(&wal_path)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PresentationSnapshotCacheKey {
+    db_path: String,
+    server_id: String,
+    revision: i64,
+    auto_settle_bits: Option<u64>,
+    sidebar_v2_selected: bool,
+    sidebar_spaces_enabled: bool,
+    workspaces_enabled: bool,
+    db_stamp: DbFileStamp,
+    event_hub_broadcasts: u64,
+}
+
+pub(crate) struct CachedPresentationSnapshot {
+    snapshot: Arc<Value>,
+    revision: i64,
+    icon_refs_snapshot: OnceLock<Arc<Value>>,
+    ws_event_legacy: OnceLock<EventPayload>,
+    ws_event_icon_refs: OnceLock<EventPayload>,
+}
+
+impl CachedPresentationSnapshot {
+    pub(crate) fn new(snapshot: Value) -> Self {
+        let revision = snapshot
+            .get("revision")
+            .and_then(Value::as_i64)
+            .unwrap_or(1);
+        Self {
+            snapshot: Arc::new(snapshot),
+            revision,
+            icon_refs_snapshot: OnceLock::new(),
+            ws_event_legacy: OnceLock::new(),
+            ws_event_icon_refs: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn snapshot(&self, icon_refs: bool) -> Arc<Value> {
+        if !icon_refs {
+            return Arc::clone(&self.snapshot);
+        }
+        Arc::clone(
+            self.icon_refs_snapshot.get_or_init(|| {
+                Arc::new(crate::server::deduplicate_snapshot_icons(&self.snapshot))
+            }),
+        )
+    }
+
+    pub(crate) fn ws_event(
+        &self,
+        server_id: &str,
+        client_id: Option<&str>,
+        icon_refs: bool,
+    ) -> EventPayload {
+        if let Some(client_id) = client_id {
+            return build_presentation_snapshot_ws_event(
+                server_id,
+                Some(client_id),
+                self.revision,
+                (*self.snapshot(icon_refs)).clone(),
+            );
+        }
+        let slot = if icon_refs {
+            &self.ws_event_icon_refs
+        } else {
+            &self.ws_event_legacy
+        };
+        slot.get_or_init(|| {
+            build_presentation_snapshot_ws_event(
+                server_id,
+                None,
+                self.revision,
+                (*self.snapshot(icon_refs)).clone(),
+            )
+        })
+        .clone()
+    }
+}
+
+fn build_presentation_snapshot_ws_event(
+    server_id: &str,
+    client_id: Option<&str>,
+    revision: i64,
+    snapshot: Value,
+) -> EventPayload {
+    let mut event = Map::new();
+    if let Some(client_id) = client_id {
+        event.insert("clientId".to_string(), Value::String(client_id.to_string()));
+    }
+    event.insert(
+        "protocolVersion".to_string(),
+        Value::Number(serde_json::Number::from(GXSERVER_PROTOCOL_VERSION)),
+    );
+    event.insert(
+        "revision".to_string(),
+        Value::Number(serde_json::Number::from(revision)),
+    );
+    event.insert("serverId".to_string(), Value::String(server_id.to_string()));
+    event.insert("snapshot".to_string(), snapshot);
+    event.insert(
+        "type".to_string(),
+        Value::String("presentationSnapshot".to_string()),
+    );
+    EventPayload::from(Value::Object(event))
+}
+
+struct SnapshotCacheEntry {
+    key: PresentationSnapshotCacheKey,
+    cached_at: Instant,
+    entry: Arc<CachedPresentationSnapshot>,
+}
+
+fn snapshot_cache() -> &'static Mutex<VecDeque<SnapshotCacheEntry>> {
+    static CACHE: OnceLock<Mutex<VecDeque<SnapshotCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+
+pub(crate) fn presentation_snapshot_cache_key(
+    db: &Connection,
+    server_id: &str,
+    revision: i64,
+    auto_settle_after_days: Option<f64>,
+    sidebar_v2_selected: bool,
+    sidebar_spaces_enabled: bool,
+    event_hub_broadcasts: u64,
+) -> Option<PresentationSnapshotCacheKey> {
+    let db_path = db.path().filter(|path| !path.is_empty())?;
+    if !db.is_autocommit() {
+        return None;
+    }
+    Some(PresentationSnapshotCacheKey {
+        db_path: db_path.to_string(),
+        server_id: server_id.to_string(),
+        revision,
+        auto_settle_bits: auto_settle_after_days.map(f64::to_bits),
+        sidebar_v2_selected,
+        sidebar_spaces_enabled,
+        workspaces_enabled: crate::workspaces::workspaces_feature_enabled(),
+        db_stamp: DbFileStamp::read(db_path),
+        event_hub_broadcasts,
+    })
+}
+
+pub(crate) fn get_cached_presentation_snapshot(
+    key: &PresentationSnapshotCacheKey,
+) -> Option<Arc<CachedPresentationSnapshot>> {
+    let cache = snapshot_cache().lock().ok()?;
+    let now = Instant::now();
+    cache.iter().find_map(|item| {
+        if item.key == *key && now.duration_since(item.cached_at) < PRESENTATION_SNAPSHOT_CACHE_TTL
+        {
+            Some(Arc::clone(&item.entry))
+        } else {
+            None
+        }
+    })
+}
+
+pub(crate) fn put_cached_presentation_snapshot(
+    key: PresentationSnapshotCacheKey,
+    snapshot: Value,
+) -> Arc<CachedPresentationSnapshot> {
+    let entry = Arc::new(CachedPresentationSnapshot::new(snapshot));
+    if let Ok(mut cache) = snapshot_cache().lock() {
+        cache.retain(|item| item.key.db_path != key.db_path);
+        while cache.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
+            cache.pop_front();
+        }
+        cache.push_back(SnapshotCacheEntry {
+            key,
+            cached_at: Instant::now(),
+            entry: Arc::clone(&entry),
+        });
+    }
+    entry
+}
+
+pub(crate) fn invalidate_presentation_snapshot_cache(db: &Connection) {
+    let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
+        return;
+    };
+    if let Ok(mut cache) = snapshot_cache().lock() {
+        cache.retain(|item| item.key.db_path != db_path);
+    }
+}
 
 /*
 CDXC:StateSync 2026-09-01:
@@ -313,8 +533,9 @@ pub fn increment_presentation_revision(db: &Connection) -> Result<i64, DomainSta
     Missing, invalid, or non-positive legacy values retain the prior effective
     "revision 1, then increment to 2" behavior.
     */
-    db.query_row(
-        r#"
+    let revision = db
+        .query_row(
+            r#"
         INSERT INTO metadata (key, value, updatedAt)
         VALUES (?1, '2', ?2)
         ON CONFLICT(key) DO UPDATE SET
@@ -326,13 +547,15 @@ pub fn increment_presentation_revision(db: &Connection) -> Result<i64, DomainSta
           updatedAt = excluded.updatedAt
         RETURNING CAST(value AS INTEGER)
         "#,
-        rusqlite::params!["presentationRevision", now_iso()],
-        |row| row.get::<_, i64>(0),
-    )
-    .map_err(|error| DomainStateError {
-        code: "internalError",
-        message: format!("SQLite presentation error: {error}"),
-    })
+            rusqlite::params!["presentationRevision", now_iso()],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite presentation error: {error}"),
+        })?;
+    invalidate_presentation_snapshot_cache(db);
+    Ok(revision)
 }
 
 pub fn read_presentation_revision(db: &Connection) -> Result<i64, DomainStateError> {

@@ -1,11 +1,28 @@
 use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Read, os::windows::ffi::OsStrExt, path::Path, sync::Mutex};
+use std::{fs, io::Read, os::windows::ffi::OsStrExt, path::Path, sync::Mutex, time::UNIX_EPOCH};
 use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
 
 static REFRESH_LOCK: Mutex<()> = Mutex::new(());
 // ghostex.exe is not copied: it is the package's own gxserver.exe under the CLI's name (`link_cli`).
 const BINARIES: [&str; 2] = ["gxserver.exe", "wmx.exe"];
+const VERIFIED_STAMP_FILE: &str = ".verified-refresh.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct VerifiedBinaryStamp {
+    name: String,
+    source_len: u64,
+    source_mtime_nanos: u128,
+    target_len: u64,
+    target_mtime_nanos: u128,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct VerifiedRefreshStamp {
+    build_identity: String,
+    binaries: Vec<VerifiedBinaryStamp>,
+}
 
 /// Records the installed app folder for CLIs and scripts that cannot derive it (see `GhostexPaths::windows_app_dir_file`).
 pub(super) fn record_app_dir() {
@@ -39,17 +56,25 @@ pub(super) fn record_app_dir() {
 /// CDXC:PlatformSupport 2026-09-23 WHY:
 /// An older managed CLI can replace the app's current server with its own sibling server long after app startup.
 /// Refresh the existing managed package from the installed bundle before connecting, retaining replaced images because Windows session hosts may still map them.
-pub(super) fn refresh_existing() -> Result<(), String> {
+pub(super) fn refresh_existing(force_full_verify: bool) -> Result<(), String> {
     let _guard = REFRESH_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    refresh()
+    refresh(force_full_verify)
         .map_err(|error| format!("Could not update the managed Windows CLI package: {error:#}"))
 }
 
 /// CDXC:PlatformSupport 2026-10-22 WHY:
 /// A package copy an antivirus quarantined is put back from the bundle. Failing on it ("The existing package is missing …") stopped every launch before gxserver started, and reinstalling or downgrading Ghostex never touches this folder.
-fn refresh() -> Result<()> {
+///
+/// CDXC:PlatformSupport 2026-12-14 WHY:
+/// Unconditionally SHA-256 hashing both copies of `gxserver.exe` and `wmx.exe` (~344 MB total)
+/// added 335-1,000 ms to every Windows cold launch even when nothing changed. When
+/// `!force_full_verify`, `package/build-identity.json` matches the bundle byte-for-byte, every
+/// binary exists with identical size, and `(size, mtime)` matches the stamp written after the
+/// last full SHA-256 verification, skip re-hashing and only verify the `ghostex.exe` hard link.
+/// Any upgrade, quarantine/missing file, size/mtime drift, or `BuildMismatch` runs full SHA-256.
+fn refresh(force_full_verify: bool) -> Result<()> {
     let package = crate::shared_settings::ghostex_storage_paths()
         .gxserver_data_dir()
         .join("package");
@@ -64,8 +89,90 @@ fn refresh() -> Result<()> {
     if !resources.join("native/gxserver.exe").is_file() {
         return Ok(());
     }
+    refresh_in_dirs(&resources, &package, force_full_verify)
+}
+
+fn current_refresh_stamp(
+    resources: &Path,
+    package: &Path,
+    build_identity: &str,
+) -> Option<VerifiedRefreshStamp> {
+    let mtime_nanos = |meta: &fs::Metadata| -> Option<u128> {
+        meta.modified()
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_nanos())
+    };
+    let mut binaries = Vec::with_capacity(BINARIES.len());
+    for name in BINARIES {
+        let source_meta = fs::metadata(resources.join("native").join(name)).ok()?;
+        let target_meta = fs::metadata(package.join("bin").join(name)).ok()?;
+        if !source_meta.is_file()
+            || !target_meta.is_file()
+            || source_meta.len() == 0
+            || source_meta.len() != target_meta.len()
+        {
+            return None;
+        }
+        binaries.push(VerifiedBinaryStamp {
+            name: name.to_string(),
+            source_len: source_meta.len(),
+            source_mtime_nanos: mtime_nanos(&source_meta)?,
+            target_len: target_meta.len(),
+            target_mtime_nanos: mtime_nanos(&target_meta)?,
+        });
+    }
+    Some(VerifiedRefreshStamp {
+        build_identity: build_identity.to_string(),
+        binaries,
+    })
+}
+
+fn fast_path_matches(
+    resources: &Path,
+    package: &Path,
+    identity_bytes: &[u8],
+    identity: &serde_json::Value,
+) -> bool {
+    let Some(build_identity) = identity["buildIdentity"].as_str() else {
+        return false;
+    };
+    if fs::read(package.join("build-identity.json"))
+        .ok()
+        .as_deref()
+        != Some(identity_bytes)
+    {
+        return false;
+    }
+    let Some(current) = current_refresh_stamp(resources, package, build_identity) else {
+        return false;
+    };
+    let Ok(stamp_bytes) = fs::read(package.join(VERIFIED_STAMP_FILE)) else {
+        return false;
+    };
+    serde_json::from_slice::<VerifiedRefreshStamp>(&stamp_bytes)
+        .is_ok_and(|stored| stored == current)
+}
+
+fn write_verified_stamp(resources: &Path, package: &Path, identity: &serde_json::Value) {
+    let Some(build_identity) = identity["buildIdentity"].as_str() else {
+        return;
+    };
+    let Some(stamp) = current_refresh_stamp(resources, package, build_identity) else {
+        return;
+    };
+    if let Ok(bytes) = serde_json::to_vec(&stamp) {
+        let _ = fs::write(package.join(VERIFIED_STAMP_FILE), bytes);
+    }
+}
+
+fn refresh_in_dirs(resources: &Path, package: &Path, force_full_verify: bool) -> Result<()> {
     let identity_bytes = fs::read(resources.join("build-identity.json"))?;
     let identity: serde_json::Value = serde_json::from_slice(&identity_bytes)?;
+    if !force_full_verify && fast_path_matches(resources, package, &identity_bytes, &identity) {
+        return link_cli(package);
+    }
     let mut source_hashes = Vec::new();
     let mut files = Vec::new();
     for name in BINARIES {
@@ -108,7 +215,9 @@ fn refresh() -> Result<()> {
         ));
     }
     if files.is_empty() {
-        return link_cli(&package);
+        link_cli(package)?;
+        write_verified_stamp(resources, package, &identity);
+        return Ok(());
     }
 
     let transaction = package
@@ -172,7 +281,9 @@ fn refresh() -> Result<()> {
         }
         replaced.push((target.clone(), backup));
     }
-    link_cli(&package)
+    link_cli(package)?;
+    write_verified_stamp(resources, package, &identity);
+    Ok(())
 }
 
 /// A replaced gxserver.exe leaves the package's hard-linked `ghostex.exe` on the old program, and a package from before 2026-10-23 holds a separate CLI there.

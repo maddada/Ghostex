@@ -2247,7 +2247,15 @@ impl NativeChatView {
         let delivery_call = matches!(method, "sendSessionChatMessage" | "queueSessionChatPrompt")
             .then(|| (self.since_last_send_ms(), web_time::Instant::now()));
         let task = cx.background_executor().spawn(async move {
+            let remote_unconnected = config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && config.remote.is_none();
             if import_attachments {
+                if remote_unconnected {
+                    return Err(json!({
+                        "message": "Remote gxserver tunnel is not reachable.",
+                        "endpoint": endpoint,
+                    }));
+                }
                 return super::attachments::import_paths(&config.remote, &params)
                     .map_err(|message| json!({"message":message,"endpoint":endpoint}));
             }
@@ -2270,6 +2278,12 @@ impl NativeChatView {
                 .await
                 {
                     Ok(Some(target)) => Some(target),
+                    Ok(None) if remote_unconnected => {
+                        return Err(json!({
+                            "message": "Remote gxserver tunnel is not reachable.",
+                            "endpoint": endpoint,
+                        }));
+                    }
                     Ok(None) => config.remote,
                     Err(refusal) => {
                         return Err(

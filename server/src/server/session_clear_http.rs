@@ -580,7 +580,8 @@ pub(crate) async fn handle_clear_session_http(
         })?;
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
         prepare_clear(state, caller, &db, &repository, &params)
-    });
+    })
+    .await;
     let outcome = match prepared {
         Ok(Prepared::Waking(result)) => Ok(result),
         Ok(Prepared::Type { job, result }) => match job.execute_once().await {

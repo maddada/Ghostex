@@ -20,6 +20,7 @@ mod session_links;
 mod sessions;
 mod sidebar;
 mod slim_payloads;
+pub(crate) use slim_payloads::deduplicate_snapshot_icons;
 mod team_slack;
 mod team_sync;
 mod theme;

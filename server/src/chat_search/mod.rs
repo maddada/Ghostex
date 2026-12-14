@@ -21,7 +21,10 @@ mod indexer;
 mod query;
 mod store;
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Condvar, Mutex, OnceLock,
+};
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
@@ -69,7 +72,39 @@ fn note_full_sweep(took: Duration) {
     }
 }
 
-/// Called when gxserver starts.
+/// Dirty generation + condvar for waking the chat-search indexer when transcripts or sessions
+/// actually change instead of scanning SQLite unconditionally every 2 seconds while idle.
+static DIRTY_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn dirty_signal() -> &'static (Mutex<u64>, Condvar) {
+    static SIGNAL: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+    SIGNAL.get_or_init(|| (Mutex::new(1), Condvar::new()))
+}
+
+pub(crate) fn notify_dirty() {
+    let (lock, cv) = dirty_signal();
+    let mut guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let next = *guard + 1;
+    *guard = next;
+    DIRTY_GEN.store(next, Ordering::Release);
+    cv.notify_one();
+}
+
+pub(super) fn dirty_generation() -> u64 {
+    DIRTY_GEN.load(Ordering::Acquire)
+}
+
+pub(super) fn wait_dirty(seen_gen: u64, timeout: Duration) -> u64 {
+    let (lock, cv) = dirty_signal();
+    let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *guard > seen_gen {
+        return *guard;
+    }
+    let (guard, _) = cv
+        .wait_timeout(guard, timeout)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard
+}
 pub(crate) fn start_with_gxserver(state: &Arc<AppState>) {
     if START_WITH_GXSERVER {
         ensure_started(state);

@@ -407,6 +407,8 @@ impl GhostexGpuiApp {
             }
             let line_numbers = self.native_docs.line_numbers;
             let word_wrap = self.native_docs.word_wrap;
+            super::grammars::register();
+            crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
             let editor = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .language(language)

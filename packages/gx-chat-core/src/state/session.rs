@@ -20,6 +20,9 @@ pub struct SessionState {
     pub boot_config: Option<crate::event::StartConfig>,
     /// The boot read in flight, so a late answer to a retired one is dropped.
     pub boot_read_request: Option<u64>,
+    /// The window limit already sent via an overlapped `Effect::Subscribe` in `start()`, so
+    /// `boot_read()` skips a duplicate subscribe unless a retained snapshot expanded `limit`.
+    pub boot_subscribed_limit: Option<u32>,
     /// The small cache the sidebar and the chat share, which is what a session switch restores its
     /// account, context usage and status line from.
     pub presentation: crate::session::presentation::PresentationCache,
@@ -236,6 +239,7 @@ impl Default for SessionState {
             boot_config: None,
             presentation: Default::default(),
             boot_read_request: None,
+            boot_subscribed_limit: None,
             server_status: ChatStatus::Loading,
             error: None,
             lifecycle: None,

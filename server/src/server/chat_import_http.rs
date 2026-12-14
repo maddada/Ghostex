@@ -98,7 +98,7 @@ pub(crate) async fn handle_chat_import_http(
     let worker_endpoint = endpoint_path.clone();
     let worker_request_id = request_id.clone();
     match tokio::task::spawn_blocking(move || {
-        handle_domain_http(
+        handle_domain_http_blocking(
             &worker_state,
             worker_endpoint.clone(),
             worker_request_id,

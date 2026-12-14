@@ -674,9 +674,12 @@ pub(crate) fn schedule_session_chat_returned_prompt_detection(
                     )
                 })
                 .await;
-                match page {
+                match page
+                    .as_ref()
+                    .map(|res| res.as_ref().map(|arc| arc.as_ref()))
+                {
                     Ok(Ok(SessionChatTailPage::Page { messages, .. })) => {
-                        match transcript_row_for_send(&messages, &send, &agent) {
+                        match transcript_row_for_send(messages, &send, &agent) {
                             Ok(message_id) => message_id,
                             Err(()) => {
                                 log(

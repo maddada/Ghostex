@@ -3,7 +3,9 @@
 
 use super::*;
 
-use crate::previous_session_restore::{restore_previous_session, RestorePreviousSessionRequest};
+use crate::previous_session_restore::{
+    restore_previous_session_with_db, RestoreDbAccess, RestorePreviousSessionRequest,
+};
 
 pub(crate) async fn handle_restore_previous_session_http(
     state: &AppState,
@@ -17,40 +19,59 @@ pub(crate) async fn handle_restore_previous_session_http(
     let worker_request_id = request_id.clone();
     let is_user_device = caller.is_user_device();
     match tokio::task::spawn_blocking(move || {
-        handle_domain_http(
-            &worker_state,
-            worker_endpoint,
-            worker_request_id,
-            &body,
-            |repository, db, params, _| {
-                let request = RestorePreviousSessionRequest::read(params)?;
-                let token = worker_state.auth_token.clone();
-                let answer = restore_previous_session(
-                    &request,
-                    repository,
-                    db,
-                    is_user_device,
-                    &|path, params| super::open_conversation_http::loopback(&token, path, params),
-                )?;
-                // A restored coordinator's threads on other computers that its close took with it
-                // wake there (CDXC:Coordinators 2026-12-05 DECISION in coordinator_close.rs).
-                let restored = (
-                    answer["projectId"].as_str().unwrap_or_default().to_string(),
-                    answer["sessionId"].as_str().unwrap_or_default().to_string(),
+        let _off = super::http_dispatch::mark_off_worker();
+        let params = match crate::domain::read_domain_rpc_params(&body) {
+            Ok(params) => params,
+            Err(error) => return domain_error_response(worker_endpoint, worker_request_id, error),
+        };
+        let identity_source = crate::session_identity_log::identity_write_source(format!(
+            "endpoint:{worker_endpoint}"
+        ));
+        let outcome = RestorePreviousSessionRequest::read(&params).and_then(|request| {
+            let token = worker_state.auth_token.clone();
+            let db_access = super::open_conversation_http::PooledRestoreDb {
+                paths: &worker_state.paths,
+                server_id: worker_state.metadata.server_id.as_str(),
+            };
+            let answer = restore_previous_session_with_db(
+                &request,
+                &db_access,
+                is_user_device,
+                &|path, params| super::open_conversation_http::loopback(&token, path, params),
+            )?;
+            // A restored coordinator's threads on other computers that its close took with it
+            // wake there (CDXC:Coordinators 2026-12-05 DECISION in coordinator_close.rs).
+            let restored = (
+                answer["projectId"].as_str().unwrap_or_default().to_string(),
+                answer["sessionId"].as_str().unwrap_or_default().to_string(),
+            );
+            let is_coordinator = db_access
+                .with_db(|_, db| {
+                    Ok(
+                        crate::coordinators::read_coordinator(db, &restored.0, &restored.1)
+                            .ok()
+                            .flatten()
+                            .is_some(),
+                    )
+                })
+                .unwrap_or(false);
+            if is_coordinator {
+                super::coordinator_close::wake_remote_threads_closed_with_coordinator(
+                    &worker_state,
+                    restored,
                 );
-                if crate::coordinators::read_coordinator(db, &restored.0, &restored.1)
-                    .ok()
-                    .flatten()
-                    .is_some()
-                {
-                    super::coordinator_close::wake_remote_threads_closed_with_coordinator(
-                        &worker_state,
-                        restored,
-                    );
-                }
-                Ok(answer)
-            },
-        )
+            }
+            Ok(answer)
+        });
+        drop(identity_source);
+        match outcome {
+            Ok(result) => routed_json(
+                Some(worker_endpoint),
+                StatusCode::OK,
+                crate::protocol::rpc_success_of(worker_request_id, result),
+            ),
+            Err(error) => domain_error_response(worker_endpoint, worker_request_id, error),
+        }
     })
     .await
     {

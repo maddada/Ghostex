@@ -355,6 +355,20 @@ impl<'a> DomainRepository<'a> {
         self.list_projects().map(super::ListProjectsResult::Read)
     }
 
+    /// Opt-in slim `/api/listProjects` result dropping `customAgents`, `customAgentOrder`, and
+    /// `previousSessionHistory`, cached per `projectsRevision`.
+    pub(crate) fn list_projects_slim_result(&self) -> DomainResult<super::ListProjectsResult> {
+        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
+            return Ok(super::ListProjectsResult::CachedSlim(set));
+        }
+        let projects = self
+            .list_projects()?
+            .into_iter()
+            .map(|project| super::project_cache::slim_project(&project))
+            .collect();
+        Ok(super::ListProjectsResult::Read(projects))
+    }
+
     /// `list_projects` without each project's `previousSessionHistory`, for readers that never
     /// look at it (the key is absent from every returned project).
     ///

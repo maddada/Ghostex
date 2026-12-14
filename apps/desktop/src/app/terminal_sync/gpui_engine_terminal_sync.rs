@@ -695,6 +695,7 @@ impl GhostexGpuiApp {
         settings: &shared_settings::SharedGpuiTerminalEngineSettings,
         cx: &mut gpui::Context<Self>,
     ) -> Option<terminal_gpui_engine::GpuiEngineTerminalRecord> {
+        terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
         #[cfg(target_os = "macos")]
         let mut engine_config = {
             let config_path = shared_settings::ghostex_terminal_config_path();

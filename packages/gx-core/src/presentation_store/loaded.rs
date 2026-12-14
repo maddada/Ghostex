@@ -93,7 +93,19 @@ impl LoadedPresentation {
         self.sessions.project(project_id)
     }
 
-    pub(super) fn from_snapshot(server_id: String, snapshot: PresentationSnapshot) -> Self {
+    pub(super) fn from_snapshot(server_id: String, mut snapshot: PresentationSnapshot) -> Self {
+        if let Some(icons_by_ref) = snapshot.icons_by_ref.as_ref() {
+            for project in &mut snapshot.projects.rows {
+                if project.discovered_icon_data_url.is_none() {
+                    if let Some(icon_ref) = project.discovered_icon_ref.as_deref() {
+                        if let Some(data_url) = icons_by_ref.get(icon_ref) {
+                            project.discovered_icon_data_url = Some(data_url.clone());
+                            project.discovered_icon_ref = None;
+                        }
+                    }
+                }
+            }
+        }
         let mut sessions = ProjectSessionMap::default();
         for session in snapshot.sessions.rows {
             let project_id = session.project_id.clone();

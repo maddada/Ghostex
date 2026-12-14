@@ -272,6 +272,13 @@ impl NativeChatView {
         }
         if starting_coordinator {
             // Install the reviewed controls before the agent can read its first instructions.
+            if self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && self.config.remote.is_none()
+            {
+                self.restore_failed_pending_send(&send_request_id, &original_draft, true, cx);
+                self.error = Some("Connect to this computer before starting a coordinator.".into());
+                return;
+            }
             let remote = self.config.remote.clone();
             let params = json!({"projectId":self.config.project_id,"sessionId":self.config.session_id,"forDraft":true,"skillOnlyStart":skill_only_start,"control":self.coordinator_control});
             cx.spawn(async move |chat, cx| {

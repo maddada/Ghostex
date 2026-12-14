@@ -101,15 +101,42 @@ pub fn clear_threads_closed_with_coordinator(
     db: &Connection,
     coordinator: &SessionKey,
 ) -> Result<(), DomainStateError> {
-    db.execute(
-        r#"
-        UPDATE coordinator_threads SET closedWithCoordinatorAt = NULL
-        WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
-          AND closedWithCoordinatorAt IS NOT NULL
-        "#,
-        params![coordinator.0, coordinator.1],
-    )
-    .map_err(sql_error)?;
+    clear_threads_closed_with_coordinator_except(db, coordinator, &[])
+}
+
+/// Like [`clear_threads_closed_with_coordinator`], keeping the `closedWithCoordinatorAt` mark on
+/// any thread in `retain` whose state could not be checked due to a database checkout/read failure.
+pub fn clear_threads_closed_with_coordinator_except(
+    db: &Connection,
+    coordinator: &SessionKey,
+    retain: &[SessionKey],
+) -> Result<(), DomainStateError> {
+    if retain.is_empty() {
+        db.execute(
+            r#"
+            UPDATE coordinator_threads SET closedWithCoordinatorAt = NULL
+            WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
+              AND closedWithCoordinatorAt IS NOT NULL
+            "#,
+            params![coordinator.0, coordinator.1],
+        )
+        .map_err(sql_error)?;
+        return Ok(());
+    }
+    for thread in list_threads_for(db, &coordinator.0, &coordinator.1)? {
+        if thread.closed_with_coordinator_at.is_none() || retain.contains(&thread.key()) {
+            continue;
+        }
+        db.execute(
+            r#"
+            UPDATE coordinator_threads SET closedWithCoordinatorAt = NULL
+            WHERE projectId = ?1 AND sessionId = ?2
+              AND closedWithCoordinatorAt IS NOT NULL
+            "#,
+            params![thread.project_id, thread.session_id],
+        )
+        .map_err(sql_error)?;
+    }
     Ok(())
 }
 

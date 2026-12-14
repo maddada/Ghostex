@@ -15,7 +15,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let all = flags.truthy("all");
-    let response = call_gxserver_rpc("/api/listProjects", &json!({}), flags)?;
+    let response = call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags)?;
     let empty = Vec::new();
     let mut projects: Vec<&Value> = response
         .get("projects")

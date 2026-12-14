@@ -70,14 +70,16 @@ pub fn settle(
             // The host's copy is the last push it adopted, which an update can leave older than
             // the catalog this build bundles; adopting it outright hid the bundled Opus 5.5 200K
             // twin until GitHub caught up. The later `updatedAt` wins, as for every other copy.
-            if let Some(parsed) = parse_agent_model_catalog(&read.model_catalog) {
-                *state.menus.model_catalog = match bundled_agent_model_catalog() {
-                    Some(bundled) => bundled.newer(parsed),
-                    None => parsed,
-                };
-                state.menus.model_catalog_generation =
-                    state.menus.model_catalog_generation.wrapping_add(1);
-                crate::menus::lifecycle::adopt_session_lineup(state);
+            if !state.menus.live_catalog_adopted {
+                if let Some(parsed) = parse_agent_model_catalog(&read.model_catalog) {
+                    *state.menus.model_catalog = match bundled_agent_model_catalog() {
+                        Some(bundled) => bundled.newer(parsed),
+                        None => parsed,
+                    };
+                    state.menus.model_catalog_generation =
+                        state.menus.model_catalog_generation.wrapping_add(1);
+                    crate::menus::lifecycle::adopt_session_lineup(state);
+                }
             }
             for agent in ContextDetailsAgent::ALL {
                 let value = read.context_preferences.get(agent.as_str());
@@ -92,6 +94,7 @@ pub fn settle(
         Event::ModelCatalogChanged { catalog } => {
             // The broker's `catalog` message is `adoptAgentModelCatalog(message.catalog)` too.
             if let Some(parsed) = parse_agent_model_catalog(catalog) {
+                state.menus.live_catalog_adopted = true;
                 *state.menus.model_catalog = parsed;
                 // `adoptAgentModelCatalog` parses into a fresh object and `replaceCatalog` swaps
                 // it in unconditionally, so the option store rebuilds even on an identical push.

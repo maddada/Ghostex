@@ -143,7 +143,7 @@ async fn handle_http_request_inner(
     Ok(routed_response)
 }
 
-pub(super) fn handle_domain_http<F>(
+pub(super) async fn handle_domain_http<F>(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
@@ -158,11 +158,11 @@ where
         &str,
     ) -> std::result::Result<Value, DomainStateError>,
 {
-    handle_domain_http_as(state, endpoint_path, request_id, body, handler)
+    handle_domain_http_as(state, endpoint_path, request_id, body, handler).await
 }
 
 /// `handle_domain_http` for a handler whose result is not a `Value` (listProjects' cached text).
-pub(super) fn handle_domain_http_as<R, F>(
+pub(super) async fn handle_domain_http_as<R, F>(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
@@ -178,16 +178,37 @@ where
         &str,
     ) -> std::result::Result<R, DomainStateError>,
 {
-    blocking_section(|| domain_http_as(state, endpoint_path, request_id, body, handler))
+    blocking_section(|| domain_http_as(state, endpoint_path, request_id, body, handler)).await
+}
+
+/// Runs a domain RPC handler from a thread that is already off the async worker pool (for
+/// example inside `tokio::task::spawn_blocking`), marking it off-worker for `storage::fair_busy`.
+pub(super) fn handle_domain_http_blocking<F>(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+    handler: F,
+) -> RoutedResponse
+where
+    F: FnOnce(
+        &DomainRepository<'_>,
+        &rusqlite::Connection,
+        &Map<String, Value>,
+        &str,
+    ) -> std::result::Result<Value, DomainStateError>,
+{
+    let _off = OffWorker::mark();
+    domain_http_as(state, endpoint_path, request_id, body, handler)
 }
 
 /// Runs `work`, which blocks (SQLite, a file read), without holding up the other tasks on this
-/// async worker: on gxserver's multi-thread runtime the worker hands its queue to another thread
-/// first (`tokio::task::block_in_place`) and `work` stays on this thread, so thread-locals and the
-/// request's task-locals read as before. Inside, a write that finds the database locked waits its
-/// turn (`storage::fair_busy`). At most `MAX_BLOCKED_SECTIONS` run so at once, each holding one of
-/// tokio's blocking threads (shared with git reads and every `spawn_blocking`); past that, and on
-/// a current-thread runtime (tests), `work` runs where it is, with SQLite's own busy wait.
+/// async worker: on gxserver's multi-thread runtime the caller first acquires one of
+/// `MAX_BLOCKED_SECTIONS` async semaphore permits (so bursts suspend cleanly on Tokio's async task
+/// queue instead of running blocking SQLite work inline on async workers), then hands its worker
+/// queue to another thread (`tokio::task::block_in_place`) so `work` stays on this thread and
+/// task-locals read as before. Inside, a write that finds the database locked waits its turn
+/// (`storage::fair_busy`). On a current-thread runtime (tests), `work` runs inline.
 ///
 /// CDXC:ServerApi 2026-11-18 WHY:
 /// GitHub #666 (Windows, about 40 agents): gxserver's runtime heartbeat went quiet for up to 131 s
@@ -198,45 +219,33 @@ where
 /// queue failed; a permit around whole handlers (799beeae8) held it across loopback calls and
 /// queued reads behind writes. Both were reverted; the turn is now taken only inside SQLite's busy
 /// wait (storage/fair_busy.rs).
-pub(crate) fn blocking_section<R>(work: impl FnOnce() -> R) -> R {
+pub(crate) async fn blocking_section<R>(work: impl FnOnce() -> R) -> R {
     let multi_thread = tokio::runtime::Handle::try_current().is_ok_and(|runtime| {
         runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
     });
-    match multi_thread.then(BlockedSection::enter).flatten() {
-        Some(_section) => tokio::task::block_in_place(|| {
-            let _off = OffWorker::mark();
-            work()
-        }),
-        None => work(),
+    if !multi_thread {
+        return work();
     }
+    let _permit = blocked_section_semaphore().acquire().await.ok();
+    tokio::task::block_in_place(|| {
+        let _off = OffWorker::mark();
+        work()
+    })
 }
 
-const MAX_BLOCKED_SECTIONS: usize = 128;
+const MAX_BLOCKED_SECTIONS: usize = 24;
 
-static BLOCKED_SECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// One section running off its worker; `None` once `MAX_BLOCKED_SECTIONS` are.
-struct BlockedSection;
-
-impl BlockedSection {
-    fn enter() -> Option<Self> {
-        use std::sync::atomic::Ordering;
-        if BLOCKED_SECTIONS.fetch_add(1, Ordering::AcqRel) >= MAX_BLOCKED_SECTIONS {
-            BLOCKED_SECTIONS.fetch_sub(1, Ordering::AcqRel);
-            return None;
-        }
-        Some(BlockedSection)
-    }
-}
-
-impl Drop for BlockedSection {
-    fn drop(&mut self) {
-        BLOCKED_SECTIONS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-    }
+fn blocked_section_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEMAPHORE: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SEMAPHORE.get_or_init(|| tokio::sync::Semaphore::new(MAX_BLOCKED_SECTIONS))
 }
 
 /// Marks this thread as off its worker for the section, so its busy waits queue; put back after.
-struct OffWorker(bool);
+pub(super) struct OffWorker(bool);
+
+pub(super) fn mark_off_worker() -> OffWorker {
+    OffWorker::mark()
+}
 
 impl OffWorker {
     fn mark() -> Self {

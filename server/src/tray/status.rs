@@ -218,7 +218,8 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
                 connected_computers(),
                 crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
             ))
-        })?;
+        })
+        .await?;
     Ok(json!({
         "version": GXSERVER_VERSION,
         "working": here.working + working_elsewhere,

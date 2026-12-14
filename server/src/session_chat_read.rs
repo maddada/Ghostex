@@ -500,7 +500,9 @@ pub(crate) async fn handle_read_session_chat_http(
     // gxserver answering nothing for 30 s and more on a MacBook short on memory (2026-12-05).
     let mut resolution = match crate::server::blocking_section(|| {
         resolve_session_chat_read_state(state, &project_id, &session_id, None)
-    }) {
+    })
+    .await
+    {
         Ok(resolution) => resolution,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
@@ -602,7 +604,9 @@ pub(crate) async fn handle_read_session_chat_http(
                         &session_id,
                         Some(&resolution),
                     )
-                }) {
+                })
+                .await
+                {
                     Ok(resolution) => resolution,
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 };
@@ -677,7 +681,7 @@ pub(crate) async fn handle_read_session_chat_http(
     // agents that are off.
     result.insert("enabledAgentIcons".to_string(), json!(enabled_agent_icons));
     // One read of the shared settings file feeds all chat-read switches and look options.
-    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
+    let settings = crate::session_chat_catch_up::read_settings_arc(&state.paths);
     let setting_bool = |key: &str| settings.get(key).and_then(Value::as_bool).unwrap_or(false);
     let setting_number = |key: &str| settings.get(key).and_then(Value::as_f64);
     // The Catch me up switch rides every read, so a client without the settings file (the phone) learns it too.
@@ -818,9 +822,10 @@ pub(crate) async fn handle_read_session_chat_http(
             .and_then(Value::as_bool)
             .unwrap_or(true)),
     );
-    let compact_above =
-        crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(Some(&settings))
-            .min_tokens;
+    let compact_above = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
+        Some(settings.as_ref()),
+    )
+    .min_tokens;
     result.insert("compactChatsAbove".to_string(), json!(compact_above));
     // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-07 in
     // packages/gx-chat-core/src/composer/compact_prompt.rs); absent before the first pick.
@@ -1018,7 +1023,8 @@ pub(crate) async fn handle_read_session_chat_http(
                     .flatten()
                     .map(|session| session_chat_hook_working(&session))
             })
-        });
+        })
+        .await;
         if let Some(current_working) = current_working {
             working = current_working;
             result.insert("working".to_string(), json!(working));

@@ -70,20 +70,25 @@ pub(crate) fn session_has_running_background_work(
 /// Whether the newest turn holds a tool call with no result yet. A turn the agent marked
 /// interrupted is over, whatever it left unanswered.
 fn newest_turn_has_open_tool_call(agent: SessionChatTranscriptAgent, transcript: &Path) -> bool {
-    let Ok(SessionChatTailPage::Page {
+    let Ok(page) = read_session_chat_tail_page(agent, transcript, NEWEST_TURN_TAIL_LIMIT, None)
+    else {
+        return agent == SessionChatTranscriptAgent::Codex;
+    };
+    let SessionChatTailPage::Page {
         messages,
         lifecycle,
         ..
-    }) = read_session_chat_tail_page(agent, transcript, NEWEST_TURN_TAIL_LIMIT, None)
+    } = &*page
     else {
         return agent == SessionChatTranscriptAgent::Codex;
     };
     if lifecycle
+        .as_ref()
         .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Interrupted)
     {
         return false;
     }
-    has_open_tool_call(newest_turn(&messages))
+    has_open_tool_call(newest_turn(messages))
 }
 
 /// The messages from the newest prompt on: the last user message with text and no tool result

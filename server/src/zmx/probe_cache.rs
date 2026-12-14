@@ -407,70 +407,21 @@ fn shared_process_snapshot_within(
     Ok(output)
 }
 
-/// How long a name read waits for a process snapshot another reader is running (see below).
-#[cfg(windows)]
-const NAME_READ_SNAPSHOT_PATIENCE: Duration = Duration::from_millis(250);
-
-/// The live session names from the shared `wmx process-snapshot` output, two seconds old at most.
+/// The live session names on Windows, two seconds old at most.
 ///
-/// CDXC:Zmx 2026-11-18 WHY:
-/// A name read that misses waits on the probe lock, so a `process-snapshot` that hangs to its 5 second timeout would make every session-list request and self-heal tick queue behind it and then run its own 5 second probe: the stall the 2026-09-27 failure memory fixed for identity reads. A failed probe is remembered for the two-second TTL like an identity probe's, and while it is, or when the probe fails, names come from `wmx list --short` (its own two-second cache) outside the lock, as they did before the shared snapshot, so self-heal and the existence repair never depend on the process walk working. A name read also waits at most `NAME_READ_SNAPSHOT_PATIENCE` for a probe another reader is running (a normal one takes under 100 ms, and its output is taken as soon as it lands) before reading the list: with both `process-snapshot` and `list --short` hung, a session-list request otherwise queued behind one hung probe after the other and took up to 25 seconds.
+/// CDXC:Zmx 2026-12-14 WHY:
+/// Both `wmx list` and `wmx process-snapshot` now run in-process (`wmx_client::list_live_endpoints`
+/// and `wmx_client::windows_process_snapshot`) with zero `wmx.exe` / `conhost.exe` subprocesses.
+/// Reuse an already-fresh shared process snapshot when an identity reader just populated it, and
+/// otherwise read `read_listed_session_names()` directly (~1 ms, no OS process-table walk needed
+/// when callers only ask for live session names).
 #[cfg(windows)]
 fn windows_live_session_names() -> Result<HashSet<String>, ZmxEndpointError> {
     let asked_at = Instant::now();
-    let fresh_names = || {
-        shared_process_snapshot_if_within(ZMX_PROBE_CACHE_TTL, asked_at)
-            .and_then(|output| super::provider::process_snapshot_live_names(&output.stdout))
-    };
-    if let Some(names) = fresh_names() {
+    if let Some(names) = shared_process_snapshot_if_within(ZMX_PROBE_CACHE_TTL, asked_at)
+        .and_then(|output| super::provider::process_snapshot_live_names(&output.stdout))
+    {
         return Ok(names);
-    }
-    let cache =
-        PROCESS_IDENTITIES_CACHE.get_or_init(|| Mutex::new(ProcessIdentitiesCache::default()));
-    let probe = loop {
-        match PROCESS_IDENTITIES_PROBE.try_lock() {
-            Ok(guard) => break Some(guard),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => break Some(poisoned.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                // The probe in flight stores its output before it resolves identities.
-                if let Some(names) = fresh_names() {
-                    return Ok(names);
-                }
-                if asked_at.elapsed() >= NAME_READ_SNAPSHOT_PATIENCE {
-                    break None;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-    };
-    if let Some(_probe) = probe {
-        let generation = {
-            let guard = cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            ensure_process_identity_probe_active(&guard)?;
-            // A probe that finished while this one waited serves it.
-            if let Some(names) = fresh_names() {
-                return Ok(names);
-            }
-            ensure_no_recent_probe_failure(&guard)
-                .ok()
-                .map(|()| guard.generation)
-        };
-        if let Some(generation) = generation {
-            if let Some(names) = shared_process_snapshot_within(ZMX_PROBE_CACHE_TTL, asked_at)
-                .ok()
-                .and_then(|output| super::provider::process_snapshot_live_names(&output.stdout))
-            {
-                return Ok(names);
-            }
-            let mut guard = cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if guard.generation == generation {
-                guard.failed_at = Some(Instant::now());
-            }
-        }
     }
     ensure_probes_active()?;
     read_listed_session_names()

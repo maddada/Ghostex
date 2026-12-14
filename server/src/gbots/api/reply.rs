@@ -145,16 +145,13 @@ fn text_after_marker(session: &Value, marker: &str) -> Option<String> {
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let SessionChatTailPage::Page { messages, .. } =
+    let page =
         crate::session_chat::read_session_chat_tail_page(agent, &path, TAIL_SCAN_LIMIT, None)
-            .ok()?
-    else {
+            .ok()?;
+    let SessionChatTailPage::Page { messages, .. } = &*page else {
         return None;
     };
-    let messages: Vec<_> = messages
-        .into_iter()
-        .filter(|message| !message.queued)
-        .collect();
+    let messages: Vec<_> = messages.iter().filter(|message| !message.queued).collect();
     let start = messages.iter().rposition(|message| {
         message.role == SessionChatRole::User && text_of(message).contains(marker)
     })?;

@@ -831,13 +831,15 @@ pub(crate) fn gxserver_http_answer(response: &[u8]) -> GxserverHttpAnswer {
             .split(',')
             .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
     });
-    let bytes = if chunked {
-        let Ok(text) = std::str::from_utf8(body) else {
-            return GxserverHttpAnswer::Unreadable;
-        };
+    let gzipped = header("content-encoding").is_some_and(|value| {
+        value
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case("gzip"))
+    });
+    let raw_bytes: std::borrow::Cow<'_, [u8]> = if chunked {
         // gxserver's chunked bodies are well formed: one that does not decode ended early.
-        match gxserver_decode_chunked_http_body(text) {
-            Ok(decoded) => return GxserverHttpAnswer::Whole(status, decoded),
+        match gxserver_decode_chunked_http_body_bytes(body) {
+            Ok(decoded) => std::borrow::Cow::Owned(decoded),
             Err(_) => return GxserverHttpAnswer::CutOff,
         }
     } else if let Some(length) = header("content-length") {
@@ -847,11 +849,23 @@ pub(crate) fn gxserver_http_answer(response: &[u8]) -> GxserverHttpAnswer {
         if body.len() < length {
             return GxserverHttpAnswer::CutOff;
         }
-        &body[..length]
+        std::borrow::Cow::Borrowed(&body[..length])
     } else {
-        body
+        std::borrow::Cow::Borrowed(body)
     };
-    match String::from_utf8(bytes.to_vec()) {
+    let bytes = if gzipped {
+        const MAX_GUNZIP_BYTES: u64 = 64 * 1024 * 1024;
+        let mut decoder =
+            flate2::read::GzDecoder::new(raw_bytes.as_ref()).take(MAX_GUNZIP_BYTES + 1);
+        let mut decoded = Vec::with_capacity(raw_bytes.len().saturating_mul(4).max(1024));
+        if decoder.read_to_end(&mut decoded).is_err() || decoded.len() as u64 > MAX_GUNZIP_BYTES {
+            return GxserverHttpAnswer::Unreadable;
+        }
+        decoded
+    } else {
+        raw_bytes.into_owned()
+    };
+    match String::from_utf8(bytes) {
         Ok(text) => GxserverHttpAnswer::Whole(status, text),
         Err(_) => GxserverHttpAnswer::Unreadable,
     }
@@ -887,7 +901,11 @@ pub(crate) fn gxserver_http_response_body(headers: &str, body: &str) -> Result<S
 }
 
 pub(crate) fn gxserver_decode_chunked_http_body(body: &str) -> Result<String, String> {
-    let bytes = body.as_bytes();
+    let output = gxserver_decode_chunked_http_body_bytes(body.as_bytes())?;
+    String::from_utf8(output).map_err(|_| "Invalid UTF-8 in gxserver response.".to_string())
+}
+
+pub(crate) fn gxserver_decode_chunked_http_body_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut index = 0;
     let mut output = Vec::new();
     loop {
@@ -903,8 +921,7 @@ pub(crate) fn gxserver_decode_chunked_http_body(body: &str) -> Result<String, St
             .map_err(|_| "Invalid chunked gxserver response size.".to_string())?;
         index = line_end + 2;
         if size == 0 {
-            return String::from_utf8(output)
-                .map_err(|_| "Invalid UTF-8 in gxserver response.".to_string());
+            return Ok(output);
         }
         let chunk_end = index
             .checked_add(size)

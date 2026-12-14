@@ -282,8 +282,10 @@ impl SessionChatTranscriptGate {
             &path,
             SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
             None,
-        ) {
-            Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle,
+        )
+        .as_deref()
+        {
+            Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle.clone(),
             _ => None,
         }
     }
@@ -301,14 +303,16 @@ impl SessionChatTranscriptGate {
             cached.path == path && cached.stamp == stamp && cached.limit == limit
         });
         if !fresh {
-            let tail = match read_session_chat_tail_page(transcript_agent, &path, limit, None) {
+            let tail = match read_session_chat_tail_page(transcript_agent, &path, limit, None)
+                .as_deref()
+            {
                 Ok(SessionChatTailPage::Page {
                     lifecycle,
                     messages,
                     ..
                 }) => TranscriptTail {
-                    lifecycle,
-                    messages,
+                    lifecycle: lifecycle.clone(),
+                    messages: messages.clone(),
                 },
                 _ => return None,
             };

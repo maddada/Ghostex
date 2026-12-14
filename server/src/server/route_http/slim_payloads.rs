@@ -82,3 +82,39 @@ pub(super) fn slim_presentation_snapshot(response: &mut Value, slim: bool, icon_
         }
     }
 }
+
+/// Builds a copy of a presentation snapshot with `discoveredIconDataUrl` deduplicated into a
+/// top-level `iconsByRef` map and replaced on each project by `discoveredIconRef`.
+///
+/// Strictly opt-in for WebSocket `subscribePresentation` clients (`iconRefs=1` or
+/// `"iconRefs": true`) so legacy clients and older phones (`>= 11.2.1`) receive unchanged inline
+/// data URLs.
+pub(crate) fn deduplicate_snapshot_icons(snapshot: &Value) -> Value {
+    let mut deduped = snapshot.clone();
+    let Some(root) = deduped.as_object_mut() else {
+        return deduped;
+    };
+    let mut icons_by_ref = Map::new();
+    if let Some(projects) = root.get_mut("projects").and_then(Value::as_array_mut) {
+        for project in projects.iter_mut().filter_map(Value::as_object_mut) {
+            let Some(data_url) = project
+                .get("discoveredIconDataUrl")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            project.remove("discoveredIconDataUrl");
+            let icon_ref = crate::project_icon::icon_content_ref(&data_url);
+            icons_by_ref
+                .entry(icon_ref.clone())
+                .or_insert_with(|| Value::String(data_url));
+            project.insert("discoveredIconRef".to_string(), Value::String(icon_ref));
+        }
+    }
+    if !icons_by_ref.is_empty() {
+        root.insert("iconsByRef".to_string(), Value::Object(icons_by_ref));
+    }
+    deduped
+}

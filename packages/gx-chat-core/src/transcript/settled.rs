@@ -161,6 +161,9 @@ struct Chunk {
     tagged: Vec<TaggedRow>,
     /// The loaded work each of its completed turns was built with.
     deferred: Vec<(String, Option<Vec<ChatRow>>)>,
+    /// User-shown picture paths collected from this chunk's rows so [`SettledPrefix`] can build
+    /// `SeenPictures` in O(stretch) without rescanning all settled turns on every streaming delta.
+    seen_picture_paths: HashSet<String>,
 }
 
 /// What a check of the chunks' names reads ([`SettledPrefix::checked_names`]).
@@ -228,6 +231,8 @@ pub struct SettledPrefix {
     checked_names: Option<NamesRead>,
     /// [`crate::session::working::quiet_finished_before`] as the active chunks hid their rows.
     quiet_finished_before: Option<i64>,
+    /// Union of every settled chunk's `seen_picture_paths`.
+    prefix_seen_picture_paths: HashSet<String>,
     chunks: Vec<Chunk>,
 }
 
@@ -683,6 +688,9 @@ impl SettledPrefix {
                 .into_iter()
                 .map(|id| (id.to_string(), scope.deferred.get(id).cloned()))
                 .collect(),
+            seen_picture_paths: own
+                .map(|chunk| chunk.seen_picture_paths.clone())
+                .unwrap_or_default(),
             used,
         };
         Unresolved {
@@ -732,6 +740,10 @@ impl SettledPrefix {
             }
             self.turn_order_max = self.order_max;
         }
+        let chunk_pictures = crate::transcript::read_images::SeenPictures::user_picture_paths(rows);
+        self.prefix_seen_picture_paths
+            .extend(chunk_pictures.iter().cloned());
+        built.chunk.seen_picture_paths = chunk_pictures;
         self.messages.extend(rows.iter().cloned());
         self.names.extend_after(&built.chunk.learned);
         self.names_revision += 1;
@@ -968,6 +980,11 @@ impl SettledPrefix {
         }
         self.names = names;
         self.names_revision += 1;
+        self.prefix_seen_picture_paths = self
+            .chunks
+            .iter()
+            .flat_map(|chunk| chunk.seen_picture_paths.iter().cloned())
+            .collect();
         self.order_max = self.turn_order_max;
     }
 
@@ -1132,6 +1149,7 @@ impl SettledPrefix {
             names_revision: 0,
             checked_names: None,
             quiet_finished_before: None,
+            prefix_seen_picture_paths: HashSet::new(),
             chunks: Vec::new(),
         };
         // Each turn's projection first: the eager tail and the newest reply are counted on the
@@ -1284,7 +1302,17 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         hides_live_calls: true,
         quiet_finished_before: crate::session::working::quiet_finished_before(state),
         picture_digests: &view.picture_digests,
-        seen_pictures: std::cell::OnceCell::new(),
+        seen_pictures: std::cell::OnceCell::from(
+            crate::transcript::read_images::SeenPictures::from_prefix_and_tail(
+                &settled.prefix_seen_picture_paths,
+                &stretch,
+                &view.picture_digests,
+            ),
+        ),
+        page_answers: std::cell::OnceCell::from(scans.answers.clone()),
+        timeline_index: std::cell::OnceCell::new(),
+        timeline_lookups: std::cell::Cell::new(0),
+        running_turn: std::cell::OnceCell::new(),
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
         coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),

@@ -120,6 +120,13 @@ impl Transport {
         }
     }
 
+    /// Whether `machine_id`'s chat socket is already open and ready to serve subscriptions.
+    pub(super) fn is_connected(&self, machine_id: &str) -> bool {
+        self.streams
+            .as_ref()
+            .is_some_and(|streams| streams.is_connected(machine_id))
+    }
+
     /// The catalog the chat's own computer pushed, when this host adopted one.
     pub(super) fn catalog(&self, identity: &ChatIdentity) -> Option<&Value> {
         self.catalogs.get(machine(identity))
@@ -127,7 +134,7 @@ impl Transport {
 }
 
 /// The machine id the socket is keyed by: `"local"` on this computer.
-fn machine(identity: &ChatIdentity) -> &str {
+pub(super) fn machine(identity: &ChatIdentity) -> &str {
     identity.machine_id.as_deref().unwrap_or(LOCAL_MACHINE_ID)
 }
 

@@ -135,8 +135,8 @@ async fn listing(state: &Arc<AppState>, computer: &ConnectedComputer) -> Result<
             state,
             Some(&owner),
             "/api/listProjects",
-            json!({}),
-            LIST_TIMEOUT
+            json!({ "slim": true }),
+            LIST_TIMEOUT,
         ),
     );
     let outcome = match (rows, projects) {

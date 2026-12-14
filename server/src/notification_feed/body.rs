@@ -60,15 +60,14 @@ pub(crate) fn newest_reply_markdown(session: &Value) -> Option<String> {
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let SessionChatTailPage::Page { messages, .. } =
-        crate::session_chat::read_session_chat_tail_page(
-            transcript_agent,
-            &path,
-            NOTIFICATION_BODY_SCAN_LIMIT,
-            None,
-        )
-        .ok()?
-    else {
+    let page = crate::session_chat::read_session_chat_tail_page(
+        transcript_agent,
+        &path,
+        NOTIFICATION_BODY_SCAN_LIMIT,
+        None,
+    )
+    .ok()?;
+    let SessionChatTailPage::Page { messages, .. } = &*page else {
         return None;
     };
     let text_of = |message: &crate::session_chat::SessionChatMessage| {
@@ -191,13 +190,13 @@ pub(crate) fn tail_messages_within(
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let SessionChatTailPage::Page { messages, .. } =
+    let page =
         crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
-            .ok()?
-    else {
+            .ok()?;
+    let SessionChatTailPage::Page { messages, .. } = &*page else {
         return None;
     };
-    Some(messages)
+    Some(messages.clone())
 }
 
 fn last_assistant_message_joined(

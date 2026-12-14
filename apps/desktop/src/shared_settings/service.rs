@@ -150,6 +150,45 @@ impl SharedSidebarSettingsService {
         self.snapshot.clone()
     }
 
+    /// Fast-path startup check: reads the settings file once and returns true when its
+    /// `settingsSchemaVersion` is at least `expected`, priming the in-memory snapshot cache in the
+    /// same pass so subsequent startup reads hit memory with zero extra disk I/O.
+    ///
+    /// When the file is missing, unreadable, or carries an older/absent schema version, leaves the
+    /// cache unprimed and returns false so the startup migrations run first.
+    pub(crate) fn check_startup_schema_version(&mut self, expected: u64) -> bool {
+        let Some(identity) = SharedSettingsFileIdentity::from_path(&self.path) else {
+            return false;
+        };
+        let Ok(mut read) = read_settings_object_from_path(&self.path) else {
+            return false;
+        };
+        let is_current = read
+            .object
+            .get(startup_migrations::SETTINGS_SCHEMA_VERSION_KEY)
+            .and_then(Value::as_u64)
+            .is_some_and(|version| version >= expected);
+        if !is_current {
+            return false;
+        }
+        ghostty_themes::hydrate_ghostty_theme_selections(&mut read.object);
+        self.read_failed = false;
+        self.snapshot_is_placeholder = false;
+        self.snapshot = SharedSidebarSettingsSnapshot::with_signal(
+            read.object,
+            self.snapshot.revision.wrapping_add(1),
+            read.content_hash,
+        );
+        self.cached_file_identity = Some(identity);
+        self.file_identity_checked_at = Some(Instant::now());
+        true
+    }
+
+    pub(crate) fn invalidate_read_cache(&mut self) {
+        self.cached_file_identity = None;
+        self.file_identity_checked_at = None;
+    }
+
     #[allow(dead_code)]
     pub fn write_json_object_payload(
         &mut self,
@@ -226,6 +265,22 @@ pub fn shared_sidebar_settings_snapshot() -> SharedSidebarSettingsSnapshot {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     service.read_snapshot()
+}
+
+pub(crate) fn startup_settings_schema_version_is_current(expected: u64) -> bool {
+    let mut service = shared_sidebar_settings_service()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    service.check_startup_schema_version(expected)
+}
+
+pub(crate) fn invalidate_shared_sidebar_settings_cache() {
+    if let Some(service) = SHARED_SIDEBAR_SETTINGS_SERVICE.get() {
+        let mut service = service
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        service.invalidate_read_cache();
+    }
 }
 
 #[allow(dead_code)]

@@ -1042,7 +1042,7 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.
     for (project_id, session_id) in
-        crate::coordinators::refresh_coordinator_panels(&db, &repository)
+        crate::coordinators::refresh_coordinator_panels_tick(&db, &repository)
     {
         republish_session_chat(state, &project_id, &session_id);
         let _ =

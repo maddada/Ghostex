@@ -46,6 +46,20 @@ impl GhostexGpuiApp {
                     .workspace_terminal_key_for_shell_session(session_id)
                     .is_none())
         {
+            let needs_remote = {
+                let config = &view.read(cx).config;
+                config.remote.is_none()
+                    && config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+            };
+            if needs_remote {
+                let machine_id = view.read(cx).config.machine_id.clone();
+                if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
+                    let base_url = format!("http://127.0.0.1:{}", target.local_port);
+                    let token = target.token.clone();
+                    view.update(cx, |view, cx| view.set_remote_target(Some(target), cx));
+                    crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &token);
+                }
+            }
             return Some(view.clone());
         }
         let key = self.workspace_terminal_key_for_shell_session(session_id)?;
@@ -61,6 +75,9 @@ impl GhostexGpuiApp {
         };
         // The machine id is the same one `build_session_chat_runtime_request` puts on the broker's
         // `identity`, because the Rust brain's per-session storage keys are built from it.
+        // Mount remote views even before the tunnel connects (`remote: None`) so local
+        // `ReadRetainedSnapshot` paints cached messages immediately; `refresh_session_chat_runtime_endpoints`
+        // attaches the live target and WebSocket as soon as the tunnel comes up.
         let (machine_id, project_id, server_session_id, remote) = match &key {
             GpuiWorkspaceTerminalSessionKey::Local(key) => (
                 crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(),
@@ -72,7 +89,7 @@ impl GhostexGpuiApp {
                 key.remote_machine_id.clone(),
                 key.project_id.clone(),
                 key.session_id.clone(),
-                Some(self.gpui_remote_gxserver_request_target(&key.remote_machine_id)?),
+                self.gpui_remote_gxserver_request_target(&key.remote_machine_id),
             ),
         };
         let config = NativeChatConfig {

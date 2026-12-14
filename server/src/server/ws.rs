@@ -500,6 +500,7 @@ pub(crate) async fn handle_event_socket_scoped(
             &mut renderer_client_id,
             &mut session_chat_subscriptions,
             chat_filter.as_deref(),
+            icon_refs,
             message,
         )
         .await
@@ -577,6 +578,7 @@ pub(crate) async fn handle_event_client_message(
     renderer_client_id: &mut Option<String>,
     session_chat_subscriptions: &mut HashSet<(String, String)>,
     chat_filter: Option<&RwLock<HashSet<(String, String)>>>,
+    socket_icon_refs: bool,
     message: Message,
 ) -> bool {
     let Some(parsed) = parse_event_client_message(message) else {
@@ -602,7 +604,12 @@ pub(crate) async fn handle_event_client_message(
                         .await,
                 );
             }
-            send_presentation_snapshot_for_subscription(state, outbound_tx, &parsed)
+            send_presentation_snapshot_for_subscription(
+                state,
+                outbound_tx,
+                &parsed,
+                socket_icon_refs,
+            )
         }
         Some("subscribeSessionChat") => {
             if let Some((project_id, session_id)) = event_message_session_ids(&parsed) {
@@ -758,6 +765,7 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
     state: &AppState,
     outbound_tx: &EventClientSender,
     parsed: &Map<String, Value>,
+    socket_icon_refs: bool,
 ) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return true;
@@ -811,87 +819,74 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
             }
         }
     }
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    // Opt-in icon deduplication (`?iconRefs=1` on the WS URL or `"iconRefs": true` in
+    // `subscribePresentation`). Legacy callers and older phones (`>= 11.2.1`) omit both and
+    // receive unchanged inline `discoveredIconDataUrl` payloads.
+    let use_icon_refs =
+        socket_icon_refs || parsed.get("iconRefs").and_then(Value::as_bool) == Some(true);
+    let client_id = parsed.get("clientId").and_then(Value::as_str);
     /*
-    CDXC:StateSync 2026-09-01:
-    One session list feeds both sync passes and the snapshot projection.
-    The passes can mutate rows, so re-read only when one of them reports an
-    actual change.
-
-    CDXC:StateSync 2026-09-11 WHY:
-    Presentation-scoped, for the same reason as `/api/readPresentationSnapshot`:
-    the passes act on `running` rows and the projection drops unpinned stopped
-    rows, so the full registry read only burned CPU.
+    Own the producer sequencer at this delivery boundary and answer from the in-memory revision
+    cache (or build once if cold) instead of blocking subscribe on sidecar/zmx repair passes.
+    Once snapshot R enters the client's FIFO, any row changed by the async post-subscribe repair
+    publishes an ordered R+1 delta into the same FIFO.
     */
-    let sessions = repository.list_presentation_sessions().unwrap_or_default();
-    let sidecars_changed =
-        sync_session_state_sidecars(state, &db, &repository, &sessions, "presentation-subscribe")
-            .unwrap_or(false);
-    let identities_changed = sync_live_zmx_process_identities(
-        state,
-        &db,
-        &repository,
-        &sessions,
-        None,
-        "presentation-subscribe",
-    )
-    .unwrap_or(false);
-    let sessions = if sidecars_changed || identities_changed {
-        repository.list_presentation_sessions().unwrap_or(sessions)
-    } else {
-        sessions
+    let sent = {
+        let Ok(_event_sequence) = lock_presentation_event_sequence(state) else {
+            return true;
+        };
+        let Ok(cached) = read_or_build_cached_full_presentation_snapshot_locked(
+            state,
+            &db,
+            &state.metadata.server_id,
+        ) else {
+            return true;
+        };
+        let event = cached.ws_event(&state.metadata.server_id, client_id, use_icon_refs);
+        outbound_tx.try_send(event).is_ok()
     };
-    /*
-    Own the producer sequencer at this delivery boundary rather than calling
-    read_presentation_snapshot_in_sequence and dropping its guard before the
-    event is queued. Once this snapshot R enters the client's single FIFO,
-    producers may publish R+1 into that same FIFO, never ahead of it.
-    */
-    let auto_settle_after_days = session_lifecycle::read_sweep_auto_settle_after_days(&state.paths);
-    let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
-    let sidebar_spaces_enabled = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
-    let Ok(_event_sequence) = lock_presentation_event_sequence(state) else {
-        return true;
-    };
-    let Ok(mut snapshot) = read_presentation_snapshot(
-        &db,
-        &state.metadata.server_id,
-        auto_settle_after_days,
-        sidebar_v2_selected,
-        sidebar_spaces_enabled,
-        sessions,
-    ) else {
-        return true;
-    };
-    crate::extensions::ext_api::insert_extension_panels_presentation_payload(&mut snapshot, state);
-    crate::extensions::script::service::insert_chat_extensions_presentation_payload(
-        &mut snapshot,
-        state,
-    );
-    let revision = snapshot
-        .get("revision")
-        .and_then(Value::as_i64)
-        .unwrap_or(1);
-    let mut event = Map::new();
-    if let Some(client_id) = parsed.get("clientId").and_then(Value::as_str) {
-        event.insert("clientId".to_string(), Value::String(client_id.to_string()));
+    drop(db);
+    if sent {
+        spawn_post_subscribe_repair(state);
     }
-    event.insert(
-        "protocolVersion".to_string(),
-        Value::Number(serde_json::Number::from(GXSERVER_PROTOCOL_VERSION)),
-    );
-    event.insert(
-        "revision".to_string(),
-        Value::Number(serde_json::Number::from(revision)),
-    );
-    event.insert(
-        "serverId".to_string(),
-        Value::String(state.metadata.server_id.clone()),
-    );
-    event.insert("snapshot".to_string(), snapshot);
-    event.insert(
-        "type".to_string(),
-        Value::String("presentationSnapshot".to_string()),
-    );
-    outbound_tx.try_send(Value::Object(event)).is_ok()
+    sent
+}
+
+fn spawn_post_subscribe_repair(state: &AppState) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    if RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let state = state.clone();
+    runtime.spawn_blocking(move || {
+        struct Reset<'a>(&'a AtomicBool);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _reset = Reset(&RUNNING);
+        let Ok(db) = open_gxserver_database(&state.paths) else {
+            return;
+        };
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let Ok(sessions) = repository.list_presentation_sessions() else {
+            return;
+        };
+        let _ = run_due_repair_passes(
+            &state,
+            &db,
+            &repository,
+            &sessions,
+            "presentation-subscribe",
+        );
+    });
 }

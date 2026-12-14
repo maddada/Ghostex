@@ -49,6 +49,11 @@ pub enum ClientMessage {
         /// field and reply with a full snapshot; omit on first subscribe or explicit refresh.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume: Option<ChatStreamResume>,
+        /// Asks gxserver to send compact `coordinatorThreadsPatch` diffs instead of resending the
+        /// entire `coordinatorThreads` list on every state update (`chat_frame_dedupe.rs`). Older
+        /// servers ignore this field and send the whole list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        coordinator_threads_patch: Option<bool>,
     },
     UnsubscribeSessionChat {
         project_id: String,

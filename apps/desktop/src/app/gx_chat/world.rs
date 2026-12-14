@@ -494,13 +494,34 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             if method == "resolve" && saves::settle_retry_write(world, &key, &arguments) {
                 return;
             }
-            let events = if method == "resolve" {
+            let mut events = if method == "resolve" {
                 refusals::note_rpc_refusal(&mut world.counters, &arguments);
                 saves::settle_draft_save(world, &key, &arguments);
                 events::resolved(&arguments).into_iter().collect()
             } else {
                 events::events_for(method, &arguments)
             };
+            if method == "start" {
+                let socket_connected = world
+                    .store
+                    .get(&key)
+                    .map(|retained| transport::machine(&retained.identity))
+                    .is_some_and(|machine_id| world.transport.is_connected(machine_id));
+                for event in &mut events {
+                    if let Event::Start(config) = event {
+                        // When the machine's chat socket is already up, avoid duplicating the
+                        // full 300-row transcript via HTTP + WS (`issue_light_seed` asks for 1 row
+                        // and falls back to the full seed if no WS snapshot arrives in time).
+                        if socket_connected {
+                            config.light_seed = true;
+                        }
+                        // Cut oversized tool outputs (>8 KB) to head+facts+tail; `native_chat`
+                        // lazily fetches the full output via `readSessionChatToolOutput` when a
+                        // tool row is opened.
+                        config.cut_tool_outputs = true;
+                    }
+                }
+            }
             if events.is_empty() {
                 refusals::note_unrouted(&mut world.counters, method);
             }

@@ -90,7 +90,8 @@ pub(crate) async fn serve(
             read_record(&gxserver_state_dir, &id).is_some_and(|record| {
                 super::thread_answers::answers_to_v2_thread(&paths, &server_id, &record)
             })
-        });
+        })
+        .await;
     let page = serve_lane::run(move || {
         let pages_dir = visual_pages_dir(&gxserver_state_dir);
         // Stamped before it is read, so a page rewritten meanwhile is read again next time.

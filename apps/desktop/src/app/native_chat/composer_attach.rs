@@ -232,6 +232,7 @@ fn upload_failed_message(noun: &str, reason: &str) -> String {
 /// Where an upload goes: the parts of the chat's config it needs, which cross threads.
 #[derive(Clone)]
 struct UploadTarget {
+    machine_id: String,
     remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
     project_id: String,
     session_id: String,
@@ -239,6 +240,13 @@ struct UploadTarget {
 
 /// One try at saving a picture or copying a file onto the session's machine.
 async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
+    if config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID && config.remote.is_none() {
+        return Attached {
+            paths: Vec::new(),
+            pictures: Vec::new(),
+            error: Some("Remote gxserver tunnel is not reachable.".to_string()),
+        };
+    }
     let image = match upload {
         Upload::Text { text, .. } => {
             let saved = super::long_paste::save_pasted_text(
@@ -579,6 +587,7 @@ impl NativeChatView {
         // and a send made before this lands takes it by this id.
         self.invoke(json!({"type":"attachmentsStarted","id":paste}), cx);
         let config = UploadTarget {
+            machine_id: self.config.machine_id.clone(),
             remote: self.config.remote.clone(),
             project_id: self.config.project_id.clone(),
             session_id: self.config.session_id.clone(),

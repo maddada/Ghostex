@@ -197,7 +197,7 @@ fn check(host: &str, port: u16, accept_ssh_login: bool) -> Result<(), ForeignLis
         .lock()
         .ok()
         .and_then(|pids| pids.get(&port).copied());
-    let owner = listener_owner(port, known);
+    let owner = listener_owner(port, known, accept_ssh_login);
     if let Ok(mut pids) = known_pids().lock() {
         match owner {
             Owner::Ours(Some(pid)) => pids.insert(port, pid),
@@ -323,7 +323,7 @@ fn owner_among_listeners(
 /// is still taken fresh on every call (no time-based trust, see the module comment); the tables are
 /// read only when netlink is unavailable (a sandbox that forbids it).
 #[cfg(target_os = "linux")]
-fn listener_owner(port: u16, _known_pid: Option<u32>) -> Owner {
+fn listener_owner(port: u16, _known_pid: Option<u32>, _accept_ssh_login: bool) -> Owner {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     if let Some(listeners) = netlink::tcp_listeners() {
@@ -473,7 +473,7 @@ mod netlink {
 }
 
 #[cfg(target_os = "macos")]
-fn listener_owner(port: u16, known_pid: Option<u32>) -> Owner {
+fn listener_owner(port: u16, known_pid: Option<u32>, _accept_ssh_login: bool) -> Owner {
     let mut hints: Vec<u32> = known_pid.into_iter().collect();
     hints.extend(macos::gxserver_pid(port));
     for pid in &hints {
@@ -499,25 +499,23 @@ fn listener_owner(port: u16, known_pid: Option<u32>) -> Owner {
 }
 
 #[cfg(windows)]
-fn listener_owner(port: u16, _known_pid: Option<u32>) -> Owner {
+fn listener_owner(port: u16, _known_pid: Option<u32>, accept_ssh_login: bool) -> Owner {
     // No IPv4 listener there, or the table could not be read: the request goes ahead and fails
     // on its own ("didn't answer"), never as another account's.
-    let Some(pid) = windows::listening_pid(port) else {
+    let Some(socket) = windows::listening_socket(port) else {
         return Owner::Nobody;
     };
-    match windows::process_user(pid) {
-        windows::ProcessUser::Trusted => Owner::Ours(Some(pid)),
+    match windows::process_user(socket.pid) {
+        windows::ProcessUser::Trusted => Owner::Ours(Some(socket.pid)),
         windows::ProcessUser::Other => Owner::Other,
-        windows::ProcessUser::Hidden if windows::is_wsl_localhost_relay(pid) => {
-            Owner::Ours(Some(pid))
+        windows::ProcessUser::Hidden => {
+            windows::classify_hidden_listener(port, socket, accept_ssh_login)
         }
-        windows::ProcessUser::Hidden if windows::is_openssh_login(pid) => Owner::SshLogin,
-        windows::ProcessUser::Hidden => Owner::Hidden,
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn listener_owner(_port: u16, _known_pid: Option<u32>) -> Owner {
+fn listener_owner(_port: u16, _known_pid: Option<u32>, _accept_ssh_login: bool) -> Owner {
     Owner::Ours(None)
 }
 
@@ -683,13 +681,18 @@ mod macos {
 #[cfg(windows)]
 mod windows {
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Mutex, OnceLock};
 
     use windows_sys::Wdk::System::SystemInformation::{
-        NtQuerySystemInformation, SystemProcessInformation,
+        NtQuerySystemInformation, SystemProcessInformation, SYSTEM_INFORMATION_CLASS,
     };
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, NO_ERROR};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE, NO_ERROR, UNICODE_STRING,
+    };
     use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_MODULE, MIB_TCPTABLE_OWNER_MODULE,
+        TCP_TABLE_OWNER_MODULE_LISTENER,
     };
     use windows_sys::Win32::Networking::WinSock::AF_INET;
     use windows_sys::Win32::Security::{
@@ -705,48 +708,110 @@ mod windows {
     };
     use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 
-    /// The pid listening on 127.0.0.1 or 0.0.0.0 at `port`, from the IPv4 listener table.
-    pub(super) fn listening_pid(port: u16) -> Option<u32> {
-        let mut size: u32 = 0;
-        // SAFETY: a null table asks for the size needed.
-        unsafe {
-            GetExtendedTcpTable(
-                std::ptr::null_mut(),
-                &mut size,
-                0,
-                u32::from(AF_INET),
-                TCP_TABLE_OWNER_PID_LISTENER,
-                0,
-            )
-        };
-        if size == 0 {
-            return None;
+    use super::Owner;
+
+    /// `SystemProcessIdInformation` (`0x58` / 88): asks the kernel for one PID's image path without
+    /// opening the process handle or enumerating every process and thread in the system.
+    const SYSTEM_PROCESS_ID_INFORMATION_CLASS: SYSTEM_INFORMATION_CLASS = 88;
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
+
+    #[repr(C)]
+    struct SystemProcessIdInformation {
+        process_id: *mut core::ffi::c_void,
+        image_name: UNICODE_STRING,
+    }
+
+    /// A listening IPv4 TCP socket's owning pid and 100-ns kernel creation timestamp.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct ListeningSocket {
+        pub(super) pid: u32,
+        pub(super) created: i64,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum HiddenKind {
+        WslRelay,
+        SshLogin,
+    }
+
+    /// A previously verified hidden listener (WSL localhost relay or OpenSSH Server login).
+    /// Reused only when a fresh TCP listener table query confirms the exact same socket object
+    /// `(port, pid, socket_created)` is still listening, the parent Windows service still runs
+    /// under `service_pid`, and `pid` is still a live process of the expected image.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct VerifiedHidden {
+        pid: u32,
+        socket_created: i64,
+        service_pid: u32,
+        kind: HiddenKind,
+    }
+
+    fn verified_hidden_cache() -> &'static Mutex<HashMap<u16, VerifiedHidden>> {
+        static CACHE: OnceLock<Mutex<HashMap<u16, VerifiedHidden>>> = OnceLock::new();
+        CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn own_token_user() -> Option<&'static [u64]> {
+        static OWN: OnceLock<Option<Vec<u64>>> = OnceLock::new();
+        OWN.get_or_init(|| {
+            // SAFETY: GetCurrentProcess returns a pseudo-handle that does not need closing.
+            unsafe { token_user(GetCurrentProcess()) }
+        })
+        .as_deref()
+    }
+
+    /// The pid and socket creation timestamp listening on 127.0.0.1 or 0.0.0.0 at `port`, from the
+    /// IPv4 listener table. Uses an adaptive initial buffer so the common case makes one kernel
+    /// call instead of two.
+    pub(super) fn listening_socket(port: u16) -> Option<ListeningSocket> {
+        static LAST_TABLE_BYTES: AtomicU32 = AtomicU32::new(16 * 1024);
+        let mut size = LAST_TABLE_BYTES.load(Ordering::Relaxed).max(4 * 1024);
+        for _ in 0..4 {
+            let mut buffer = vec![0u64; size as usize / 8 + 2];
+            let mut capacity = (buffer.len() * 8) as u32;
+            // SAFETY: `buffer` holds at least `capacity` writable bytes, 8-byte aligned.
+            let result = unsafe {
+                GetExtendedTcpTable(
+                    buffer.as_mut_ptr() as *mut _,
+                    &mut capacity,
+                    0,
+                    u32::from(AF_INET),
+                    TCP_TABLE_OWNER_MODULE_LISTENER,
+                    0,
+                )
+            };
+            if result == ERROR_INSUFFICIENT_BUFFER {
+                size = capacity.max(size) + 4 * 1024;
+                continue;
+            }
+            if result != NO_ERROR {
+                return None;
+            }
+            let next_hint = capacity.saturating_add(4 * 1024).max(16 * 1024);
+            LAST_TABLE_BYTES.store(next_hint, Ordering::Relaxed);
+            let table_offset = std::mem::offset_of!(MIB_TCPTABLE_OWNER_MODULE, table);
+            let row_size = std::mem::size_of::<MIB_TCPROW_OWNER_MODULE>();
+            if (capacity as usize) < table_offset {
+                return None;
+            }
+            // SAFETY: the table starts with its entry count, followed at `table_offset` by that
+            // many `MIB_TCPROW_OWNER_MODULE` rows within `capacity` bytes.
+            return unsafe {
+                let base = buffer.as_ptr() as *const u8;
+                let count = *(base as *const u32) as usize;
+                let max_rows = (capacity as usize - table_offset) / row_size;
+                let count = count.min(max_rows);
+                let rows = base.add(table_offset) as *const MIB_TCPROW_OWNER_MODULE;
+                (0..count)
+                    .map(|index| &*rows.add(index))
+                    .find(|row| u16::from_be(row.dwLocalPort as u16) == port)
+                    .map(|row| ListeningSocket {
+                        pid: row.dwOwningPid,
+                        created: row.liCreateTimestamp,
+                    })
+            };
         }
-        let mut buffer = vec![0u64; size as usize / 8 + 1];
-        // SAFETY: the buffer holds at least `size` bytes.
-        let result = unsafe {
-            GetExtendedTcpTable(
-                buffer.as_mut_ptr() as *mut _,
-                &mut size,
-                0,
-                u32::from(AF_INET),
-                TCP_TABLE_OWNER_PID_LISTENER,
-                0,
-            )
-        };
-        if result != NO_ERROR {
-            return None;
-        }
-        // SAFETY: the table starts with its entry count, followed by that many rows.
-        unsafe {
-            let base = buffer.as_ptr() as *const u8;
-            let count = *(base as *const u32) as usize;
-            let rows = base.add(std::mem::size_of::<u32>()) as *const MIB_TCPROW_OWNER_PID;
-            (0..count)
-                .map(|index| &*rows.add(index))
-                .find(|row| u16::from_be(row.dwLocalPort as u16) == port)
-                .map(|row| row.dwOwningPid)
-        }
+        None
     }
 
     /// Whose process `pid` is, as far as Windows shows this account.
@@ -761,7 +826,7 @@ mod windows {
     }
 
     pub(super) fn process_user(pid: u32) -> ProcessUser {
-        // SAFETY: the handles opened here are closed before returning.
+        // SAFETY: the handle opened here is closed before returning.
         unsafe {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if process.is_null() {
@@ -769,7 +834,7 @@ mod windows {
             }
             let theirs = token_user(process);
             CloseHandle(process);
-            let ours = token_user(GetCurrentProcess());
+            let ours = own_token_user();
             match (theirs, ours) {
                 (Some(theirs), Some(ours)) => {
                     let theirs_user = theirs.as_ptr() as *const TOKEN_USER;
@@ -785,6 +850,164 @@ mod windows {
                 _ => ProcessUser::Hidden,
             }
         }
+    }
+
+    /// Classify a `ProcessUser::Hidden` listener without taking redundant full-system process
+    /// snapshots.
+    ///
+    /// CDXC:ServerDaemon 2026-12-14 WHY:
+    /// Previously every hidden listener (including every way-back RPC over an OpenSSH reverse
+    /// forward on Windows) called both `is_wsl_localhost_relay` and `is_openssh_login`, each
+    /// taking its own full `NtQuerySystemInformation(SystemProcessInformation)` dump (~15 ms each,
+    /// ~30 ms total per RPC). Now:
+    /// 1. Verified hidden listeners are keyed by `(port, pid, socket_created)` from the fresh
+    ///    `GetExtendedTcpTable(TCP_TABLE_OWNER_MODULE_LISTENER)` call; a hit still re-checks the
+    ///    owning service PID and the listener PID's live image via `SystemProcessIdInformation`
+    ///    (~3 us) so socket close+rebind, PID reuse, or service restart always forces a full check.
+    /// 2. On a miss, `SystemProcessIdInformation` filters out unrelated images in ~3 us, and when
+    ///    full ancestry verification is required at most ONE `SystemProcessInformation` snapshot is
+    ///    taken.
+    pub(super) fn classify_hidden_listener(
+        port: u16,
+        socket: ListeningSocket,
+        accept_ssh_login: bool,
+    ) -> Owner {
+        let live_image = process_image_basename(socket.pid);
+
+        if socket.created != 0 {
+            let cached = verified_hidden_cache()
+                .lock()
+                .ok()
+                .and_then(|cache| cache.get(&port).copied());
+            if let Some(entry) = cached {
+                if entry.pid == socket.pid && entry.socket_created == socket.created {
+                    let still_valid = match entry.kind {
+                        HiddenKind::WslRelay => {
+                            live_image
+                                .as_deref()
+                                .is_some_and(|name| name.eq_ignore_ascii_case("wslrelay.exe"))
+                                && service_pid("WSLService") == Some(entry.service_pid)
+                        }
+                        HiddenKind::SshLogin => {
+                            live_image.as_deref().is_some_and(is_openssh_image)
+                                && service_pid("sshd") == Some(entry.service_pid)
+                        }
+                    };
+                    if still_valid {
+                        return match entry.kind {
+                            HiddenKind::WslRelay => Owner::Ours(Some(socket.pid)),
+                            HiddenKind::SshLogin => Owner::SshLogin,
+                        };
+                    }
+                }
+            }
+        }
+
+        // Narrow down which service check can possibly succeed using the fast single-PID image
+        // query; if the query fails (e.g. unsupported OS), fall back to checking both with one
+        // shared process snapshot.
+        let (maybe_wsl, maybe_ssh) = match live_image.as_deref() {
+            Some(name) => (
+                name.eq_ignore_ascii_case("wslrelay.exe"),
+                is_openssh_image(name),
+            ),
+            None => (true, true),
+        };
+        if !maybe_wsl && !maybe_ssh {
+            return Owner::Hidden;
+        }
+
+        let wsl_service = maybe_wsl.then(|| service_pid("WSLService")).flatten();
+        let ssh_service = maybe_ssh.then(|| service_pid("sshd")).flatten();
+        if wsl_service.is_none() && ssh_service.is_none() {
+            return Owner::Hidden;
+        }
+
+        let processes = process_list();
+        let check_wsl = |procs: &HashMap<u32, ProcessEntry>| {
+            wsl_service
+                .filter(|&svc| is_wsl_localhost_relay_in(procs, socket.pid, svc))
+                .map(|svc| (HiddenKind::WslRelay, svc))
+        };
+        let check_ssh = |procs: &HashMap<u32, ProcessEntry>| {
+            ssh_service
+                .filter(|&svc| is_openssh_login_in(procs, socket.pid, svc))
+                .map(|svc| (HiddenKind::SshLogin, svc))
+        };
+        let verified = if accept_ssh_login {
+            check_ssh(&processes).or_else(|| check_wsl(&processes))
+        } else {
+            check_wsl(&processes).or_else(|| check_ssh(&processes))
+        };
+
+        if let Some((kind, service)) = verified {
+            if socket.created != 0 {
+                if let Ok(mut cache) = verified_hidden_cache().lock() {
+                    if cache.len() >= 256 {
+                        cache.clear();
+                    }
+                    cache.insert(
+                        port,
+                        VerifiedHidden {
+                            pid: socket.pid,
+                            socket_created: socket.created,
+                            service_pid: service,
+                            kind,
+                        },
+                    );
+                }
+            }
+            match kind {
+                HiddenKind::WslRelay => Owner::Ours(Some(socket.pid)),
+                HiddenKind::SshLogin => Owner::SshLogin,
+            }
+        } else {
+            if let Ok(mut cache) = verified_hidden_cache().lock() {
+                cache.remove(&port);
+            }
+            Owner::Hidden
+        }
+    }
+
+    /// Image basename (e.g. `sshd.exe`, `wslrelay.exe`) for a single PID without opening a process
+    /// handle, via `NtQuerySystemInformation(SystemProcessIdInformation)`.
+    fn process_image_basename(pid: u32) -> Option<String> {
+        let mut capacity_units: usize = 512;
+        for _ in 0..3 {
+            let mut buffer = vec![0u16; capacity_units];
+            let byte_cap = u16::try_from(buffer.len().saturating_mul(2)).ok()?;
+            let mut info = SystemProcessIdInformation {
+                process_id: pid as usize as *mut core::ffi::c_void,
+                image_name: UNICODE_STRING {
+                    Length: 0,
+                    MaximumLength: byte_cap,
+                    Buffer: buffer.as_mut_ptr(),
+                },
+            };
+            // SAFETY: `info.image_name.Buffer` points to `buffer` with `MaximumLength` bytes.
+            let status = unsafe {
+                NtQuerySystemInformation(
+                    SYSTEM_PROCESS_ID_INFORMATION_CLASS,
+                    &mut info as *mut _ as *mut _,
+                    std::mem::size_of::<SystemProcessIdInformation>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            if status == STATUS_INFO_LENGTH_MISMATCH {
+                let needed_units =
+                    (usize::from(info.image_name.MaximumLength) / 2).saturating_add(16);
+                capacity_units = needed_units.max(capacity_units * 2).min(32_000);
+                continue;
+            }
+            if status < 0 || info.image_name.Length == 0 {
+                return None;
+            }
+            let len_units = (usize::from(info.image_name.Length) / 2).min(buffer.len());
+            let full = String::from_utf16_lossy(&buffer[..len_units]);
+            let basename = full.rsplit(['\\', '/']).next().unwrap_or("");
+            return (!basename.is_empty()).then(|| basename.to_string());
+        }
+        None
     }
 
     /// One process in Windows' process list.
@@ -816,11 +1039,11 @@ mod windows {
     /// at this desktop who runs WSL as another account with `runas` puts that account's relay in
     /// this session. Mirrored networking has no relay process (the port shows as the system's), and
     /// is not covered.
-    pub(super) fn is_wsl_localhost_relay(pid: u32) -> bool {
-        let Some(service) = service_pid("WSLService") else {
-            return false;
-        };
-        let processes = process_list();
+    fn is_wsl_localhost_relay_in(
+        processes: &HashMap<u32, ProcessEntry>,
+        pid: u32,
+        service: u32,
+    ) -> bool {
         let (Some(relay), Some(own)) = (processes.get(&pid), processes.get(&std::process::id()))
         else {
             return false;
@@ -847,11 +1070,7 @@ mod windows {
     /// service (as the Service Control Manager names it) are OpenSSH processes, each started after
     /// its parent. Windows' process list names every process's parent and start time without
     /// opening it, and no account but an administrator can start a process under the service.
-    pub(super) fn is_openssh_login(pid: u32) -> bool {
-        let Some(service) = service_pid("sshd") else {
-            return false;
-        };
-        let processes = process_list();
+    fn is_openssh_login_in(processes: &HashMap<u32, ProcessEntry>, pid: u32, service: u32) -> bool {
         let mut current = pid;
         // The service, the login's monitor, the login's own process; two more for new layouts.
         for _ in 0..5 {
@@ -906,8 +1125,8 @@ mod windows {
 
     /// Every process's parent, creation time and image name, from `NtQuerySystemInformation`.
     fn process_list() -> HashMap<u32, ProcessEntry> {
-        const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
-        let mut size: u32 = 512 * 1024;
+        static LAST_SNAPSHOT_BYTES: AtomicU32 = AtomicU32::new(1024 * 1024);
+        let mut size: u32 = LAST_SNAPSHOT_BYTES.load(Ordering::Relaxed).max(512 * 1024);
         for _ in 0..5 {
             let mut buffer = vec![0u64; size as usize / 8 + 1];
             let mut needed = 0u32;
@@ -927,6 +1146,8 @@ mod windows {
             if status < 0 {
                 return HashMap::new();
             }
+            let next_hint = needed.saturating_add(128 * 1024).max(512 * 1024);
+            LAST_SNAPSHOT_BYTES.store(next_hint, Ordering::Relaxed);
             let mut processes = HashMap::new();
             let base = buffer.as_ptr() as *const u8;
             let mut offset = 0usize;

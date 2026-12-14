@@ -42,6 +42,9 @@ pub struct MenusState {
     /// unconditionally, so every push gives `useMemo(..., [agent, agentModelCatalog])` a new
     /// identity and rebuilds the option store even when the document is byte identical.
     pub model_catalog_generation: u64,
+    /// True once a live `Event::ModelCatalogChanged` has been adopted, so an overlapping
+    /// `ComposerBootRead` cannot overwrite it with an older disk copy.
+    pub live_catalog_adopted: bool,
     /// The key the option values are stored under, `None` for a session with no key yet.
     ///
     /// CDXC:Drafts 2026-08-28 WHY:
@@ -138,6 +141,7 @@ impl Default for MenusState {
         Self {
             model_catalog: Default::default(),
             model_catalog_generation: 0,
+            live_catalog_adopted: false,
             session_key: None,
             latched_draft_agent: None,
             meter_now_ms: None,

@@ -98,6 +98,21 @@ pub(crate) fn mark_package_update_required() {
 }
 
 #[cfg(target_os = "windows")]
+pub(crate) fn package_update_required() -> bool {
+    platform::package_update_required()
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn record_native_app_dir() {
+    platform::record_native_app_dir();
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn refresh_native_package_existing() -> Result<(), String> {
+    platform::refresh_native_package_existing()
+}
+
+#[cfg(target_os = "windows")]
 pub(crate) fn reset() {
     platform::reset();
 }

@@ -260,6 +260,11 @@ impl GhostexGpuiApp {
         // to date.
         #[cfg(not(unix))]
         cx.spawn(async move |this, cx| {
+            #[cfg(target_os = "windows")]
+            const WINDOWS_EDITOR_DAEMON_IDLE_SHUTDOWN: std::time::Duration =
+                std::time::Duration::from_secs(300);
+            #[cfg(target_os = "windows")]
+            let mut idle_since: Option<std::time::Instant> = None;
             loop {
                 let Ok(main_window) = this.read_with(cx, |this, _| this.main_window_handle) else {
                     break;
@@ -276,10 +281,24 @@ impl GhostexGpuiApp {
                         .await;
                     continue;
                 }
-                let open = cx
+                let open_count = cx
                     .background_executor()
-                    .spawn(async move { gpui_ghostex_editor_daemon_open_count() > 0 })
+                    .spawn(async move { gpui_ghostex_editor_daemon_ping_open_count() })
                     .await;
+                #[cfg(target_os = "windows")]
+                match open_count {
+                    Some(0) => {
+                        let since = idle_since.get_or_insert_with(std::time::Instant::now);
+                        if since.elapsed() >= WINDOWS_EDITOR_DAEMON_IDLE_SHUTDOWN {
+                            cx.background_executor()
+                                .spawn(async { gpui_shutdown_idle_ghostex_editor_daemon() })
+                                .await;
+                            idle_since = None;
+                        }
+                    }
+                    _ => idle_since = None,
+                }
+                let open = open_count.unwrap_or(0) > 0;
 
                 if this
                     .update(cx, |this, cx| {

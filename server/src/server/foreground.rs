@@ -669,12 +669,6 @@ pub async fn run_gxserver_foreground(
     crate::session_needs_you::resume_suggestion_answers(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
-    crate::agentbox::start_agentbox_activity_poller(state.clone());
-    crate::cloud_boxes::start_cloud_boxes_scheduler(state.clone());
-    crate::claude_cloud::start_claude_cloud_poller(state.clone());
-    crate::gbots::retire_previous_gbots(state.clone());
-    crate::gbots::start_gbots_sweep(state.clone());
-    crate::gbots::start_gbots_problem_watch(state.clone());
     /*
     CDXC:SessionChat 2026-08-21:
     The queue scheduler is built HERE rather than beside the other runtimes
@@ -758,39 +752,23 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::end_stranded_zmx_session_daemons(&stranded_logger, &stranded_server_id);
             });
     }
-    // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
-    crate::zmx::remove_unused_session_hosts();
-    // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
-    crate::zmx::watch_session_host_registrations();
-    /*
-    CDXC:RemotePairing 2026-09-01:
-    The tailcat sidecar is a child of THIS daemon, so a restart has to bring it
-    back from persisted state rather than leaving remote access silently down
-    until someone reopens Settings. Starting the remote helpers on their own
-    thread lets local clients reach live data without waiting on remote relays,
-    while `TAILCAT_STATE_WRITES` and `reconciling` keep concurrent updates
-    serialized.
-    */
+    #[cfg(windows)]
+    {
+        let _ = std::thread::Builder::new()
+            .name("gx-prune-wmx".to_string())
+            .spawn(|| {
+                let _ = crate::zmx::prune_stale_wmx_session_files();
+            });
+    }
     // Before the helper starts and replaces the record of which one hosted (tailcat/helper_notice.rs).
     crate::tailcat::helper_notice::snapshot_before_helper_start(&paths);
-    if crate::cloud_boxes::box_mode::boot::devices_ticket_names().is_some() {
+    let tailcat_started_pre_gate =
+        crate::cloud_boxes::box_mode::boot::devices_ticket_names().is_some();
+    if tailcat_started_pre_gate {
         // On a Cloud Box, this only runs the fast allow-list trim against the boot ticket without
         // launching helpers, and must finish before `startup_gate.open()` so it never races the
         // boot script's `enableForBoxDevices`.
         start_tailcat_from_persisted_state(&paths, &state.tailcat_runtime);
-    } else {
-        let tailcat_paths = paths.clone();
-        let tailcat_runtime = state.tailcat_runtime.clone();
-        let _ = std::thread::Builder::new()
-            .name("gx-tailcat-startup".to_string())
-            .spawn(move || {
-                start_tailcat_from_persisted_state(&tailcat_paths, &tailcat_runtime);
-                #[cfg(target_os = "linux")]
-                crate::tailcat::install::install_helper_missing_at_start(
-                    &tailcat_paths,
-                    &tailcat_runtime,
-                );
-            });
     }
     // What gxserver was doing if it ever stops answering (server/stall_watch.rs).
     super::stall_watch::start(paths.logs_dir.clone());
@@ -821,14 +799,11 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_async_questions::spawn_async_question_status_task(&state);
     crate::session_chat_mention_paths::install(&state.paths, &state.metadata.server_id);
     crate::chat_message_numbers::install(&state);
-    crate::chat_search::start_with_gxserver(&state);
     let session_chat_open_questions_task =
         crate::session_chat_open_questions::spawn_open_questions_task(&state);
     let freebuff_activity_task = crate::freebuff_activity::spawn_freebuff_activity_task(&state);
     let dsh_activity_task = crate::dsh_activity::spawn_dsh_activity_task(&state);
     let hookless_activity_task = crate::hookless_activity::spawn_hookless_activity_task(&state);
-    let app_auto_update_task = crate::app_update::spawn_app_auto_update_task(&state);
-    let updates_auto_task = crate::updates::spawn_updates_auto_task(&state);
     let zcode_turn_activity_task =
         crate::zcode_turn_activity::spawn_zcode_turn_activity_task(&state);
     let opencode_turn_activity_task =
@@ -836,7 +811,6 @@ pub async fn run_gxserver_foreground(
     let program_status_source_task = tokio::spawn(crate::program_status::run_program_status_watch(
         (*state).clone(),
     ));
-    let team_sync_task = crate::team_sync::spawn_team_sync_task(&state);
     let superseded_retire_task = spawn_superseded_retire_task(&state);
     /*
     CDXC:Telemetry 2026-08-26:
@@ -860,6 +834,62 @@ pub async fn run_gxserver_foreground(
     );
     shutdown_bounds::stop_session_watchers_on_shutdown(&state);
     startup_gate.open();
+    {
+        let warm_state = state.clone();
+        tokio::task::spawn_blocking(move || {
+            warm_presentation_snapshot_cache(&warm_state);
+        });
+    }
+    if !tailcat_started_pre_gate {
+        let tailcat_paths = paths.clone();
+        let tailcat_runtime = state.tailcat_runtime.clone();
+        let _ = std::thread::Builder::new()
+            .name("gx-tailcat-startup".to_string())
+            .spawn(move || {
+                start_tailcat_from_persisted_state(&tailcat_paths, &tailcat_runtime);
+                #[cfg(target_os = "linux")]
+                crate::tailcat::install::install_helper_missing_at_start(
+                    &tailcat_paths,
+                    &tailcat_runtime,
+                );
+            });
+    }
+    // Defer non-critical startup sweeps and background pollers briefly after `startup_gate.open()`
+    // so cold clients get an immediate first snapshot without competing against backfill I/O.
+    let deferred_startup_tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let deferred_startup_handle = {
+        let deferred_state = state.clone();
+        let tasks = Arc::clone(&deferred_startup_tasks);
+        let mut deferred_shutdown = shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = deferred_shutdown.recv() => return,
+                _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+            }
+            tokio::task::spawn_blocking(|| {
+                // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
+                crate::zmx::remove_unused_session_hosts();
+                // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
+                crate::zmx::watch_session_host_registrations();
+            });
+            crate::chat_search::start_with_gxserver(&deferred_state);
+            crate::agentbox::start_agentbox_activity_poller(deferred_state.clone());
+            crate::cloud_boxes::start_cloud_boxes_scheduler(deferred_state.clone());
+            crate::claude_cloud::start_claude_cloud_poller(deferred_state.clone());
+            crate::gbots::retire_previous_gbots(deferred_state.clone());
+            crate::gbots::start_gbots_sweep(deferred_state.clone());
+            crate::gbots::start_gbots_problem_watch(deferred_state.clone());
+            let spawned = vec![
+                crate::app_update::spawn_app_auto_update_task(&deferred_state),
+                crate::updates::spawn_updates_auto_task(&deferred_state),
+                crate::team_sync::spawn_team_sync_task(&deferred_state),
+            ];
+            if let Ok(mut guard) = tasks.lock() {
+                guard.extend(spawned);
+            }
+        })
+    };
     {
         let post_start_paths = state.paths.clone();
         tokio::task::spawn_blocking(move || {
@@ -916,12 +946,15 @@ pub async fn run_gxserver_foreground(
     freebuff_activity_task.abort();
     dsh_activity_task.abort();
     hookless_activity_task.abort();
-    app_auto_update_task.abort();
-    updates_auto_task.abort();
+    deferred_startup_handle.abort();
+    if let Ok(mut guard) = deferred_startup_tasks.lock() {
+        for task in guard.drain(..) {
+            task.abort();
+        }
+    }
     zcode_turn_activity_task.abort();
     opencode_turn_activity_task.abort();
     program_status_source_task.abort();
-    team_sync_task.abort();
     /*
     The telemetry flush task is AWAITED rather than aborted, because it does a
     final flush after the shutdown broadcast: aborting it would throw away

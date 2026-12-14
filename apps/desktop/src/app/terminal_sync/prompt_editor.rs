@@ -207,6 +207,12 @@ impl GhostexGpuiApp {
                         cx.notify();
                     }
                 } else {
+                    #[cfg(target_os = "windows")]
+                    if gpui_current_zmx_prompt_editor_attach_mode_is_monaco() {
+                        cx.background_executor()
+                            .spawn(async { gpui_ensure_ghostex_editor_daemon_started() })
+                            .detach();
+                    }
                     this.send_prompt_editor_shortcut_to_gpui_engine_terminal(
                         target,
                         runtime_session_id,

@@ -223,7 +223,30 @@ fn raise_open_file_limit() {
     }
 }
 
+/// Caps glibc's malloc arenas before any thread starts.
+///
+/// CDXC:Memory 2026-12-14 WHY: glibc gives each thread that meets a busy arena a new 64 MiB one, up
+/// to eight per core, and freed memory mostly stays in the arena it came from. With GPUI, Tokio,
+/// rayon, CEF and terminal threads on a many-core Linux host, the Ghostex desktop process built up
+/// over 1.1 GB in glibc arenas, matching the pattern already fixed in `server/src/main.rs`. Capping
+/// at 4 arenas bounds arena fragmentation while leaving `MALLOC_ARENA_MAX` in the environment able
+/// to override it without a rebuild.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn cap_malloc_arenas() {
+    const DESKTOP_MALLOC_ARENAS: libc::c_int = 4;
+    if env::var_os("MALLOC_ARENA_MAX").is_none() {
+        // SAFETY: mallopt only changes glibc's allocator settings; called once, before other threads exist.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, DESKTOP_MALLOC_ARENAS);
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn cap_malloc_arenas() {}
+
 fn main() {
+    cap_malloc_arenas();
     support_logs::note_launch();
     #[cfg(unix)]
     raise_open_file_limit();
@@ -364,62 +387,68 @@ fn main() {
     shared_settings::observe_settings_saved(windows_terminal_backend::settings_file_saved);
     shared_settings::observe_settings_saved(app_icon_badge::on_settings_saved);
     app::gx_store::initialize_client_storage_at_start();
-    // Before anything reads or writes terminal settings, so the first config Ghostex
-    // terminals load is the copied one.
-    shared_settings::ghostty_config_migration::migrate_terminal_config_from_ghostty_once();
-    // Queue the one-time Native mode announcement modal for existing installs after updating.
-    shared_settings::native_mode_intro::migrate_native_mode_intro_once();
-    // With the rail on, the bell is in the sidebar's top bar; the bell 11.12.0 saved with the
-    // rail's pins comes off them once (shared_settings/sidebar_rail_bell.rs).
-    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_bell_once();
-    // The side panel views and Notifications left the rail; their saved pins come off once (the
-    // same file).
-    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_views_once();
-    // The Settings gear arrived at the rail's very bottom, on by default; saved pins get it once
-    // (the same file), so unpinning it afterwards sticks.
-    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_settings_once();
-    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_usage_once();
-    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_autopilot_once();
-    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_gbots_once();
-    shared_settings::sidebar_rail_bell::migrate_sidebar_rail_remote_once();
-    // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
-    // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
-    shared_settings::dark_look_default::keep_old_dark_look_once();
-    // Move existing default-theme settings off the dark `#5581a9` accent to `#95d7f6` (and `#0c74a6`
-    // in light mode) once (shared_settings/dark_look_default.rs).
-    shared_settings::dark_look_default::migrate_default_theme_accent_once();
-    // A built-in theme's old solid Your messages and Chat box fills move to its see-through ones
-    // once (shared_settings/see_through_chat_fills.rs).
-    shared_settings::see_through_chat_fills::migrate_see_through_chat_fills_once();
-    // The look settings that were one value for both appearances get a Light setup twin holding the
-    // same value, once, after the steps above filled in old defaults (shared_settings/setups_split.rs).
-    shared_settings::setups_split::split_setups_once();
-    // Fresh installs whose preferred view is Chat default Native mode for Antigravity, Claude Code
-    // and Codex; existing installs and Terminal-preferred installs keep what they have.
-    shared_settings::native_mode_intro::seed_fresh_install_native_mode_once();
-    // VS Code, Beads and Automate are opt-in for new installs; existing users keep them
-    // (shared_settings/heavy_views_default.rs). Before the first settings read too.
-    shared_settings::heavy_views_default::keep_old_heavy_views_once();
-    // Someone the 2026-11-27 step set to Advanced from untouched Experience settings goes back to
-    // Regular once, so the Power User Flags hide (shared_settings/experience_level.rs). Before the
-    // first settings read too.
-    shared_settings::experience_level::restore_untouched_level_once();
-    // Cloud Boxes is off for new installs; whoever already set up a box or provider keeps it on
-    // (shared_settings/cloud_boxes_default.rs). Before the first settings read too.
-    shared_settings::cloud_boxes_default::keep_cloud_boxes_once();
-    // Delayed Send and Close After Done are off for everyone, once; whoever turns one back on
-    // keeps it (shared_settings/delayed_actions_default.rs). Before the first settings read too.
-    shared_settings::delayed_actions_default::turn_off_delayed_actions_once();
-    // Session Tags is off by default; whoever already uses tags keeps it on
-    // (shared_settings/session_tags_default.rs). Before the first settings read too.
-    shared_settings::session_tags_default::keep_session_tags_once();
-    // The CLIProxyAPI hub key files join a saved secret-folder list once (shared_settings/hub_secret_folders.rs).
-    shared_settings::hub_secret_folders::add_hub_secret_folders_once();
-    // Enable Experimental Features becomes one switch each, once (shared_settings/experimental_switches.rs).
-    shared_settings::experimental_switches::migrate_experimental_features_switch_once();
-    // Dictate's old default chord moves to Ctrl+Alt+Space once (voice_agent/dictate_hotkey.rs).
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    app::voice_agent::dictate_hotkey::move_old_default_chord_once();
+    // Gate the sequential one-time startup migrations behind a single `settingsSchemaVersion`
+    // check in the settings file so steady-state launches skip all marker probes and redundant
+    // file reads. Bump `CURRENT_SETTINGS_SCHEMA_VERSION` in `shared_settings/startup_migrations.rs`
+    // whenever adding a new migration below.
+    shared_settings::startup_migrations::run_startup_migrations_if_needed(|| {
+        // Before anything reads or writes terminal settings, so the first config Ghostex
+        // terminals load is the copied one.
+        shared_settings::ghostty_config_migration::migrate_terminal_config_from_ghostty_once();
+        // Queue the one-time Native mode announcement modal for existing installs after updating.
+        shared_settings::native_mode_intro::migrate_native_mode_intro_once();
+        // With the rail on, the bell is in the sidebar's top bar; the bell 11.12.0 saved with the
+        // rail's pins comes off them once (shared_settings/sidebar_rail_bell.rs).
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_bell_once();
+        // The side panel views and Notifications left the rail; their saved pins come off once (the
+        // same file).
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_views_once();
+        // The Settings gear arrived at the rail's very bottom, on by default; saved pins get it once
+        // (the same file), so unpinning it afterwards sticks.
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_settings_once();
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_usage_once();
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_autopilot_once();
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_gbots_once();
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_remote_once();
+        // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
+        // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
+        shared_settings::dark_look_default::keep_old_dark_look_once();
+        // Move existing default-theme settings off the dark `#5581a9` accent to `#95d7f6` (and `#0c74a6`
+        // in light mode) once (shared_settings/dark_look_default.rs).
+        shared_settings::dark_look_default::migrate_default_theme_accent_once();
+        // A built-in theme's old solid Your messages and Chat box fills move to its see-through ones
+        // once (shared_settings/see_through_chat_fills.rs).
+        shared_settings::see_through_chat_fills::migrate_see_through_chat_fills_once();
+        // The look settings that were one value for both appearances get a Light setup twin holding the
+        // same value, once, after the steps above filled in old defaults (shared_settings/setups_split.rs).
+        shared_settings::setups_split::split_setups_once();
+        // Fresh installs whose preferred view is Chat default Native mode for Antigravity, Claude Code
+        // and Codex; existing installs and Terminal-preferred installs keep what they have.
+        shared_settings::native_mode_intro::seed_fresh_install_native_mode_once();
+        // VS Code, Beads and Automate are opt-in for new installs; existing users keep them
+        // (shared_settings/heavy_views_default.rs). Before the first settings read too.
+        shared_settings::heavy_views_default::keep_old_heavy_views_once();
+        // Someone the 2026-11-27 step set to Advanced from untouched Experience settings goes back to
+        // Regular once, so the Power User Flags hide (shared_settings/experience_level.rs). Before the
+        // first settings read too.
+        shared_settings::experience_level::restore_untouched_level_once();
+        // Cloud Boxes is off for new installs; whoever already set up a box or provider keeps it on
+        // (shared_settings/cloud_boxes_default.rs). Before the first settings read too.
+        shared_settings::cloud_boxes_default::keep_cloud_boxes_once();
+        // Delayed Send and Close After Done are off for everyone, once; whoever turns one back on
+        // keeps it (shared_settings/delayed_actions_default.rs). Before the first settings read too.
+        shared_settings::delayed_actions_default::turn_off_delayed_actions_once();
+        // Session Tags is off by default; whoever already uses tags keeps it on
+        // (shared_settings/session_tags_default.rs). Before the first settings read too.
+        shared_settings::session_tags_default::keep_session_tags_once();
+        // The CLIProxyAPI hub key files join a saved secret-folder list once (shared_settings/hub_secret_folders.rs).
+        shared_settings::hub_secret_folders::add_hub_secret_folders_once();
+        // Enable Experimental Features becomes one switch each, once (shared_settings/experimental_switches.rs).
+        shared_settings::experimental_switches::migrate_experimental_features_switch_once();
+        // Dictate's old default chord moves to Ctrl+Alt+Space once (voice_agent/dictate_hotkey.rs).
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        app::voice_agent::dictate_hotkey::move_old_default_chord_once();
+    });
     // Windowless web views (Settings > Extensions > Experimental) is read once, before CEF starts
     // (cef/windowless_pages.rs).
     cef::set_windowless_pages(
@@ -482,10 +511,10 @@ fn main() {
         // (element/page_keys.rs).
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         crate::app::element::page_keys::install(cx);
-        crate::app::native_docs::grammars::register();
-        // SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir and PowerShell colour once their
-        // grammars are downloaded, the first time one is needed (native_docs/code_grammars.rs).
-        crate::app::native_docs::code_grammars::install(cx);
+        // Docs grammars (`native_docs::grammars::register`, `code_grammars::install`) initialize
+        // `LanguageRegistry::singleton()` with 26+ tree-sitter grammars (~6 ms on M5 Pro), so they
+        // warm off the main thread right after `firstFrame` (workspace_windows/open.rs) and run
+        // synchronously on demand if a Docs/Chat/Agents Hub view highlights earlier.
         // CDXC:Clipboard 2026-11-14 WHY: the terminal's copy and paste keys work in every text
         // field as they do in the terminal: the CUA keys (Ctrl+Insert / Shift+Insert) on Windows
         // and Linux, and on Linux Ghostty's Ctrl+Shift+C / Ctrl+Shift+V too. Ghostex tags its
@@ -556,9 +585,10 @@ fn main() {
             );
             let _ = app_icon::apply_persisted_source_id(&source_id);
         }
-        // The GPUI terminal engine draws with the vendored JetBrains Mono
-        // Nerd Font faces; register them before any window renders.
-        terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
+        // The vendored JetBrains Mono Nerd Font faces (~8.7 MB unpacked off-thread by
+        // `prewarm_gpui_terminal_engine_fonts` above) are registered with the OS text system after
+        // `firstFrame` (workspace_windows/open.rs) and on demand before the first Terminal, Chat,
+        // or Docs view renders, keeping ~6 ms of CoreText registration off the pre-window path.
         // Native app menu bar (macOS installMainMenu parity); menu actions
         // dispatch through the focused window's normal action chain.
         cx.set_menus(ghostex_gpui_main_menus_for_source_focus(false));

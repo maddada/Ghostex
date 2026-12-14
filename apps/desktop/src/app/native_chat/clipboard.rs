@@ -164,6 +164,14 @@ impl NativeChatView {
         let config = self.config.clone();
         let executor = cx.background_executor().clone();
         let task = cx.background_executor().spawn(async move {
+            if config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && config.remote.is_none()
+            {
+                return (
+                    Vec::new(),
+                    Some("Connect to this computer to attach files or images.".to_owned()),
+                );
+            }
             let sleep = |delay| executor.timer(delay);
             if images.is_empty() {
                 let params = json!({"paths":external_paths,"projectId":config.project_id,"sessionId":config.session_id});

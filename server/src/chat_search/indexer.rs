@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ghostex_gx_chat_core::protocol::{ChatMessage, ChatRole};
+use ghostex_gx_chat_core::protocol::ChatRole;
 use ghostex_gx_chat_core::transcript::message_numbers::{is_own_prompt, shown_text};
 use ghostex_gx_chat_core::transcript::noise::is_hidden_message;
 use ghostex_gx_chat_core::transcript::prose::prose_markdown;
@@ -32,6 +32,10 @@ use crate::storage::open_gxserver_database;
 
 const HOT_INTERVAL: Duration = Duration::from_secs(2);
 const FULL_INTERVAL: Duration = Duration::from_secs(60);
+const COLD_FALLBACK: Duration = Duration::from_secs(45);
+const SHUTDOWN_POLL_SLICE: Duration = Duration::from_secs(5);
+const READER_IDLE_TTL: Duration = Duration::from_secs(60);
+const MAX_OPEN_READERS: usize = 32;
 /// A reply longer than this is indexed by its start only: long code dumps make the index large and
 /// are rarely what someone searches for.
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
@@ -55,9 +59,9 @@ pub(super) struct Indexer {
     state: Arc<AppState>,
     db: Connection,
     sessions: HashMap<(String, String), KnownSession>,
-    /// Open readers of the transcripts read this run, keyed by transcript id: they hold the line a
-    /// transcript is still writing.
-    readers: HashMap<i64, SessionChatIncrementalState>,
+    /// Open readers of recently active transcripts, keyed by transcript id with last-used instant
+    /// so idle readers are evicted instead of accumulating indefinitely.
+    readers: HashMap<i64, (SessionChatIncrementalState, Instant)>,
     /// Transcripts whose stored read position was checked against the file this run.
     verified: HashSet<i64>,
     last_full: Option<Instant>,
@@ -112,20 +116,64 @@ impl Indexer {
         })
     }
 
-    /// Runs until gxserver shuts down.
+    /// Runs until gxserver shuts down. Driven by dirty notifications with a bounded cold fallback
+    /// so an idle server does not query SQLite or `stat` every transcript every 2 seconds.
     pub(super) fn run(mut self) {
         lower_thread_priority();
+        let mut seen_gen = super::dirty_generation();
+        let mut last_sweep = Instant::now();
+        let mut first_run = true;
         while !self.shutting_down() {
             let full = self
                 .last_full
                 .is_none_or(|last| last.elapsed() >= FULL_INTERVAL);
-            let started = Instant::now();
-            self.sweep(full);
-            if full {
-                self.last_full = Some(started);
-                super::note_full_sweep(started.elapsed());
+            let current_gen = super::dirty_generation();
+            let dirty = first_run || current_gen != seen_gen;
+            let cold_due = last_sweep.elapsed() >= COLD_FALLBACK;
+            if full || dirty || cold_due {
+                first_run = false;
+                seen_gen = current_gen;
+                let started = Instant::now();
+                self.sweep(full);
+                self.evict_idle_readers();
+                last_sweep = Instant::now();
+                if full {
+                    self.last_full = Some(started);
+                    super::note_full_sweep(started.elapsed());
+                }
+                // Brief coalesce pause after a dirty sweep so rapid streaming bursts batch cleanly.
+                if dirty && !self.shutting_down() {
+                    std::thread::sleep(HOT_INTERVAL);
+                }
+                continue;
             }
-            std::thread::sleep(HOT_INTERVAL);
+            let remaining_cold = COLD_FALLBACK.saturating_sub(last_sweep.elapsed());
+            let remaining_full = self
+                .last_full
+                .map(|last| FULL_INTERVAL.saturating_sub(last.elapsed()))
+                .unwrap_or(Duration::ZERO);
+            let wait = remaining_cold.min(remaining_full).min(SHUTDOWN_POLL_SLICE);
+            if !wait.is_zero() {
+                super::wait_dirty(seen_gen, wait);
+            }
+        }
+    }
+
+    fn evict_idle_readers(&mut self) {
+        let now = Instant::now();
+        self.readers.retain(|_, (_, last_used)| {
+            now.saturating_duration_since(*last_used) < READER_IDLE_TTL
+        });
+        while self.readers.len() > MAX_OPEN_READERS {
+            let Some(oldest_id) = self
+                .readers
+                .iter()
+                .min_by_key(|(_, (_, last_used))| *last_used)
+                .map(|(id, _)| *id)
+            else {
+                break;
+            };
+            self.readers.remove(&oldest_id);
         }
     }
 
@@ -383,6 +431,7 @@ impl Indexer {
         let mut reader = self
             .readers
             .remove(&id)
+            .map(|(state, _)| state)
             .unwrap_or_else(|| SessionChatIncrementalState::starting_at(row.read_to));
         if agent == SessionChatTranscriptAgent::OpenCode {
             crate::session_chat_opencode::refresh_for_path(path);
@@ -435,7 +484,7 @@ impl Indexer {
         };
         let _ = store::save_progress(db, id, &saved, last_at);
         let _ = db.execute_batch("COMMIT");
-        self.readers.insert(id, reader);
+        self.readers.insert(id, (reader, Instant::now()));
         true
     }
 }
@@ -492,9 +541,7 @@ fn indexed_text(message: &SessionChatMessage) -> Option<(i64, String)> {
     {
         return None;
     }
-    let row: ChatMessage = serde_json::to_value(message)
-        .ok()
-        .and_then(|value| serde_json::from_value(value).ok())?;
+    let row = crate::session_chat::to_chat_message(message);
     let (role, text) = match row.role {
         ChatRole::User if is_own_prompt(&row) => (0, shown_text(&row)),
         ChatRole::Assistant if !is_hidden_message(&row) => (1, prose_markdown(&row.blocks)),

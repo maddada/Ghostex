@@ -10,10 +10,18 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    fs::{self, OpenOptions},
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpStream},
-    path::Path,
-    time::Duration,
+    path::{Path, PathBuf},
+    time::{Duration, UNIX_EPOCH},
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, FILETIME, HANDLE, STILL_ACTIVE},
+    System::Threading::{
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    },
 };
 
 use super::types::{
@@ -28,12 +36,275 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The fields of wmx's registry record (`protocol::Endpoint`) a request needs.
-#[derive(Deserialize)]
-struct Endpoint {
+#[derive(Clone, Deserialize)]
+pub(super) struct Endpoint {
     protocol: u32,
-    name: String,
+    pub(super) name: String,
     port: u16,
     token: String,
+    #[serde(default)]
+    pub(super) pid: Option<u32>,
+    #[serde(default)]
+    pub(super) shell_pid: Option<u32>,
+}
+
+struct ProcessHandle(HANDLE);
+impl Drop for ProcessHandle {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+/// Whether `lock_path` is currently held by a running `wmx.exe` session host.
+pub(super) fn lock_held_at(lock_path: &Path) -> bool {
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(lock_path) else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+/// Verifies `pid` is a still-running `wmx.exe` (or legacy `ghostex-session-host.exe`) started
+/// before `endpoint_path` was last written, matching `.dependencies/wmx/src/process_owner.rs`
+/// in-process without spawning `wmx.exe inspect`.
+pub(super) fn endpoint_pid_alive(endpoint_path: &Path, pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: handle is wrapped in ProcessHandle and closed on drop.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return false;
+    }
+    let process = ProcessHandle(raw);
+    let mut exit_code = 0u32;
+    // SAFETY: `process.0` is a valid process handle with PROCESS_QUERY_LIMITED_INFORMATION.
+    if unsafe { GetExitCodeProcess(process.0, &mut exit_code) } == 0
+        || exit_code != STILL_ACTIVE as u32
+    {
+        return false;
+    }
+    let mut image_buf = [0u16; 1024];
+    let mut len = image_buf.len() as u32;
+    // SAFETY: `image_buf` holds `len` UTF-16 code units.
+    let image =
+        if unsafe { QueryFullProcessImageNameW(process.0, 0, image_buf.as_mut_ptr(), &mut len) }
+            != 0
+        {
+            String::from_utf16_lossy(&image_buf[..len as usize])
+        } else {
+            let mut wide = vec![0u16; 32_768];
+            let mut wide_len = wide.len() as u32;
+            if unsafe { QueryFullProcessImageNameW(process.0, 0, wide.as_mut_ptr(), &mut wide_len) }
+                == 0
+            {
+                return false;
+            }
+            String::from_utf16_lossy(&wide[..wide_len as usize])
+        };
+    let Some(filename) = Path::new(&image).file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !filename.eq_ignore_ascii_case("wmx.exe")
+        && !filename.eq_ignore_ascii_case("ghostex-session-host.exe")
+    {
+        return false;
+    }
+    let mut created: FILETIME = unsafe { std::mem::zeroed() };
+    let mut exited = created;
+    let mut kernel = created;
+    let mut user = created;
+    if unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0
+    {
+        return false;
+    }
+    let created_100ns =
+        (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    let Ok(modified) = fs::metadata(endpoint_path)
+        .and_then(|meta| meta.modified())
+        .and_then(|time| {
+            time.duration_since(UNIX_EPOCH)
+                .map_err(std::io::Error::other)
+        })
+    else {
+        return false;
+    };
+    let modified_100ns = modified.as_nanos() / 100 + 116_444_736_000_000_000;
+    u128::from(created_100ns) <= modified_100ns
+}
+
+fn endpoint_json_path(directory: &Path, name: &str) -> PathBuf {
+    let key = hex::encode(Sha256::digest(name.as_bytes()));
+    directory.join(format!("{key}.json"))
+}
+
+/// Returns the verified live `wmx.exe` PID owning `name`'s registry record, or `None` if absent
+/// or stale (PID dead, exited, reused by another image, or started after the record was written).
+pub(super) fn endpoint_owner_pid(directory: &Path, name: &str) -> Option<u32> {
+    let json_path = endpoint_json_path(directory, name);
+    let bytes = fs::read(&json_path).ok()?;
+    let endpoint: Endpoint = serde_json::from_slice(&bytes).ok()?;
+    if endpoint.name != name {
+        return None;
+    }
+    let pid = endpoint.pid?;
+    endpoint_pid_alive(&json_path, pid).then_some(pid)
+}
+
+/// Whether `name` has a live `wmx.exe` owner according to its kernel lock or verified endpoint PID.
+/// Never treats bare `.json` presence as live, and runs in-process without spawning `wmx.exe`.
+pub(super) fn endpoint_owner_alive(directory: &Path, name: &str) -> bool {
+    let json_path = endpoint_json_path(directory, name);
+    if lock_held_at(&json_path.with_extension("lock")) {
+        return true;
+    }
+    endpoint_owner_pid(directory, name).is_some()
+}
+
+/// Removes a confirmed-dead `.json` record (and its unlocked `.lock` sibling) while holding both
+/// the per-session in-process start gate and the session's exclusive OS `.lock` file across
+/// validation and removal, so no newly starting `wmx` host can publish a replacement `.json`
+/// between re-verification and `remove_file`.
+fn prune_dead_endpoint_files(json_path: &Path, dead_pid: u32, dead_token: &str) {
+    let Some(key_hex) = json_path.file_stem().and_then(|stem| stem.to_str()) else {
+        return;
+    };
+    let lock_path = json_path.with_extension("lock");
+    let _ = super::launch::with_wmx_session_gate(key_hex, || {
+        let Ok(lock_file) = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+        else {
+            return;
+        };
+        if lock_file.try_lock().is_err() {
+            return;
+        }
+        let still_dead = fs::read(json_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Endpoint>(&bytes).ok())
+            .is_some_and(|current| {
+                current.pid == Some(dead_pid)
+                    && current.token == dead_token
+                    && !endpoint_pid_alive(json_path, dead_pid)
+            });
+        if still_dead {
+            let _ = fs::remove_file(json_path);
+        }
+        let json_gone = !json_path.exists();
+        drop(lock_file);
+        if json_gone {
+            try_remove_unlocked_lock(&lock_path);
+        }
+    });
+}
+
+fn try_remove_unlocked_lock(lock_path: &Path) -> bool {
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(lock_path) else {
+        return false;
+    };
+    if file.try_lock().is_err() {
+        return false;
+    }
+    drop(file);
+    // On Windows a concurrent `wmx start` that opened the lock file without FILE_SHARE_DELETE
+    // causes remove_file to fail harmlessly with ERROR_SHARING_VIOLATION.
+    fs::remove_file(lock_path).is_ok()
+}
+
+/// Prunes stale `.json` records whose host lock is free and PID is dead, plus orphaned unlocked
+/// `.lock` files with no `.json` record, in `directory`. Serializes validation and removal under
+/// both the per-session start gate and the session's exclusive `.lock` file so a concurrent host
+/// startup can never lose its newly published `.json`.
+pub(crate) fn prune_stale_session_files(directory: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut json_paths = Vec::new();
+    let mut lock_paths = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("json") => json_paths.push(path),
+            Some("lock") => lock_paths.push(path),
+            _ => {}
+        }
+    }
+    let mut pruned = 0usize;
+    for json_path in json_paths {
+        let lock_path = json_path.with_extension("lock");
+        if lock_held_at(&lock_path) {
+            continue;
+        }
+        let probably_live = fs::read(&json_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Endpoint>(&bytes).ok())
+            .is_some_and(|ep| {
+                ep.pid
+                    .is_some_and(|pid| endpoint_pid_alive(&json_path, pid))
+            });
+        if probably_live {
+            continue;
+        }
+        let Some(key_hex) = json_path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let mut removed_json = false;
+        let _ = super::launch::with_wmx_session_gate(key_hex, || {
+            let Ok(lock_file) = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+            else {
+                return;
+            };
+            if lock_file.try_lock().is_err() {
+                return;
+            }
+            let is_live = fs::read(&json_path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Endpoint>(&bytes).ok())
+                .is_some_and(|ep| {
+                    ep.pid
+                        .is_some_and(|pid| endpoint_pid_alive(&json_path, pid))
+                });
+            if !is_live && fs::remove_file(&json_path).is_ok() {
+                removed_json = true;
+            }
+            let json_gone = !json_path.exists();
+            drop(lock_file);
+            if json_gone {
+                try_remove_unlocked_lock(&lock_path);
+            }
+        });
+        if removed_json {
+            pruned += 1;
+        }
+    }
+    for lock_path in lock_paths {
+        if lock_path.with_extension("json").exists() {
+            continue;
+        }
+        let Some(key_hex) = lock_path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let mut removed_lock = false;
+        let _ = super::launch::with_wmx_session_gate(key_hex, || {
+            if !lock_path.with_extension("json").exists() && try_remove_unlocked_lock(&lock_path) {
+                removed_lock = true;
+            }
+        });
+        if removed_lock {
+            pruned += 1;
+        }
+    }
+    pruned
 }
 
 enum Failure {
@@ -208,6 +479,12 @@ fn command_result(
 }
 
 /// `client::request` in wmx: one frame out, one frame back, an `error` field as the failure.
+///
+/// CDXC:PlatformSupport 2026-12-14 WHY:
+/// A stale `<key>.json` whose `wmx.exe` exited or rebooted left gxserver calling
+/// `TcpStream::connect_timeout` on a dead loopback port, stalling 515-2,000 ms per call in
+/// Windows TCP SYN retries and piling up `SynSent` sockets. Verify the session lock or recorded
+/// `wmx.exe` PID/image/creation time in-process BEFORE connecting, and prune confirmed-dead files.
 fn request(
     directory: &Path,
     name: &str,
@@ -215,7 +492,24 @@ fn request(
     data: Value,
     timeout: Duration,
 ) -> Result<Value, Failure> {
-    let endpoint = endpoint(directory, name)?;
+    let (json_path, endpoint) = endpoint(directory, name)?;
+    if !lock_held_at(&json_path.with_extension("lock")) {
+        if let Some(pid) = endpoint.pid {
+            if !endpoint_pid_alive(&json_path, pid) {
+                prune_dead_endpoint_files(&json_path, pid, &endpoint.token);
+                return Err(Failure::Message("Session host is not running".into()));
+            }
+        }
+    }
+    request_endpoint(&endpoint, operation, data, timeout)
+}
+
+fn request_endpoint(
+    endpoint: &Endpoint,
+    operation: &str,
+    data: Value,
+    timeout: Duration,
+) -> Result<Value, Failure> {
     let address = SocketAddr::from(([127, 0, 0, 1], endpoint.port));
     let stream = connect(&address, CONNECT_TIMEOUT.min(timeout))?;
     stream.set_read_timeout(Some(READ_TIMEOUT.min(timeout)))?;
@@ -237,6 +531,130 @@ fn request(
     Ok(reply)
 }
 
+/// In-process equivalent of `wmx list`: scans `directory` for live session records, prunes
+/// confirmed-dead records whose lock is free, and pings live candidates (in parallel when
+/// multiple exist) without spawning `wmx.exe` or `conhost.exe`.
+pub(super) fn list_live_endpoints(directory: &Path) -> Result<Vec<Endpoint>, String> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(endpoint) = serde_json::from_slice::<Endpoint>(&bytes) else {
+            continue;
+        };
+        if endpoint.protocol != 1 || endpoint.name.is_empty() {
+            continue;
+        }
+        let lock_path = path.with_extension("lock");
+        if !lock_held_at(&lock_path) {
+            if let Some(pid) = endpoint.pid {
+                if !endpoint_pid_alive(&path, pid) {
+                    prune_dead_endpoint_files(&path, pid, &endpoint.token);
+                    continue;
+                }
+            }
+        }
+        candidates.push(endpoint);
+    }
+    if candidates.len() <= 1 {
+        candidates.retain(|ep| request_endpoint(ep, "ping", Value::Null, CONNECT_TIMEOUT).is_ok());
+        return Ok(candidates);
+    }
+    let live = std::thread::scope(|scope| {
+        let handles: Vec<_> = candidates
+            .into_iter()
+            .map(|ep| {
+                scope.spawn(move || {
+                    request_endpoint(&ep, "ping", Value::Null, CONNECT_TIMEOUT)
+                        .is_ok()
+                        .then_some(ep)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok().flatten())
+            .collect::<Vec<_>>()
+    });
+    Ok(live)
+}
+
+/// In-process equivalent of `wmx process-snapshot`: lists live session hosts via
+/// `list_live_endpoints` and walks only their descendant process trees with `ProcessTable`
+/// (preserving the Windows PID-reuse creation-time guard) and `NtQueryInformationProcess`,
+/// avoiding spawning `wmx.exe` + `conhost.exe` every few seconds and avoiding scanning unrelated
+/// OS processes.
+///
+/// Returns `(snapshot_text, whole)`, where `whole` is `false` if a live session tree had more than
+/// `MAX_SNAPSHOT_PROCESSES` unique processes so callers never treat a truncated tree as complete.
+pub(super) fn windows_process_snapshot(directory: &Path) -> Result<(String, bool), String> {
+    use crate::agent_hooks::nested_agent::ProcessTable;
+    use crate::agent_hooks::wmx_pane::Process;
+    use std::collections::{HashSet, VecDeque};
+
+    const MAX_SNAPSHOT_PROCESSES: usize = 4096;
+
+    let sessions = list_live_endpoints(directory)?;
+    let mut output = String::from("__GHOSTEX_ZMX_LIST__\n");
+    let mut root_pids = Vec::new();
+    for session in &sessions {
+        if let Some(shell_pid) = session.shell_pid.filter(|pid| *pid > 0) {
+            output.push_str(&format!("name={} pid={shell_pid}\n", session.name));
+            root_pids.push(shell_pid);
+        }
+    }
+    output.push_str("__GHOSTEX_PS__\n");
+    if root_pids.is_empty() {
+        return Ok((output, true));
+    }
+
+    let table = ProcessTable::read();
+    if table.executable_stem(std::process::id()).is_none() {
+        return Err("CreateToolhelp32Snapshot returned an unreadable process table".to_string());
+    }
+
+    let mut seen = HashSet::new();
+    let mut queue = VecDeque::new();
+    for root in root_pids {
+        if table.executable_stem(root).is_some() {
+            queue.push_back((root, 0_u32));
+        }
+    }
+    let mut emitted = 0usize;
+    let mut truncated = false;
+    while let Some((pid, parent)) = queue.pop_front() {
+        if !seen.insert(pid) {
+            continue;
+        }
+        if emitted >= MAX_SNAPSHOT_PROCESSES {
+            truncated = true;
+            break;
+        }
+        let command = Process::open(pid)
+            .and_then(|process| process.command_line())
+            .map(|line| line.replace(['\r', '\n'], " "))
+            .unwrap_or_default();
+        output.push_str(&format!("{pid} {parent} ?? {command}\n"));
+        emitted += 1;
+        for child in table.recorded_children(pid) {
+            if table.parent(child) == Some(pid) {
+                queue.push_back((child, pid));
+            }
+        }
+    }
+    Ok((output, !truncated))
+}
+
 /// CDXC:PlatformSupport 2026-11-05 WHY: A failed connect is a missing session host (exit 1, what `wmx.exe` prints for it), never a timeout. Windows refuses a loopback connect to a closed port only after about 2s of SYN retries, so the 2s connect limit fires first with `TimedOut`; mapped to exit 124 that made every session whose host died while its registry record stayed (a reboot) probe as "unknown", which is never woken, so it could not be opened or sent to (observed 2026-11-05 on four sessions). A host that accepts but does not answer still times out as "unknown", so a busy live session is never restarted.
 fn connect(address: &SocketAddr, timeout: Duration) -> Result<TcpStream, Failure> {
     TcpStream::connect_timeout(address, timeout)
@@ -244,10 +662,9 @@ fn connect(address: &SocketAddr, timeout: Duration) -> Result<TcpStream, Failure
 }
 
 /// `protocol::endpoint` in wmx: the record is `<directory>\<sha256(name)>.json`.
-fn endpoint(directory: &Path, name: &str) -> Result<Endpoint, Failure> {
-    let key = hex::encode(Sha256::digest(name.as_bytes()));
-    let bytes = std::fs::read(directory.join(format!("{key}.json")))
-        .map_err(|error| Failure::Message(error.to_string()))?;
+fn endpoint(directory: &Path, name: &str) -> Result<(PathBuf, Endpoint), Failure> {
+    let json_path = endpoint_json_path(directory, name);
+    let bytes = std::fs::read(&json_path).map_err(|error| Failure::Message(error.to_string()))?;
     let endpoint: Endpoint =
         serde_json::from_slice(&bytes).map_err(|error| Failure::Message(error.to_string()))?;
     if endpoint.protocol != 1 {
@@ -260,7 +677,7 @@ fn endpoint(directory: &Path, name: &str) -> Result<Endpoint, Failure> {
             "Session endpoint identity does not match".into(),
         ));
     }
-    Ok(endpoint)
+    Ok((json_path, endpoint))
 }
 
 /// `protocol::read_frame` in wmx: one newline-terminated JSON value of at most `MAX_FRAME` bytes.
@@ -295,17 +712,27 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
-    /// A stand-in session host: writes the registry record, answers one request with `reply`, and returns what it was asked.
+    /// A stand-in session host: holds its session lock, writes the registry record, answers one
+    /// request with `reply`, and returns what it was asked.
     fn host(directory: &Path, name: &str, reply: Value) -> std::thread::JoinHandle<Value> {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let key = hex::encode(Sha256::digest(name.as_bytes()));
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(directory.join(format!("{key}.lock")))
+            .unwrap();
+        lock.try_lock().unwrap();
         std::fs::write(
             directory.join(format!("{key}.json")),
             json!({"protocol": 1, "name": name, "port": port, "token": "secret", "pid": 1, "shell_pid": 2}).to_string(),
         )
         .unwrap();
         std::thread::spawn(move || {
+            let _lock = lock;
             let (stream, _) = listener.accept().unwrap();
             let request = read_frame(&mut BufReader::new(&stream)).ok().unwrap();
             (&stream)

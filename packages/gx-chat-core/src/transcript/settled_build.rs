@@ -192,7 +192,17 @@ fn build_after(
         hides_live_calls: true,
         quiet_finished_before,
         picture_digests: &view.picture_digests,
-        seen_pictures: std::cell::OnceCell::new(),
+        seen_pictures: std::cell::OnceCell::from(
+            crate::transcript::read_images::SeenPictures::from_prefix_and_tail(
+                &settled.prefix_seen_picture_paths,
+                &stretch,
+                &view.picture_digests,
+            ),
+        ),
+        page_answers: std::cell::OnceCell::from(page_answers.clone()),
+        timeline_index: std::cell::OnceCell::new(),
+        timeline_lookups: std::cell::Cell::new(0),
+        running_turn: std::cell::OnceCell::new(),
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
         coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),

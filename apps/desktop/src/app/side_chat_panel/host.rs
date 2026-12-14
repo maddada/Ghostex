@@ -79,12 +79,29 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Option<Entity<NativeChatView>> {
         if let Some(chat) = self.side_panel_chats.get(&tab_id) {
-            return Some(chat.view.clone());
+            let view = chat.view.clone();
+            let needs_remote = {
+                let config = &view.read(cx).config;
+                config.remote.is_none()
+                    && config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+            };
+            if needs_remote {
+                let machine_id = view.read(cx).config.machine_id.clone();
+                if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
+                    let base_url = format!("http://127.0.0.1:{}", target.local_port);
+                    let token = target.token.clone();
+                    view.update(cx, |view, cx| view.set_remote_target(Some(target), cx));
+                    crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &token);
+                }
+            }
+            return Some(view);
         }
         let session = tab_id.key()?;
         let key = side_chat_workspace_key(&session);
         // The same machine id and storage scope an Agents tab's chat of this session would use
         // (`ensure_native_chat`), so its drafts and option pills are the session's own.
+        // Mount remote views even before the tunnel connects (`remote: None`) so local
+        // `ReadRetainedSnapshot` paints cached messages immediately.
         let (machine_id, remote, sidebar_session_id) = match &key {
             GpuiWorkspaceTerminalSessionKey::Local(key) => (
                 crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(),
@@ -93,7 +110,7 @@ impl GhostexGpuiApp {
             ),
             GpuiWorkspaceTerminalSessionKey::Remote(key) => (
                 key.remote_machine_id.clone(),
-                Some(self.gpui_remote_gxserver_request_target(&key.remote_machine_id)?),
+                self.gpui_remote_gxserver_request_target(&key.remote_machine_id),
                 gpui_remote_scoped_session_id(
                     &key.remote_machine_id,
                     &key.project_id,

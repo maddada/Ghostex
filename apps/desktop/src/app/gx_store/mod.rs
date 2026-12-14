@@ -173,7 +173,7 @@ mod workspaces;
 /// one busy timeout, and a second pool would deadlock against this one.
 pub(crate) use records_storage::{
     RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
-    write_record,
+    scan_record_raw_on, write_record,
 };
 pub(crate) use sidebar_ui_storage::{
     read_preference_value, with_read_connection, with_write_connection, write_client_document_value,

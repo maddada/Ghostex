@@ -150,6 +150,7 @@ pub(super) async fn route_agents_http(
                     Ok(Value::Object(result))
                 },
             )
+            .await
         }
         "/api/readAgentSettings"
         | "/api/updateAgentSettings"

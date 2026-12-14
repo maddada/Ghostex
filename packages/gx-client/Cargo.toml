@@ -11,6 +11,7 @@ name = "ghostex_gx_client"
 path = "src/lib.rs"
 
 [dependencies]
+flate2 = "1"
 ghostex-gx-protocol = { path = "../gx-protocol" }
 ghostex-gx-core = { path = "../gx-core" }
 # Checks a loopback listener belongs to this account before the token goes to it (loopback_owner).

@@ -52,10 +52,31 @@ fn main() {
     // Before the runtime starts any thread: PATH is process-wide state.
     gxserver::prepare_process_environment();
     raise_open_file_limit();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("start the gxserver runtime");
+    let is_daemon = matches!(
+        args.first().map(String::as_str),
+        None | Some("--foreground")
+    );
+    let runtime = if is_daemon {
+        let workers = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(4)
+            .clamp(4, 8);
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            // Long-lived PTY I/O lives on dedicated threads (`terminal_ws.rs`), so this pool only
+            // serves bounded blocking tasks; idle threads are reaped after `thread_keep_alive`.
+            .max_blocking_threads(128)
+            .thread_keep_alive(std::time::Duration::from_secs(30))
+            .enable_all()
+            .build()
+            .expect("start the gxserver runtime")
+    } else {
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(4)
+            .enable_all()
+            .build()
+            .expect("start the gxserver command runtime")
+    };
     runtime.block_on(async {
         if let Err(error) = gxserver::cli::run(args).await {
             // With its causes ("read gxserver config: Permission denied"): the desktop app quotes this line when gxserver stops right after starting.
