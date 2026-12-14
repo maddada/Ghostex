@@ -38,6 +38,12 @@ impl GhostexGpuiApp {
             },
             None => None,
         };
+        // An agent update that needs the password (`agentSystemUpdate:claude,codex`) gets a notice
+        // saying so (app/updates/password.rs).
+        #[cfg_attr(ghostex_web, allow(unused_variables))]
+        let password_update = command_id
+            .strip_prefix("agentSystemUpdate:")
+            .map(str::to_string);
         cx.spawn(async move |this, cx| {
             let opened = gx_rpc(
                 remote,
@@ -65,36 +71,53 @@ impl GhostexGpuiApp {
                     );
                     return;
                 };
-                match machine_id {
-                    Some(machine_id) => {
-                        let session = SessionKey::remote(&machine_id, project_id, session_id);
-                        let payload: Value = open_remote_session_terminal(
-                            &session.to_sidebar_session_id(),
-                            false,
-                            None,
-                        );
-                        this.receive_sidebar_native_project_path_action_payload(
-                            &payload.to_string(),
-                            cx,
-                        );
-                    }
-                    None => {
-                        this.gx_store_focus_created_session(
-                            &project_id,
-                            &session_id,
-                            false,
-                            Some("terminal"),
-                            cx,
-                        );
-                        this.show_created_terminal_tab_while_attaching(
-                            &project_id,
-                            &session_id,
-                            cx,
-                        );
-                    }
+                #[cfg(not(ghostex_web))]
+                if let Some(list) = &password_update {
+                    this.password_update_terminal_opened(
+                        machine_id.clone(),
+                        list,
+                        &project_id,
+                        &session_id,
+                        cx,
+                    );
                 }
+                this.gx_store_focus_shown_command_terminal(
+                    machine_id.as_deref(),
+                    &project_id,
+                    &session_id,
+                    cx,
+                );
             });
         })
         .detach();
+    }
+
+    /// Selects and shows a terminal gxserver made for a shown command, on this computer
+    /// (`machine_id` `None`) or another one.
+    pub(crate) fn gx_store_focus_shown_command_terminal(
+        &mut self,
+        machine_id: Option<&str>,
+        project_id: &str,
+        session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match machine_id {
+            Some(machine_id) => {
+                let session = SessionKey::remote(machine_id, project_id, session_id);
+                let payload: Value =
+                    open_remote_session_terminal(&session.to_sidebar_session_id(), false, None);
+                self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
+            }
+            None => {
+                self.gx_store_focus_created_session(
+                    project_id,
+                    session_id,
+                    false,
+                    Some("terminal"),
+                    cx,
+                );
+                self.show_created_terminal_tab_while_attaching(project_id, session_id, cx);
+            }
+        }
     }
 }

@@ -11130,7 +11130,10 @@ the Ghostex app on that computer while someone is at it (unlocked). Everywhere
 else (the phone, another computer's Ghostex, Ghostex in a browser, a computer
 you only reach over SSH) these rows show a lock, and Update opens a terminal on
 the agent's computer with the update already running, where sudo asks for the
-password; you type it there, never into Ghostex. Update all opens one terminal
+password; you type it there, never into Ghostex. The terminal is called "Update
+Codex (password needed)" (with the agent's name), and a notice says which
+computer's password to type, that nothing shows while you type it, and has Go to
+terminal. Update all opens one terminal
 per computer for all of its password updates (the button says how many). On
 success the rows update and the terminal closes after 3 seconds; on failure it
 stays open with the reason, and Enter tries again. Closing it early puts the

@@ -358,6 +358,13 @@ pub(crate) enum GpuiAppToastAction {
     /// "Trust <project>'s project file?": Not now or Trust this project, answered to the call
     /// waiting on it (app/project_file_trust.rs).
     ProjectFileTrust { ask_id: String },
+    /// Go to terminal on "<Agent> needs your password": the terminal where sudo waits for it, on
+    /// this computer (`machine_id` `None`) or another one (app/updates/password.rs).
+    OpenPasswordTerminal {
+        machine_id: Option<String>,
+        project_id: String,
+        session_id: String,
+    },
     /// Open in VS Code on "File too big for Files": the file a chat on another computer linked,
     /// in the VS Code view (session_chat_context_menu/remote_files.rs).
     OpenChatFileInCode {
@@ -411,6 +418,7 @@ impl GpuiAppToastAction {
             Self::RetrySetupStep { .. } => "Retry",
             Self::ProjectFileTrust { .. } => "Trust this project",
             Self::OpenChatFileInCode { .. } => "Open in VS Code",
+            Self::OpenPasswordTerminal { .. } => "Go to terminal",
             Self::RemoteScreenApproval { decision, .. } => decision.label(),
             Self::SecurityApproval { deny: false, .. } => "Approve",
             Self::SecurityApproval { deny: true, .. } => "Deny",
