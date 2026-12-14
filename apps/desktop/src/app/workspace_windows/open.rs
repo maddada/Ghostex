@@ -337,7 +337,26 @@ pub(crate) fn open_workspace_window(
             cx.on_app_quit(move |this, cx| {
                 let wait = this.flush_gpui_quit_persistence(cx);
                 persist_workspace_window_slot_frame(slot);
-                wait
+                #[cfg(target_os = "windows")]
+                let editor_shutdown = {
+                    static SHUTDOWN_SENT: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !SHUTDOWN_SENT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        Some(
+                            cx.background_executor()
+                                .spawn(async { gpui_shutdown_idle_ghostex_editor_daemon() }),
+                        )
+                    } else {
+                        None
+                    }
+                };
+                async move {
+                    wait.await;
+                    #[cfg(target_os = "windows")]
+                    if let Some(task) = editor_shutdown {
+                        task.await;
+                    }
+                }
             })
             .detach();
         });
