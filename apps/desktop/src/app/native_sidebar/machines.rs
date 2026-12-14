@@ -504,6 +504,33 @@ impl GhostexGpuiApp {
         serde_json::Value::Array(items)
     }
 
+    /// Swaps the main row of `machine_id`'s card while it is open, once Turn on has its answer:
+    /// Open screen after it turned on, Turn on again after it failed.
+    pub(crate) fn refresh_native_machine_card(&mut self, machine_id: &str) {
+        let open = self.remote_screen_open_available(machine_id);
+        let trigger = format!("machine-card:{machine_id}");
+        let Some(menu) = self
+            .native_sidebar
+            .menu
+            .as_mut()
+            .filter(|menu| menu.trigger.as_deref() == Some(trigger.as_str()))
+        else {
+            return;
+        };
+        for panel in &mut menu.panels {
+            for item in &mut panel.items {
+                if item["command"]["type"] != "turnOnRemoteScreen" {
+                    continue;
+                }
+                *item = if open {
+                    json!({"label": "Open screen", "icon": "device-desktop", "primary": true, "command": {"type": "openRemoteScreen", "machineId": machine_id}})
+                } else {
+                    json!({"label": "Turn on Remote screen", "icon": "device-desktop", "primary": true, "command": {"type": "turnOnRemoteScreen", "machineId": machine_id}})
+                };
+            }
+        }
+    }
+
     /// The rows of a remote computer's menu; `screen` puts Open screen first (the right-click
     /// menu), while its card draws Open screen as its own main row.
     fn native_machine_menu_items(&self, machine_id: &str, screen: bool) -> Vec<serde_json::Value> {

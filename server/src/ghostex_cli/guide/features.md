@@ -8873,7 +8873,7 @@ Remote screen on. With Settings > Sidebar > Computers set to A tab each, click
 its tile in the sidebar while you are on it: its card
 opens with Open screen on top (Turn on Remote screen while it is off there, and
 the tile's tooltip says "screen available" while it is on). Open screen is also
-first when you right-click the tile, in its dialog in Settings > Devices, and
+in the tile's right-click menu, in its dialog in Settings > Devices, and
 "Open screen: <name>" in Quick Access; the screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a

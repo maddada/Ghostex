@@ -27,7 +27,7 @@ fn screen_sharing() -> Section {
         "Screenshot privacy",
         vec![
             row("hideAccountEmails", "Hide emails", "Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy."),
-            row("screenshotMode", "Screenshot mode", "Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen shares. A Screenshot mode chip shows while it is on. This setting stays on this computer. Find it in Accounts > Privacy."),
+            row("screenshotMode", "Screenshot mode", "Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen sharing. A Screenshot mode chip shows while it is on. This setting stays on this computer. Find it in Accounts > Privacy."),
         ],
     )
 }
