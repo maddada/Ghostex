@@ -35,8 +35,8 @@ impl GhostexGpuiApp {
         let hover_id = id.clone();
         let drag_id = id.clone();
         let scale = appearance.scale;
-        // The home project's header is Main Hub (chief.rs): the flower and "Main Hub", Main Hub's
-        // settings over the project's menu, and its card beside the sidebar; everything else is
+        // The home project's header is Main Hub (chief.rs): the flower and "Main Hub", Start Chief of Staff
+        // over the project's menu before its first open, and its card beside the sidebar; everything else is
         // the project header's own, its click folding it like any project's.
         let home = self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
             snapshot
@@ -52,8 +52,11 @@ impl GhostexGpuiApp {
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
-                items.push(json!({ "separator": true }));
-                items.extend(group.menu.as_array().cloned().unwrap_or_default());
+                let project_rows = group.menu.as_array().cloned().unwrap_or_default();
+                if !items.is_empty() && !project_rows.is_empty() {
+                    items.push(json!({ "separator": true }));
+                }
+                items.extend(project_rows);
                 std::sync::Arc::new(Value::Array(items))
             }
             None => group.menu.clone(),

@@ -13040,19 +13040,6 @@
       "agentWritable": true
     },
     {
-      "key": "chiefConfirmNewChat",
-      "title": "Ask before New Chat",
-      "subtitle": "Ask before New Chat or Change Agent starts a new chat with Ghostex AI. Your earlier chats stay under Ghostex AI either way.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "homeFolder",
-      "sectionTitle": "Home folder",
-      "type": "boolean",
-      "default": true,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
       "key": "gbotsChiefAddsOnItsOwn",
       "title": "Ghostex AI may add GBots on its own",
       "subtitle": "With GBots on, Ghostex AI adds a GBot when a job needs one and tells you in a card you can undo. Off, it asks you before adding each one.",
@@ -13103,6 +13090,7 @@
         "~/AppData/Roaming/Mozilla/Firefox",
         "~/AppData/Roaming/Microsoft/Credentials"
       ],
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {

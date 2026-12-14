@@ -173,7 +173,31 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         sleeping,
         running,
     };
+    if project.is_home {
+        return home_project_menu(&places);
+    }
     assemble_project_menu(ProjectMenuSpot::Sidebar, |place| places.fill(place))
+}
+
+/// Ghostex AI's project rows (the home project): History and Open Folder, then Sleep Inactive and
+/// Close Inactive.
+///
+/// CDXC:Chief 2026-12-14 DECISION:
+/// User (Q1557, picked "A. Ghostex AI only"): "simplify the ghostex ai menu as it has a bunch of stuff that doesn't make sense for it". Rename Project (its header always says Ghostex AI), Close Project (gxserver refuses to close the home), Organise, Hide, Copy, Full Reload and Autopilot left it; History and Open Folder came out of More. Its own rows above these are the desktop's (native_sidebar/chief.rs `native_sidebar_home_menu`).
+fn home_project_menu(places: &ProjectPlaces<'_, '_>) -> Vec<MenuItem> {
+    let mut menu: Vec<MenuItem> = ["history", "openFolder"]
+        .into_iter()
+        .flat_map(|place| places.fill(place))
+        .collect();
+    let housekeeping: Vec<MenuItem> = ["sleepInactive", "closeInactive"]
+        .into_iter()
+        .flat_map(|place| places.fill(place))
+        .collect();
+    if !menu.is_empty() && !housekeeping.is_empty() {
+        menu.push(MenuItem::separator());
+    }
+    menu.extend(housekeeping);
+    menu
 }
 
 /// What each place of the project menu's layout shows for one project right now.

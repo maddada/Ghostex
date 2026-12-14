@@ -6496,7 +6496,7 @@ drawn with its computer icon, this computer first.
   computers, Autopilot's limits, turning GBots on, security settings and
   installing things stay yours.
 - **New Chat keeps your old chat**: right-click Ghostex AI's row for New
-  Chat (Ghostex asks first; tick Don't ask again to stop asking). The old chat
+  Chat (Ghostex always asks first). The old chat
   stays under Ghostex AI, asleep and named after the day it started ("Ghostex
   AI · 8 Nov, 13:30"; a chat you renamed keeps your name); right-click
   the row for **Earlier Chats…** to open one again (closed ones are in Ghostex
@@ -6507,7 +6507,7 @@ drawn with its computer icon, this computer first.
   long press on the row offers New Chat and Change Agent.
 - **Your secret folders stay out of reach**: agents Ghostex starts in your home
   folder can't read the folders listed in **Folders agents can't read in your
-  home folder** (Settings > Agents > Home folder): `.ssh`, `.aws`, `.gnupg`,
+  home folder** (Settings > Agents > Home folder, a Power User Flag: pick Advanced in Settings > Experience to see it): `.ssh`, `.aws`, `.gnupg`,
   `.config/gh`, `.netrc`, keychains, password stores, browser profiles, agent
   logins and the like. Claude Code's file tools are held to it, but its shell
   commands are not; Codex is held to it for everything it runs (on Linux, a
@@ -6530,8 +6530,7 @@ drawn with its computer icon, this computer first.
 `ghostex chief status`, `ghostex chief guide`, `ghostex chief new-chat`,
 `ghostex chief set-agent <agent-id>`, `ghostex chief send [--computer <name>]
 "<text>"`, `ghostex chief design-theme` (Settings > Themes' Design a theme),
-`ghostex chief theme-artist`. Settings: `chiefShowOnAllSpaces`, `chiefConfirmNewChat`,
-`homeSecretFolders`.
+`ghostex chief theme-artist`. Settings: `chiefShowOnAllSpaces`, `homeSecretFolders`.
 
 ## No project (chats without a project)
 

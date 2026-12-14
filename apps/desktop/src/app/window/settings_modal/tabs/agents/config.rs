@@ -47,7 +47,6 @@ use std::rc::Rc;
 const DEFAULT_PROMPT_AGENT: &str = "defaultPromptAgentId";
 const CUSTOM_TITLE_COMMAND: &str = "customSessionTitleGenerationCommand";
 const SHOW_ON_ALL_SPACES: &str = "chiefShowOnAllSpaces";
-const CONFIRM_NEW_CHAT: &str = "chiefConfirmNewChat";
 /// Whether Chief of Staff adds GBots without asking (server/src/server/security_gates.rs).
 const CHIEF_ADDS_GBOTS: &str = "gbotsChiefAddsOnItsOwn";
 const HOME_SECRET_FOLDERS: &str = "homeSecretFolders";
@@ -438,18 +437,6 @@ impl AgentsTab {
                     "Show Ghostex AI at the top of every Space. Off, it stays at the top of the Space you moved it to.",
                 ),
                 values.bool(SHOW_ON_ALL_SPACES),
-                cx,
-            ));
-        }
-        if should_show_setting(&section, CONFIRM_NEW_CHAT, self.row_tier) {
-            rows.push(toggle_field(
-                self,
-                p,
-                CONFIRM_NEW_CHAT,
-                RowSpec::new("Ask before New Chat").description(
-                    "Ask before New Chat or Change Agent starts a new chat with Ghostex AI. Your earlier chats stay under Ghostex AI either way.",
-                ),
-                values.bool(CONFIRM_NEW_CHAT),
                 cx,
             ));
         }

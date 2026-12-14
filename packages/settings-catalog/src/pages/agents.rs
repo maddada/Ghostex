@@ -61,11 +61,6 @@ pub(crate) fn home_folder() -> Section {
                 "Show Ghostex AI at the top of every Space. Off, it stays at the top of the Space you moved it to.",
             ),
             row(
-                "chiefConfirmNewChat",
-                "Ask before New Chat",
-                "Ask before New Chat or Change Agent starts a new chat with Ghostex AI. Your earlier chats stay under Ghostex AI either way.",
-            ),
-            row(
                 "gbotsChiefAddsOnItsOwn",
                 "Ghostex AI may add GBots on its own",
                 "With GBots on, Ghostex AI adds a GBot when a job needs one and tells you in a card you can undo. Off, it asks you before adding each one.",
