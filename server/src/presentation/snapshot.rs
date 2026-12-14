@@ -55,7 +55,7 @@ pub(crate) struct PresentationSnapshotCacheKey {
     sidebar_spaces_enabled: bool,
     workspaces_enabled: bool,
     db_stamp: DbFileStamp,
-    event_hub_broadcasts: u64,
+    presentation_changes: u64,
 }
 
 pub(crate) struct CachedPresentationSnapshot {
@@ -156,9 +156,32 @@ struct SnapshotCacheEntry {
     entry: Arc<CachedPresentationSnapshot>,
 }
 
-fn snapshot_cache() -> &'static Mutex<VecDeque<SnapshotCacheEntry>> {
-    static CACHE: OnceLock<Mutex<VecDeque<SnapshotCacheEntry>>> = OnceLock::new();
+#[derive(Default)]
+struct SnapshotCache {
+    entries: VecDeque<SnapshotCacheEntry>,
+    expiry_scheduled: bool,
+}
+
+fn snapshot_cache() -> &'static Mutex<SnapshotCache> {
+    static CACHE: OnceLock<Mutex<SnapshotCache>> = OnceLock::new();
     CACHE.get_or_init(Mutex::default)
+}
+
+fn drain_expired_entries(
+    entries: &mut VecDeque<SnapshotCacheEntry>,
+    now: Instant,
+) -> Vec<SnapshotCacheEntry> {
+    let mut expired = Vec::new();
+    let mut kept = VecDeque::with_capacity(entries.len());
+    for item in entries.drain(..) {
+        if now.duration_since(item.cached_at) < PRESENTATION_SNAPSHOT_CACHE_TTL {
+            kept.push_back(item);
+        } else {
+            expired.push(item);
+        }
+    }
+    *entries = kept;
+    expired
 }
 
 pub(crate) fn presentation_snapshot_cache_key(
@@ -168,7 +191,7 @@ pub(crate) fn presentation_snapshot_cache_key(
     auto_settle_after_days: Option<f64>,
     sidebar_v2_selected: bool,
     sidebar_spaces_enabled: bool,
-    event_hub_broadcasts: u64,
+    presentation_changes: u64,
 ) -> Option<PresentationSnapshotCacheKey> {
     let db_path = db.path().filter(|path| !path.is_empty())?;
     if !db.is_autocommit() {
@@ -183,23 +206,28 @@ pub(crate) fn presentation_snapshot_cache_key(
         sidebar_spaces_enabled,
         workspaces_enabled: crate::workspaces::workspaces_feature_enabled(),
         db_stamp: DbFileStamp::read(db_path),
-        event_hub_broadcasts,
+        presentation_changes,
     })
 }
 
 pub(crate) fn get_cached_presentation_snapshot(
     key: &PresentationSnapshotCacheKey,
 ) -> Option<Arc<CachedPresentationSnapshot>> {
-    let cache = snapshot_cache().lock().ok()?;
-    let now = Instant::now();
-    cache.iter().find_map(|item| {
-        if item.key == *key && now.duration_since(item.cached_at) < PRESENTATION_SNAPSHOT_CACHE_TTL
-        {
-            Some(Arc::clone(&item.entry))
-        } else {
-            None
-        }
-    })
+    let (hit, expired) = {
+        let mut cache = snapshot_cache().lock().ok()?;
+        let now = Instant::now();
+        let expired = drain_expired_entries(&mut cache.entries, now);
+        let hit = cache.entries.iter().find_map(|item| {
+            if item.key == *key {
+                Some(Arc::clone(&item.entry))
+            } else {
+                None
+            }
+        });
+        (hit, expired)
+    };
+    drop(expired);
+    hit
 }
 
 pub(crate) fn put_cached_presentation_snapshot(
@@ -207,15 +235,70 @@ pub(crate) fn put_cached_presentation_snapshot(
     snapshot: Value,
 ) -> Arc<CachedPresentationSnapshot> {
     let entry = Arc::new(CachedPresentationSnapshot::new(snapshot));
-    if let Ok(mut cache) = snapshot_cache().lock() {
-        cache.retain(|item| item.key.db_path != key.db_path);
-        while cache.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
-            cache.pop_front();
+    let mut evicted = Vec::new();
+    let spawn_runtime = if let Ok(mut cache) = snapshot_cache().lock() {
+        let now = Instant::now();
+        evicted.extend(drain_expired_entries(&mut cache.entries, now));
+        let mut kept = VecDeque::with_capacity(cache.entries.len());
+        for item in cache.entries.drain(..) {
+            if item.key.db_path == key.db_path {
+                evicted.push(item);
+            } else {
+                kept.push_back(item);
+            }
         }
-        cache.push_back(SnapshotCacheEntry {
+        cache.entries = kept;
+        while cache.entries.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
+            if let Some(oldest) = cache.entries.pop_front() {
+                evicted.push(oldest);
+            }
+        }
+        cache.entries.push_back(SnapshotCacheEntry {
             key,
-            cached_at: Instant::now(),
+            cached_at: now,
             entry: Arc::clone(&entry),
+        });
+        if !cache.expiry_scheduled {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                cache.expiry_scheduled = true;
+                Some(runtime)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    drop(evicted);
+    // Reap expired cached snapshots automatically after PRESENTATION_SNAPSHOT_CACHE_TTL so an
+    // idle daemon does not keep 20-80 MB of full snapshot Values pinned forever.
+    if let Some(runtime) = spawn_runtime {
+        runtime.spawn(async move {
+            loop {
+                let (next_deadline, expired) = {
+                    let Ok(mut cache) = snapshot_cache().lock() else {
+                        return;
+                    };
+                    let now = Instant::now();
+                    let expired = drain_expired_entries(&mut cache.entries, now);
+                    let earliest = cache
+                        .entries
+                        .iter()
+                        .map(|item| item.cached_at + PRESENTATION_SNAPSHOT_CACHE_TTL)
+                        .min();
+                    if earliest.is_none() {
+                        cache.expiry_scheduled = false;
+                    }
+                    (earliest, expired)
+                };
+                drop(expired);
+                let Some(deadline) = next_deadline else {
+                    return;
+                };
+                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+            }
         });
     }
     entry
@@ -225,9 +308,19 @@ pub(crate) fn invalidate_presentation_snapshot_cache(db: &Connection) {
     let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
         return;
     };
+    let mut evicted = Vec::new();
     if let Ok(mut cache) = snapshot_cache().lock() {
-        cache.retain(|item| item.key.db_path != db_path);
+        let mut kept = VecDeque::with_capacity(cache.entries.len());
+        for item in cache.entries.drain(..) {
+            if item.key.db_path == db_path {
+                evicted.push(item);
+            } else {
+                kept.push_back(item);
+            }
+        }
+        cache.entries = kept;
     }
+    drop(evicted);
 }
 
 /*

@@ -906,5 +906,6 @@ fn spawn_post_subscribe_repair(state: &AppState) {
             &sessions,
             "presentation-subscribe",
         );
+        note_full_repair(&db);
     });
 }

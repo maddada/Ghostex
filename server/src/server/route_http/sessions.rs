@@ -655,12 +655,19 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "session": session }))
             },
         ).await,
-        "/api/readPresentationSnapshot" => handle_domain_http(
+        "/api/readPresentationSnapshot" => handle_domain_http_as(
             &state,
             endpoint.path,
             request_id,
             &body_json,
             |repository, db, params, server_id| {
+                #[derive(serde::Serialize)]
+                #[serde(untagged)]
+                enum SnapshotHttpResponse {
+                    Shared { snapshot: Arc<Value> },
+                    Owned(Value),
+                }
+
                 /*
                 CDXC:StateSync 2026-09-01:
                 One session list feeds all three sync passes and the snapshot
@@ -699,21 +706,70 @@ pub(super) async fn route_sessions_http(
                             })
                             .collect()
                     });
-                let list = || match &only_sessions {
-                    Some(keys) => repository.list_presentation_sessions_for(keys),
-                    None => repository.list_presentation_sessions(),
-                };
-                let sessions = list()?;
-                /*
-                CDXC:StateSync 2026-09-18 WHY:
-                Every client read ran the three repair passes, and the desktop
-                alone reads this about once a second, so the zmx process scan
-                behind sync_live_zmx_process_identities ran continuously (13%
-                of gxserver's CPU in a sample). The passes repair durable rows,
-                so a read within a few seconds of the last pass sees the same
-                rows it would have repaired; they run at most every 5 seconds,
-                per session since 2026-11-10 (server/session_repair_gate.rs).
-                */
+                let slim = slim_payloads::wants(params, "slim");
+                let icon_refs = slim_payloads::wants(params, "iconRefs");
+                if only_sessions.is_none() {
+                    // When all presentation sessions were already repaired within REPAIR_EVERY and
+                    // the in-memory revision cache hits, serve the Arc<Value> directly without
+                    // re-reading SQLite or cloning the full snapshot tree.
+                    let cached = if has_fresh_full_repair(db) {
+                        if let Some(cached) =
+                            try_get_cached_full_presentation_snapshot_in_sequence(
+                                &state, db, server_id,
+                            )?
+                        {
+                            Some(cached)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    let cached = match cached {
+                        Some(cached) => cached,
+                        None => {
+                            let revision_before =
+                                crate::presentation::read_presentation_revision(db)?;
+                            let data_version_before = read_db_data_version(db);
+                            let sessions = repository.list_presentation_sessions()?;
+                            let sessions_changed = run_due_repair_passes(
+                                &state,
+                                db,
+                                repository,
+                                &sessions,
+                                "read-presentation-snapshot",
+                            )?;
+                            note_full_repair(db);
+                            let prefetched = (!sessions_changed).then_some((
+                                revision_before,
+                                data_version_before,
+                                sessions,
+                            ));
+                            read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
+                                &state, db, server_id, prefetched,
+                            )?
+                        }
+                    };
+                    if !slim {
+                        return Ok(SnapshotHttpResponse::Shared {
+                            snapshot: cached.snapshot(icon_refs),
+                        });
+                    }
+                    // For `slim: true` (CLI inventory style), start from `cached.snapshot(icon_refs)`
+                    // so `iconRefs: true` does not clone inline base64 icons or re-hash them, then
+                    // drop `iconsByRef` (CLI fetches icons by ref separately) plus `groups`/`tooltip`/`subtitle`.
+                    let mut snapshot = (*cached.snapshot(icon_refs)).clone();
+                    if icon_refs {
+                        if let Some(object) = snapshot.as_object_mut() {
+                            object.remove("iconsByRef");
+                        }
+                    }
+                    let mut result = json!({ "snapshot": snapshot });
+                    slim_payloads::slim_presentation_snapshot(&mut result, true, false);
+                    return Ok(SnapshotHttpResponse::Owned(result));
+                }
+                let keys = only_sessions.as_deref().unwrap_or(&[]);
+                let sessions = repository.list_presentation_sessions_for(keys)?;
                 let sessions_changed = run_due_repair_passes(
                     &state,
                     db,
@@ -721,23 +777,17 @@ pub(super) async fn route_sessions_http(
                     &sessions,
                     "read-presentation-snapshot",
                 )?;
-                let slim = slim_payloads::wants(params, "slim");
-                let icon_refs = slim_payloads::wants(params, "iconRefs");
-                let snapshot = if only_sessions.is_none() {
-                    let cached = read_cached_full_presentation_snapshot_in_sequence(
-                        &state,
-                        db,
-                        server_id,
-                    )?;
-                    (*cached.snapshot(false)).clone()
+                let sessions = if sessions_changed {
+                    repository.list_presentation_sessions_for(keys)?
                 } else {
-                    let sessions = if sessions_changed { list()? } else { sessions };
-                    read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)?
+                    sessions
                 };
+                let snapshot =
+                    read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)?;
                 let mut result = json!({ "snapshot": snapshot });
                 // Opt-in trims for the CLI inventory (slim_payloads.rs).
                 slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
-                Ok(result)
+                Ok(SnapshotHttpResponse::Owned(result))
             },
         ).await,
         // A board card's Mark done on a thread here resolves it as Mark Thread Done does (the chat's
