@@ -33,7 +33,7 @@ const OPEN_TARGETS: Tab = ("openTargets", "Open In");
 const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
 const INTEGRATIONS: Tab = ("integrations", "Integrations");
 pub(crate) const ABOUT: Tab = ("about", "About");
-const REMOTE: Tab = ("remote", "Remote");
+const REMOTE: Tab = ("remote", "Devices");
 
 pub(crate) struct Supplemental {
     pub(crate) key: &'static str,

@@ -668,7 +668,7 @@ pub(super) fn dialog_label(
         .into_any_element()
 }
 
-/// A switch row of a Settings > Remote dialog: its title (with the (i) that holds the
+/// A switch row of a Settings > Devices dialog: its title (with the (i) that holds the
 /// explanation), the app's switch on the right, and the whole row toggles it (`SwitchRowExt` in
 /// native_modal_kit/controls.rs).
 pub(super) fn dialog_switch_row(

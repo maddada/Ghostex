@@ -467,7 +467,7 @@ impl GhostexGpuiApp {
             items.push(workspace_menu);
         }
         items.push(json!({"separator": true}));
-        items.push(json!({"label": "Configure Machines", "icon": "settings", "command": {"type": "machineAction", "action": "configure", "machineId": machine_id}}));
+        items.push(json!({"label": "Manage Devices", "icon": "settings", "command": {"type": "machineAction", "action": "configure", "machineId": machine_id}}));
         serde_json::Value::Array(items)
     }
 }

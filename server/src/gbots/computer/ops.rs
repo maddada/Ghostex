@@ -368,7 +368,7 @@ fn pick(
         }
         if matches!(wanted_place, Place::Computer(_)) {
             return Err(DomainStateError::not_found(
-                "That computer isn't connected to this one. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect it first.",
+                "That computer isn't connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect it first.",
             ));
         }
     }
@@ -388,7 +388,7 @@ fn pick(
             .collect();
         return Err(DomainStateError::not_found(if names.is_empty() {
             format!(
-                "There's no connected computer or Cloud Box called {wanted}. Connect a computer in Settings > Remote, or start a Cloud Box first."
+                "There's no connected computer or Cloud Box called {wanted}. Connect a computer in Settings > Devices, or start a Cloud Box first."
             )
         } else {
             format!(

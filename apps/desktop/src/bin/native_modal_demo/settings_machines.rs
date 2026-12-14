@@ -116,7 +116,7 @@ pub(super) fn remote_rpc(state: &str, path: &str, params: &Value) -> Result<Valu
 
 fn linux_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
     if state == "machines-old" {
-        return Err("Kubuntu VM runs an older Ghostex that can't do this yet. Update Ghostex on Kubuntu VM (Settings > Remote), then try again.".to_string());
+        return Err("Kubuntu VM runs an older Ghostex that can't do this yet. Update Ghostex on Kubuntu VM (Settings > Devices), then try again.".to_string());
     }
     let action = params
         .get("action")

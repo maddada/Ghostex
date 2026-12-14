@@ -40,7 +40,7 @@ const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
 pub(crate) const HELP: &str = "Usage: ghostex computer-code [--once] [--json] [--copy]
        gxserver computer-code [--once] [--json] [--copy]
 
-Prints this computer's pairing code, the same code Connect a Computer shows (Settings > Remote,
+Prints this computer's pairing code, the same code Connect a Computer shows (Settings > Devices,
 or Add a computer). Paste it into Connect a Computer on the other computer to connect it to this
 one. It works on a server without the Ghostex app too: gxserver must be running here and Easy
 Connect on (ghostex tailcat enable).
@@ -379,7 +379,7 @@ fn read_code(flags: &super::args::Flags) -> CliResult<ComputerCode> {
     )?;
     let Some(entry) = answer.get("easyConnect") else {
         return Err(CliError::Other(
-            "Easy Connect is off on this computer, so it has no code. Turn it on in Settings > Remote, or run: ghostex tailcat enable".to_string(),
+            "Easy Connect is off on this computer, so it has no code. Turn it on in Settings > Devices, or run: ghostex tailcat enable".to_string(),
         ));
     };
     let text_of = |key: &str| {

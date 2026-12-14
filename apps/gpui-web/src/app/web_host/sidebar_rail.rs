@@ -15,11 +15,8 @@ impl GhostexGpuiApp {
         let snapshot = self.native_sidebar.snapshot.as_ref();
         let mut state = RailItemState::default();
         match key {
-            "search" | "settings" | "theme" => state.available = true,
-            "remote" => {
-                state.available = true;
-                state.showing = self.native_sidebar.checks.open;
-            }
+            // Devices opens in Settings, a window over the page, never shown as on.
+            "search" | "settings" | "theme" | "remote" => state.available = true,
             "mainHub" => {
                 state.available = true;
             }

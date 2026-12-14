@@ -173,7 +173,7 @@ impl UsageWindowRoot {
     }
 
     /// The computers to ask: this one, then each connected computer (not a connection back to
-    /// this one, whose records are this computer's), named as in Settings > Remote.
+    /// this one, whose records are this computer's), named as in Settings > Devices.
     fn current_computers(
         &self,
         cx: &gpui::App,
@@ -479,7 +479,7 @@ impl UsageWindowRoot {
     }
 
     /// The Update button of a connected computer whose Ghostex is too old to count, from the same
-    /// answer Settings > Remote's Update button reads; none for this computer, or when that
+    /// answer Settings > Devices's Update button reads; none for this computer, or when that
     /// computer cannot be updated from here.
     pub(crate) fn update_button(&self, computer: &Computer) -> Option<UpdateButton> {
         if computer.this_computer {
@@ -522,7 +522,7 @@ impl UsageWindowRoot {
     }
 
     /// Update on a computer whose Ghostex is too old: checks for or installs its update as
-    /// Settings > Remote does; the row shows the progress, and Refresh counts it once updated.
+    /// Settings > Devices does; the row shows the progress, and Refresh counts it once updated.
     pub(crate) fn update_computer(&mut self, id: &str, op: &'static str, cx: &mut Context<Self>) {
         let mut command = serde_json::Map::new();
         command.insert("op".into(), json!(op));

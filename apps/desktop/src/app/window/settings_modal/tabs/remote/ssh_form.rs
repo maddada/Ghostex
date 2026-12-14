@@ -1,5 +1,5 @@
 //! The Add a computer form's shared part: its fields, their limits, their wording, what a field's
-//! change does to the draft, and whether the draft can be saved. Settings > Remote's Add a
+//! change does to the draft, and whether the draft can be saved. Settings > Devices's Add a
 //! machine / edit dialog (machines.rs) and the Connect a computer window's SSH details tab
 //! (connect_device_modal/ssh_tab.rs) both use it, so a computer added in either gets the same
 //! checks and the same words; each draws the fields in its own surface.
@@ -7,7 +7,7 @@
 //! CDXC:RemotePairing 2026-11-16 DECISION:
 //! User, of the Connect a computer window's SSH details tab: "Form in the tab". The tab shows the
 //! Add a computer form itself (name, SSH host, username, password, and Advanced) instead of a
-//! button that opens Settings > Remote, and both surfaces share this module.
+//! button that opens Settings > Devices, and both surfaces share this module.
 use super::model::{MachineDraft, create_remote_machine_draft, normalize_remote_machine_draft};
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};

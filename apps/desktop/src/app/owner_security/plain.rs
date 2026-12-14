@@ -131,7 +131,7 @@ pub(crate) fn prompt_reason(transport: &Transport, request: &ApprovalRequest) ->
 }
 
 /// What the presence prompt and the cards call the computer `transport` reaches: "this Mac" (or
-/// "this PC", "this computer") here, else the name it has in Settings > Remote.
+/// "this PC", "this computer") here, else the name it has in Settings > Devices.
 pub(crate) fn transport_place(transport: &Transport) -> String {
     match transport {
         Transport::Local => crate::app::window::native_modal_kit::this_computer_place().to_string(),

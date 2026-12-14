@@ -3,7 +3,7 @@
 //! 2026-11-12 in gx-core computer_icons.rs).
 //!
 //! This computer's is read when the app starts, a connected computer's each time its client starts,
-//! and either is set from Settings > Remote. A computer that is away is drawn with the icon this app
+//! and either is set from Settings > Devices. A computer that is away is drawn with the icon this app
 //! last read there, kept on its saved machine (`remoteMachines[].icon`).
 //!
 //! CDXC:RemoteMachines 2026-11-14 WHY:
@@ -533,7 +533,7 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// Settings > Remote picked `icon` (an id, or empty to go back to the default) for that
+    /// Settings > Devices picked `icon` (an id, or empty to go back to the default) for that
     /// computer: it is saved there, by that computer's gxserver.
     pub(crate) fn set_computer_icon(
         &mut self,
@@ -616,7 +616,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Settings > Remote set `short_name` (empty to go back to the default) for that computer: it
+    /// Settings > Devices set `short_name` (empty to go back to the default) for that computer: it
     /// is saved there, by that computer's gxserver (`/api/setComputerShortName`), so every device
     /// reads the same one (CDXC:RemoteMachines 2026-12-05 in gx-core computer_short_names.rs).
     pub(crate) fn set_computer_short_name(
@@ -668,7 +668,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// `computerIcon` from Settings > Remote: `op` `read` (send every computer's pick), `set`
+    /// `computerIcon` from Settings > Devices: `op` `read` (send every computer's pick), `set`
     /// (`machineId`, `icon`, empty for the default) or `setShortName` (`machineId`, `shortName`,
     /// empty for the default).
     pub(crate) fn handle_computer_icon_command(
@@ -700,7 +700,7 @@ impl GhostexGpuiApp {
     }
 
     /// Hands an open Settings window the icon picked for every computer and the one each wears
-    /// unpicked (its system's logo), for Settings > Remote's pickers and computer tiles.
+    /// unpicked (its system's logo), for Settings > Devices's pickers and computer tiles.
     pub(crate) fn publish_computer_icons(&mut self, cx: &mut gpui::Context<Self>) {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let systems = self.remote_machine_systems();

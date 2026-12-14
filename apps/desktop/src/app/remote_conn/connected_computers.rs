@@ -143,7 +143,7 @@ pub(crate) fn gpui_remote_machine_for_server_id(server_id: &str) -> Option<Strin
         .map(|(machine_id, _)| machine_id.clone())
 }
 
-/// The Agent access switch of a machine in Settings > Remote > Remote machines (on unless the
+/// The Agent access switch of a machine in Settings > Devices > Saved computers (on unless the
 /// user turned it off).
 pub(crate) fn gpui_remote_machine_agent_access(remote_machine_id: &str) -> bool {
     shared_settings::shared_sidebar_settings_snapshot()
@@ -719,7 +719,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
     }
     /*
     CDXC:RemoteMachines 2026-12-11 WHY:
-    User, on GBot Settings > Computer: the same Mac was "Macbook 16" in its own list and "Mohamad's MacBook Pro (2)" in the PC's. This computer registered the machine under the name saved when it was added in Settings > Remote, which goes stale when the machine is renamed, while the machine side already used this computer's live name. The machine's own gxserver says its name in the grant it just minted (`this_computer_name`, CDXC:RemoteMachines 2026-11-19 in server/src/remote_access/identity.rs), so agents and GBots here use that one name.
+    User, on GBot Settings > Computer: the same Mac was "Macbook 16" in its own list and "Mohamad's MacBook Pro (2)" in the PC's. This computer registered the machine under the name saved when it was added in Settings > Devices, which goes stale when the machine is renamed, while the machine side already used this computer's live name. The machine's own gxserver says its name in the grant it just minted (`this_computer_name`, CDXC:RemoteMachines 2026-11-19 in server/src/remote_access/identity.rs), so agents and GBots here use that one name.
     */
     let _ = post_local(
         "/api/registerConnectedComputer",

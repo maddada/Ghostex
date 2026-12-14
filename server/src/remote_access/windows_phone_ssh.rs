@@ -103,7 +103,7 @@ pub(crate) fn append_key_setting_up_ssh(
         append_authorized_key, authorized_key_line, authorized_keys_path,
     };
     use super::windows_authorized_keys::{keys_file_for_this_account, KeysFile};
-    // Turned on since the card was made (Settings › Remote, or by hand): the key alone, as before.
+    // Turned on since the card was made (Settings › Devices, or by hand): the key alone, as before.
     if ssh_port_accepts_connections(DEFAULT_SSH_PORT) {
         return append_authorized_key(key, device_id, device_name);
     }

@@ -151,7 +151,7 @@ fn open_remote_thread(thread: RemoteThreadRecord) -> std::result::Result<Value, 
             .filter(|computer| computer.agent_access)
             .ok_or_else(|| {
                 DomainStateError::not_found(
-                    "That worker's computer isn't connected. Connect it in Settings › Remote and try again.",
+                    "That worker's computer isn't connected. Connect it in Settings › Devices and try again.",
                 )
             })?;
         let woken = super::coordinator_remote_runtime::remote_rpc(

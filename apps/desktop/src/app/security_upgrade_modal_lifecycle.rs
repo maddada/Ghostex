@@ -4,9 +4,9 @@
 //! Connect computer's pairing (`/api/pairComputer`, then the machine's new code saved).
 //!
 //! Pairing v2 (GitHub #495): the code is `/api/remotePairingCode` with `openTunnel: true`, the call
-//! the Show QR sheet in Settings > Remote makes, which answers with a code only to the owner's
+//! the Show QR sheet in Settings > Devices makes, which answers with a code only to the owner's
 //! desktop session; until the desktop holds one, the notice says no code can be made and offers
-//! Settings > Remote. A phone that scanned it and waits on the owner's approval is a `pending` row
+//! Settings > Devices. A phone that scanned it and waits on the owner's approval is a `pending` row
 //! with its three words (server/src/security_upgrade.rs, `phone_statuses_with_pending`); Approve
 //! there runs the system prompt and signs (`owner_security::approve_local_request_id`).
 use crate::app::gx_store::security_notice::{SECURITY_NOTICE_ENDPOINT, notice_rows, ssh_rows};
@@ -104,7 +104,7 @@ impl GhostexGpuiApp {
         opens Easy Connect to new devices) until the user clicks to pair something". It used to ask
         `/api/remotePairingCode` with `openTunnel` every 3 seconds from the moment it opened, which
         put a live one-time code on screen and held Easy Connect open to new devices for as long as
-        the notice stayed up, against Settings > Remote's rule that the real QR shows only after a
+        the notice stayed up, against Settings > Devices's rule that the real QR shows only after a
         click. It now opens with the code hidden behind Show code; the poll reads the rows alone
         until that click (`security_notice_code_shown`), and asks for the code from then on.
         */
@@ -174,7 +174,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Settings > Remote's Pair again: the notice again, due or not, while anything still waits.
+    /// Settings > Devices's Pair again: the notice again, due or not, while anything still waits.
     pub(crate) fn reopen_gpui_security_upgrade_modal(&mut self, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
             if let Ok(view) = gx_rpc(None, SECURITY_NOTICE_ENDPOINT, json!({ "op": "read" })).await
@@ -286,7 +286,7 @@ impl GhostexGpuiApp {
     /*
     CDXC:RemotePairing 2026-11-08 DECISION:
     User (11.1.1, Q1876 A): an Easy Connect computer's page in the notice takes the other
-    computer's Easy Connect code and pairs right there, as Settings > Remote's machine dialog does
+    computer's Easy Connect code and pairs right there, as Settings > Devices's machine dialog does
     (`/api/pairComputer`, then `/api/computerPairingStatus` until the owner approves on the other
     computer), and once approved saves that machine's entry with the new code, so its row ticks off.
     */
@@ -302,7 +302,7 @@ impl GhostexGpuiApp {
             self.set_security_notice_computer_pairing(
                 &machine_id,
                 NoticeComputerPairing::Failed(
-                    "That isn't a whole Easy Connect code. On the other computer, open Settings > Remote, click Connect a Computer, then Copy the code again.".to_string(),
+                    "That isn't a whole Easy Connect code. On the other computer, open Settings > Devices, click Connect a Computer, then Copy the code again.".to_string(),
                 ),
             );
             return;
@@ -400,7 +400,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The paired machine's Settings > Remote entry with its new Easy Connect code.
+    /// The paired machine's Settings > Devices entry with its new Easy Connect code.
     fn save_security_notice_computer_code(
         &mut self,
         machine_id: &str,

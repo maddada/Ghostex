@@ -5,7 +5,7 @@
 //! Connect by itself (the owner's own Tailscale device, remote_access/tailnet_owner.rs) carries a
 //! Remove, on the desktop's bell and the phone's notification card. The row says which device it
 //! is (`removeDevice`) only while that device is still paired here, so a Remove done elsewhere
-//! (Settings › Remote, another client) takes the button away with the device; clients call
+//! (Settings › Devices, another client) takes the button away with the device; clients call
 //! `/api/removePairedDevice` with its id. Only a pairing nobody approved gets it: one the owner
 //! approved with a click was their own decision.
 //! SEE-ALSO: apps/desktop/src/app/window/titlebar_notifications_panel.rs, the phone's

@@ -1493,7 +1493,7 @@ ensure_symlink "../Web/gxserver/skills" "$CLI_DIR/skills"
 rm -rf "$WEB_DIR/portless"
 stage_tree_if_changed "$WEB_BIN_SOURCE_DIR" "$WEB_DIR/bin"
 stage_tree_if_changed "$GXSERVER_SOURCE_DIR" "$WEB_DIR/gxserver"
-# CDXC:AgentSkills 2026-11-06 WHY: a Mac that runs gxserver without the Ghostex app (a remote Mac mini, installed by Settings > Remote or from the DMG's Web/gxserver) got only this package, and the skills lived in CLI/skills outside it, so every skill install there failed with "Could not find ghostex-cli". The skills now live in the package itself, as the Linux package has carried them since 2026-09-11 (server/package-remote-linux.mjs), and CLI/skills is a link to them so the app ships one copy.
+# CDXC:AgentSkills 2026-11-06 WHY: a Mac that runs gxserver without the Ghostex app (a remote Mac mini, installed by Settings > Devices or from the DMG's Web/gxserver) got only this package, and the skills lived in CLI/skills outside it, so every skill install there failed with "Could not find ghostex-cli". The skills now live in the package itself, as the Linux package has carried them since 2026-09-11 (server/package-remote-linux.mjs), and CLI/skills is a link to them so the app ships one copy.
 # SEE-ALSO: gxserver_package_skills_dir in server/src/ghostex_cli/skills.rs.
 PACKAGE_SKILLS_DIR="$WEB_DIR/gxserver/skills"
 mkdir -p "$PACKAGE_SKILLS_DIR"

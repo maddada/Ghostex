@@ -118,7 +118,7 @@ pub fn parse_computer_pairing_code(params: &Value) -> Result<ComputerPairingCode
         bail!("The Easy Connect code has no address or port.");
     }
     if code.secret.is_empty() {
-        bail!("This code can't pair a computer by itself. On the other computer, open Settings > Remote, click Connect a Computer, then Copy the code, and paste that code here. If it has no screen, run ghostex computer-code on it and paste the code it prints.");
+        bail!("This code can't pair a computer by itself. On the other computer, open Settings > Devices, click Connect a Computer, then Copy the code, and paste that code here. If it has no screen, run ghostex computer-code on it and paste the code it prints.");
     }
     Ok(code)
 }
@@ -351,7 +351,7 @@ pub fn start_computer_pairing_with(
     link: Option<LinkPairing>,
 ) -> Result<Value> {
     let binary = crate::tailcat::resolve_client_tailcat_binary().ok_or_else(|| {
-        anyhow!("Install the Easy Connect helper first (Settings > Remote > Easy Connect).")
+        anyhow!("Install the Easy Connect helper first (Settings > Devices > Easy Connect).")
     })?;
     let tailcat_client_key = match &link {
         Some(link) => super::computer_link_keys::make_client_key(&binary, &link.key_file)?,

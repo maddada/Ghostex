@@ -1905,7 +1905,7 @@ where they are while you open, change and close views.
   faint dot under its icon, like the macOS Dock's, while another computer in the
   sidebar is connected. The dot shows wherever that icon shows: its computer
   tile (and the folded computers button), its session rows and Unified cards, a project's header, the chat's where pill and its
-  card, Session details and its row in Settings > Remote. A computer that is
+  card, Session details and its row in Settings > Devices. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
   marked; the phone marks nothing.
 - Every computer has an icon. While more than one computer is in the
@@ -1913,7 +1913,7 @@ where they are while you open, change and close views.
   sessions included (a Unified card shows it after the branch), and a
   project's header shows the icons of the computers that have it. Hover a row
   or a project's name for the computer's full name. Pick an icon (a laptop, a
-  desktop, a server, a cloud, a house, a rocket and more) in Settings > Remote
+  desktop, a server, a cloud, a house, a rocket and more) in Settings > Devices
   under the row titled with the computer's name for the computer you're on, and in a saved computer's dialog under
   Computers this machine connects to for that one (it must be connected).
   The icon is kept on that computer, so your phone and your other computers
@@ -2756,9 +2756,9 @@ Linux update and Go back commands (Settings > Updates), `gh auth login`,
 clone in the jobs list, the Workspaces page, the Work page's GitHub Projects
 notice, Start Work after creating a ticket), `gws auth setup` (Settings >
 Connectors, before Google Workspace has a sign-in client), the `ssh` sign-in a
-computer that reuses your SSH connection asks for (Settings > Remote), the
+computer that reuses your SSH connection asks for (Settings > Devices), the
 OpenSSH install or start line when Turn on SSH can't ask for your password
-(Settings > Remote, Connect a computer), `ghostex team deploy`, `slack-connect`
+(Settings > Devices, Connect a computer), `ghostex team deploy`, `slack-connect`
 and `linear-connect` for a team's owners (Settings > Workspaces), the Claude
 Swap and Codex Swap installs (Settings > Accounts), `bun upgrade` (Settings >
 Agents), the Linux system tools install where there is no password dialog
@@ -4500,7 +4500,7 @@ runs out. Logins that Claude Swap or Codex Swap already keep on the computer are
 listed on the sign-in step with an Add button; the browser then waits for
 **Sign in with browser**.
 Each computer keeps its own logins. With a remote machine saved in Settings ›
-Remote, the **Machine** picker at the top of Settings › Accounts shows another
+Devices, the **Machine** picker at the top of Settings › Accounts shows another
 connected computer's accounts and usage, and you can add, reconnect and set
 them up from here: the sign-in runs on that computer ("Signing in on …") while
 its page opens on the device you're using. Claude asks you to paste the code the
@@ -4568,7 +4568,7 @@ or show its sidebar meter, or remove its saved sign-in from that computer.
 **CLIProxyAPI hubs** (the CLIProxyAPI built-in extension, off by default and
 switched per computer; turn it on in Settings > Extensions > Built-in, or from a
 terminal on that computer, over SSH too, with `ghostex extensions builtin
-cliproxyapi on`, or from a computer connected to it in Settings > Remote with
+cliproxyapi on`, or from a computer connected to it in Settings > Devices with
 `--computer <name>` (a link made with `ghostex computers add` can't switch it);
 only the user can, so an agent asked to turn it on gives the user the command;
 nothing about it shows while it is off): **I already have one** in Set up a hub (from the line under Add account's tiles, or **Set up** on the Hubs tab) adds a CLIProxyAPI you run yourself, with its
@@ -6191,7 +6191,7 @@ version of the Projects features in Cursor and Claude Code.
   refuses a thread's messages to its own coordinator in the middle of a turn
   and tells it to end its turn with its report.
 - **Threads on another computer**: a coordinator can start a thread on a
-  computer this one is connected to (Settings > Remote > Computers this machine connects to): ask
+  computer this one is connected to (Settings > Devices > Computers this machine connects to): ask
   it to, for example "run this on Omarchy". The thread uses that computer's
   project with the same name (or the one you name), its agents and its
   folders, sits under the coordinator in the sidebar with the computer's name
@@ -6517,7 +6517,7 @@ drawn with its computer icon, this computer first.
 - **Several computers**: with computers combined, every computer's home is one
   Ghostex AI header with one row per computer, each named by the computer's
   short name (there is no "+N" fold for them). Rest the pointer on a row for
-  the computer's full name. Set a computer's short name in **Settings > Remote**:
+  the computer's full name. Set a computer's short name in **Settings > Devices**:
   under The computer you're on for this one, in a saved computer's dialog for
   the others (connect to it first). It is kept on that computer, so your phone
   and your other computers show the same name. Left empty, it is the computer's
@@ -7302,7 +7302,7 @@ you turn them back on.
   create`, `coordinator start-thread` or `agents create`.
 - **Its computer**: give a GBot a computer of its own in the Computer tab of
   GBot Settings (right-click the GBot, Computer…): one of your connected
-  computers (Settings > Remote, with Agent access on) or one of your Cloud
+  computers (Settings > Devices, with Agent access on) or one of your Cloud
   Boxes. The chats you, Ghostex AI and other GBots open with it then run
   there (chats already open stay where they are), and its row shows that
   computer's name. On a connected computer its chats work in `~/GBots/<name>`
@@ -7607,12 +7607,12 @@ even while typing. It sees a coordinator's threads as part of that
 coordinator: asked what is going on, it reads the coordinator (like Main
 Coordinator) and reads a thread only when you ask for it ("what's the Windows
 popup thread doing"). It also sees the sessions on the other computers you are
-connected to (Settings > Remote > Computers this machine connects to), named with their computer
+connected to (Settings > Devices > Computers this machine connects to), named with their computer
 ("Sidebar fix on Omarchy"): it can read them, send them prompts, answer their
 question cards and approvals, stop them, show them and start agents and
 coordinators in that computer's projects. Drafting into a chat on another
 computer and answering Ghostex forms there are not available; it says so. A
-computer whose Agent access is off (in Settings > Remote > Computers this machine connects to, on
+computer whose Agent access is off (in Settings > Devices > Computers this machine connects to, on
 either computer) stays out of reach, and the agent tells you why. A call
 about all your sessions reads them when it starts (up to 25, waiting ones
 first, each with its title, project, computer and state, a coordinator's
@@ -7894,7 +7894,7 @@ computer, or let agents talk to each other?" from here. The short answer is
 yes to all three: a coordinator's threads can run on another computer and
 report back, any agent can message sessions on another computer, a
 conversation can be handed over to another computer, and every computer's
-projects share one sidebar. Add each computer in Settings > Remote on the
+projects share one sidebar. Add each computer in Settings > Devices on the
 computer whose sidebar should show it (From another computer below); for
 agents, a connection from either side is enough.
 
@@ -7917,7 +7917,7 @@ agents, a connection from either side is enough.
   ```
 
   It needs Ghostex 10.44 or later on both computers and **Agent access** on
-  (Settings > Remote, the machine's Edit dialog, Advanced; on by default).
+  (Settings > Devices, the machine's Edit dialog, Advanced; on by default).
   Agents there can start, message, read, sleep, wake and close sessions,
   nothing else.
 - **Hand a conversation over to another computer (yes)**: right-click the
@@ -7957,7 +7957,7 @@ agents, a connection from either side is enough.
   in the Sidebar section. A session runs on one computer: each computer runs
   its own sessions with its own CPU, memory and files.
 - **Machines on demand**: Ghostex doesn't make new computers for you. Add
-  each computer you own in Settings > Remote. For a machine per task in the
+  each computer you own in Settings > Devices. For a machine per task in the
   cloud, use a Cloud Box (see Cloud Boxes below): its sessions sit in their
   project in the same sidebar.
 
@@ -8011,15 +8011,15 @@ agents, a connection from either side is enough.
   steps and the code to copy. Tailscale in the list says what it is for and
   shows its checklist as it stands (Tailscale running on this computer, SSH
   access, Tailscale on the phone, the code), with a button to Settings >
-  Remote > Tailscale, where its code and its switch are; while Tailscale is
+  Devices > Tailscale, where its code and its switch are; while Tailscale is
   off it says so, and the button leads to where it is turned on.
-  Settings > Remote and the rail open the same Remote view. Pairing & access
+  Settings > Devices holds everything about your computers and phones. Pairing & access
   shows phones and computers that can reach this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
   every paired or waiting device, whether Easy Connect is on or off; while SSH
   access is off it says so with Turn on, and while the Easy Connect helper
   isn't installed it says so with Install, the install's step while it runs,
   and Try again when it failed). Saved computers shows this machine's
-  outgoing connections and Add a computer. Remote also includes
+  outgoing connections and Add a computer. Devices also includes
   This computer (its name, set by the system, its icon and SSH access,
   with the macOS, Windows or Linux steps to turn SSH on by hand), Tailscale
   (another way in for tailnets; its code sits behind a click-to-show QR with
@@ -8035,7 +8035,7 @@ agents, a connection from either side is enough.
   only if they are the same; Not my phone says no. After Approve the window
   says "<phone> is connected"; click Done, or Connect another phone. If the
   window is closed, the same question shows as a notice, and in Settings >
-  Remote at the top of the device list; phones already paired can approve too.
+  Devices at the top of the device list; phones already paired can approve too.
   Approve is one click unless Settings > Permissions' Approve with is set to
   Touch ID or password. When it works, the phone opens your sessions
   with "Connected to" the computer on top. When it doesn't, the phone stays on
@@ -8142,7 +8142,7 @@ agents, a connection from either side is enough.
   stops, types and approves from its first sign-in (with the phone app from
   this release; an older phone app still asks once, and Ghostex on the computer
   shows "Is this your phone?" with three words to compare). Computers you reach
-  over SSH don't pair either, and a computer you add under Settings > Remote
+  over SSH don't pair either, and a computer you add under Settings > Devices
   lets the agents on both computers reach each other at once. With the
   computer's Agent access off they don't. Such a phone never gets Easy Connect
   by itself: the first time it connects to a computer whose Easy Connect is
@@ -8173,7 +8173,7 @@ agents, a connection from either side is enough.
   the Connect a device window is open or it waits for approval (paired phones
   reconnect once when the window opens and about a minute after it closes).
   Another computer connects with one window on both: open Connect a Computer
-  (sidebar More Options, Settings > Remote's Connect a Computer or Add a
+  (sidebar More Options, Settings > Devices's Connect a Computer or Add a
   computer, or Computer in the Connect a device window's list) on both
   computers. Each shows its own code with Copy, and a box for the other
   computer's code with Connect: copy the code on one computer, paste it on the
@@ -8192,7 +8192,7 @@ agents, a connection from either side is enough.
   its approvals. If this computer needs SSH, a code or owner approval first,
   finish that step and choose Connect both ways. A return failure leaves the
   first direction available. Update an older computer before trying again.
-  To add the return later, open Settings > Remote, select the saved computer
+  To add the return later, open Settings > Devices, select the saved computer
   and choose Connect both ways. Confirm on the connection screen. Reconnect
   an offline computer first. The other computer must recognize this pairing.
   On a phone paired to both, use the first computer’s Connect to another
@@ -8207,18 +8207,18 @@ agents, a connection from either side is enough.
   terminal's clipboard too), paste the code it prints into the same box, click
   Connect, compare the three words on both screens, then approve there (type y
   in its terminal, or approve on a phone paired with it). SSH details holds the
-  Add a computer form itself (the same one Settings > Remote's Add a computer
+  Add a computer form itself (the same one Settings > Devices's Add a computer
   dialog shows): name, SSH host, SSH username and SSH password, and under
   Advanced the agent access switch, SSH port, identity file, Windows WSL
   distribution and reuse of an existing SSH connection. Add computer saves it
   and closes the window; Ghostex then connects it and asks before it installs
   gxserver on a computer that has none. To re-pair a computer paired before 11.1.0,
-  open it in Settings > Remote there and paste a new code.
+  open it in Settings > Devices there and paste a new code.
   A computer's code is the text Connect a Computer shows under "This computer's
   code": it names that computer and carries a one-time secret. It works once and
   lapses after five minutes, and a new one appears when it does. In the app it
   is in the Connect a Computer window (sidebar More Options, or Settings >
-  Remote, where Add a computer opens the same window); Connect a Phone is for
+  Devices, where Add a computer opens the same window); Connect a Phone is for
   phones. A server with no Ghostex app (a Linux
   box in the cloud, a headless machine over SSH) has no window to show it in:
   run `ghostex computer-code` there (`gxserver computer-code` does the same) in
@@ -8256,7 +8256,7 @@ agents, a connection from either side is enough.
   in the Ghostex app (or on a paired phone) within a minute instead. In a
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
-  Remote brings connection checks and controls together. Overview shows the
+  Devices brings connection checks and controls together. Overview shows the
   graph, and the tabs beside it (Pairing & access, Saved computers, This
   computer, Tailscale, Screen sharing, Advanced) hold the settings. Add
   computer and Check all are at the top. Choose a computer to open its
@@ -8266,10 +8266,11 @@ agents, a connection from either side is enough.
   access separately, use Pairing & access on the receiving computer.
   Browser removal opens the desktop for owner confirmation. On a phone,
   removal also clears local saved keys and cached lists.
-  Settings search and existing Remote links lead to the same controls.
-  Click Remote on the left rail. On desktop, drag it to either group, above
-  or below a separator. If you unpin it, open it or pin it again from the
-  rail's ⋯ menu. On a phone, choose Settings > Connection > Remote.
+  Settings search and existing links lead to the same controls.
+  Open Settings > Devices, or Manage Devices on a computer tile's right-click
+  menu. Devices is also in the left rail's ⋯ menu, where you can pin it to the
+  rail; it opens the same Settings page. On a phone, choose Settings >
+  Connection.
   Check all asks directly connected computers for reports. Select an arrow
   for its direction or drag between computers to review a pair.
   One-way means only the named source has a confirmed saved connection.
@@ -8312,7 +8313,7 @@ agents, a connection from either side is enough.
   computer, never in a terminal, so a computer with no owner yet (no Ghostex
   app enrolled and no phone paired) can't approve one: `ghostex computers add`
   says so at once and points to the way that works, connecting it from your
-  other computer's Settings > Remote > Connect a Computer with its code (the
+  other computer's Settings > Devices > Connect a Computer with its code (the
   code isn't used up), or pairing your phone with it first. When the computer
   you run it on has no owner yet, the link works one way only until it has one.
   To approve a link on the phone, open Settings, tap the computer that asks,
@@ -8330,7 +8331,7 @@ agents, a connection from either side is enough.
   server …)" there; that card and the app that asks show the same four key
   words and name the same computer and server id, so approve it only when they
   match. When another computer asks for your approval and the app here can't
-  give it yet (say you removed that computer from Settings > Remote and added
+  give it yet (say you removed that computer from Settings > Devices and added
   it again), its notice names where to approve it and offers "Let <this
   computer> manage <that computer>": that asks that computer once, as above.
   If this app still holds the key of the entry you removed, "Let this Mac
@@ -8339,7 +8340,7 @@ agents, a connection from either side is enough.
   new request waits there; Open takes it to that computer's Approvals. Too many such asks from that computer's terminal in an hour are
   refused for the rest of the hour (the asking app says so), and the security
   log notes it. The app on a computer can always remove a phone paired with
-  it in Settings > Remote, also a phone whose Ghostex app was uninstalled; once
+  it in Settings > Devices, also a phone whose Ghostex app was uninstalled; once
   no phone is left, that app owns the computer again and Connect a Phone shows
   its code. If it says Ghostex's server was started without the app, quit
   Ghostex, run `ghostex server stop`, open Ghostex and remove the phone again.
@@ -8358,7 +8359,7 @@ agents, a connection from either side is enough.
   until a phone pairs with it. A program running as you there could still make
   itself that computer's owner before you pair a phone (by starting Ghostex's
   server with a first-key value of its own); then use this reset.
-  Easy Connect meets the phone on a relay. Relay (Settings > Remote > Power User Flags) picks
+  Easy Connect meets the phone on a relay. Relay (Settings > Devices > Power User Flags) picks
   which: Ghostex relay (the default) has phones try Ghostex's own relay first
   and Tailscale's public relays second; Public relays only uses Tailscale's;
   Custom takes the hostname of a relay you run (Tailscale's derper); hover the
@@ -8553,7 +8554,7 @@ agents, a connection from either side is enough.
   tap a component to read its licence texts in full. The list is bundled with
   the app, so it needs no connection to your computer; a read failure says why
   and offers **Retry**.
-- **From another computer**: Settings > Remote > Computers this machine connects to > Add a
+- **From another computer**: Settings > Devices > Computers this machine connects to > Add a
   machine with SSH details or an Easy Connect code, then Install / Connect
   gxserver on it. When the machine has Ghostex installed too (a package, the
   AppImage or the Mac app), connecting starts whichever Ghostex there is
@@ -8619,7 +8620,7 @@ agents, a connection from either side is enough.
   through the remote computer.
   When a machine cannot connect, its tab's cloud turns red and its list says
   why in one line (hover it for the rest), with Reconnect and Details buttons.
-  Details opens the machine in Settings > Remote, where its tile shows a short
+  Details opens the machine in Settings > Devices, where its tile shows a short
   status with a red dot (Setup failed, Can't reach, Sign-in refused) and its
   sheet starts with the whole reason and Reconnect, Reinstall on <machine> (for
   a Ghostex server Ghostex installed there; it replaces it even at the same
@@ -8628,8 +8629,8 @@ agents, a connection from either side is enough.
   the account is not locked out); saving a new SSH password reconnects it.
   A machine you reach through Easy Connect from before 11.1 that the other
   computer turns away shows Pair this computer again and is not retried: on
-  the other computer open Settings > Remote and copy its Easy Connect code,
-  then paste it into this machine's Easy Connect code (Settings > Remote,
+  the other computer open Settings > Devices and copy its Easy Connect code,
+  then paste it into this machine's Easy Connect code (Settings > Devices,
   Edit) and Save, or use Pair in the pair-again notice.
   A computer that asks for a verification code (2FA) on every sign-in can't be
   signed in to by Ghostex itself. On macOS or Linux, open Advanced in the
@@ -8651,7 +8652,7 @@ agents, a connection from either side is enough.
   no answer for 10 seconds, Ghostex checks the computer at once and the row
   says it "isn't answering · checking…".
   To update Ghostex on a remote machine without going to its screen, look at
-  its tile in Settings > Remote or its tab in the sidebar: a connected machine
+  its tile in Settings > Devices or its tab in the sidebar: a connected machine
   shows the Ghostex version it runs, and when a newer one is out its tab shows
   an arrow and the tile and the tab's right-click menu offer **Update to
   <version>**. It downloads the update with that computer's own updater and
@@ -8778,7 +8779,7 @@ agents, a connection from either side is enough.
   settings saves a JSON file (named after the computer and the day) with your
   settings and the Ghostex version that wrote it. Secrets, sign-ins and
   settings that belong to one computer stay out: API keys and tokens, the
-  Accounts and Remote pages, folders, the glass picture or video, the
+  Accounts and Devices pages, folders, the glass picture or video, the
   interface scale and zoom, the microphone, automatic folder trust and the
   sync switches. Keyboard shortcuts come along to a computer of the same
   system. What the voice agent reads out (the six Read-out settings) comes
@@ -8840,7 +8841,7 @@ can work with Windows paths and PowerShell sessions on the connected computer.
 Linux stores saved SSH passwords in the desktop keyring; Windows uses Windows
 Credential Manager.
 
-Related settings: Settings > Remote (all rows are user-only; open them with
+Related settings: Settings > Devices (all rows are user-only; open them with
 `ghostex settings open --tab remote`), `hideKeepAwakeTitlebarControl` and the
 Keep Awake rows for machines that must stay reachable.
 
@@ -8848,7 +8849,7 @@ Keep Awake rows for machines that must stay reachable.
 
 Remote screen lets your other computers and your phone see and control this
 computer's whole screen, not only Ghostex. It is off until you turn on Allow
-remote screen in Settings > Remote > Remote screen. With it on, the same row
+remote screen in Settings > Devices > Remote screen. With it on, the same row
 shows whether this computer can capture its screen (on Linux with GNOME or KDE
 the desktop asks for screen sharing once, and Reset permission makes it ask
 again), File transfers (viewers can send and download files, on by default),
@@ -8856,8 +8857,8 @@ Allow agents to use this screen (off by default) and the devices you always
 allow, each with Remove. Those rows hide while Remote screen is off.
 
 You don't have to be at a computer to turn its Remote screen on. While another
-of your computers is connected and has Remote screen off, its card in the
-Remote view and its dialog in Settings > Remote show Turn on (Turn on Remote
+of your computers is connected and has Remote screen off, its card in
+Settings > Devices and its dialog there show Turn on (Turn on Remote
 screen on the card); click it and that computer switches it on, and Open screen
 takes its place. From a terminal, `ghostex screen enable` turns it on for this
 computer and `ghostex screen enable --computer <name>` for a connected one
@@ -8869,7 +8870,7 @@ to have Turn on.
 
 To open another computer's screen, that computer must be connected and have
 Remote screen on. Then Open Screen shows when you right-click its tab in the
-sidebar, as Open screen in its dialog in Settings > Remote, and as "Open <name>
+sidebar, as Open screen in its dialog in Settings > Devices, and as "Open <name>
 Screen" in Quick Access; the screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a
@@ -9117,7 +9118,7 @@ Below what agents may do, Settings > Permissions has the approval parts (they we
 
 Settings that are account or pairing state, or hold a key or token (the Remote and Accounts pages), aren't written through `ghostex settings` or `ghostex actions`: change them in Settings. Easy Connect serves only SSH and Ghostex itself, never other ports. Private file links never open keys (such as `~/.ssh`), Ghostex's own data, or a project's hidden files like `.env`.
 
-After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's three words to approve. A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its words. A computer on Easy Connect: on that computer open Settings > Remote > Easy Connect > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its words match. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Remote keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
+After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's three words to approve. A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its words. A computer on Easy Connect: on that computer open Settings > Devices > Easy Connect > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its words match. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Devices keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
 
 ## Ghostex in permission prompts (Ghostex Server, Ghostex Sessions)
 
@@ -9127,7 +9128,7 @@ Rows named zmx or gxserver in System Settings > Privacy & Security are left over
 
 ## Approvals (only at the door)
 
-Ghostex asks only when something could let someone new in, and then with one Approve / Deny card: a new phone or computer asking to pair (compare the three words it shows), each message a Collab guest sends in Ask me mode, and, when an agent asks, turning on Easy Connect (once), letting a device into it, making a Collab share or showing its link again, and turning on Send for a share. Your own clicks in Ghostex never ask. Everything else just works, for you and your agents: connecting your computers, every setting, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers and starting an agent with Full permissions. Agents can't approve a card or answer a secret request. The card opens in the middle of the Ghostex window on your computer, saying who asked and on which computer. It works from the keyboard: it opens with Deny selected and Tab and Shift+Tab move between Deny and Approve; Enter or Space presses Deny when it is selected but never approves, and only Cmd+Enter (Ctrl+Enter on Windows and Linux) or a click on Approve approves. Escape denies a card with three words to compare (a phone or computer asking to pair or link); on any other card Escape, Close or the corner X put it aside behind an "Approvals waiting" pill in the work area header. A card from a computer you added under Settings > Remote can be approved right where you are. On the phone, open the computer in Machines, then Approvals. When a phone or computer asks to pair with a computer, or another computer asks to link its agents with it (`ghostex computers add`), the phones paired with that computer also get a notification in fixed words that name only that computer ("A device asks to pair with M7-Desktop" or "A computer asks to link with M7-Desktop", then "Waiting for your approval"), never the asking device's own name or its words; a phone pairing over SSH sends none; tapping it opens that computer's Approvals on the phone, where you compare the words and approve, and the notification itself never approves. A computer that asks to link back waits on its own Approvals, so approve that one on a phone or Ghostex app that owns it. Approve is one click; to require Touch ID or your Mac password (Windows Hello or your Windows password, your password on Linux, Face ID or your fingerprint on the phone) first, set Settings > Permissions > Approve with to Touch ID or password (Windows Hello or password on Windows, Password on Linux; on the phone: "Require Face ID to approve" on the computer's page under Machines); it applies to every device that approves for that computer. A request waits 10 minutes, also across a restart of Ghostex or the computer's gxserver, and an approval is good for that one change only. When the same phone or agent asks again for the same thing, the newer request replaces the waiting one and its card shows instead (check its words, then approve); a card whose request ran out of time says so ("This request expired. Ask again from the phone.").
+Ghostex asks only when something could let someone new in, and then with one Approve / Deny card: a new phone or computer asking to pair (compare the three words it shows), each message a Collab guest sends in Ask me mode, and, when an agent asks, turning on Easy Connect (once), letting a device into it, making a Collab share or showing its link again, and turning on Send for a share. Your own clicks in Ghostex never ask. Everything else just works, for you and your agents: connecting your computers, every setting, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers and starting an agent with Full permissions. Agents can't approve a card or answer a secret request. The card opens in the middle of the Ghostex window on your computer, saying who asked and on which computer. It works from the keyboard: it opens with Deny selected and Tab and Shift+Tab move between Deny and Approve; Enter or Space presses Deny when it is selected but never approves, and only Cmd+Enter (Ctrl+Enter on Windows and Linux) or a click on Approve approves. Escape denies a card with three words to compare (a phone or computer asking to pair or link); on any other card Escape, Close or the corner X put it aside behind an "Approvals waiting" pill in the work area header. A card from a computer you added under Settings > Devices can be approved right where you are. On the phone, open the computer in Machines, then Approvals. When a phone or computer asks to pair with a computer, or another computer asks to link its agents with it (`ghostex computers add`), the phones paired with that computer also get a notification in fixed words that name only that computer ("A device asks to pair with M7-Desktop" or "A computer asks to link with M7-Desktop", then "Waiting for your approval"), never the asking device's own name or its words; a phone pairing over SSH sends none; tapping it opens that computer's Approvals on the phone, where you compare the words and approve, and the notification itself never approves. A computer that asks to link back waits on its own Approvals, so approve that one on a phone or Ghostex app that owns it. Approve is one click; to require Touch ID or your Mac password (Windows Hello or your Windows password, your password on Linux, Face ID or your fingerprint on the phone) first, set Settings > Permissions > Approve with to Touch ID or password (Windows Hello or password on Windows, Password on Linux; on the phone: "Require Face ID to approve" on the computer's page under Machines); it applies to every device that approves for that computer. A request waits 10 minutes, also across a restart of Ghostex or the computer's gxserver, and an approval is good for that one change only. When the same phone or agent asks again for the same thing, the newer request replaces the waiting one and its card shows instead (check its words, then approve); a card whose request ran out of time says so ("This request expired. Ask again from the phone.").
 
 Older Ghostex apps and phones keep working with a computer on this version: their Touch ID or Face ID approvals count as a plain Approve. A computer still on an older Ghostex keeps asking for Touch ID or Face ID to approve, as before.
 
@@ -10847,7 +10848,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   connectors and holds every connector sign-in (Composio and Executor), so
   you sign in once. Your other computers' agents send their connector tool
   lists and calls there over the link the computers already have (Settings >
-  Remote > Remote machines); the card for a call that changes something still
+  Devices > Saved computers); the card for a call that changes something still
   shows in the chat that asked, and that computer's own rules apply. On another
   computer, Settings › Connectors shows the main computer's sign-ins and apps,
   and a Composio sign-in started there opens in that computer's browser and
@@ -11088,7 +11089,7 @@ and the machines connected right now ("Only connected machines shown" at the bot
 its list); a picked machine that disconnects goes back to this computer, and
 one whose Ghostex is too old to
 list its updates shows "Update Ghostex on <name> to see its updates" (update its
-Ghostex from Settings > Remote, then its list appears).
+Ghostex from Settings > Devices, then its list appears).
 
 **Update all machines**, beside the picker, runs every update on every
 connected machine at once, each through that machine's own Ghostex. A line per
@@ -11948,7 +11949,7 @@ terminalViewWidthMode match-chat`.
 - "Use Ghostex from my phone or another computer": see Remote machines, web,
   and mobile, then `ghostex settings open --tab remote`.
 - "Have my coordinator run work on my other computer": connect that computer
-  (Settings > Remote > Computers this machine connects to, Agent access on), then tell the
+  (Settings > Devices > Computers this machine connects to, Agent access on), then tell the
   coordinator "run this on <computer name>"; see Coordinators, Threads on
   another computer.
 - "Run an agent on a schedule": see Automations; open the Automate view or

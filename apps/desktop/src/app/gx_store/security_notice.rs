@@ -67,7 +67,7 @@ fn pending_id(row: &Value) -> Option<String> {
 }
 
 /// The notice's rows from `/api/securityUpgradeNotice`. `last_connected` answers a computer's
-/// last connection by its Settings > Remote id; a computer last connected over a month before the
+/// last connection by its Settings > Devices id; a computer last connected over a month before the
 /// update is left out.
 pub(crate) fn notice_rows(
     view: &Value,

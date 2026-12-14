@@ -1,6 +1,6 @@
 //! Remote screen, as the app follows it on every computer: this computer's status draws the
 //! shared-screen bar and raises the ask-once prompt, a connected computer's decides whether its
-//! Open screen entries show (the sidebar menu, the computer's dialog in Settings > Remote and
+//! Open screen entries show (the sidebar menu, the computer's dialog in Settings > Devices and
 //! Quick Access).
 //!
 //! CDXC:RemoteScreen 2026-12-14 DECISION:
@@ -9,7 +9,7 @@
 //! screen turned on (Q665). Since 2026-12-14 (Q1513, "Button on the computer's card"; supersedes
 //! the part of Q665 that hid the row while off) a connected computer whose gxserver has
 //! `remoteScreenSwitch` and has Remote screen off shows Turn on instead, on its card in the rail's
-//! Remote view and in its dialog in Settings > Remote, so it can be turned on without being at that
+//! Remote view and in its dialog in Settings > Devices, so it can be turned on without being at that
 //! computer (server/src/remote_screen/switch.rs). The ask-once prompt is "Allow screen control?" with "<device> wants to
 //! view and control this computer's screen. You can stop sharing at any time." and Decline, Allow
 //! once, Always allow, as drawn (Q666); while someone views this computer a thin bar runs across

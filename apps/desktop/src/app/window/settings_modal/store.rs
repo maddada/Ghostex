@@ -367,6 +367,8 @@ pub(crate) struct SettingsStore {
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
     /// `settings_page` knows when cached offscreen section heights must be remeasured.
     content_epoch: u64,
+    /// A page switch the app asked for (`show_tab_quietly`), which must not ask it again.
+    quiet_switch: bool,
 }
 
 impl EventEmitter<SettingsStoreEvent> for SettingsStore {}
@@ -427,6 +429,7 @@ impl SettingsStore {
             row_card_details_open: Vec::new(),
             extensions_tab: String::new(),
             content_epoch: 0,
+            quiet_switch: false,
         };
         store.picked_machine = store.request.initial_machine_id.clone();
         // The retired `windowsLinkNoticeCollapsed` (one fold for every machine) is not read, and
@@ -1271,14 +1274,23 @@ impl SettingsStore {
         true
     }
 
+    /// Shows `tab` without telling the app: the app already opened Devices' page on what was
+    /// asked.
+    pub(crate) fn show_tab_quietly(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
+        self.quiet_switch = true;
+        self.set_active_tab_inner(tab, false, cx);
+        self.quiet_switch = false;
+    }
+
     fn set_active_tab_inner(
         &mut self,
         tab: SettingsTabId,
         start_at_top: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.forward_remote(tab, None, cx) {
-            return;
+        // Devices' page belongs to the app, which opens it on its overview.
+        if !self.quiet_switch {
+            self.forward_remote(tab, None, cx);
         }
         let tab = self.resolve_tab(tab);
         // The other setup's preview lasts while the Themes page shows it.
@@ -1385,7 +1397,14 @@ impl SettingsStore {
         section: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.forward_remote(tab, Some(section), cx) {
+        // Devices' sections are the tabs of the app's page: show Devices, then the app opens
+        // the section's tab (after the overview the switch asked for).
+        if tab == SettingsTabId::Remote && self.request.preview_state.is_none() {
+            if self.active_tab != tab {
+                self.set_active_tab(tab, cx);
+            }
+            self.forward_remote(tab, Some(section), cx);
+            cx.notify();
             return;
         }
         let tracker = self.tracker(tab);

@@ -8,7 +8,7 @@
 //!    no phone is paired. Connect a Phone opens the Connect a Phone window; Not now hides it. After
 //!    two answers it never comes back on this computer.
 //! 3. **Connect a Phone**: a slim entry while no phone is paired, so pairing is never only a ☰
-//!    menu row or Settings > Remote. Its × hides it for good (the ☰ menu keeps its row).
+//!    menu row or Settings > Devices. Its × hides it for good (the ☰ menu keeps its row).
 //!
 //! CDXC:RemotePairing 2026-12-06 DECISION:
 //! User (approved Q5 `phone_pairing_push`): bring Connect a Phone back somewhere visible while no

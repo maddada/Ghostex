@@ -421,13 +421,13 @@ impl GpuiGbotSettingsModalWindow {
         if self.remote {
             return card
                 .body(format!(
-                    "Turn it on for {list} in Settings > Remote on the GBot's computer, so GBots can use {them}."
+                    "Turn it on for {list} in Settings > Devices on the GBot's computer, so GBots can use {them}."
                 ))
                 .render(&NoticeColors::modal(&self.kit));
         }
         card.body(format!("Turn it on for {list} so GBots can use {them}."))
             .action(NoticeAction::primary(
-                "Open Remote settings",
+                "Open Devices",
                 bind_press(cx, |this: &mut Self, _window, cx| {
                     (this.host)(GbotSettingsModalCommand::OpenRemoteSettings, cx);
                 }),

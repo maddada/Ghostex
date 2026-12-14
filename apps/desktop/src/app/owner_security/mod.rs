@@ -185,7 +185,7 @@ const DOOR_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /*
 CDXC:Security 2026-11-16 DECISION:
-User (W524, "Owner only"): only this app or a paired phone makes pairing codes and approves new devices; agents running as the user, who can read the token file, must not. gxserver keeps the door for the owner session once this computer has an owner device (CDXC:Security 2026-11-16 in server/src/security/policy.rs), so this app opens its owner session on this computer's gxserver again (the owner key in the OS key store signs it; the first key on a computer with no owner key and no paired phone goes in without a card, any other waits for an Approve on a phone or the owner's app) and sends it only with those calls: the code in Connect a phone or computer, Settings > Remote and the 11.0.1 notice, and Approve ([`door_token`], picked where every call to this computer's gxserver picks its token). Every other call still goes with the token file, as since plain approvals.
+User (W524, "Owner only"): only this app or a paired phone makes pairing codes and approves new devices; agents running as the user, who can read the token file, must not. gxserver keeps the door for the owner session once this computer has an owner device (CDXC:Security 2026-11-16 in server/src/security/policy.rs), so this app opens its owner session on this computer's gxserver again (the owner key in the OS key store signs it; the first key on a computer with no owner key and no paired phone goes in without a card, any other waits for an Approve on a phone or the owner's app) and sends it only with those calls: the code in Connect a phone or computer, Settings > Devices and the 11.0.1 notice, and Approve ([`door_token`], picked where every call to this computer's gxserver picks its token). Every other call still goes with the token file, as since plain approvals.
 */
 /*
 CDXC:Security 2026-11-16 DECISION:
@@ -268,7 +268,7 @@ fn door_token_for(
     if let Some(token) = SharedKeyDoorToken::for_transport(transport) {
         return Some(Ok(token));
     }
-    // Showing a pairing code is the user's own window (Connect a device, Settings > Remote).
+    // Showing a pairing code is the user's own window (Connect a device, Settings > Devices).
     if path == "/api/remotePairingCode" {
         ask_again_after_lapse(transport);
     }
@@ -1299,9 +1299,9 @@ fn presence_for_unlock(transport: &Transport) -> Result<(), String> {
 
 /*
 CDXC:Security 2026-11-17 FIX:
-User, on the Touch ID prompt "Ghostex is trying to let this Mac in on m7-arch (Easy Connect at tcpGFwWC…) with its old owner key": it showed the whole Easy Connect address and jargon. "Rewrite the prompt reason (and the card text if it has the same problem) for non-technical users: short, no addresses, ids, keys or codes. E.g. 'let this Mac manage m7-arch again'. For SSH, at most the plain host name, never the long Easy Connect address. Keep the security-relevant bit (which computer) visible in plain words." The prompt and the card name the computer by the name saved in Settings > Remote; the card adds the name that computer reports for itself (what a relay to another computer would change) and, for SSH, the host name only when it is a name rather than a numeric address.
+User, on the Touch ID prompt "Ghostex is trying to let this Mac in on m7-arch (Easy Connect at tcpGFwWC…) with its old owner key": it showed the whole Easy Connect address and jargon. "Rewrite the prompt reason (and the card text if it has the same problem) for non-technical users: short, no addresses, ids, keys or codes. E.g. 'let this Mac manage m7-arch again'. For SSH, at most the plain host name, never the long Easy Connect address. Keep the security-relevant bit (which computer) visible in plain words." The prompt and the card name the computer by the name saved in Settings > Devices; the card adds the name that computer reports for itself (what a relay to another computer would change) and, for SSH, the host name only when it is a name rather than a numeric address.
 */
-/// The name this app keeps for `transport`'s machine (Settings > Remote), and its SSH host name
+/// The name this app keeps for `transport`'s machine (Settings > Devices), and its SSH host name
 /// when that is a plain name (never an address, never an Easy Connect code).
 fn machine_and_host(transport: &Transport) -> (String, Option<String>) {
     let Transport::Remote(target) = transport else {
@@ -1451,10 +1451,10 @@ pub(crate) fn old_key_unlock_card(
     // computer answering as another reads wrong here (CDXC:Security 2026-11-20 in re_added.rs).
     let why = match removed.as_deref().map(str::trim) {
         Some("") => format!(
-            "This Mac managed a computer with the same server id before, under an entry you removed from Settings > Remote. Approve only if {computer} is that computer."
+            "This Mac managed a computer with the same server id before, under an entry you removed from Settings > Devices. Approve only if {computer} is that computer."
         ),
         Some(name) => format!(
-            "This Mac managed it before as \"{name}\", an entry you removed from Settings > Remote. Approve only if {computer} is that computer."
+            "This Mac managed it before as \"{name}\", an entry you removed from Settings > Devices. Approve only if {computer} is that computer."
         ),
         None => format!(
             "After the last update, {computer} no longer knows this Mac, so nobody can add phones or computers to it."
@@ -2372,7 +2372,7 @@ pub(crate) fn card_request(transport: &Transport, id: &str) -> CardRequest {
 }
 
 /// [`approve_request`] for request `id` of this computer's gxserver (a phone or computer waiting
-/// to pair, from Settings > Remote or the 11.0.1 notice): reads it, then prompts and signs.
+/// to pair, from Settings > Devices or the 11.0.1 notice): reads it, then prompts and signs.
 pub(crate) fn approve_local_request_id(id: &str) -> Result<(), String> {
     approve_local_request(id).map(|_| ())
 }

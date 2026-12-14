@@ -60,13 +60,13 @@ impl SshServerFacts {
 
 /*
 CDXC:RemotePairing 2026-11-08 WHY:
-Windows repro of GitHub #508: Settings > Remote asks `/api/remoteAccessStatus` every 10 s while it
+Windows repro of GitHub #508: Settings > Devices asks `/api/remoteAccessStatus` every 10 s while it
 is open, and each answer opened a TCP connection to this computer's sshd and dropped it, which the
 OpenSSH log records as a connection aborted at the banner exchange, every 10 s. Whether SSH access
 is on changes only when the user turns it on or off, so the answer is kept for a minute; turning it
 on here (`/api/enableSshAccess`) probes again at once.
 */
-/// How long a probe's answer is reused for the status reads Settings > Remote repeats.
+/// How long a probe's answer is reused for the status reads Settings > Devices repeats.
 const SSH_STATUS_TTL: Duration = Duration::from_secs(60);
 
 fn cached_status() -> &'static std::sync::Mutex<Option<(std::time::Instant, SshAccessStatus)>> {

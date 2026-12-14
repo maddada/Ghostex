@@ -581,7 +581,7 @@ fn read_remote(
 /// CDXC:Notifications 2026-11-11 DECISION: User, on which computer's banner wins while the phone is locked:
 /// "u should push from 1 machine. since usually ppl connect their machines together like their 2 pcs for ex.
 /// so u can actually push status of both machines from 1 main machine." The computer that holds the phone's
-/// tokens covers itself and every computer connected to it (Settings > Remote), read over the connection the
+/// tokens covers itself and every computer connected to it (Settings > Devices), read over the connection the
 /// computers already have, as the sidebar shows them. A computer whose agents may not reach this one (Agent
 /// access off, or the approval still waiting) is not read; one that stops answering keeps its last rows for
 /// `remote_keep_ms`, so the banner never says "working" for a computer that went away.

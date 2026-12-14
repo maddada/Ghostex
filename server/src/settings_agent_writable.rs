@@ -142,7 +142,7 @@ pub(crate) fn refused_keys_for_caller(
 /// analytics switch, whose catalog title is the whole sentence the Settings row shows (that title
 /// stays as it is for the row, search and Help).
 const EDITED_ON_PAGE: &[(&str, &str, &str)] = &[
-    ("remoteMachines", "Remote machines", "Remote"),
+    ("remoteMachines", "Remote machines", "Devices"),
     ("analyticsEnabled", "Usage analytics", "About"),
 ];
 

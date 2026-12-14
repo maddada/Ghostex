@@ -76,10 +76,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("agentsHub", "Agents Hub", "Go to"),
     item("allAutomations", "All Automations", "Go to"),
     item("commands", "Commands", "Go to"),
-    // CDXC:RemoteMachines 2026-12-13 DECISION:
-    // The user could not move Remote. Give it the same pin, drag and menu behavior as
-    // the other buttons, including when the project sidebar is hidden.
-    item("remote", "Remote", "Go to"),
+    // CDXC:RemoteMachines 2026-12-14 DECISION:
+    // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
+    item("remote", "Devices", "Go to"),
     item("usage", "Usage", "Go to"),
     item("settings", "Settings", "Go to"),
     // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
@@ -115,7 +114,6 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     // Like Claude, Grok and Codex Web: pinned, but drawn only while its built-in extension is on
     // (CDXC:Extensions 2026-12-13 in packages/settings-catalog/src/data/official_extensions.rs).
     "hermesWeb",
-    "remote",
     "usage",
     "settings",
 ];

@@ -29,7 +29,6 @@ impl GhostexGpuiApp {
 
     pub(crate) fn side_chat_tab_on_screen(&self) -> Option<SideChatTabId> {
         self.active_side_chat_tab()
-            .filter(|_| !self.device_checks_cover_workarea())
     }
 
     /// The tab's label: the side chat session's title as the store has it now. Titles are never

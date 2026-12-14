@@ -1,9 +1,11 @@
-//! The rail owns Remote. Settings forwards its exact search, section and machine here.
-//! Keep the same host callbacks, owner checks and saved-machine model as other settings.
+//! Settings > Devices: the app owns the page (the graph and its section tabs) and Settings draws it
+//! (`settings_modal::shell::DevicesPage`). Settings forwards its exact search, section and machine
+//! here. Keep the same host callbacks, owner checks and saved-machine model as other settings.
 use super::*;
+use crate::app::model::GpuiAppModalKind;
 use crate::app::window::settings_modal::{
-    SettingsOpenRequest, model::SettingsTabId, palette::SettingsPalette, store::SettingsStore,
-    tabs::remote::RemoteTab,
+    DevicesPage, GpuiSettingsModalWindow, SettingsOpenRequest, model::SettingsTabId,
+    palette::SettingsPalette, store::SettingsStore, tabs::remote::RemoteTab,
 };
 use gpui::Entity;
 
@@ -30,9 +32,9 @@ const TABS: [(&str, &str); 6] = [
 ];
 const OVERVIEW: &str = "overview";
 
-/// Where the top bar's back arrow goes.
+/// Where the top bar's back arrow goes. The overview has none: Settings is around it.
 pub(super) enum Back {
-    Close,
+    None,
     Overview,
 }
 
@@ -69,13 +71,57 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    pub(crate) fn route_remote(
+    /// Shows Settings > Devices on the section, computer or search `request` names: the open
+    /// Settings window switches to it, else Settings opens on it.
+    pub(crate) fn route_remote(&mut self, request: SettingsOpenRequest, cx: &mut Context<Self>) {
+        let Some(kind) = self.settings_window.as_ref().map(|modal| modal.kind) else {
+            let section = request
+                .initial_remote_section
+                .clone()
+                .or(request.initial_section.clone());
+            self.open_gpui_settings_modal(
+                GpuiAppModalKind::Settings,
+                &json!({
+                    "type": "open", "modal": "settings", "initialTab": "remote",
+                    "initialRemoteSection": section,
+                    "initialRemoteMachineId": request.initial_remote_machine_id,
+                    "initialSearchQuery": request.initial_search_query,
+                }),
+                cx,
+            );
+            return;
+        };
+        self.prepare_devices(request, cx);
+        self.update_native_app_modal(
+            kind,
+            cx,
+            |settings: &mut GpuiSettingsModalWindow, _window, cx| settings.show_devices(cx),
+        );
+    }
+
+    /// The page Settings draws for Devices.
+    pub(crate) fn devices_page(&self, cx: &mut Context<Self>) -> DevicesPage {
+        let app = cx.weak_entity();
+        std::rc::Rc::new(move |window, cx| {
+            app.update(cx, |app, cx| {
+                // Settings can open on Devices by itself (its last page); load the graph then.
+                if !app.native_sidebar.checks.open {
+                    app.open_remote_graph(cx);
+                }
+                app.render_device_checks(window, cx)
+            })
+            .ok()
+        })
+    }
+
+    /// Opens the Devices page's state on what `request` names: its overview, or a section tab,
+    /// a saved computer's edit view or the controls a search matched.
+    pub(crate) fn prepare_devices(
         &mut self,
         mut request: SettingsOpenRequest,
         cx: &mut Context<Self>,
     ) {
         self.flush_remote_controls(cx);
-        self.remove_settings_window(cx);
         self.open_remote_graph(cx);
         let checks = &mut self.native_sidebar.checks;
         checks.controls = Controls::default();
@@ -179,8 +225,10 @@ impl GhostexGpuiApp {
     }
 }
 
-/// One card at the top of every Remote view: back, the title with the current
-/// status under it, the view's main actions, then the tabs.
+/// One card at the top of every Devices view: back, the title with the current
+/// status under it, the view's main actions, then the tabs. The layout and tabs carried over
+/// unchanged when the page moved into Settings (CDXC:RemoteMachines 2026-12-14 in
+/// settings_modal/shell.rs).
 ///
 /// CDXC:RemoteMachines 2026-12-13 DECISION: the user found Remote "very ugly and disorganized" and asked for a cleanup. The graph is the Overview tab and each settings section is a tab beside it, so one strip replaces the separate shortcut buttons, Back to mesh and the Remote / section heading. Every section, search result and the edit view stay reachable.
 pub(super) fn top_bar(
@@ -193,7 +241,6 @@ pub(super) fn top_bar(
 ) -> gpui::Div {
     let ink = titlebar_active_text_color();
     let hover = titlebar_popup_menu_hover_color();
-    let closing = matches!(back, Back::Close);
     let title = h_flex()
         .gap(px(8.))
         .items_center()
@@ -202,7 +249,7 @@ pub(super) fn top_bar(
             div()
                 .text_size(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Remote"),
+                .child("Devices"),
         )
         .when_some(crumb, |row, crumb| {
             row.child(
@@ -218,35 +265,27 @@ pub(super) fn top_bar(
         .gap(px(10.))
         .items_center()
         .flex_wrap()
-        .child(
-            h_flex()
-                .id("checks-close")
-                .flex_none()
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(move |v| {
-                    v.bg(hover)
-                        .shadow(super::super::focus_order::sidebar_focus_ring(ink, 1., true))
-                })
-                .aria_label(if closing {
-                    "Close Remote"
-                } else {
-                    "Back to overview"
-                })
-                .role(gpui::Role::Button)
-                .cursor_pointer()
-                .p(px(7.))
-                .rounded(px(7.))
-                .hover(|v| v.bg(hover))
-                .child(titlebar_svg_icon("titlebar/arrow-left.svg", 18., ink))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    if closing {
-                        app.close_device_checks(cx)
-                    } else {
-                        app.show_overview(cx)
-                    }
-                })),
-        )
+        .when(matches!(back, Back::Overview), |row| {
+            row.child(
+                h_flex()
+                    .id("checks-close")
+                    .flex_none()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |v| {
+                        v.bg(hover)
+                            .shadow(super::super::focus_order::sidebar_focus_ring(ink, 1., true))
+                    })
+                    .aria_label("Back to overview")
+                    .role(gpui::Role::Button)
+                    .cursor_pointer()
+                    .p(px(7.))
+                    .rounded(px(7.))
+                    .hover(|v| v.bg(hover))
+                    .child(titlebar_svg_icon("titlebar/arrow-left.svg", 18., ink))
+                    .on_click(cx.listener(move |app, _, _, cx| app.show_overview(cx))),
+            )
+        })
         .child(
             v_flex()
                 .flex_1()
@@ -287,7 +326,7 @@ fn navigation(active: Option<&'static str>, cx: &mut Context<GhostexGpuiApp>) ->
         .gap(px(2.))
         .flex_none()
         .role(gpui::Role::TabList)
-        .aria_label("Remote sections");
+        .aria_label("Devices sections");
     for (index, (label, section)) in std::iter::once(("Overview", OVERVIEW))
         .chain(TABS)
         .enumerate()

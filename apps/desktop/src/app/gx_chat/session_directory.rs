@@ -85,7 +85,7 @@ pub(crate) fn this_computer_icon() -> Option<&'static str> {
 /// mark), else the plain computer.
 ///
 /// CDXC:SessionChat 2026-11-14 DECISION:
-/// User, of a "Message to" card's pill for a session on their Linux computer: "i believe we agreed to show the logo of the machine here? it's not showing pls fix". A session pill for a session on another computer ends with that computer's own icon, the one the sidebar's rows and computer tile draw for it (picked in Settings > Remote, else its kind's or its system's), not one plain computer icon for every computer. A computer the sidebar has no mark for keeps the plain computer icon.
+/// User, of a "Message to" card's pill for a session on their Linux computer: "i believe we agreed to show the logo of the machine here? it's not showing pls fix". A session pill for a session on another computer ends with that computer's own icon, the one the sidebar's rows and computer tile draw for it (picked in Settings > Devices, else its kind's or its system's), not one plain computer icon for every computer. A computer the sidebar has no mark for keeps the plain computer icon.
 pub(crate) fn computer_icon(server_id: &str) -> &'static str {
     const PLAIN: &str = "titlebar/device-desktop.svg";
     let machine = PUBLISHED

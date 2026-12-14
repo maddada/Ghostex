@@ -312,12 +312,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 .detach();
             }
             ConnectDeviceCommand::OpenRemote => {
-                eprintln!("open Settings > Remote");
+                eprintln!("open Settings > Devices");
                 cx.quit();
             }
             ConnectDeviceCommand::RunInTerminal(id) => eprintln!("run in terminal: {id}"),
             ConnectDeviceCommand::OpenTailscale => {
-                eprintln!("open Settings > Remote > Tailscale");
+                eprintln!("open Settings > Devices > Tailscale");
                 cx.quit();
             }
             ConnectDeviceCommand::Close => {

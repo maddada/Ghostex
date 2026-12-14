@@ -246,7 +246,7 @@ pub(crate) struct GpuiFirstRunOnboardingState {
     /// Setup's "Pair my phone after setup" was on: Connect a Device opens once the first agent
     /// reply has arrived (os_integration/first_run_onboarding.rs).
     pub(crate) connect_device_after_first_reply: bool,
-    /// Setup's "Add another computer after setup" was on: Settings > Remote opens on its Add a
+    /// Setup's "Add another computer after setup" was on: Settings > Devices opens on its Add a
     /// computer dialog once the first agent reply has arrived (after Connect a Device, when both
     /// were on).
     pub(crate) add_computer_after_first_reply: bool,

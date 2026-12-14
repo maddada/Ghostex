@@ -96,7 +96,7 @@ fn read(computer: &ConnectedComputer) -> Read {
     if computer.waiting_message().is_some() {
         return Read::Unavailable("Waiting for approval");
     }
-    // A computer registers its address only while Agent access is on for it (Settings > Remote).
+    // A computer registers its address only while Agent access is on for it (Settings > Devices).
     if !computer.agent_access {
         return Read::Unavailable("Agent access is off");
     }

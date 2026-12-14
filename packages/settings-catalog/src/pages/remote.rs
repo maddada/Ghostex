@@ -3,7 +3,7 @@ use crate::rows::{row, section, Page, Section};
 pub(crate) fn page() -> Page {
     Page {
         id: "remote",
-        title: "Remote",
+        title: "Devices",
         sections: vec![
             current_machine(),
             easy_connect(),
@@ -72,7 +72,7 @@ pub(crate) fn remote_machines() -> Section {
 }
 
 /// CDXC:RemoteScreen 2026-12-06 DECISION: the Remote screen settings are a section of Settings >
-/// Remote (Q664), off by default; its other rows show only while Remote screen is on.
+/// Devices (Q664), off by default; its other rows show only while Remote screen is on.
 pub(crate) fn remote_screen() -> Section {
     section(
         "remoteScreen",

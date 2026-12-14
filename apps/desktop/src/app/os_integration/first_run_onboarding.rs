@@ -526,7 +526,7 @@ fn connect_device_after_first_reply() -> &'static std::sync::atomic::AtomicBool 
     })
 }
 
-/// Whether Settings > Remote's Add a computer waits for the first agent reply (or for Connect a
+/// Whether Settings > Devices's Add a computer waits for the first agent reply (or for Connect a
 /// Device to close, when both were queued), read once from the first-run state.
 fn add_computer_after_first_reply() -> &'static std::sync::atomic::AtomicBool {
     static PENDING: std::sync::OnceLock<std::sync::atomic::AtomicBool> = std::sync::OnceLock::new();
@@ -558,7 +558,7 @@ impl GhostexGpuiApp {
     /// CDXC:Onboarding 2026-11-11 DECISION:
     /// User, on the first-run page (step 18, windows that open by themselves after setup), picked "Wait until after the first reply": setup's "Pair my phone after setup" no longer opens Connect a Device over the first session the moment setup closes; it opens once an agent first finishes a turn or needs the user (its session goes into attention), and the wait survives a restart until then.
     /// 2026-11-13 (Q3055 on the first-run showcase page): setup's devices page has a second switch,
-    /// "Add another computer after setup", which opens Settings > Remote on its Add a computer
+    /// "Add another computer after setup", which opens Settings > Devices on its Add a computer
     /// dialog. It waits the same way; with both on, Connect a Device opens first and Add a computer
     /// follows when that window closes.
     pub(crate) fn queue_after_setup_devices(

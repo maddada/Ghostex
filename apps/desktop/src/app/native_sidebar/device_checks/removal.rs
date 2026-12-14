@@ -93,7 +93,7 @@ impl GhostexGpuiApp {
             panel=panel.child("Only the desktop owner can forget a computer here. Open its editor on the host, choose Remove computer and confirm there.");
         }
         if remove.failed {
-            panel=panel.child(if cfg!(ghostex_web){"The desktop didn’t confirm opening. On the host, go to Remote → Saved computers and choose Remove."}else{"Couldn’t verify removal. Check the connection and reopen Saved computers before trying again."});
+            panel=panel.child(if cfg!(ghostex_web){"The desktop didn’t confirm opening. On the host, go to Settings → Devices → Saved computers and choose Remove."}else{"Couldn’t verify removal. Check the connection and reopen Saved computers before trying again."});
         }
         if remove.saving {
             panel = panel.child("Checking saved connections…");
@@ -191,7 +191,7 @@ impl GhostexGpuiApp {
                     let c=&mut app.native_sidebar.checks;
                     let Some(r)=c.removal.as_mut().filter(|r|r.machine==machine&&r.saving) else{return};
                     if answer.is_ok_and(|v|v["ok"]==true||v["accepted"]==true){
-                        c.notice=Some(format!("Request sent. On the host, open {} under Remote → Saved computers and confirm removal there. Then recheck here.",r.name));
+                        c.notice=Some(format!("Request sent. On the host, open {} under Settings → Devices → Saved computers and confirm removal there. Then recheck here.",r.name));
                         c.removal=None;
                         c.controls=Default::default();
                     }else{r.saving=false;r.failed=true}

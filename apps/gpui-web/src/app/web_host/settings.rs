@@ -116,6 +116,8 @@ impl GhostexGpuiApp {
             crate::app::helpers::theme_role_defaults::theme_role_default_rgba,
         );
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        // A new Settings window starts Devices fresh: its graph reloads when it shows.
+        self.close_device_checks(cx);
         if request.preview_state.is_none()
             && (request.initial_tab
                 == Some(crate::app::window::settings_modal::model::SettingsTabId::Remote)
@@ -134,8 +136,10 @@ impl GhostexGpuiApp {
                         )
                     })))
         {
-            self.route_remote(request, cx);
-            return;
+            // Settings opens on Devices, whose page the app draws on what was asked.
+            self.prepare_devices(request.clone(), cx);
+            request.initial_tab =
+                Some(crate::app::window::settings_modal::model::SettingsTabId::Remote);
         }
         request.account_launch_group = self.local_account_launch_group();
         if !self.show_terminal
@@ -156,6 +160,7 @@ impl GhostexGpuiApp {
             request,
             sidebar_state: self.web_settings_sidebar_state(),
             open_forms: Value::Null,
+            devices_page: Some(self.devices_page(cx)),
         };
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
             app.handle_web_settings_modal_command(kind, command, cx);
@@ -181,6 +186,7 @@ impl GhostexGpuiApp {
             request,
             sidebar_state: self.web_settings_sidebar_state(),
             open_forms: Value::Null,
+            devices_page: None,
         };
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
             app.handle_web_settings_modal_command(kind, command, cx);
@@ -225,7 +231,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Manage saved computers on desktop",
-                "On the host, open Remote → Saved computers to make this change.",
+                "On the host, open Settings → Devices → Saved computers to make this change.",
                 cx,
             );
             self.refresh_web_settings_window(cx);
@@ -344,6 +350,7 @@ impl GhostexGpuiApp {
             SettingsModalCommand::SaveOpenForms(_) => {}
             SettingsModalCommand::Close => {
                 self.release_native_app_modal_window(kind, cx);
+                self.close_device_checks(cx);
             }
             SettingsModalCommand::OpenThemeEditor => self.open_web_theme_editor_modal(cx),
             SettingsModalCommand::OpenThemeSettings => {

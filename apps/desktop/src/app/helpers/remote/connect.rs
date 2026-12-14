@@ -252,7 +252,7 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
     if config.ssh_host.trim().is_empty() || config.remote_machine_id.trim().is_empty() {
         return GpuiRemoteGxserverConnectResult::without_connection(
             GpuiRemoteGxserverConnectState::Invalid,
-            "This computer's connection details are missing. Add them in Settings > Remote, then try again.",
+            "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
         );
     }
     // A machine that reuses the user's SSH connection must not open one: this connect either
@@ -887,7 +887,7 @@ pub(crate) fn gpui_remote_token_read_failure_message(
 pub(crate) const GPUI_REMOTE_PACKAGE_INCOMPLETE_MARKER: &str =
     "__ghostex_remote_package_incomplete__";
 pub(crate) const GPUI_REMOTE_PACKAGE_INCOMPLETE_MESSAGE: &str = "The gxserver package for that machine is incomplete: zmx, ghostex or gxserver is missing or does not run, so the machine was left as it was. Update or reinstall Ghostex on this computer, then reconnect.";
-pub(crate) const GPUI_REMOTE_NO_SAVED_PASSWORD_MESSAGE: &str = "The machine refused the login: no SSH password is saved for it, and it accepted no SSH key from this computer. Enter its SSH password in Settings > Remote > this machine. On Windows, that is the account password, not the Windows Hello PIN.";
+pub(crate) const GPUI_REMOTE_NO_SAVED_PASSWORD_MESSAGE: &str = "The machine refused the login: no SSH password is saved for it, and it accepted no SSH key from this computer. Enter its SSH password in Settings > Devices > this machine. On Windows, that is the account password, not the Windows Hello PIN.";
 pub(crate) const GPUI_REMOTE_RUNTIME_BROKEN_MESSAGE: &str = "Ghostex on that machine answers, but it can't find its session program (zmx), so new sessions there can't start.";
 
 /// What the saved-password helper prints when ssh runs it after its sign-in window ended
@@ -927,7 +927,7 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
         return "SSH took more than a minute to ask for the password, so Ghostex no longer answered it. The saved password is fine; connect again.".to_string();
     }
     if stderr.contains("saved ssh password") || stderr.contains("ssh password helper") {
-        return "Ghostex could not read the saved SSH password from secure system storage. Open Remote settings and save the password again.".to_string();
+        return "Ghostex could not read the saved SSH password from secure system storage. Open Settings › Devices and save the password again.".to_string();
     }
     if stderr.is_empty() {
         if result.exit_code == 124 {
@@ -1192,9 +1192,9 @@ pub(crate) fn gpui_probe_remote_execution_target(
 pub(crate) fn gpui_remote_wsl_unavailable_message(config: &GpuiRemoteMachineConfig) -> String {
     match config.wsl_distribution.as_deref() {
         Some(distribution) => format!(
-            "Windows remote setup could not start the selected WSL distribution '{distribution}'. Initialize that WSL2 distribution or choose its exact name in Remote settings, then reconnect."
+            "Windows remote setup could not start the selected WSL distribution '{distribution}'. Initialize that WSL2 distribution or choose its exact name in Settings › Devices, then reconnect."
         ),
-        None => "Windows remote setup requires an initialized default WSL2 Linux distribution. Initialize WSL2 or select a distribution in Remote settings, then reconnect.".to_string(),
+        None => "Windows remote setup requires an initialized default WSL2 Linux distribution. Initialize WSL2 or select a distribution in Settings › Devices, then reconnect.".to_string(),
     }
 }
 

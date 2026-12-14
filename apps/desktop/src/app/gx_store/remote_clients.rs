@@ -956,7 +956,7 @@ pub(crate) fn enabled_remote_machines() -> (Vec<(String, String)>, u64) {
 
 /// Two computers that go by the same name are told apart wherever their tabs' names show (Clone
 /// on…, the Unified filter, the sessions' computer, the chat): the computer you're on keeps its
-/// name, every other one sharing it adds its address from Settings > Remote, else the start of its
+/// name, every other one sharing it adds its address from Settings > Devices, else the start of its
 /// id ("studio · 10.0.0.4").
 ///
 /// CDXC:RemoteMachines 2026-11-19 WHY:

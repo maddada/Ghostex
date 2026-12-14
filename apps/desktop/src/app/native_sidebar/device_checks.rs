@@ -21,7 +21,6 @@ pub(crate) struct Checks {
     pub(crate) open: bool,
     generation: u64,
     displayed_generation: u64,
-    pub(super) run_focus: Option<gpui::FocusHandle>,
     busy: bool,
     stale: bool,
     reports: Vec<(String, Result<Value, String>)>,
@@ -87,42 +86,9 @@ fn muted(s: impl Into<gpui::SharedString>) -> gpui::Div {
         .child(s.into())
 }
 impl GhostexGpuiApp {
-    pub(crate) fn toggle_remote_from_rail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.native_sidebar.checks.open {
-            self.close_device_checks(cx);
-            return;
-        }
-        let run = cx.focus_handle().tab_stop(true).tab_index(0);
-        window.focus(&run, cx);
-        self.native_sidebar.checks.run_focus = Some(run);
-        self.open_remote_graph(cx);
-    }
-
-    // A detached panel has its own app instance. Its owner can still have
-    // a web page taking over the main window's sessions column.
-    #[cfg(not(ghostex_web))]
-    pub(crate) fn device_checks_cover_workarea(&self) -> bool {
-        self.native_sidebar.checks.open && !self.is_side_panel_instance()
-    }
-
-    fn sync_device_checks_visibility(&mut self, cx: &mut Context<Self>) {
-        #[cfg(ghostex_web)]
-        {
-            self.web_report_shown_sessions(cx);
-            // A draft can switch to a terminal while covered. Defer the
-            // initial attachment until the session is visible again.
-            if let Some(session) = self.web_visible_session().cloned()
-                && self.web_shows_terminal(&session)
-            {
-                self.ensure_terminal(&session, cx);
-            }
-        }
-        #[cfg(not(ghostex_web))]
-        {
-            self.update_active_mode_cef_child_visibility(cx);
-            self.sync_agents_gpui_engine_terminal_zmx_visibility(cx);
-            self.sync_agents_terminal_chat_claims(cx);
-        }
+    /// The rail's Devices button (and older saved pins named Remote) opens Settings > Devices.
+    pub(crate) fn toggle_remote_from_rail(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.route_remote(Default::default(), cx);
     }
 
     pub(crate) fn close_device_checks(&mut self, cx: &mut Context<Self>) {
@@ -136,7 +102,6 @@ impl GhostexGpuiApp {
             generation,
             ..Default::default()
         };
-        self.sync_device_checks_visibility(cx);
         self.notify_native_sidebar(cx);
         cx.notify();
     }
@@ -402,7 +367,6 @@ impl GhostexGpuiApp {
                     Some("titlebar/refresh.svg"),
                 )
                 .aria_label("Check all")
-                .when_some(checks.run_focus.as_ref(), |v, focus| v.track_focus(focus))
                 .when(!checks.busy && checks.running.is_none(), |v| {
                     v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
                 })
@@ -412,7 +376,7 @@ impl GhostexGpuiApp {
             )
             .into_any_element();
         let header = controls::top_bar(
-            controls::Back::Close,
+            controls::Back::None,
             None,
             Some(status.into()),
             Some(actions),
@@ -449,7 +413,7 @@ impl GhostexGpuiApp {
                 .collect::<Vec<_>>();
             if !unknown.is_empty() {
                 let next = if cfg!(ghostex_web) {
-                    "Open Remote in the desktop app or a paired phone to check both directions."
+                    "Open Devices in the desktop app or on a paired phone to check both directions."
                 } else {
                     "Reconnect or update Ghostex there and recheck."
                 };
@@ -714,14 +678,6 @@ impl GhostexGpuiApp {
         }
         v_flex()
             .id("device-checks-page")
-            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-                    app.close_device_checks(cx);
-                    window.focus(&app.root_action_focus_handle, cx);
-                    cx.stop_propagation();
-                    window.prevent_default();
-                }
-            }))
             .size_full()
             .min_h_0()
             .gap(px(16.))
@@ -1063,7 +1019,6 @@ impl GhostexGpuiApp {
         if !self.native_sidebar.checks.open {
             self.native_sidebar.checks.open = true;
             self.native_sidebar.checks.legend_focus = Some(cx.focus_handle().tab_stop(true));
-            self.sync_device_checks_visibility(cx);
             self.request_device_checks(false, cx);
         }
         self.notify_native_sidebar(cx);
