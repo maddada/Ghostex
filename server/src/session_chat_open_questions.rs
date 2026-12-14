@@ -1630,8 +1630,17 @@ pub(crate) fn note_published_page(
                 let lower = known.to_ascii_lowercase();
                 let inactive = removed.contains(&lower)
                     || retired.contains(&lower)
-                    || crate::visual_pages::published_page_summary(root, known, &key.0, &key.1)
-                        .is_none_or(|summary| summary.answered);
+                    || match crate::visual_pages::read_published_page_summary(
+                        root, known, &key.0, &key.1,
+                    ) {
+                        crate::visual_pages::PublishedPageSummaryRead::Found(summary) => {
+                            summary.answered
+                        }
+                        crate::visual_pages::PublishedPageSummaryRead::NotApplicable => true,
+                        // Retain candidates whose record or HTML read transiently failed so we
+                        // never evict an active page ahead of later settled candidates.
+                        crate::visual_pages::PublishedPageSummaryRead::ReadFailed => false,
+                    };
                 if inactive {
                     excess -= 1;
                     false

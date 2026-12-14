@@ -4920,7 +4920,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 );
                 let mut stale_ids: Vec<String> = Vec::new();
                 for id in published.into_iter().rev().take(40) {
-                    let Some(page) = crate::visual_pages::published_page_summary(
+                    let Some(page) = crate::visual_pages::published_page_metadata(
                         &state.paths.root_dir,
                         &id,
                         &coord_pid,

@@ -872,14 +872,23 @@ pub(crate) enum PublishedPageSummaryRead {
     ReadFailed,
 }
 
-/// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
-/// created from a cover's link), distinguishing transient record-read failures from absent or
-/// non-applicable pages.
-pub(crate) fn read_published_page_summary(
+#[derive(Clone, Copy)]
+enum TagsReadMode {
+    /// Require `<id>.html` to be readable; return `ReadFailed` if HTML stat/read fails.
+    Checked,
+    /// Compatibility mode for existing `Option` callers: fall back to empty tags on HTML read
+    /// failure while still returning readable JSON metadata.
+    BestEffort,
+    /// Metadata-only: do not read `<id>.html` and leave `tags` empty.
+    Skip,
+}
+
+fn read_published_page_summary_with_mode(
     gxserver_state_dir: &std::path::Path,
     id: &str,
     project_id: &str,
     session_id: &str,
+    tags_mode: TagsReadMode,
 ) -> PublishedPageSummaryRead {
     let record = match super::store::read_record_shared_checked(gxserver_state_dir, id) {
         super::store::RecordRead::Found(record) => record,
@@ -898,8 +907,16 @@ pub(crate) fn read_published_page_summary(
     if project.as_deref() != Some(project_id) || session.as_deref() != Some(session_id) {
         return PublishedPageSummaryRead::NotApplicable;
     }
-    let Some(tags) = super::questions::stored_page_tags_checked(gxserver_state_dir, id) else {
-        return PublishedPageSummaryRead::ReadFailed;
+    let tags = match tags_mode {
+        TagsReadMode::Checked => {
+            let Some(tags) = super::questions::stored_page_tags_checked(gxserver_state_dir, id)
+            else {
+                return PublishedPageSummaryRead::ReadFailed;
+            };
+            tags
+        }
+        TagsReadMode::BestEffort => super::questions::stored_page_tags(gxserver_state_dir, id),
+        TagsReadMode::Skip => Vec::new(),
     };
     let title = record
         .get("title")
@@ -944,6 +961,45 @@ pub(crate) fn read_published_page_summary(
 }
 
 /// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
+/// created from a cover's link), distinguishing transient record/HTML read failures from absent or
+/// non-applicable pages.
+pub(crate) fn read_published_page_summary(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    project_id: &str,
+    session_id: &str,
+) -> PublishedPageSummaryRead {
+    read_published_page_summary_with_mode(
+        gxserver_state_dir,
+        id,
+        project_id,
+        session_id,
+        TagsReadMode::Checked,
+    )
+}
+
+/// JSON-only metadata summary of `id` if it was published by `(project_id, session_id)` without
+/// reading `<id>.html` (`tags` is left empty). Used by metadata-only flows such as scope-bump
+/// review retirement so transient HTML failures cannot skip retiring a stale review.
+pub(crate) fn published_page_metadata(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    project_id: &str,
+    session_id: &str,
+) -> Option<PublishedPageSummary> {
+    match read_published_page_summary_with_mode(
+        gxserver_state_dir,
+        id,
+        project_id,
+        session_id,
+        TagsReadMode::Skip,
+    ) {
+        PublishedPageSummaryRead::Found(summary) => Some(summary),
+        PublishedPageSummaryRead::NotApplicable | PublishedPageSummaryRead::ReadFailed => None,
+    }
+}
+
+/// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
 /// created from a cover's link).
 pub(crate) fn published_page_summary(
     gxserver_state_dir: &std::path::Path,
@@ -951,7 +1007,13 @@ pub(crate) fn published_page_summary(
     project_id: &str,
     session_id: &str,
 ) -> Option<PublishedPageSummary> {
-    match read_published_page_summary(gxserver_state_dir, id, project_id, session_id) {
+    match read_published_page_summary_with_mode(
+        gxserver_state_dir,
+        id,
+        project_id,
+        session_id,
+        TagsReadMode::BestEffort,
+    ) {
         PublishedPageSummaryRead::Found(summary) => Some(summary),
         PublishedPageSummaryRead::NotApplicable | PublishedPageSummaryRead::ReadFailed => None,
     }
