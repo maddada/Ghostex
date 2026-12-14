@@ -9,11 +9,19 @@ use crate::domain::{project_from_row, project_row_from_sql, DomainResult};
 
 const MAX_DATABASES: usize = 4;
 
+/// Project fields omitted when `/api/listProjects` is called with `"slim": true`.
+const SLIM_PROJECT_KEYS: &[&str] = &[
+    "customAgents",
+    "customAgentOrder",
+    "previousSessionHistory",
+];
+
 /// Every project, parsed, as `list_projects` returns them.
 pub(crate) struct ProjectSet {
     pub(crate) projects: Vec<Value>,
     by_id: HashMap<String, usize>,
     list_result: OnceLock<Option<Box<RawValue>>>,
+    slim_list_result: OnceLock<Option<Box<RawValue>>>,
 }
 
 impl ProjectSet {
@@ -40,6 +48,21 @@ impl ProjectSet {
                     projects: &self.projects,
                 })
                 .ok()
+            })
+            .as_deref()
+    }
+
+    /// `/api/listProjects` with `"slim": true`: drops `customAgents`, `customAgentOrder`, and
+    /// `previousSessionHistory` once per `projectsRevision` and serves the cached JSON text.
+    pub(crate) fn slim_list_result(&self) -> Option<&RawValue> {
+        self.slim_list_result
+            .get_or_init(|| {
+                #[derive(serde::Serialize)]
+                struct ListResult {
+                    projects: Vec<Value>,
+                }
+                let projects = self.projects.iter().map(slim_project).collect();
+                serde_json::value::to_raw_value(&ListResult { projects }).ok()
             })
             .as_deref()
     }
@@ -128,6 +151,7 @@ pub(crate) fn cached_projects(db: &Connection, build: bool) -> Option<Arc<Projec
         projects,
         by_id,
         list_result: OnceLock::new(),
+        slim_list_result: OnceLock::new(),
     });
     if let Ok(mut cache) = cache().lock() {
         cache.retain(|entry| entry.database != database);
@@ -147,6 +171,7 @@ pub(crate) fn cached_projects(db: &Connection, build: bool) -> Option<Arc<Projec
 /// projects just read. Both serialize to the same `{"projects":[...]}`.
 pub(crate) enum ListProjectsResult {
     Cached(Arc<ProjectSet>),
+    CachedSlim(Arc<ProjectSet>),
     Read(Vec<Value>),
 }
 
@@ -164,8 +189,32 @@ impl serde::Serialize for ListProjectsResult {
                 }
                 .serialize(serializer),
             },
+            Self::CachedSlim(set) => match set.slim_list_result() {
+                Some(text) => text.serialize(serializer),
+                None => {
+                    let projects: Vec<Value> = set.projects.iter().map(slim_project).collect();
+                    ListResult {
+                        projects: &projects,
+                    }
+                    .serialize(serializer)
+                }
+            },
             Self::Read(projects) => ListResult { projects }.serialize(serializer),
         }
+    }
+}
+
+/// A project object without the bulky keys opt-in `slim: true` callers never read.
+pub(crate) fn slim_project(project: &Value) -> Value {
+    match project {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(key, _)| !SLIM_PROJECT_KEYS.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 

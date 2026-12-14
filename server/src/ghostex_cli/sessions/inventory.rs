@@ -63,7 +63,7 @@ pub fn fetch_live_gxserver_session_list_with_caller(
     flags: &Flags,
     only: Option<&[(String, String)]>,
 ) -> CliResult<(Value, Option<(String, String)>)> {
-    let projects_response = call_gxserver_rpc("/api/listProjects", &json!({}), flags)?;
+    let projects_response = call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags)?;
     let recent_projects_response = call_gxserver_rpc("/api/listRecentProjects", &json!({}), flags)?;
     /*
      * CDXC:StateSync 2026-09-01:
@@ -117,7 +117,8 @@ pub fn fetch_selector_candidates(selector: &str, flags: &Flags) -> Option<Vec<Va
         .get("sessions")
         .and_then(Value::as_array)
         .filter(|rows| !rows.is_empty())?;
-    let projects_response = call_gxserver_rpc("/api/listProjects", &json!({}), flags).ok()?;
+    let projects_response =
+        call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags).ok()?;
     let sessions_response = json!({ "sessions": rows, "requestId": found.get("requestId") });
     let result =
         cli_session_list_from(flags, &projects_response, None, &sessions_response, None).ok()?;

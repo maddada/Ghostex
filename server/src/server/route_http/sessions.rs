@@ -724,14 +724,21 @@ pub(super) async fn route_sessions_http(
                 let sessions = if sessions_changed { list()? } else { sessions };
                 let slim = slim_payloads::wants(params, "slim");
                 let icon_refs = slim_payloads::wants(params, "iconRefs");
-                read_presentation_snapshot_in_sequence(&state, db, server_id, sessions).map(
-                    |snapshot| {
-                        let mut result = json!({ "snapshot": snapshot });
-                        // Opt-in trims for the CLI inventory (slim_payloads.rs).
-                        slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
-                        result
-                    },
-                )
+                let snapshot = if only_sessions.is_none() {
+                    let cached = read_cached_full_presentation_snapshot_in_sequence(
+                        &state,
+                        db,
+                        server_id,
+                        Some(sessions),
+                    )?;
+                    (*cached.snapshot(false)).clone()
+                } else {
+                    read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)?
+                };
+                let mut result = json!({ "snapshot": snapshot });
+                // Opt-in trims for the CLI inventory (slim_payloads.rs).
+                slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
+                Ok(result)
             },
         ),
         // A board card's Mark done on a thread here resolves it as Mark Thread Done does (the chat's

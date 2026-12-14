@@ -148,7 +148,13 @@ pub(super) async fn route_projects_http(
             endpoint.path,
             request_id,
             &body_json,
-            |repository, _, _, _| repository.list_projects_result(),
+            |repository, _, params, _| {
+                if slim_payloads::wants(params, "slim") {
+                    repository.list_projects_slim_result()
+                } else {
+                    repository.list_projects_result()
+                }
+            },
         ),
         "/api/listRecentProjects" => handle_domain_http(
             &state,

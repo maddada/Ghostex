@@ -825,6 +825,12 @@ pub async fn run_gxserver_foreground(
     );
     shutdown_bounds::stop_session_watchers_on_shutdown(&state);
     startup_gate.open();
+    {
+        let warm_state = state.clone();
+        tokio::task::spawn_blocking(move || {
+            warm_presentation_snapshot_cache(&warm_state);
+        });
+    }
     if !tailcat_started_pre_gate {
         let tailcat_paths = paths.clone();
         let tailcat_runtime = state.tailcat_runtime.clone();

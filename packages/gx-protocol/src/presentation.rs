@@ -5,6 +5,8 @@
 //! the delayed-send trio) and clear themselves by being absent from the next whole-object upsert.
 //! A store must therefore replace a session, never merge into it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -57,6 +59,11 @@ pub struct PresentationSnapshot {
     /// none is on and on an older daemon; read entry by entry (`ChatExtensions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_extensions: Option<crate::chat_extension::ChatExtensions>,
+    /// Deduplicated map of `discoveredIconRef` -> `discoveredIconDataUrl`, sent only when a
+    /// WebSocket client opts in (`iconRefs=1` or `iconRefs: true` on `subscribePresentation`).
+    /// Absent on legacy responses and older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icons_by_ref: Option<BTreeMap<String, String>>,
 }
 
 impl PresentationSnapshot {
@@ -377,6 +384,9 @@ pub struct PresentationProject {
     pub git_repository_root_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovered_icon_data_url: Option<String>,
+    /// Content ref into `PresentationSnapshot::icons_by_ref` when `iconRefs` was opted in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovered_icon_ref: Option<String>,
     /// Copied verbatim from the domain row; kept loose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<Value>,

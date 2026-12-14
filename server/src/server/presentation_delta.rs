@@ -210,6 +210,83 @@ pub(crate) fn read_presentation_snapshot_in_sequence(
     Ok(snapshot)
 }
 
+/// Reads a full presentation snapshot from the in-memory revision cache or builds and caches it.
+///
+/// Caller MUST hold `lock_presentation_event_sequence(state)` across this call (and, for
+/// WebSocket delivery, until the frame is enqueued) so revision and broadcast order stay aligned.
+pub(crate) fn read_or_build_cached_full_presentation_snapshot_locked(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    sessions: Option<Vec<Value>>,
+) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
+    let auto_settle_after_days = session_lifecycle::read_sweep_auto_settle_after_days(&state.paths);
+    let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
+    let sidebar_spaces_enabled = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
+    let revision = crate::presentation::read_presentation_revision(db)?;
+    let cache_key = crate::presentation::presentation_snapshot_cache_key(
+        db,
+        server_id,
+        revision,
+        auto_settle_after_days,
+        sidebar_v2_selected,
+        sidebar_spaces_enabled,
+        state.event_hub.change_count(),
+    );
+    if let Some(cached) = cache_key
+        .as_ref()
+        .and_then(crate::presentation::get_cached_presentation_snapshot)
+    {
+        return Ok(cached);
+    }
+    let sessions = match sessions {
+        Some(sessions) => sessions,
+        None => DomainRepository::new(db, server_id).list_presentation_sessions()?,
+    };
+    let mut snapshot = read_presentation_snapshot(
+        db,
+        server_id,
+        auto_settle_after_days,
+        sidebar_v2_selected,
+        sidebar_spaces_enabled,
+        sessions,
+    )?;
+    crate::extensions::ext_api::insert_extension_panels_presentation_payload(&mut snapshot, state);
+    crate::extensions::script::service::insert_chat_extensions_presentation_payload(
+        &mut snapshot,
+        state,
+    );
+    let cached = match cache_key {
+        Some(key) => crate::presentation::put_cached_presentation_snapshot(key, snapshot),
+        None => Arc::new(crate::presentation::CachedPresentationSnapshot::new(
+            snapshot,
+        )),
+    };
+    Ok(cached)
+}
+
+pub(crate) fn read_cached_full_presentation_snapshot_in_sequence(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    sessions: Option<Vec<Value>>,
+) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    read_or_build_cached_full_presentation_snapshot_locked(state, db, server_id, sessions)
+}
+
+pub(crate) fn warm_presentation_snapshot_cache(state: &AppState) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let _ = read_cached_full_presentation_snapshot_in_sequence(
+        state,
+        &db,
+        state.metadata.server_id.as_str(),
+        None,
+    );
+}
+
 pub(crate) fn schedule_stale_activity_presentation_refresh(
     state: &AppState,
     session: &Value,

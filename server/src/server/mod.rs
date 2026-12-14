@@ -278,6 +278,7 @@ pub(crate) use project_picker::{
     note_recent_location, registered_project_paths,
 };
 use route_http::*;
+pub(crate) use route_http::deduplicate_snapshot_icons;
 pub(crate) use session_remove::remove_session_row;
 pub(crate) use session_repair_gate::run_due_repair_passes;
 pub(crate) use session_state_sync::*;

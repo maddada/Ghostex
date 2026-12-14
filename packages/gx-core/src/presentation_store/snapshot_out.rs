@@ -249,6 +249,7 @@ impl MachinePresentation {
             custom_session_tags: self.side_state().custom_session_tags.clone(),
             extension_panels: self.side_state().extension_panels.clone(),
             chat_extensions: self.side_state().chat_extensions.clone(),
+            icons_by_ref: None,
         })
     }
 }
