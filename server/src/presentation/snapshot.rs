@@ -399,6 +399,108 @@ pub fn read_presentation_snapshot(
     Ok(snapshot)
 }
 
+/// Narrow projection for `onlySessions` callers that opt into `sessionsOnly: true` (such as
+/// remote coordinator polling every 3s): projects only the named session rows and skips
+/// projecting hundreds of unrelated projects, folder mount checks, groups, spaces, collections,
+/// workspaces, and extension payloads. Every returned session row matches the full snapshot.
+pub fn read_sessions_only_presentation_snapshot(
+    db: &Connection,
+    server_id: &str,
+    sidebar_v2_selected: bool,
+    sessions: Vec<Value>,
+) -> Result<Value, DomainStateError> {
+    let repository = DomainRepository::new(db, server_id);
+    let revision = read_presentation_revision(db)?;
+    let generated_at = now_iso();
+    if sessions.is_empty() {
+        return Ok(json!({
+            "capabilities": presentation_capabilities(sidebar_v2_selected),
+            "generatedAt": generated_at,
+            "groups": [],
+            "projects": [],
+            "revision": revision,
+            "sessions": [],
+        }));
+    }
+    let families = read_session_fork_families(db, server_id)?;
+    let attention_event_ids = stored_attention_event_ids(&sessions);
+    let mut background_sessions = std::collections::HashSet::new();
+    let mut snapshot = repository.with_projects(|projects| {
+        let mut sessions_by_project: HashMap<Option<String>, Vec<Value>> = HashMap::new();
+        for session in sessions {
+            sessions_by_project
+                .entry(string_field(&session, "projectId"))
+                .or_default()
+                .push(session);
+        }
+        let mut needed_projects: Vec<(String, &Value)> = projects
+            .iter()
+            .filter(|project| should_include_presentation_project(project))
+            .filter(|project| {
+                project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| sessions_by_project.contains_key(&Some(id.to_string())))
+            })
+            .map(|project| (project_sort_key(project), project))
+            .collect();
+        needed_projects.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut presentation_sessions = Vec::new();
+        for (_, project) in needed_projects {
+            let project_id = string_field(project, "projectId").unwrap_or_default();
+            let group_id = default_group_id(&project_id);
+            let is_supervisor = crate::autopilot::is_supervisor_project(project);
+            let mut project_sessions = sessions_by_project
+                .remove(&Some(project_id.clone()))
+                .unwrap_or_default();
+            for session in &project_sessions {
+                if crate::worker_alerts::is_background_session_in_project(is_supervisor, session) {
+                    if let Some(session_id) = session.get("sessionId").and_then(Value::as_str) {
+                        background_sessions.insert((project_id.clone(), session_id.to_string()));
+                    }
+                }
+            }
+            project_sessions = select_presentation_sessions(project_sessions);
+            project_sessions.sort_by_cached_key(session_sort_key);
+            for session in project_sessions {
+                let mut presentation_session =
+                    project_presentation_session(project, &group_id, &session, &generated_at);
+                if let (Some(output), Some(session_id)) = (
+                    presentation_session.as_object_mut(),
+                    string_field(&session, "sessionId"),
+                ) {
+                    families.insert_fork_fields(&session_id, output);
+                }
+                presentation_sessions.push(presentation_session);
+            }
+        }
+        json!({
+            "capabilities": presentation_capabilities(sidebar_v2_selected),
+            "generatedAt": generated_at,
+            "groups": [],
+            "projects": [],
+            "revision": revision,
+            "sessions": presentation_sessions,
+        })
+    })?;
+    insert_attention_notification_ids_presentation_payload(
+        &mut snapshot,
+        db,
+        &attention_event_ids,
+    )?;
+    insert_delayed_send_presentation_payload(db, &mut snapshot)?;
+    crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
+    crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
+    crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
+    crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
+    insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
+    insert_session_chat_queue_presentation_payload(&mut snapshot, db);
+    insert_session_chat_draft_presentation_payload(&mut snapshot, db);
+    insert_session_agent_note_presentation_payload(&mut snapshot, db);
+    insert_stashed_prompt_counts_presentation_payload(&mut snapshot, db);
+    Ok(snapshot)
+}
+
 pub fn list_previous_sessions(
     db: &Connection,
     server_id: &str,

@@ -14,6 +14,12 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Short TTL for kernel mount-table snapshots so projecting hundreds of projects in a presentation
+/// snapshot shares one `getmntinfo`/`/proc/self/mounts` read instead of repeating it per project.
+const MOUNTS_CACHE_TTL: Duration = Duration::from_secs(5);
 
 /// How the watch may treat one project's folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +43,23 @@ pub(crate) struct Mount {
 }
 
 /// The mount table, or `None` where it can't be read without touching a file system.
-pub(crate) fn mounts() -> Option<Vec<Mount>> {
-    platform_mounts()
+/// Memoized for [`MOUNTS_CACHE_TTL`] so snapshots projecting hundreds of projects do not repeat
+/// `getmntinfo` / `/proc/self/mounts` once per project.
+pub(crate) fn mounts() -> Option<Arc<[Mount]>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Option<Arc<[Mount]>>)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(guard) = cache.lock() {
+        if let Some((at, cached)) = guard.as_ref() {
+            if at.elapsed() < MOUNTS_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+    let fresh = platform_mounts().map(Arc::<[Mount]>::from);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
 }
 
 #[cfg(target_os = "macos")]

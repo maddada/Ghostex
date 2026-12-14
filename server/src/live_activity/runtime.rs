@@ -432,11 +432,12 @@ fn registered_phones(shared: &Shared) -> Option<Vec<LiveActivityPhone>> {
 fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), String> {
     let db = open_gxserver_database(&shared.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, shared.server_id.as_str());
-    let projects = repository.list_projects().map_err(|error| error.message)?;
     let sessions = repository
         .list_sessions_excluding_stopped(None)
         .map_err(|error| error.message)?;
-    Ok(rows_of(&projects, &sessions, now))
+    repository
+        .with_projects(|projects| rows_of(projects, &sessions, now))
+        .map_err(|error| error.message)
 }
 
 /// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone

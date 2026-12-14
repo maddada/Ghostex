@@ -209,21 +209,23 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
     let now = chrono::Utc::now();
     let now_ms = now.timestamp_millis();
     let now_iso = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let projects = repository.list_projects()?;
-    let mut parked = Vec::new();
-    for session in repository.list_sessions_excluding_stopped(None)? {
-        if parked.len() >= MAX_PARKED_PER_PASS {
-            break;
-        }
-        let (Some(project_id), Some(session_id)) = (
-            session.get("projectId").and_then(Value::as_str),
-            session.get("sessionId").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let project = projects
+    let parked = repository.try_with_projects(|projects| {
+        let projects_by_id: std::collections::HashMap<&str, &Value> = projects
             .iter()
-            .find(|project| project.get("projectId").and_then(Value::as_str) == Some(project_id));
+            .filter_map(|project| Some((project.get("projectId")?.as_str()?, project)))
+            .collect();
+        let mut parked = Vec::new();
+        for session in repository.list_sessions_excluding_stopped(None)? {
+            if parked.len() >= MAX_PARKED_PER_PASS {
+                break;
+            }
+            let (Some(project_id), Some(session_id)) = (
+                session.get("projectId").and_then(Value::as_str),
+                session.get("sessionId").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let project = projects_by_id.get(project_id).copied();
         let merged = match rules.on_merge {
             true => merged_pull_request(project, &session),
             false => None,
@@ -270,6 +272,8 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
         let asleep = session.get("lifecycleState").and_then(Value::as_str) == Some("sleeping");
         parked.push((project_id.to_string(), session_id.to_string(), asleep));
     }
+    Ok(parked)
+    })?;
     drop(repository);
     drop(db);
     if sleep_when_parking {

@@ -210,6 +210,22 @@ pub(crate) fn read_presentation_snapshot_in_sequence(
     Ok(snapshot)
 }
 
+pub(crate) fn read_sessions_only_presentation_snapshot_in_sequence(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    sessions: Vec<Value>,
+) -> std::result::Result<Value, DomainStateError> {
+    let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    crate::presentation::read_sessions_only_presentation_snapshot(
+        db,
+        server_id,
+        sidebar_v2_selected,
+        sessions,
+    )
+}
+
 /// Reads SQLite's `PRAGMA data_version` so callers can prove no other connection committed between
 /// a pre-sequencer session read and acquiring `presentation_event_sequence`.
 pub(crate) fn read_db_data_version(db: &rusqlite::Connection) -> Option<i64> {

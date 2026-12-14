@@ -248,11 +248,14 @@ fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
     let rows = {
         let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let projects = repository.list_projects().map_err(|error| error.message)?;
         let sessions = repository
             .list_sessions_excluding_stopped(None)
             .map_err(|error| error.message)?;
-        crate::live_activity::runtime::rows_only_of(&projects, &sessions, now)
+        repository
+            .with_projects(|projects| {
+                crate::live_activity::runtime::rows_only_of(projects, &sessions, now)
+            })
+            .map_err(|error| error.message)?
     };
     let here = grouped(&rows);
     if let Ok(mut cache) = HERE_CACHE.lock() {

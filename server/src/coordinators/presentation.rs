@@ -71,12 +71,66 @@ fn session_key(session: &Value) -> SessionKey {
     (text("projectId"), text("sessionId"))
 }
 
+/// Max session count where targeted per-session SQLite lookups beat scanning every coordinator and
+/// resolved thread row (`onlySessions` reads from remote coordinators).
+const TARGETED_COORDINATOR_LOOKUP_LIMIT: usize = 16;
+
 /// Adds the coordinator fields to every session of a presentation snapshot.
 pub fn insert_coordinator_presentation_payload(
     snapshot: &mut Value,
     db: &Connection,
     repository: &DomainRepository<'_>,
 ) {
+    let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if sessions.is_empty() {
+        return;
+    }
+    if sessions.len() <= TARGETED_COORDINATOR_LOOKUP_LIMIT {
+        let generated_at = now_iso();
+        let mut chief: Option<Option<SessionKey>> = None;
+        for session in sessions {
+            let key = session_key(session);
+            let is_coordinator = read_coordinator(db, &key.0, &key.1)
+                .ok()
+                .flatten()
+                .is_some();
+            let thread = read_thread(db, &key.0, &key.1).ok().flatten();
+            if !is_coordinator && thread.is_none() {
+                continue;
+            }
+            let raw = thread
+                .as_ref()
+                .and_then(|_| repository.get_session(&key.0, &key.1).ok().flatten());
+            let chief_key = chief
+                .get_or_insert_with(|| crate::chief::read_record(db).map(|record| record.key()));
+            let is_main = is_coordinator
+                && super::main_coordinator::main_coordinator_of(db, repository, &key.0)
+                    .is_some_and(|main| main.1 == key.1);
+            insert_fields(
+                session,
+                is_coordinator,
+                chief_key.as_ref() == Some(&key),
+                is_main,
+                thread.as_ref().map(|thread| (thread, raw.as_ref())),
+                &generated_at,
+            );
+            if is_coordinator {
+                super::remote_threads::insert_coordinator_remote_threads(session, db, &key);
+                if super::v2_rollout::is_v1_silenced(db, &key) {
+                    silence_presentation_coordinator(session);
+                } else {
+                    add_coordinator_unsnoozed_asks(
+                        session,
+                        super::work::open_unsnoozed_ask_count(db, &key),
+                    );
+                    set_session_coordinator_turn_needs_you(session, db, &key);
+                }
+            }
+        }
+        return;
+    }
     let Ok(coordinators) = list_coordinators(db) else {
         return;
     };
@@ -107,9 +161,6 @@ pub fn insert_coordinator_presentation_payload(
     let chief = crate::chief::read_record(db).map(|record| record.key());
     let mains = super::main_coordinator::main_coordinators(db, repository);
     let unsnoozed_asks = super::work::open_unsnoozed_ask_counts(db);
-    let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
-        return;
-    };
     for session in sessions {
         let key = session_key(session);
         let thread = threads.get(&(key.0.as_str(), key.1.as_str())).copied();

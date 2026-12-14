@@ -642,7 +642,7 @@ fn tick_computer(
         remote_rpc(
             computer,
             "/api/readPresentationSnapshot",
-            json!({ "onlySessions": only_sessions }),
+            json!({ "onlySessions": only_sessions, "sessionsOnly": true }),
         )
     });
     let Ok(db) = open_gxserver_database(&state.paths) else {

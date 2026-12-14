@@ -782,8 +782,14 @@ pub(super) async fn route_sessions_http(
                 } else {
                     sessions
                 };
-                let snapshot =
-                    read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)?;
+                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
+                let snapshot = if sessions_only {
+                    read_sessions_only_presentation_snapshot_in_sequence(
+                        &state, db, server_id, sessions,
+                    )?
+                } else {
+                    read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)?
+                };
                 let mut result = json!({ "snapshot": snapshot });
                 // Opt-in trims for the CLI inventory (slim_payloads.rs).
                 slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
