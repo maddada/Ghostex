@@ -1410,6 +1410,14 @@ impl GhostexGpuiApp {
                 let icon = icon.filter(|_| !badge);
                 let disabled = item["disabled"] == true;
                 let heading = item["heading"] == true;
+                // A menu's main action (a computer tile's Open screen, machines.rs) is filled in
+                // the menu's text colour with its words and icon in the menu's own colour.
+                let primary = item["primary"] == true;
+                let primary_ink = gpui::Hsla {
+                    a: 1.0,
+                    ..background
+                };
+                let icon_color = if primary { primary_ink } else { icon_color };
                 let selected = panel.selected == Some(item_index);
                 // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, selectors.rs)
                 // rests on the hover fill. The pointer and the keyboard cursor lay a second coat of
@@ -1485,6 +1493,14 @@ impl GhostexGpuiApp {
                         .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
                         .when(disabled, |row| row.opacity(0.42))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
+                        .when(primary, |row| {
+                            let fill = foreground;
+                            row.bg(fill)
+                                .text_color(primary_ink)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .when(selected || current, |row| row.opacity(0.9))
+                                .when(!disabled, |row| row.hover(move |row| row.bg(gpui::Hsla { a: 0.88, ..fill })))
+                        })
                         .when(item["danger"] == true, |row| {
                             row.text_color(chrome_color(0xff7b72, 0xd32f2f))
                         })

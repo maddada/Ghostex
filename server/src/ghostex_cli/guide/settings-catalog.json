@@ -11576,7 +11576,7 @@
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts-screen-sharing",
-      "sectionTitle": "Screen sharing",
+      "sectionTitle": "Screenshot privacy",
       "type": "boolean",
       "default": false,
       "agentWritable": false
@@ -11588,7 +11588,7 @@
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts-screen-sharing",
-      "sectionTitle": "Screen sharing",
+      "sectionTitle": "Screenshot privacy",
       "type": "boolean",
       "default": false,
       "agentWritable": true

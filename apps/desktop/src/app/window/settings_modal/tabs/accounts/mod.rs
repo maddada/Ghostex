@@ -796,7 +796,7 @@ impl AccountsTab {
         self.pane.clone().filter(exists)
     }
 
-    /// CDXC:Settings 2026-12-12 DECISION: the approved Privacy page shows Screen sharing
+    /// CDXC:Settings 2026-12-12 DECISION: the approved Privacy page shows Screenshot privacy (named Screen sharing until 2026-12-14, Q1563)
     /// directly below What Ghostex reads, superseding the 2026-11-27 power-user fold here.
     fn render_screen_sharing_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
@@ -851,7 +851,8 @@ impl AccountsTab {
                 cx,
             ),
         ];
-        settings_section(&p, "Screen sharing", None, None, rows).map(IntoElement::into_any_element)
+        settings_section(&p, "Screenshot privacy", None, None, rows)
+            .map(IntoElement::into_any_element)
     }
 
     /// `None` when it has no rows (accounts read, nothing to set up): an empty block only left a gap
@@ -1005,7 +1006,7 @@ impl Render for AccountsTab {
                     "outside ghostex",
                     "what ghostex reads",
                     "sign-ins",
-                    "screen sharing",
+                    "screenshot privacy",
                 ]
                 .iter()
                 .any(|word| query.contains(word))

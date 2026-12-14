@@ -107,6 +107,8 @@ pub(crate) const SIDEBAR_MENU_TWO_LINE_ROW_HEIGHT: f32 = 44.0;
 /// A row the menu points out with a note of up to two lines under its label (`callout`, the
 /// feedback bar's dismissal: native_sidebar/feedback_bar.rs).
 pub(crate) const SIDEBAR_MENU_CALLOUT_ROW_HEIGHT: f32 = 64.0;
+/// A menu's main action, drawn filled (`primary`, a computer tile's card: native_sidebar/machines.rs).
+pub(crate) const SIDEBAR_MENU_PRIMARY_ROW_HEIGHT: f32 = 40.0;
 pub(crate) const SIDEBAR_MENU_HEADING_HEIGHT: f32 = 24.0;
 pub(crate) const SIDEBAR_MENU_SEPARATOR_HEIGHT: f32 = 13.0;
 /// The narrowest a quick row's button gets, before the zoom (gx-core's quick_fit.rs decides
@@ -365,6 +367,8 @@ impl SidebarMenuPanel {
             SIDEBAR_MENU_HEADING_HEIGHT
         } else if item["callout"] == true {
             SIDEBAR_MENU_CALLOUT_ROW_HEIGHT
+        } else if item["primary"] == true {
+            SIDEBAR_MENU_PRIMARY_ROW_HEIGHT
         } else if (self.search.is_some() || item["twoLineRow"] == true)
             && item["detail"]
                 .as_str()

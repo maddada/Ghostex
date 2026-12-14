@@ -4877,7 +4877,7 @@ When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
 resume when you open them.
 
-Hide emails in Settings > Accounts > Privacy > Screen sharing keeps the first and last characters before
+Hide emails in Settings > Accounts > Privacy > Screenshot privacy keeps the first and last characters before
 `@` and shows the same `•••••.•••` for every domain, with no blur effect.
 It also masks email addresses in the status
 line below the chat box, the context meter's More details popover, and the
@@ -4885,7 +4885,7 @@ Context details dialog previews and hover text. It also covers account choices
 and selected dropdown values, account setup and reconnect fields, and account
 errors and recovery messages in Settings, launchers, and the account usage popup.
 
-Screenshot mode (Settings > Accounts > Privacy > Screen sharing, or Toggle Screenshot Mode in the command
+Screenshot mode (Settings > Accounts > Privacy > Screenshot privacy, or Toggle Screenshot Mode in the command
 palette, where you can also give it a hotkey) hides what is private before a
 screenshot or a screen share: it masks every email the way Hide emails does,
 calls each account "Account" and its number instead of its name, hides the
@@ -8023,7 +8023,7 @@ agents, a connection from either side is enough.
   This computer (its name, set by the system, its icon and SSH access,
   with the macOS, Windows or Linux steps to turn SSH on by hand), Tailscale
   (another way in for tailnets; its code sits behind a click-to-show QR with
-  Copy as text), Screen sharing and Advanced (Relay, ports, allowed keys, the pairing address,
+  Copy as text), Remote screen and Advanced (Relay, ports, allowed keys, the pairing address,
   raw status; listed on Experience > Advanced, or while the relay is not Ghostex's own). The page reopens with the row you left open.
   The phone's own camera can scan the code too: the QR is a ghostex.dev link,
   so with an up-to-date Ghostex app installed the camera opens the app straight
@@ -8258,7 +8258,7 @@ agents, a connection from either side is enough.
   or on a phone.
   Devices brings connection checks and controls together. Overview shows the
   graph, and the tabs beside it (Pairing & access, Saved computers, This
-  computer, Tailscale, Screen sharing, Advanced) hold the settings. Add
+  computer, Tailscale, Remote screen, Advanced) hold the settings. Add
   computer and Check all are at the top. Choose a computer to open its
   screen, edit it or remove it. Remove asks first.
   It forgets the outgoing connection here, even if the computer is offline.
@@ -8283,7 +8283,7 @@ agents, a connection from either side is enough.
   show fewer reports than the desktop. Use the desktop or a paired phone.
   Review missing connections shows confirmed gaps without pairing anything.
   Display options > Show suggestions changes only the hint in this view.
-  Screen sharing and Agent access have separate permissions. The info
+  Remote screen and Agent access have separate permissions. The info
   button explains the arrows. Connection details shows checks for the
   selection. Copy check results leaves out names, addresses and keys.
   Each computer checks its own services and eligible saved tunnels. A port
@@ -8869,16 +8869,20 @@ stays off until you turn it on there. Both computers need a Ghostex new enough
 to have Turn on.
 
 To open another computer's screen, that computer must be connected and have
-Remote screen on. Then Open Screen shows when you right-click its tab in the
-sidebar, as Open screen in its dialog in Settings > Devices, and as "Open <name>
-Screen" in Quick Access; the screen opens in its own window. The first time a
+Remote screen on. With Settings > Sidebar > Computers set to A tab each, click
+its tile in the sidebar while you are on it: its card
+opens with Open screen on top (Turn on Remote screen while it is off there, and
+the tile's tooltip says "screen available" while it is on). Open screen is also
+first when you right-click the tile, in its dialog in Settings > Devices, and
+"Open screen: <name>" in Quick Access; the screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a
 minute). While the computer you view is locked, its window says so above the
 screen until someone unlocks it. While someone views this computer, a thin bar across the top of the
 Ghostex window says "Your screen is shared with" the device, with Stop
 sharing, which ends it for every viewer at once. Turning Remote screen off also
-stops sharing. On the phone, open a computer's page and tap Open screen.
+stops sharing. On the phone, tap the computer you are on in the computer strip for its card
+with Open screen, or open a computer's page and tap Open screen.
 
 Related settings and commands: `remoteScreenEnabled`, `remoteScreenFileTransfer`,
 `remoteScreenAgentAccess`; `ghostex screen enable|disable [--computer <name>]`,

@@ -175,9 +175,9 @@ fn stop_command(args: &[String]) -> CliResult<()> {
         .and_then(Value::as_bool)
         .unwrap_or(false)
     {
-        println!("Stopped screen sharing.");
+        println!("Stopped sharing this screen.");
     } else {
-        println!("Screen sharing was not running.");
+        println!("This screen was not being shared.");
     }
     Ok(())
 }
