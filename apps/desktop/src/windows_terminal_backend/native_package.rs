@@ -1,14 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::Read,
-    os::windows::ffi::OsStrExt,
-    path::Path,
-    sync::Mutex,
-    time::UNIX_EPOCH,
-};
+use std::{fs, io::Read, os::windows::ffi::OsStrExt, path::Path, sync::Mutex, time::UNIX_EPOCH};
 use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
 
 static REFRESH_LOCK: Mutex<()> = Mutex::new(());
@@ -145,7 +138,11 @@ fn fast_path_matches(
     let Some(build_identity) = identity["buildIdentity"].as_str() else {
         return false;
     };
-    if fs::read(package.join("build-identity.json")).ok().as_deref() != Some(identity_bytes) {
+    if fs::read(package.join("build-identity.json"))
+        .ok()
+        .as_deref()
+        != Some(identity_bytes)
+    {
         return false;
     }
     let Some(current) = current_refresh_stamp(resources, package, build_identity) else {
