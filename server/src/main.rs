@@ -63,7 +63,7 @@ fn main() {
             .clamp(4, 8);
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(workers)
-            .max_blocking_threads(32)
+            .max_blocking_threads(64)
             .thread_keep_alive(std::time::Duration::from_secs(30))
             .enable_all()
             .build()

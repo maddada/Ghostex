@@ -839,7 +839,6 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
             state,
             &db,
             &state.metadata.server_id,
-            None,
         ) else {
             return true;
         };

@@ -82,12 +82,12 @@ fn dirty_signal() -> &'static (Mutex<u64>, Condvar) {
 }
 
 pub(crate) fn notify_dirty() {
-    let next = DIRTY_GEN.fetch_add(1, Ordering::AcqRel) + 1;
     let (lock, cv) = dirty_signal();
-    if let Ok(mut guard) = lock.lock() {
-        *guard = next;
-        cv.notify_one();
-    }
+    let mut guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let next = *guard + 1;
+    *guard = next;
+    DIRTY_GEN.store(next, Ordering::Release);
+    cv.notify_one();
 }
 
 pub(super) fn dirty_generation() -> u64 {
@@ -97,7 +97,7 @@ pub(super) fn dirty_generation() -> u64 {
 pub(super) fn wait_dirty(seen_gen: u64, timeout: Duration) -> u64 {
     let (lock, cv) = dirty_signal();
     let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if *guard != seen_gen {
+    if *guard > seen_gen {
         return *guard;
     }
     let (guard, _) = cv

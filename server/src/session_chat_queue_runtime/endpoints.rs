@@ -40,7 +40,9 @@ pub(crate) async fn handle_session_chat_queue_http(
                     "/api/readSessionChatQueue",
                     &params,
                 )
-            }) {
+            })
+            .await
+            {
                 Ok(result) => routed_json(
                     Some(endpoint_path),
                     StatusCode::OK,
@@ -92,7 +94,9 @@ pub(crate) async fn handle_session_chat_queue_http(
             &endpoint_path,
             &params,
         )
-    }) {
+    })
+    .await
+    {
         Ok(result) => {
             /*
             Every mutation restates the queue to the session's other followers,
@@ -106,7 +110,8 @@ pub(crate) async fn handle_session_chat_queue_http(
                         &result.project_id,
                         &result.session_id,
                     )
-                });
+                })
+                .await;
             }
             // Retry on a row of a sleeping session wakes it (CDXC:SessionChat 2026-10-29 in
             // session_chat_send_wake.rs).

@@ -803,25 +803,13 @@ fn zmx_endpoint_error_message(error: ZmxEndpointError) -> String {
     }
 }
 
-/// Ends every live session daemon named for this gxserver that no session row owns, before any client can attach. Runs beside the wire-generation pass at startup.
+/// Ends every live session daemon named for this gxserver that no session row owns, before any client can attach. Runs beside the wire-generation pass at startup, reusing a pre-read live daemon name set when startup already queried `zmx list`.
 ///
 /// CDXC:Resources 2026-10-24 WHY:
 /// The user's rule is "we shouldn't have orphaned ones" (`resource_session_owners`). A daemon whose row is gone (a create the previous gxserver died in the middle of, or a row removed while gxserver was down) was never ended: nothing restores it and nothing lists it but Resources, so it kept its agent, its endpoint record and, on Windows, its `windows-sessions` lock forever, and the reporter of GitHub #289 had to end them by hand. Only daemons with this server's name prefix are touched, a name counts as owned when it is a row's derived name, its stored `zmxName` or its provider state's `zmxName`, and the pass reads the live list once, so a row that exists is never ended.
 ///
 /// CDXC:ServerDaemon 2026-11-10 WHY:
 /// The default socket folder is shared with `cargo xtask start --isolated` variants (GHOSTEX_HOME without ZMX_DIR), and server ids (360 of them) can collide, so a name with this server's prefix does not prove the daemon is this server's. On unix a daemon is ended only when the `GHOSTEX_GXSERVER_AUTH_TOKEN_FILE` it was started with is this server's token file, only that verified pid is signalled, and anything unproven is kept and logged. gxserver never removes the socket of a daemon it ended: zmx unlinks its own socket when SIGTERM ends it (`daemonLoop` exit in .dependencies/zmx/src/loop.zig), and `zmx list` deletes a socket that refuses connections (`get_session_entries` in .dependencies/zmx/src/util.zig), so a SIGKILLed daemon's leftover goes at the next listing. An unlink here, guarded by a connect probe, could still remove a same-named daemon's socket bound between the probe and the unlink, and a blocking connect could stall startup.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn end_unowned_zmx_session_daemons(
-    repository: &DomainRepository<'_>,
-    logger: &GxserverLogger,
-    server_id: &str,
-    auth_token_file: &std::path::Path,
-) {
-    end_unowned_zmx_session_daemons_with_live(repository, logger, server_id, auth_token_file, None);
-}
-
-/// Same as [`end_unowned_zmx_session_daemons`], reusing a pre-read live daemon name set when
-/// startup already queried `zmx list`.
 pub(crate) fn end_unowned_zmx_session_daemons_with_live(
     repository: &DomainRepository<'_>,
     logger: &GxserverLogger,

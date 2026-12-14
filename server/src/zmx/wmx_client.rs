@@ -162,24 +162,45 @@ pub(super) fn endpoint_owner_alive(directory: &Path, name: &str) -> bool {
     endpoint_owner_pid(directory, name).is_some()
 }
 
-/// Removes a confirmed-dead `.json` record (and its unlocked `.lock` sibling) after re-verifying
-/// that no newly started host replaced it or acquired the lock in the meantime.
+/// Removes a confirmed-dead `.json` record (and its unlocked `.lock` sibling) while holding both
+/// the per-session in-process start gate and the session's exclusive OS `.lock` file across
+/// validation and removal, so no newly starting `wmx` host can publish a replacement `.json`
+/// between re-verification and `remove_file`.
 fn prune_dead_endpoint_files(json_path: &Path, dead_pid: u32, dead_token: &str) {
-    let lock_path = json_path.with_extension("lock");
-    if lock_held_at(&lock_path) {
+    let Some(key_hex) = json_path.file_stem().and_then(|stem| stem.to_str()) else {
         return;
-    }
-    if let Ok(bytes) = fs::read(json_path) {
-        if let Ok(current) = serde_json::from_slice::<Endpoint>(&bytes) {
-            if current.pid == Some(dead_pid)
-                && current.token == dead_token
-                && !lock_held_at(&lock_path)
-            {
-                let _ = fs::remove_file(json_path);
-            }
+    };
+    let lock_path = json_path.with_extension("lock");
+    let _ = super::launch::with_wmx_session_gate(key_hex, || {
+        let Ok(lock_file) = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+        else {
+            return;
+        };
+        if lock_file.try_lock().is_err() {
+            return;
         }
-    }
-    try_remove_unlocked_lock(&lock_path);
+        let still_dead = fs::read(json_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Endpoint>(&bytes).ok())
+            .is_some_and(|current| {
+                current.pid == Some(dead_pid)
+                    && current.token == dead_token
+                    && !endpoint_pid_alive(json_path, dead_pid)
+            });
+        if still_dead {
+            let _ = fs::remove_file(json_path);
+        }
+        let json_gone = !json_path.exists();
+        drop(lock_file);
+        if json_gone {
+            try_remove_unlocked_lock(&lock_path);
+        }
+    });
 }
 
 fn try_remove_unlocked_lock(lock_path: &Path) -> bool {
@@ -196,7 +217,9 @@ fn try_remove_unlocked_lock(lock_path: &Path) -> bool {
 }
 
 /// Prunes stale `.json` records whose host lock is free and PID is dead, plus orphaned unlocked
-/// `.lock` files with no `.json` record, in `directory`. Safe to call on startup and periodically.
+/// `.lock` files with no `.json` record, in `directory`. Serializes validation and removal under
+/// both the per-session start gate and the session's exclusive `.lock` file so a concurrent host
+/// startup can never lose its newly published `.json`.
 pub(crate) fn prune_stale_session_files(directory: &Path) -> usize {
     let Ok(entries) = fs::read_dir(directory) else {
         return 0;
@@ -217,14 +240,50 @@ pub(crate) fn prune_stale_session_files(directory: &Path) -> usize {
         if lock_held_at(&lock_path) {
             continue;
         }
-        let is_live = fs::read(&json_path)
+        let probably_live = fs::read(&json_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Endpoint>(&bytes).ok())
             .is_some_and(|ep| {
                 ep.pid
                     .is_some_and(|pid| endpoint_pid_alive(&json_path, pid))
             });
-        if !is_live && !lock_held_at(&lock_path) && fs::remove_file(&json_path).is_ok() {
+        if probably_live {
+            continue;
+        }
+        let Some(key_hex) = json_path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let mut removed_json = false;
+        let _ = super::launch::with_wmx_session_gate(key_hex, || {
+            let Ok(lock_file) = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+            else {
+                return;
+            };
+            if lock_file.try_lock().is_err() {
+                return;
+            }
+            let is_live = fs::read(&json_path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Endpoint>(&bytes).ok())
+                .is_some_and(|ep| {
+                    ep.pid
+                        .is_some_and(|pid| endpoint_pid_alive(&json_path, pid))
+                });
+            if !is_live && fs::remove_file(&json_path).is_ok() {
+                removed_json = true;
+            }
+            let json_gone = !json_path.exists();
+            drop(lock_file);
+            if json_gone {
+                try_remove_unlocked_lock(&lock_path);
+            }
+        });
+        if removed_json {
             pruned += 1;
         }
     }
@@ -232,7 +291,16 @@ pub(crate) fn prune_stale_session_files(directory: &Path) -> usize {
         if lock_path.with_extension("json").exists() {
             continue;
         }
-        if try_remove_unlocked_lock(&lock_path) {
+        let Some(key_hex) = lock_path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let mut removed_lock = false;
+        let _ = super::launch::with_wmx_session_gate(key_hex, || {
+            if !lock_path.with_extension("json").exists() && try_remove_unlocked_lock(&lock_path) {
+                removed_lock = true;
+            }
+        });
+        if removed_lock {
             pruned += 1;
         }
     }

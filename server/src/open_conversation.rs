@@ -75,6 +75,29 @@ pub fn open_conversation(
     is_user_device: bool,
     call: &dyn Fn(&str, Value) -> Result<Value, DomainStateError>,
 ) -> Result<Value, DomainStateError> {
+    struct Borrowed<'a> {
+        repository: &'a DomainRepository<'a>,
+        db: &'a Connection,
+    }
+    impl crate::previous_session_restore::RestoreDbAccess for Borrowed<'_> {
+        fn with_db<R>(
+            &self,
+            f: impl FnOnce(&DomainRepository<'_>, &Connection) -> Result<R, DomainStateError>,
+        ) -> Result<R, DomainStateError> {
+            f(self.repository, self.db)
+        }
+    }
+    open_conversation_with_db(request, &Borrowed { repository, db }, is_user_device, call)
+}
+
+/// Like [`open_conversation`], opening database checkouts only for local restore reads/writes so
+/// no pooled checkout is held across internal loopback HTTP calls.
+pub fn open_conversation_with_db(
+    request: &OpenConversationRequest,
+    db_access: &impl crate::previous_session_restore::RestoreDbAccess,
+    is_user_device: bool,
+    call: &dyn Fn(&str, Value) -> Result<Value, DomainStateError>,
+) -> Result<Value, DomainStateError> {
     let snapshot = call("/api/readPresentationSnapshot", json!({}))?;
     let sessions = snapshot
         .get("snapshot")
@@ -148,14 +171,13 @@ pub fn open_conversation(
         return Ok(outcome("resumed", resumed_project, resumed_id, session));
     }
     // CDXC:Sessions 2026-10-14 SEE-ALSO: the one restore every client uses (previous_session_restore.rs).
-    crate::previous_session_restore::restore_previous_session(
+    crate::previous_session_restore::restore_previous_session_with_db(
         &crate::previous_session_restore::RestorePreviousSessionRequest {
             project_id: project_id.clone(),
             session_id: session_id.clone(),
             reason: request.restore_reason.clone(),
         },
-        repository,
-        db,
+        db_access,
         is_user_device,
         call,
     )

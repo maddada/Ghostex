@@ -28,22 +28,25 @@ pub(super) async fn route_work_mode_http(
     } = request;
     Ok(match endpoint.path.as_str() {
         // CDXC:WorkMode 2026-10-24 WHY: Issues Workflow has no per-project switch any more (project.rs). Older clients (the phone's Work Mode row, `ghostex work-mode on|off` in old scripts) still call this, so it answers with what the project has now and stores nothing.
-        "/api/setProjectWorkMode" => handle_domain_http(
-            &state,
-            endpoint.path,
-            request_id,
-            &body_json,
-            |repository, _, params, _| {
-                let project = resolve_work_mode_project(repository, params)?;
-                let parts = crate::work_mode::issues_workflow_parts(&project);
-                Ok(json!({
-                    "projectId": value_text(&project, "projectId")?,
-                    "projectName": project.get("name").cloned().unwrap_or(Value::Null),
-                    "workMode": parts.any(),
-                    "note": issues_workflow_note(parts),
-                }))
-            },
-        ),
+        "/api/setProjectWorkMode" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, _, params, _| {
+                    let project = resolve_work_mode_project(repository, params)?;
+                    let parts = crate::work_mode::issues_workflow_parts(&project);
+                    Ok(json!({
+                        "projectId": value_text(&project, "projectId")?,
+                        "projectName": project.get("name").cloned().unwrap_or(Value::Null),
+                        "workMode": parts.any(),
+                        "note": issues_workflow_note(parts),
+                    }))
+                },
+            )
+            .await
+        }
         "/api/setSessionWorkLinks" => {
             let response = handle_domain_http(
                 &state,
@@ -74,7 +77,8 @@ pub(super) async fn route_work_mode_http(
                         "undo": undo.map(Value::Object),
                     }))
                 },
-            );
+            )
+            .await;
             spawn_work_mode_refresh(&state);
             response
         }
@@ -90,7 +94,7 @@ pub(super) async fn route_work_mode_http(
             let worker_endpoint = endpoint.path.clone();
             let worker_request_id = request_id.clone();
             let response = tokio::task::spawn_blocking(move || {
-                handle_domain_http(
+                handle_domain_http_blocking(
                     &worker_state,
                     worker_endpoint,
                     worker_request_id,
@@ -120,7 +124,7 @@ pub(super) async fn route_work_mode_http(
             let worker_endpoint = endpoint.path.clone();
             let worker_request_id = request_id.clone();
             let response = tokio::task::spawn_blocking(move || {
-                handle_domain_http(
+                handle_domain_http_blocking(
                     &worker_state,
                     worker_endpoint,
                     worker_request_id,

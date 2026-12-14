@@ -500,7 +500,9 @@ pub(crate) async fn handle_read_session_chat_http(
     // gxserver answering nothing for 30 s and more on a MacBook short on memory (2026-12-05).
     let mut resolution = match crate::server::blocking_section(|| {
         resolve_session_chat_read_state(state, &project_id, &session_id, None)
-    }) {
+    })
+    .await
+    {
         Ok(resolution) => resolution,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
@@ -602,7 +604,9 @@ pub(crate) async fn handle_read_session_chat_http(
                         &session_id,
                         Some(&resolution),
                     )
-                }) {
+                })
+                .await
+                {
                     Ok(resolution) => resolution,
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 };
@@ -1019,7 +1023,8 @@ pub(crate) async fn handle_read_session_chat_http(
                     .flatten()
                     .map(|session| session_chat_hook_working(&session))
             })
-        });
+        })
+        .await;
         if let Some(current_working) = current_working {
             working = current_working;
             result.insert("working".to_string(), json!(working));

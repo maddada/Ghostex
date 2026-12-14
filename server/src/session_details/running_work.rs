@@ -72,7 +72,7 @@ pub(crate) fn session_has_running_background_work(
 fn newest_turn_has_open_tool_call(agent: SessionChatTranscriptAgent, transcript: &Path) -> bool {
     let Ok(page) = read_session_chat_tail_page(agent, transcript, NEWEST_TURN_TAIL_LIMIT, None)
     else {
-        return false;
+        return agent == SessionChatTranscriptAgent::Codex;
     };
     let SessionChatTailPage::Page {
         messages,

@@ -214,11 +214,12 @@ pub(crate) fn read_presentation_snapshot_in_sequence(
 ///
 /// Caller MUST hold `lock_presentation_event_sequence(state)` across this call (and, for
 /// WebSocket delivery, until the frame is enqueued) so revision and broadcast order stay aligned.
+/// Session rows are always loaded inside the sequencer after `revision` is read so pre-sequencer
+/// repair reads can never populate the shared cache with stale rows under a newer revision.
 pub(crate) fn read_or_build_cached_full_presentation_snapshot_locked(
     state: &AppState,
     db: &rusqlite::Connection,
     server_id: &str,
-    sessions: Option<Vec<Value>>,
 ) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
     let auto_settle_after_days = session_lifecycle::read_sweep_auto_settle_after_days(&state.paths);
     let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
@@ -239,10 +240,7 @@ pub(crate) fn read_or_build_cached_full_presentation_snapshot_locked(
     {
         return Ok(cached);
     }
-    let sessions = match sessions {
-        Some(sessions) => sessions,
-        None => DomainRepository::new(db, server_id).list_presentation_sessions()?,
-    };
+    let sessions = DomainRepository::new(db, server_id).list_presentation_sessions()?;
     let mut snapshot = read_presentation_snapshot(
         db,
         server_id,
@@ -269,10 +267,9 @@ pub(crate) fn read_cached_full_presentation_snapshot_in_sequence(
     state: &AppState,
     db: &rusqlite::Connection,
     server_id: &str,
-    sessions: Option<Vec<Value>>,
 ) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
     let _event_sequence = lock_presentation_event_sequence(state)?;
-    read_or_build_cached_full_presentation_snapshot_locked(state, db, server_id, sessions)
+    read_or_build_cached_full_presentation_snapshot_locked(state, db, server_id)
 }
 
 pub(crate) fn warm_presentation_snapshot_cache(state: &AppState) {
@@ -283,7 +280,6 @@ pub(crate) fn warm_presentation_snapshot_cache(state: &AppState) {
         state,
         &db,
         state.metadata.server_id.as_str(),
-        None,
     );
 }
 

@@ -679,15 +679,18 @@ pub(crate) fn set_removed(
     session_id: &str,
     id: &str,
 ) -> anyhow::Result<()> {
+    // Acquire the DB checkout BEFORE `REMOVED_WRITE_LOCK` so this matches callers that already
+    // hold a checkout (such as `visual_pages/retire.rs`) and cannot invert lock order against the
+    // pool's active-checkout gate.
     let changed = {
-        let _guard = REMOVED_WRITE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let db = open_gxserver_database(&state.paths)?;
-        remove_without_refresh(state, &db, project_id, session_id, id)?
-    };
-    if changed {
-        if let Ok(db) = open_gxserver_database(&state.paths) {
+        let changed = {
+            let _guard = REMOVED_WRITE_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            remove_without_refresh(state, &db, project_id, session_id, id)?
+        };
+        if changed {
             let repository =
                 crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
             let _ = crate::session_needs_you::settle_done_statuses_for_page(
@@ -704,6 +707,9 @@ pub(crate) fn set_removed(
                 &[id.to_string()],
             );
         }
+        changed
+    };
+    if changed {
         refresh(state, project_id, session_id, None);
     }
     Ok(())
@@ -718,10 +724,10 @@ pub(crate) fn unset_removed(
     id: &str,
 ) -> anyhow::Result<()> {
     let changed = {
+        let db = open_gxserver_database(&state.paths)?;
         let _guard = REMOVED_WRITE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let db = open_gxserver_database(&state.paths)?;
         let mut removed = read_removed_ids(&db, project_id, session_id);
         let before = removed.len();
         removed.retain(|known| known != id);

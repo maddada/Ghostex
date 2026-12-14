@@ -429,13 +429,6 @@ pub(crate) fn annotate_messages(messages: &mut [Value], project_id: &str, sessio
     }
 }
 
-/// [`annotate_messages`] on a read answer's or frame's `messages`.
-pub(crate) fn annotate_result(result: &mut Map<String, Value>, project_id: &str, session_id: &str) {
-    if let Some(messages) = result.get_mut("messages").and_then(Value::as_array_mut) {
-        annotate_messages(messages, project_id, session_id);
-    }
-}
-
 /// Pure in-memory fast path: when `known` is already loaded and uncontended, stamps known
 /// numbers without touching SQLite or spawning a blocking task. Returns `Some(candidates)` on hit.
 fn stamp_known_in_memory(
@@ -690,9 +683,10 @@ pub(crate) fn annotate_messages_nonblocking(
     }
 }
 
-/// [`annotate_result`] from an async handler: stamps known numbers immediately (in-memory on warm
-/// chats, or via one indexed SELECT on cold chats) and triggers older-page numbering backfill
-/// asynchronously so initial `readSessionChat` never blocks on multi-page transcript scans.
+/// Async [`annotate_messages`] on a read answer's `messages`: stamps known numbers immediately
+/// (in-memory on warm chats, or via one indexed SELECT on cold chats) and triggers older-page
+/// numbering backfill asynchronously so initial `readSessionChat` never blocks on multi-page
+/// transcript scans.
 pub(crate) async fn annotate_result_async(
     result: &mut Map<String, Value>,
     project_id: &str,
