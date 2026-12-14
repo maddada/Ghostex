@@ -12,6 +12,9 @@ use crate::json::J;
 /// Copy prompt copies); `changes` (each `key: value` exactly as `ghostex theme set` takes it;
 /// `dark.<colour>` and `light.<colour>` are theme colours).
 ///
+/// CDXC:Theming 2026-12-14 DECISION:
+/// User: "i love the ghostex theme that i have on my windows pc a lot, please make this the 2nd theme after the default one (with the exact image and everything and even the bg dimming, literally everything)". Their Windows computer runs Orchid Dusk over its artwork, so Orchid Dusk is now an art theme second in the row, right after Default, with that computer's exact settings: the orchid-dusk artwork at dimming 45 and blur 0 drawn in Dither (`windowArtStyle`), glass tints 86 and 76, the slow dim Ink animation (speed 0.3, brightness 25) for Animated, and its own colours and Rose Pine terminal. Fonts stay out (CDXC:Theming 2026-11-21 below).
+///
 /// CDXC:Theming 2026-11-28 DECISION:
 /// User, on the themes review page: Polar Night "seems just like default theme" (it had Default's own colours and artwork), Glasshouse "way too crowded wallpaper man do another one that fits pls, keep the theme greenish tho", Red Earth "tone down the color pls", and "I want a few agent generated light themes please". Polar Night is cold graphite with ice-white text and an aurora green accent over its own artwork (pack ice under a faint aurora, `polar-floe`), painted like the other art themes (Colourfulness Full); Default keeps the artwork Polar Night had. Glasshouse was replaced again on 2026-11-29 (below). Red Earth's artwork is the same dunes at half the saturation, and its colours are dusty clay instead of ember red. Four light art themes follow the dark ones: Morning Tide, Sage Hill, Lilac Hour and Rice Paper, each with its own generated artwork (Codex image generation, like the others), the clean light fills and text, grey text, accent and status colours at 4.5:1 or more over their window colour with the artwork showing through.
 ///
@@ -31,6 +34,47 @@ use crate::json::J;
 /// Each theme sets the custom colour's depth (`customSidebarTitlebarBackgroundDarknessPercent`)
 /// itself, because a depth another theme left behind would change how deep its colour shows.
 pub const THEME_GALLERY: J = J::Arr(&[
+    J::Obj(&[
+        ("id", J::Str("orchid-dusk")),
+        ("name", J::Str("Orchid Dusk")),
+        ("label", J::Str("Orchid")),
+        ("art", J::Bool(true)),
+        (
+            "prompt",
+            J::Str("Give Ghostex the Orchid Dusk art theme: muted plum surfaces, soft white text, dusty rose accents and a dusk orchid artwork drawn in dither dots behind a solid window."),
+        ),
+        (
+            "changes",
+            J::Obj(&[
+                ("darkThemePreset", J::Str("custom")),
+                ("customSidebarTitlebarBackgroundTintColor", J::Str("#725868")),
+                ("themeSidebarContrast", J::Str("0")),
+                ("themeWorkAreaContrast", J::Str("0")),
+                ("customSidebarTitlebarBackgroundDarknessPercent", J::Str("96")),
+                ("windowArt", J::Str("orchid-dusk")),
+                ("windowArtDim", J::Str("45")),
+                ("windowArtBlur", J::Str("0")),
+                ("windowArtStyle", J::Str("dither")),
+                ("windowGlassLiveStyleDark", J::Str("ink")),
+                ("windowGlassLiveSpeed", J::Str("0.3")),
+                ("windowGlassLiveBrightness", J::Str("25")),
+                ("windowGlassSidebarOpacityDark", J::Str("86")),
+                ("windowGlassWorkAreaTintDark", J::Str("76")),
+                ("showActivePaneOutline", J::Str("false")),
+                ("workspaceActivePaneBorderColor", J::Str("#d69bb5")),
+                ("workspacePaneGap", J::Str("6")),
+                ("sessionChatTextStrengthPercent", J::Str("0")),
+                ("terminalGhosttyTheme", J::Str("Rose Pine")),
+                ("dark.accent", J::Str("#d69bb5")),
+                ("dark.focusRing", J::Str("#d69bb5")),
+                ("dark.text", J::Str("#ece4df")),
+                ("dark.mutedText", J::Str("#9e939c")),
+                ("dark.success", J::Str("#9cc49a")),
+                ("dark.warning", J::Str("#e0bd84")),
+                ("dark.danger", J::Str("#e2727a")),
+            ]),
+        ),
+    ]),
     J::Obj(&[
         ("id", J::Str("moonwater")),
         ("name", J::Str("Moonwater")),
@@ -599,44 +643,6 @@ pub const THEME_GALLERY: J = J::Arr(&[
                 ("dark.success", J::Str("#9cbf8c")),
                 ("dark.warning", J::Str("#d9b46a")),
                 ("dark.danger", J::Str("#e06c75")),
-            ]),
-        ),
-    ]),
-    J::Obj(&[
-        ("id", J::Str("orchid-dusk")),
-        ("name", J::Str("Orchid Dusk")),
-        (
-            "prompt",
-            J::Str("Give Ghostex muted plum surfaces, soft white text, dusty rose accents and a dusk orchid artwork behind the window."),
-        ),
-        (
-            "changes",
-            J::Obj(&[
-                ("darkThemePreset", J::Str("custom")),
-                ("customSidebarTitlebarBackgroundTintColor", J::Str("#725868")),
-                ("themeSidebarContrast", J::Str("0")),
-                ("themeWorkAreaContrast", J::Str("0")),
-                ("customSidebarTitlebarBackgroundDarknessPercent", J::Str("96")),
-                ("windowArt", J::Str("orchid-dusk")),
-                ("windowArtDim", J::Str("45")),
-                ("windowArtBlur", J::Str("0")),
-                ("windowGlassLiveStyleDark", J::Str("silk")),
-                ("windowGlassLiveSpeed", J::Str("1")),
-                ("windowGlassLiveBrightness", J::Str("80")),
-                ("windowGlassSidebarOpacityDark", J::Str("82")),
-                ("windowGlassWorkAreaTintDark", J::Str("88")),
-                ("showActivePaneOutline", J::Str("false")),
-                ("workspaceActivePaneBorderColor", J::Str("#d69bb5")),
-                ("workspacePaneGap", J::Str("6")),
-                ("sessionChatTextStrengthPercent", J::Str("0")),
-                ("terminalGhosttyTheme", J::Str("Rose Pine")),
-                ("dark.accent", J::Str("#d69bb5")),
-                ("dark.focusRing", J::Str("#d69bb5")),
-                ("dark.text", J::Str("#ece4df")),
-                ("dark.mutedText", J::Str("#9e939c")),
-                ("dark.success", J::Str("#9cc49a")),
-                ("dark.warning", J::Str("#e0bd84")),
-                ("dark.danger", J::Str("#e2727a")),
             ]),
         ),
     ]),

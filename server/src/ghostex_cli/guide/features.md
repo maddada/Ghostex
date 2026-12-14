@@ -11342,7 +11342,8 @@ name>, is kept until you choose.", with **Go back** (puts your look back) and **
 trying more themes never replaces the kept look, saving the look under Your themes settles it too,
 and nothing shows once you have settled. The Built-in themes start with
 **Default**, Ghostex's own look (it puts the shipped colours, glass and Animated background back),
-then the seven **Art** themes, Ghostex's main themes: Moonwater (a quiet mountain night in ink and
+then the eight **Art** themes, Ghostex's main themes: Orchid (Orchid Dusk, muted plum with dusty
+rose accents over a dusk orchid artwork drawn in dither dots), Moonwater (a quiet mountain night in ink and
 silver), Polar (Polar Night, a frozen sea of pack ice under a faint aurora, in cold graphite with
 ice-white text and an aurora green accent), Glasshouse (a Victorian conservatory in evening mist,
 in near-black evergreen with a muted sage accent), Red Earth (sculpted dunes in soft clay and dusty rose), Deep
@@ -11353,9 +11354,9 @@ text and accent come from the artwork. Then four **Light** art themes: Tide (Mor
 coastline in sea glass blue and sand), Sage (Sage Hill, soft meadows in sage and cream), Lilac
 (Lilac Hour, hills over a still lake at first light) and Paper (Rice Paper, an ink wash landscape
 on warm paper with a cinnabar accent); applying one sets the Light setup's colours and artwork,
-leaving the Dark setup as it was. Then come five **Agent-made** looks
-(Firefly, Ember, Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84,
-Inkstone and Orchid Dusk). Every card shows a little Ghostex window drawn in that theme's colours, over its artwork when it has one.
+leaving the Dark setup as it was. Then come four **Agent-made** looks
+(Firefly, Ember, Synthwave and Inkstone: Firefly Forest, Ember Forge, Synthwave '84 and
+Inkstone). Every card shows a little Ghostex window drawn in that theme's colours, over its artwork when it has one.
 **Community themes** come from the Ghostex extensions repository on GitHub, each credited to its
 author ("by Cagatay Ünlü"): Catppuccin Mocha, Latte, Macchiato and Frappé, Tokyo Night (Night,
 Storm, Moon and Day), Solarized Dark and Light, and Nord to start with, each with its picture, its
