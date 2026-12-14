@@ -36,15 +36,18 @@ impl ChangesView {
             if results.is_none() && merge.is_none() {
                 return None;
             }
+            let backdrop = crate::app::helpers::SettingsBackdrop::current();
             return Some(
-                v_flex()
+                backdrop
+                    .strip()
+                    .flex()
+                    .flex_col()
                     .flex_none()
                     .w_full()
                     .gap(px(6.0))
                     .p(px(8.0))
                     .border_t_1()
-                    .border_color(hsla(s.hairline))
-                    .bg(hsla(s.panel))
+                    .border_color(backdrop.line)
                     .when_some(results, |this, results| this.child(results))
                     .when_some(merge, |this, merge| this.child(merge))
                     .into_any_element(),
@@ -106,16 +109,20 @@ impl ChangesView {
                 ghostex_gx_protocol::plural(uncommitted, "file", "files")
             )
         };
-        let bar = v_flex()
+        // The bar is the Settings window's backdrop (CDXC:DesignSystem 2026-12-14 on
+        // `SettingsBackdrop`).
+        let backdrop = crate::app::helpers::SettingsBackdrop::current();
+        let bar = backdrop
+            .strip()
             .id("changes-commit-bar")
+            .flex()
+            .flex_col()
             .flex_none()
             .w_full()
-            .relative()
             .gap(px(6.0))
             .p(px(8.0))
             .border_t_1()
-            .border_color(hsla(s.hairline))
-            .bg(hsla(s.panel))
+            .border_color(backdrop.line)
             .when_some(results, |this, results| this.child(results))
             .child(modal_text_area(&s.p, &input, Some(40.0), false, window, cx))
             .when(confirming_merge, |this| {

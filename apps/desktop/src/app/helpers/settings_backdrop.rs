@@ -8,7 +8,7 @@ use gpui::{Hsla, prelude::*, px};
 /// artwork shows instead), its cards and rail, and its hairline.
 ///
 /// CDXC:DesignSystem 2026-12-14 DECISION:
-/// User, of the Remote page's flat grey panels next to the Settings window: "i don't like the way the bg looks like here ... it looks much better here (behind the sidebar of settings and behind the main area cards in settings i mean) ... pls adjust this everywhere", confirmed on the backdrop page (W461). Big panels in the work area (the Agents Hub panes) take the Settings window's frosted glass and hairline, and pages whose cards took the chat's card and input tones with window glass off (Automate, the Board, Beads) take Settings' surface and panel colours. Supersedes the chat box fill for the Agents Hub panes (CDXC:AgentLauncher 2026-12-10).
+/// User, of the Remote page's flat grey panels next to the Settings window: "i don't like the way the bg looks like here ... it looks much better here (behind the sidebar of settings and behind the main area cards in settings i mean) ... pls adjust this everywhere", confirmed on the backdrop page (W461). Big panels in the work area (the Agents Hub panes, the Changes commit bar) take the Settings window's frosted glass and hairline, and pages whose cards took the chat's card and input tones with window glass off (Automate, the Board, Beads) take Settings' surface and panel colours. Supersedes the chat box fill for the Agents Hub panes (CDXC:AgentLauncher 2026-12-10).
 #[derive(Clone, Copy)]
 pub(crate) struct SettingsBackdrop {
     pub(crate) surface: Hsla,
@@ -27,6 +27,19 @@ impl SettingsBackdrop {
             line: p.hairline.into(),
             light: p.light,
         }
+    }
+
+    /// A square-cornered band drawn like the Settings window (a toolbar strip such as the
+    /// Changes commit bar): the frosted artwork on an art theme, otherwise the Settings surface.
+    pub(crate) fn strip(&self) -> gpui::Div {
+        gpui::div()
+            .relative()
+            .overflow_hidden()
+            .bg(self.surface)
+            .children(art_window_glass_backdrop(
+                gpui::Corners::default(),
+                self.light,
+            ))
     }
 
     /// A rounded panel drawn like the Settings window: the frosted artwork on an art theme,
