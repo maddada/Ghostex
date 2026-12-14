@@ -11,6 +11,7 @@
 //! gxserver owns it so every client (desktop, web, phone) gets the same summary: it reads the transcript backwards in 200-row pages (the detail pager's own cap; the same rows and text `ghostex read-session-chat --format text` prints, at most 10 pages) until the window holds 30 agent messages, keeps the newest 40,000 characters of that window as a safety net, and runs the Title Generation Agent (`sessionTitleGenerationAgent`) with the prompt on stdin. The title job's heredoc is not used: PowerShell, the Windows command shell, has no heredoc, and stdin has no command-line length limit. Agents that only take the prompt as an argument (Grok, Pi) get the newest 8,000 characters, which keeps a Windows command line under its limit.
 //! SEE-ALSO: server/src/server/title_generation/title_command.rs (the agent commands), packages/gx-chat-core/src/composer/catch_up.rs (the button, the card and its states), apps/desktop/src/app/native_chat/catch_up.rs and apps/mobile/app/src/chat/native/cards/CatchUpCard.tsx (drawing).
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -52,14 +53,20 @@ pub(crate) fn catch_up_enabled(paths: &GxserverPaths) -> bool {
 
 /// Whether an off-by-default chat switch is on, read fresh from the shared settings file.
 pub(crate) fn chat_setting_enabled(paths: &GxserverPaths, key: &str) -> bool {
-    read_settings(paths)
+    read_settings_arc(paths)
         .get(key)
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
 
+pub(crate) fn read_settings_arc(paths: &GxserverPaths) -> Arc<Value> {
+    static NULL_VALUE: OnceLock<Arc<Value>> = OnceLock::new();
+    crate::shared_settings_file::read_shared_settings_arc(paths)
+        .unwrap_or_else(|| Arc::clone(NULL_VALUE.get_or_init(|| Arc::new(Value::Null))))
+}
+
 pub(crate) fn read_settings(paths: &GxserverPaths) -> Value {
-    crate::shared_settings_file::read_shared_settings(paths).unwrap_or(Value::Null)
+    (*read_settings_arc(paths)).clone()
 }
 
 fn failure(code: &'static str, message: impl Into<String>) -> DomainStateError {

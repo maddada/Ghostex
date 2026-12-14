@@ -345,7 +345,7 @@ pub(super) fn emit_snapshot_frame(
         &config.project_id,
         &config.session_id,
     );
-    crate::chat_message_numbers::annotate_messages(
+    crate::chat_message_numbers::annotate_messages_nonblocking(
         &mut rows,
         &config.project_id,
         &config.session_id,
