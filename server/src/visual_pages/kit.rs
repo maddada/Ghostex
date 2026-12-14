@@ -1335,7 +1335,16 @@ function readOnlyInfo(){
   b.addEventListener("click",function(){if(dismissReviewTip)hideTip();else showTip(b);dismissReviewTip=false;});
   document.body.prepend(b);
 }
-function init(){followPaint();addThemeSwitch();setupTabs();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root)setup(root);else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
+/* A page whose question setup throws keeps its Send button but can't send: say so on the page, on load and on every press, instead of a button that does nothing. */
+function setupFailed(root,err){
+  if(window.console)console.error("Ghostex page setup failed",err);
+  var msg="Can't send from this page: it hit an error ("+(err&&err.message||String(err))+"). Nothing was sent. Type your answers in the chat instead.";
+  var status=root.querySelector(".gx-send-status");
+  if(!status){var bar=el("div","gx-send");status=el("span","gx-send-status");bar.append(status);root.append(bar);}
+  var show=function(){status.classList.add("gx-error");status.textContent=msg;};show();
+  document.querySelectorAll(".gx-send-button").forEach(function(b){b.addEventListener("click",function(){show();status.scrollIntoView({block:"nearest"});});});
+}
+function init(){followPaint();addThemeSwitch();setupTabs();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root){try{setup(root);}catch(e){setupFailed(root,e);}}else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 addEventListener("load",followPaint);
 })();</script>"#,
