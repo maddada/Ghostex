@@ -180,6 +180,14 @@ impl GhostexGpuiApp {
                 .unwrap_or_else(|e| e.into_inner())
                 .retain(|known| known != &id);
         }
+        // A run that ends inside the first seconds is read again once they are over.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(SETTLE_AFTER + std::time::Duration::from_millis(200))
+                .await;
+            let _ = this.update(cx, |this, cx| this.publish_updates(cx));
+        })
+        .detach();
         let password = match &computer {
             Some(computer) => format!("{computer}'s password"),
             None if machine_id.is_some() => "that computer's password".to_string(),
@@ -257,8 +265,16 @@ impl GhostexGpuiApp {
                         ));
                         true
                     }
+                    // Back at Update: its terminal closed early. Its notice ends once, so a later
+                    // update on that computer keeps its own.
                     Some("available") => {
-                        settled.push(machine_id);
+                        if terminal().is_some() {
+                            settled.push(machine_id);
+                        }
+                        TERMINALS
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .retain(|(known, _)| known != id);
                         true
                     }
                     Some("upToDate") => {
@@ -284,16 +300,43 @@ impl GhostexGpuiApp {
                 }
             });
         }
+        // A computer's notice stays while another of its updates still waits in a terminal.
         for machine_id in settled {
-            self.remove_gpui_app_toast(&notice_id(machine_id.as_deref()), cx);
+            let waiting = TERMINALS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|(_, terminal)| terminal.machine_id == machine_id);
+            if !waiting {
+                self.remove_gpui_app_toast(&notice_id(machine_id.as_deref()), cx);
+            }
         }
+        // One failure notice per computer, naming every agent that failed (an Update all run
+        // fails them together, usually for one reason).
+        let mut by_computer: BTreeMap<
+            Option<String>,
+            (Vec<String>, Vec<String>, Option<Terminal>),
+        > = BTreeMap::new();
         for (machine_id, name, error, terminal) in failures {
+            let entry = by_computer.entry(machine_id).or_default();
+            entry.0.push(name);
+            if !entry.1.contains(&error) {
+                entry.1.push(error);
+            }
+            if entry.2.is_none() {
+                entry.2 = terminal;
+            }
+        }
+        for (machine_id, (names, errors, terminal)) in by_computer {
             self.upsert_gpui_app_toast(
                 GpuiAppToast {
                     id: notice_id(machine_id.as_deref()),
                     level: GpuiAppToastLevel::Error,
-                    title: format!("Couldn't update {name}"),
-                    description: Some(format!("{error} Press Enter in its terminal to try again.")),
+                    title: format!("Couldn't update {}", joined(&names)),
+                    description: Some(format!(
+                        "{} Press Enter in its terminal to try again.",
+                        errors.join(" ")
+                    )),
                     copy_text: None,
                     action: terminal.map(|terminal| terminal.action()),
                     loading: false,
