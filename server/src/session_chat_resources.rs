@@ -124,7 +124,8 @@ pub(crate) fn invalidate_cache() {
 
 /// Merges what the transcript was just read to hold into the session's stored index (`stored` is
 /// the ledger's copy of the table, loaded on first use). Writes the table only when something
-/// changed; true when it did.
+/// changed; returns `Ok(true)` when it wrote, `Ok(false)` when unchanged, and `Err(())` when
+/// writing to SQLite failed (preserving the pre-write baseline in `stored` for retry).
 fn merge_and_write_with(
     db: &rusqlite::Connection,
     project_id: &str,
@@ -132,7 +133,7 @@ fn merge_and_write_with(
     stored: &mut Option<Vec<ResourceEntry>>,
     read: Vec<ResourceEntry>,
     root_dir: Option<&std::path::Path>,
-) -> bool {
+) -> Result<bool, ()> {
     let first = stored.is_none();
     let known = stored.get_or_insert_with(|| read_entries(db, project_id, session_id));
     let mut merged = merge(known.clone(), read, ENTRY_LIMIT);
@@ -222,10 +223,18 @@ fn merge_and_write_with(
     // The first read of a session also writes an empty index, so "backfilled, nothing found" is
     // told apart from "never read" (`has_row`).
     if unchanged && !(first && !has_row(db, project_id, session_id)) {
-        return false;
+        return Ok(false);
     }
-    *known = merged;
-    write_entries(db, project_id, session_id, known).is_ok()
+    if write_entries(db, project_id, session_id, &merged).is_ok() {
+        *known = merged;
+        Ok(true)
+    } else {
+        // Keep the pre-write baseline intact so the next refresh retries persisting to SQLite.
+        if first {
+            *stored = None;
+        }
+        Err(())
+    }
 }
 
 #[cfg(test)]
@@ -236,11 +245,12 @@ fn merge_and_write(
     stored: &mut Option<Vec<ResourceEntry>>,
     read: Vec<ResourceEntry>,
 ) -> bool {
-    merge_and_write_with(db, project_id, session_id, stored, read, None)
+    merge_and_write_with(db, project_id, session_id, stored, read, None).unwrap_or(false)
 }
 
 /// Brings the session's stored index up to date with what its transcript was just read to hold,
 /// and tells the session's clients (and its coordinator's, for a thread's pages) when it changed.
+/// Returns `false` if writing the updated index to SQLite failed so callers can schedule a retry.
 pub(crate) fn store(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -248,8 +258,8 @@ pub(crate) fn store(
     session_id: &str,
     stored: &mut Option<Vec<ResourceEntry>>,
     read: Vec<ResourceEntry>,
-) {
-    if merge_and_write_with(
+) -> bool {
+    match merge_and_write_with(
         db,
         project_id,
         session_id,
@@ -257,7 +267,13 @@ pub(crate) fn store(
         read,
         Some(&state.paths.root_dir),
     ) {
-        announce(state, db, project_id, session_id);
+        Ok(changed) => {
+            if changed {
+                announce(state, db, project_id, session_id);
+            }
+            true
+        }
+        Err(()) => false,
     }
 }
 

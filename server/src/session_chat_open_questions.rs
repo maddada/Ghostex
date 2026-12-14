@@ -1742,9 +1742,16 @@ fn is_agent_task_page(title: &str) -> bool {
 }
 
 #[derive(Default)]
-struct UnpastedRefreshFlags {
+struct ReadOpenFlags {
     deferred_by_grace: bool,
-    summary_read_failed: bool,
+    summary_read_failed_ids: HashSet<String>,
+    resource_store_failed: bool,
+}
+
+impl ReadOpenFlags {
+    fn needs_retry(&self) -> bool {
+        !self.summary_read_failed_ids.is_empty() || self.resource_store_failed
+    }
 }
 
 /// Pages published by `(project_id, session_id)` via `ghostex show` whose ```visual block never
@@ -1758,7 +1765,7 @@ fn unpasted_published_pages(
     on_turn_end: bool,
     tag_times: &TranscriptTagTimes,
     cli_withdrawn: &HashMap<String, i64>,
-    mut flags: Option<&mut UnpastedRefreshFlags>,
+    mut flags: Option<&mut ReadOpenFlags>,
 ) -> (Vec<OpenAsker>, Vec<ResourceEntry>) {
     let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
         return (Vec::new(), Vec::new());
@@ -1794,7 +1801,9 @@ fn unpasted_published_pages(
             crate::visual_pages::PublishedPageSummaryRead::NotApplicable => continue,
             crate::visual_pages::PublishedPageSummaryRead::ReadFailed => {
                 if let Some(flags) = flags.as_deref_mut() {
-                    flags.summary_read_failed = true;
+                    flags
+                        .summary_read_failed_ids
+                        .insert(id.to_ascii_lowercase());
                 }
                 continue;
             }
@@ -2529,13 +2538,13 @@ fn read_open(
     db: &rusqlite::Connection,
     session: &Value,
     notify_turn: bool,
-    mut flags: Option<&mut UnpastedRefreshFlags>,
+    mut flags: Option<&mut ReadOpenFlags>,
 ) -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
     let project_id = session.get("projectId").and_then(Value::as_str)?;
     let session_id = session.get("sessionId").and_then(Value::as_str)?;
     let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
     let published_only = |notify: bool,
-                          flags: Option<&mut UnpastedRefreshFlags>|
+                          mut flags: Option<&mut ReadOpenFlags>|
      -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
         let empty_times = TranscriptTagTimes::default();
         let (unpasted_open, unpasted_entries) = unpasted_published_pages(
@@ -2546,20 +2555,24 @@ fn read_open(
             notify,
             &empty_times,
             &cli_withdrawn,
-            flags,
+            flags.as_deref_mut(),
         );
         if unpasted_open.is_empty() && unpasted_entries.is_empty() {
             return None;
         }
         let mut stored = None;
-        crate::session_chat_resources::store(
+        if !crate::session_chat_resources::store(
             state,
             db,
             project_id,
             session_id,
             &mut stored,
             unpasted_entries,
-        );
+        ) {
+            if let Some(flags) = flags.as_deref_mut() {
+                flags.resource_store_failed = true;
+            }
+        }
         let newly = if notify {
             unpasted_open
                 .iter()
@@ -2720,7 +2733,11 @@ fn read_open(
     };
     // Stored with the ledger let go: storing announces the resources on the chat's stream, which
     // takes its emit order (see the 2026-11-16 note above).
-    crate::session_chat_resources::store(state, db, project_id, session_id, &mut stored, read);
+    if !crate::session_chat_resources::store(state, db, project_id, session_id, &mut stored, read) {
+        if let Some(flags) = flags.as_deref_mut() {
+            flags.resource_store_failed = true;
+        }
+    }
     if let Ok(mut ledger) = entry.lock() {
         ledger.stored = stored;
     }
@@ -3325,7 +3342,7 @@ fn refresh_with_session(
 ) -> RefreshOutcome {
     let mut wrote_session = false;
     let mut retry_needed = false;
-    let mut unpasted_flags = UnpastedRefreshFlags::default();
+    let mut read_flags = ReadOpenFlags::default();
     let thread = crate::coordinators::read_thread(db, project_id, session_id)
         .ok()
         .flatten();
@@ -3346,7 +3363,7 @@ fn refresh_with_session(
     }
     let (open, newly) = if is_active_thread {
         // A running thread's questions go to its coordinator, but its pages are indexed.
-        let _ = read_open(state, db, session, false, Some(&mut unpasted_flags));
+        let _ = read_open(state, db, session, false, Some(&mut read_flags));
         (Vec::new(), Vec::new())
     } else {
         let (mut open, mut newly) = match read_open(
@@ -3354,7 +3371,7 @@ fn refresh_with_session(
             db,
             session,
             turn_end.is_some(),
-            Some(&mut unpasted_flags),
+            Some(&mut read_flags),
         ) {
             Some(found) => found,
             None => {
@@ -3369,24 +3386,26 @@ fn refresh_with_session(
                     turn_end.is_some(),
                     &empty_times,
                     &cli_withdrawn,
-                    Some(&mut unpasted_flags),
+                    Some(&mut read_flags),
                 );
                 if unpasted_open.is_empty() && unpasted_entries.is_empty() {
                     return RefreshOutcome {
                         wrote_session,
-                        deferred_unpasted_page: unpasted_flags.deferred_by_grace,
-                        retry_needed: retry_needed || unpasted_flags.summary_read_failed,
+                        deferred_unpasted_page: read_flags.deferred_by_grace,
+                        retry_needed: retry_needed || read_flags.needs_retry(),
                     };
                 }
                 let mut stored = None;
-                crate::session_chat_resources::store(
+                if !crate::session_chat_resources::store(
                     state,
                     db,
                     project_id,
                     session_id,
                     &mut stored,
                     unpasted_entries,
-                );
+                ) {
+                    retry_needed = true;
+                }
                 let newly = if turn_end.is_some() {
                     unpasted_open.clone()
                 } else {
@@ -3432,12 +3451,15 @@ fn refresh_with_session(
     // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. A
     // coordinator also keeps the opens of its threads' pages its Inbox still lists.
     let opened = opened_ids(session);
-    let thread_waiting = if is_coordinator {
+    let mut keep_opened = if is_coordinator {
         crate::session_chat_resources::waiting_thread_page_ids(db, project_id, session_id)
     } else {
         HashSet::new()
     };
-    let still_opened = opened_still_open(&opened, &open, &thread_waiting);
+    // Retain opened/For later/reminded marks for any published page whose summary read failed
+    // transiently, while continuing to prune settled pages whose reads succeeded.
+    keep_opened.extend(read_flags.summary_read_failed_ids.iter().cloned());
+    let still_opened = opened_still_open(&opened, &open, &keep_opened);
     if !is_active_thread && still_opened.len() != opened.len() {
         if write_id_list(state, db, project_id, session_id, OPENED_KEY, &still_opened).is_ok() {
             wrote_session = true;
@@ -3452,8 +3474,18 @@ fn refresh_with_session(
         .map_or(0, Vec::len);
     let until_value = session.pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"));
     let later = later_ids(session);
-    let snoozed = snoozes_running(until_value);
-    let (open, mut newly, still) = leave_out_later(open, newly, &later, &snoozed);
+    let mut keep_later = snoozes_running(until_value);
+    if !read_flags.summary_read_failed_ids.is_empty() {
+        for id in &later {
+            if read_flags
+                .summary_read_failed_ids
+                .contains(&id.to_ascii_lowercase())
+            {
+                keep_later.insert(id.clone());
+            }
+        }
+    }
+    let (open, mut newly, still) = leave_out_later(open, newly, &later, &keep_later);
     // Q673: ensure unpasted published pages notify once even when surfaced by the 10-second sweep
     // (or when a turn-end hook was missed), and persist notified IDs so restarts do not re-ring.
     let mut sweep_unpasted_notify = false;
@@ -3526,7 +3558,12 @@ fn refresh_with_session(
             .unwrap_or_default();
         let mut next_reminded: Vec<String> = reminded
             .iter()
-            .filter(|id| open.iter().any(|asker| asker.id == **id))
+            .filter(|id| {
+                open.iter().any(|asker| asker.id == **id)
+                    || read_flags
+                        .summary_read_failed_ids
+                        .contains(&id.to_ascii_lowercase())
+            })
             .cloned()
             .collect();
         for asker in &open {
@@ -3580,7 +3617,7 @@ fn refresh_with_session(
         if write_record(state, db, project_id, session_id, next.as_ref()).is_err() {
             return RefreshOutcome {
                 wrote_session,
-                deferred_unpasted_page: unpasted_flags.deferred_by_grace,
+                deferred_unpasted_page: read_flags.deferred_by_grace,
                 retry_needed: true,
             };
         }
@@ -3599,8 +3636,8 @@ fn refresh_with_session(
     }
     RefreshOutcome {
         wrote_session,
-        deferred_unpasted_page: unpasted_flags.deferred_by_grace,
-        retry_needed: retry_needed || unpasted_flags.summary_read_failed,
+        deferred_unpasted_page: read_flags.deferred_by_grace,
+        retry_needed: retry_needed || read_flags.needs_retry(),
     }
 }
 
