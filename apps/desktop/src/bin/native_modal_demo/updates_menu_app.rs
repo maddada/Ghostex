@@ -977,11 +977,3 @@ pub(crate) mod remote_conn {
         }
     }
 }
-
-/// The Agents Hub editor registers the Docs view's grammars before it highlights a file
-/// (app/native_docs/grammars.rs); the preview highlights nothing.
-pub(crate) mod native_docs {
-    pub(crate) mod grammars {
-        pub(crate) fn register() {}
-    }
-}
