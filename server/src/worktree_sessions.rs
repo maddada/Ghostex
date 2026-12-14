@@ -174,22 +174,40 @@ pub fn is_in_worktrees_folder(candidate: &Path) -> bool {
 /// CDXC:Worktrees 2026-12-14 WHY: the Worktrees folder only decides where new worktrees go; one
 /// made there stays usable (remove, rename) after the setting is cleared or changed.
 pub fn is_existing_worktree_place_of(source_path: &Path, candidate: &Path) -> bool {
-    let Ok(output) = std::process::Command::new("git")
+    // Bounded (a stalled git must not hold the request) and on the live PATH, as typed git
+    // commands are.
+    let mut command = std::process::Command::new("git");
+    command
         .arg("-C")
         .arg(source_path)
         .args(["worktree", "list", "--porcelain"])
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    else {
+        .stderr(Stdio::null());
+    if let Some(path) = crate::typed_operations::values::typed_operation_path() {
+        command.env("PATH", path);
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(command.output());
+    });
+    let Ok(Ok(output)) = receiver.recv_timeout(Duration::from_secs(3)) else {
         return false;
     };
-    output.status.success()
-        && String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.strip_prefix("worktree "))
-            .map(Path::new)
-            .any(|path| path == candidate || path.parent() == candidate.parent())
+    if !output.status.success() {
+        return false;
+    }
+    // Symlinked spellings of one folder count as the same place.
+    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let candidate_resolved = resolve(candidate);
+    let candidate_parent = candidate.parent().map(resolve);
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(|path| resolve(Path::new(path)))
+        .any(|path| {
+            path == candidate_resolved
+                || (candidate_parent.is_some() && path.parent() == candidate_parent.as_deref())
+        })
 }
 
 fn sibling_worktree_parent(source_path: &Path) -> &Path {

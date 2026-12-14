@@ -240,9 +240,11 @@ pub(crate) fn prepare_rename_worktree_project_plan(
         .map(path_to_string)
         .unwrap_or_else(|| parent_path.clone());
     let outside_family = !worktree_path.starts_with(&format!("{family_root}/"));
-    let elsewhere = outside_family
-        && (crate::worktree_sessions::is_in_worktrees_folder(Path::new(&worktree_path))
-            || crate::worktree_sessions::is_existing_worktree_place_of(
+    // A worktree in the configured Worktrees folder (which may sit inside the family root) or
+    // one git lists outside the family is renamed within the folder it is in.
+    let elsewhere = crate::worktree_sessions::is_in_worktrees_folder(Path::new(&worktree_path))
+        || (outside_family
+            && crate::worktree_sessions::is_existing_worktree_place_of(
                 Path::new(&parent_path),
                 Path::new(&worktree_path),
             ));
