@@ -939,6 +939,7 @@ How to use this file:
 ### Global Defaults
 
 - **Global worktree command** `globalWorktreeCommand` (text, default (empty)): Worktree command every project uses unless it sets its own.
+- **Worktrees folder** `globalWorktreesFolder` (text, default (empty)): Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project.
 - **Global Docs directory** `globalDocsDirectory` (text, default (empty)): Extra folder the Files view shows in every project, alongside that project's own docs.
 ### Project settings
 

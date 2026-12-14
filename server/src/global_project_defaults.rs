@@ -26,6 +26,14 @@ pub struct GlobalProjectDefaults {
     */
     pub docs_directory: String,
     pub worktree_command: String,
+    /*
+    CDXC:Worktrees 2026-12-14:
+    Folder new worktrees are made in (each project gets its own subfolder there), so a
+    computer whose home disk fills up can keep every thread's checkout and build output on
+    another disk. Empty keeps worktrees beside the project, as before. Read through
+    `worktree_sessions::worktree_parent_directory`.
+    */
+    pub worktrees_folder: String,
 }
 
 impl GlobalProjectDefaults {
@@ -43,6 +51,7 @@ impl GlobalProjectDefaults {
             beads_display_key: read("globalBeadsDisplayKey"),
             docs_directory: read("globalDocsDirectory"),
             worktree_command: read("globalWorktreeCommand"),
+            worktrees_folder: read("globalWorktreesFolder"),
         }
     }
 }
@@ -120,12 +129,14 @@ mod tests {
             "globalBeadsDisplayKey": "AGE",
             "globalDocsDirectory": " /global/vault ",
             "globalWorktreeCommand": "bun install",
+            "globalWorktreesFolder": " /data/worktrees ",
         });
         let defaults = GlobalProjectDefaults::from_settings(Some(&settings));
         assert_eq!(defaults.beads_directory, "/global/board");
         assert_eq!(defaults.beads_display_key, "AGE");
         assert_eq!(defaults.docs_directory, "/global/vault");
         assert_eq!(defaults.worktree_command, "bun install");
+        assert_eq!(defaults.worktrees_folder, "/data/worktrees");
     }
 
     #[test]

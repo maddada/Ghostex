@@ -328,6 +328,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // New installs ship every Global Default empty so project resolution stays
     // byte-for-byte identical to the pre-feature behavior until a user fills one in.
     ("globalWorktreeCommand", J::Str("")),
+    ("globalWorktreesFolder", J::Str("")),
     ("globalBeadsDisplayKey", J::Str("")),
     ("globalBeadsDirectory", J::Str("")),
     ("globalDocsDirectory", J::Str("")),

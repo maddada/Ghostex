@@ -102,9 +102,121 @@ pub fn is_managed_worktree_branch(branch: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-/// Worktrees stay siblings of the project directory, matching the existing
-/// `createProjectWorktree` convention (`<project>-<name>`), so the typed
-/// operation path guard ("inside the worktree family directory") accepts them.
+/// The folder a new worktree of the project at `source_path` is made in: beside the project,
+/// unless Settings > Projects > Global Defaults > Worktrees folder (`globalWorktreesFolder`) is
+/// set, then that project's own subfolder there (`<folder>/<project folder name>`).
+///
+/// CDXC:Worktrees 2026-12-14 WHY: one computer's home disk filled to 100% with ~150 thread
+/// worktrees and their build output beside the project; the user asked for every new thread's
+/// worktree to land on a second disk instead. A folder that cannot be made on this computer (a
+/// path from another computer, a disk that is not mounted) falls back to beside the project, so
+/// a worktree is never refused for it.
+pub fn worktree_parent_directory(source_path: &Path) -> std::path::PathBuf {
+    let configured =
+        crate::global_project_defaults::read_global_project_defaults().worktrees_folder;
+    let planned = planned_worktree_parent_directory(source_path, &configured);
+    if planned.as_path() != sibling_worktree_parent(source_path)
+        && std::fs::create_dir_all(&planned).is_err()
+    {
+        return sibling_worktree_parent(source_path).to_path_buf();
+    }
+    planned
+}
+
+/// [`worktree_parent_directory`] without the settings read or the folder creation.
+pub fn planned_worktree_parent_directory(
+    source_path: &Path,
+    configured_folder: &str,
+) -> std::path::PathBuf {
+    match configured_worktrees_folder(configured_folder) {
+        Some(folder) => {
+            let project = source_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("project");
+            folder.join(project)
+        }
+        None => sibling_worktree_parent(source_path).to_path_buf(),
+    }
+}
+
+/// The configured Worktrees folder as an absolute path (`~/` expanded), or `None` when it is
+/// unset or not absolute.
+pub fn configured_worktrees_folder(configured_folder: &str) -> Option<std::path::PathBuf> {
+    let configured = configured_folder.trim();
+    if configured.is_empty() {
+        return None;
+    }
+    let path = crate::agent_hooks::probing::expand_home_path(configured);
+    // Lexically, like the typed guard's paths (`..` collapsed, symlinks kept), so both compare alike.
+    path.is_absolute().then(|| {
+        std::path::PathBuf::from(crate::typed_operations::values::normalize_path_string(path))
+    })
+}
+
+/// The configured Worktrees folder read from settings; see [`configured_worktrees_folder`].
+fn current_worktrees_folder() -> Option<std::path::PathBuf> {
+    configured_worktrees_folder(
+        &crate::global_project_defaults::read_global_project_defaults().worktrees_folder,
+    )
+}
+
+/// Whether `candidate` is inside the configured Worktrees folder (component-wise).
+pub fn is_in_worktrees_folder(candidate: &Path) -> bool {
+    current_worktrees_folder().is_some_and(|folder| candidate.starts_with(folder))
+}
+
+/// Whether `candidate` is a worktree git already lists for the repository at `source_path`, or
+/// sits in the same folder as one (where Rename puts it).
+///
+/// CDXC:Worktrees 2026-12-14 WHY: the Worktrees folder only decides where new worktrees go; one
+/// made there stays usable (remove, rename) after the setting is cleared or changed.
+pub fn is_existing_worktree_place_of(source_path: &Path, candidate: &Path) -> bool {
+    // Bounded (a stalled git must not hold the request) and on the live PATH, as typed git
+    // commands are.
+    let mut command = std::process::Command::new("git");
+    command
+        .arg("-C")
+        .arg(source_path)
+        .args(["worktree", "list", "--porcelain"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(path) = crate::typed_operations::values::typed_operation_path() {
+        command.env("PATH", path);
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(command.output());
+    });
+    let Ok(Ok(output)) = receiver.recv_timeout(Duration::from_secs(3)) else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    // Symlinked spellings of one folder count as the same place.
+    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let candidate_resolved = resolve(candidate);
+    let candidate_parent = candidate.parent().map(resolve);
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(|path| resolve(Path::new(path)))
+        .any(|path| {
+            path == candidate_resolved
+                || (candidate_parent.is_some() && path.parent() == candidate_parent.as_deref())
+        })
+}
+
+fn sibling_worktree_parent(source_path: &Path) -> &Path {
+    source_path.parent().unwrap_or_else(|| Path::new("/"))
+}
+
+/// Worktree folders are named `<project>-<name>`, matching the existing
+/// `createProjectWorktree` convention; they sit in [`worktree_parent_directory`], which the typed
+/// operation path guard ("inside the worktree family directory") accepts.
 pub fn worktree_directory_name(project_folder_name: &str, suffix: &str) -> String {
     let folder = project_folder_name.trim();
     if folder.is_empty() {

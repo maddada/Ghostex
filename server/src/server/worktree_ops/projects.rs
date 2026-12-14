@@ -166,7 +166,7 @@ pub(crate) async fn resolve_unique_project_worktree_target(
     name_hint: &str,
 ) -> std::result::Result<ProjectWorktreeTarget, ProjectWorktreeOperationError> {
     let source_path = Path::new(&context.source_path);
-    let parent_directory = source_path.parent().unwrap_or_else(|| Path::new("/"));
+    let parent_directory = crate::worktree_sessions::worktree_parent_directory(source_path);
     let project_folder_name = source_path
         .file_name()
         .and_then(|name| name.to_str())

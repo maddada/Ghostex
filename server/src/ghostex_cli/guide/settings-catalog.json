@@ -15577,6 +15577,18 @@
       "agentWritable": true
     },
     {
+      "key": "globalWorktreesFolder",
+      "title": "Worktrees folder",
+      "subtitle": "Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "globalDefaults",
+      "sectionTitle": "Global Defaults",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
       "key": "globalDocsDirectory",
       "title": "Global Docs directory",
       "subtitle": "Extra folder the Files view shows in every project, alongside that project's own docs.",
