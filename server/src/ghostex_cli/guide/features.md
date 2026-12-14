@@ -4457,14 +4457,15 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
 When an account saved on several computers is signed out on one of them, its
-meter gets an amber dot and its usage pop-up opens with a **Computers** card:
-one row per computer, with **Sign in** on each one where it is signed out, and
-a settings button on every row that opens Settings > Accounts on that account
-on that computer. If you don't use the account on a computer, open the account
+meter gets an amber dot. At the top of its usage pop-up, a bar says where it is
+signed out ("Signed out on 2 of 3 computers"; just "Signed in on 3 computers"
+when all is well). Click it for the list of computers: **Sign in** on each one
+where it is signed out, and a settings button on every row that opens Settings >
+Accounts on that account on that computer. If you don't use the account on a computer, open the account
 in Settings > Accounts and press **Don't use there** on that computer under
 **Computers**: it stops warning until the account signs in there again.
 **Use here again** undoes it. When new sessions of that agent start on a
-CLIProxyAPI hub, the pop-up shows no Computers card, since you sign in once in
+CLIProxyAPI hub, the pop-up shows no computers bar, since you sign in once in
 the hub for every computer.
 Choose **Paused** under **Use this account** to hide the account from the
 sidebar immediately. Ghostex keeps the login in Settings, stops checking usage
