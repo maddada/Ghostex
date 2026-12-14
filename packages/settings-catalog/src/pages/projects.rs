@@ -45,6 +45,7 @@ pub(crate) fn global_defaults() -> Section {
         "Global Defaults",
         vec![
             row("globalWorktreeCommand", "Global worktree command", "Worktree command every project uses unless it sets its own."),
+            row("globalWorktreesFolder", "Worktrees folder", "Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project."),
             row("globalDocsDirectory", "Global Docs directory", "Extra folder the Files view shows in every project, alongside that project's own docs."),
         ],
     )

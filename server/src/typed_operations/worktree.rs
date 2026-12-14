@@ -229,7 +229,11 @@ fn normalize_worktree_family_path(
         .unwrap_or_else(|| Path::new(&context.cwd))
         .to_string_lossy()
         .to_string();
-    if !is_path_inside(&family_root, &worktree_path) {
+    // CDXC:Worktrees 2026-12-14: a worktree made in the configured Worktrees folder
+    // (`worktree_sessions::worktree_parent_directory`) belongs to the family as well.
+    let in_worktrees_folder = crate::worktree_sessions::current_worktrees_folder()
+        .is_some_and(|folder| is_path_inside(&folder.to_string_lossy(), &worktree_path));
+    if !is_path_inside(&family_root, &worktree_path) && !in_worktrees_folder {
         return Err(TypedOperationError::forbidden(format!(
             "{field} must stay inside the source project worktree family directory."
         )));

@@ -239,19 +239,23 @@ pub(crate) fn prepare_rename_worktree_project_plan(
         .parent()
         .map(path_to_string)
         .unwrap_or_else(|| parent_path.clone());
-    if !worktree_path.starts_with(&format!("{family_root}/")) {
+    let in_worktrees_folder = crate::worktree_sessions::current_worktrees_folder()
+        .is_some_and(|folder| worktree_path.starts_with(&format!("{}/", path_to_string(&folder))));
+    if !worktree_path.starts_with(&format!("{family_root}/")) && !in_worktrees_folder {
         return Err(DomainStateError::bad_request(
             "This worktree and its project are registered under different paths, so Ghostex cannot tell they are siblings. This usually means one path goes through a symlink. Re-add the project using the same path form as the worktree.",
         )
         .into());
     }
 
-    let destination_path = worktree_rename_destination_path(&parent_path, &params.name)
-        .ok_or_else(|| {
-            DomainStateError::bad_request(
-                "Use letters, numbers, and . _ / - only, starting with a letter or number.",
-            )
-        })?;
+    let destination_path =
+        worktree_rename_destination_path(&parent_path, &worktree_path, &params.name).ok_or_else(
+            || {
+                DomainStateError::bad_request(
+                    "Use letters, numbers, and . _ / - only, starting with a letter or number.",
+                )
+            },
+        )?;
     // CDXC:MultiRepo 2026-11-27: a session folder moves whole, its project folder keeping its
     // place inside it.
     let session_folder =
@@ -364,17 +368,23 @@ pub(crate) fn prepare_rename_worktree_project_plan(
     })
 }
 
-/// `<dirname(parent)>/<basename(parent)>-<slug(name)>`. Worktrees stay siblings
-/// of the parent checkout because the typed operation's family-root guard is
-/// written in those terms; a destination anywhere else could not pass it.
-pub(crate) fn worktree_rename_destination_path(parent_path: &str, name: &str) -> Option<String> {
+/// `<dirname(worktree)>/<basename(parent)>-<slug(name)>`. A renamed worktree stays in the folder
+/// it is in (beside the parent checkout, or the configured Worktrees folder), the places the
+/// typed operation's family-root guard accepts.
+pub(crate) fn worktree_rename_destination_path(
+    parent_path: &str,
+    worktree_path: &str,
+    name: &str,
+) -> Option<String> {
     let slug = worktree_sessions::worktree_rename_folder_slug(name);
     if slug.is_empty() {
         return None;
     }
     let parent = Path::new(parent_path);
     let folder = parent.file_name()?.to_string_lossy().to_string();
-    let family_root = parent.parent()?;
+    let family_root = Path::new(worktree_path)
+        .parent()
+        .or_else(|| parent.parent())?;
     Some(path_to_string(
         &family_root.join(format!("{folder}-{slug}")),
     ))

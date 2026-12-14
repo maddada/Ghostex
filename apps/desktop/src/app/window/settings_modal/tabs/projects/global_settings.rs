@@ -20,6 +20,7 @@ impl ProjectsTab {
         let p = *p;
         let global_command = values.string("globalWorktreeCommand");
         let global_docs = values.string("globalDocsDirectory");
+        let global_worktrees_folder = values.string("globalWorktreesFolder");
         let mut sections: Vec<AnyElement> = Vec::new();
 
         // SEE-ALSO: apps/desktop/src/app/remote_conn/clone_job_and_preview.rs hands this folder to the Add Project dialog as This machine's start folder.
@@ -113,6 +114,31 @@ impl ProjectsTab {
                     settings_textarea(&p, &command_state, 96.0, false, false, window, cx),
                     cx,
                 ),
+                {
+                    let input = self.setting_input(
+                        &p,
+                        "globalWorktreesFolder",
+                        &global_worktrees_folder,
+                        "/data/worktrees",
+                        None,
+                        None,
+                        window,
+                        cx,
+                    );
+                    // CDXC:Worktrees 2026-12-14 SEE-ALSO: server/src/worktree_sessions.rs `worktree_parent_directory` places new worktrees here.
+                    plain_row(
+                        &p,
+                        &SharedString::from("global-worktrees-folder"),
+                        "Worktrees folder",
+                        Some(
+                            "Folder new worktrees are made in, each project in its own subfolder, for example to keep them on a second disk. Worktrees you already have stay where they are. Leave blank to make new worktrees beside the project.",
+                        ),
+                        None,
+                        true,
+                        input,
+                        cx,
+                    )
+                },
                 {
                     let input = self.setting_input(
                         &p,

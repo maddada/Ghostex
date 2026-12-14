@@ -10063,9 +10063,16 @@ team's Convex admins can technically read stored keys. Ghostex also fills in you
 Linear user from your workspace's Linear key, so tickets created from your Slack
 requests are assigned to you.
 
+New worktrees (from New worktree, Add Worktree and coordinator threads) are made
+beside the project, as `<project>-<name>`. To keep them somewhere else, for example
+on a second disk, set Settings > Projects > Global settings > Global Defaults >
+Worktrees folder (`globalWorktreesFolder`, or `ghostex settings set
+globalWorktreesFolder /data/worktrees`): new worktrees then go into a subfolder per
+project there. Worktrees you already have stay where they are.
+
 Related settings: Settings > Projects > Global settings (a fold at the top of the
 page, closed by default with a summary of what is set) > Global Defaults (worktree
-command, docs directory), Settings > Projects > Issues Workflow > Linear API key (for
+command, worktrees folder, docs directory), Settings > Projects > Issues Workflow > Linear API key (for
 the project picked in the page's Project dropdown), `hideProjectHeaderDiffStats`,
 `showProjectEditorDiffFileCount`,
 `showUntrackedProjectDiffWhenNoTrackedChanges`. Issues Workflow:

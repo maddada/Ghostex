@@ -42,7 +42,7 @@ async fn free_worktree_path(
     branch: &str,
 ) -> std::result::Result<String, ProjectWorktreeOperationError> {
     let source_path = Path::new(&context.source_path);
-    let parent_directory = source_path.parent().unwrap_or_else(|| Path::new("/"));
+    let parent_directory = crate::worktree_sessions::worktree_parent_directory(source_path);
     let folder = source_path
         .file_name()
         .and_then(|name| name.to_str())

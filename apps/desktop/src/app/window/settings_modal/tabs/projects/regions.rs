@@ -164,6 +164,7 @@ fn fold_trailing(p: &SettingsPalette, open: bool, values: &SettingsValues) -> An
         ("Projects folder", values.string("defaultProjectsFolder")),
         ("Docs folders", values.string("manageAdditionalDocsFolders")),
         ("Worktree command", values.string("globalWorktreeCommand")),
+        ("Worktrees folder", values.string("globalWorktreesFolder")),
         ("Docs directory", values.string("globalDocsDirectory")),
     ]);
     let line = div()
