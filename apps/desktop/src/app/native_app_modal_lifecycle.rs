@@ -536,12 +536,27 @@ impl GhostexGpuiApp {
         match result {
             Ok(result) => Some(result),
             Err(_) => {
-                if kind.is_settings_modal_entry() {
-                    self.settings_window = None;
-                } else {
-                    self.native_app_modal = None;
-                }
-                self.sync_app_modal_over_chat(cx);
+                // A window that is mid-update (a message from Settings itself arrives inside its
+                // window's update) refuses updates too, so the handle is dropped only if the
+                // window is still unreachable once that update is over.
+                let window = modal.window;
+                let app = cx.weak_entity();
+                cx.defer(move |cx| {
+                    if window.update(cx, |_, _, _| ()).is_ok() {
+                        return;
+                    }
+                    let _ = app.update(cx, |app, cx| {
+                        if app.native_modal_slot(kind).map(|modal| modal.window) != Some(window) {
+                            return;
+                        }
+                        if kind.is_settings_modal_entry() {
+                            app.settings_window = None;
+                        } else {
+                            app.native_app_modal = None;
+                        }
+                        app.sync_app_modal_over_chat(cx);
+                    });
+                });
                 None
             }
         }

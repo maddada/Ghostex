@@ -92,11 +92,19 @@ impl GhostexGpuiApp {
             return;
         };
         self.prepare_devices(request, cx);
-        self.update_native_app_modal(
-            kind,
-            cx,
-            |settings: &mut GpuiSettingsModalWindow, _window, cx| settings.show_devices(cx),
-        );
+        // Settings' own search reaches here while its window is mid-update, and updating a window
+        // then fails, which the slot reads as the window gone: the next keystroke opened a second
+        // Settings window. Switching once that update is over avoids it.
+        let app = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.update_native_app_modal(
+                    kind,
+                    cx,
+                    |settings: &mut GpuiSettingsModalWindow, _window, cx| settings.show_devices(cx),
+                )
+            });
+        });
     }
 
     /// The page Settings draws for Devices.

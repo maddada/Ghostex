@@ -109,6 +109,12 @@ impl GpuiSettingsModalWindow {
                     let query = input.read(cx).value().to_string();
                     let store = shell.store.clone();
                     store.update(cx, |store, cx| store.set_search_query(query, cx));
+                    // The app draws Devices, so it shows the controls the new words match (or
+                    // the overview again once the box is empty).
+                    let active = store.read(cx).active_tab();
+                    if shell.draws_devices_page(active, cx) {
+                        store.update(cx, |store, cx| store.forward_devices_search(cx));
+                    }
                 }
             },
         );

@@ -1274,6 +1274,21 @@ impl SettingsStore {
         true
     }
 
+    /// Hands the search words to Devices' page as they change. Unlike `forward_remote` it saves
+    /// no navigation: a save per keystroke came back after newer keystrokes and overwrote them.
+    pub(crate) fn forward_devices_search(&mut self, cx: &mut Context<Self>) {
+        if self.request.preview_state.is_some() {
+            return;
+        }
+        self.post_message(
+            serde_json::json!({
+                "type":"openRemoteGraph", "initialTab":"remote",
+                "initialSearchQuery":self.search_query,
+            }),
+            cx,
+        );
+    }
+
     /// Shows `tab` without telling the app: the app already opened Devices' page on what was
     /// asked.
     pub(crate) fn show_tab_quietly(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {

@@ -310,16 +310,17 @@ impl GhostexGpuiApp {
             .iter()
             .any(|(_, _, r)| r["checked"] == true && expired_report(r));
         // One status line under the title replaces the separate status card.
+        // CDXC:RemoteMachines 2026-12-14 DECISION: User, on the "Check all to compare saved directions. No agent starts." line under Devices: "i don't need this". Before any check the title stands alone.
         let status = if checks.busy {
-            "Checking connections…"
+            Some("Checking connections…")
         } else if checks.stale || expired {
-            "Stale checks. Recheck before reviewing connections."
+            Some("Stale checks. Recheck before reviewing connections.")
         } else if !checked {
-            "Check all to compare saved directions. No agent starts."
+            None
         } else if !messages.is_empty() {
-            "Some reports are incomplete. Reconnect or update those computers, then recheck."
+            Some("Some reports are incomplete. Reconnect or update those computers, then recheck.")
         } else {
-            "Select a computer to manage it. Drag one onto another to connect them."
+            Some("Select a computer to manage it. Drag one onto another to connect them.")
         };
         let actions = h_flex()
             .flex_none()
@@ -378,7 +379,7 @@ impl GhostexGpuiApp {
         let header = controls::top_bar(
             controls::Back::None,
             None,
-            Some(status.into()),
+            status.map(Into::into),
             Some(actions),
             Some("overview"),
             cx,
