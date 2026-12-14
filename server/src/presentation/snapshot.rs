@@ -522,7 +522,6 @@ pub fn list_previous_sessions_with_chat_matches(
     outside_chats: bool,
 ) -> Result<Value, DomainStateError> {
     let repository = DomainRepository::new(db, server_id);
-    let projects = repository.list_projects()?;
     let mut sessions = repository.list_session_search_rows()?;
     if !outside_chats {
         sessions.retain(|session| !crate::agent_data_access::is_imported_session(session));
@@ -566,33 +565,40 @@ pub fn list_previous_sessions_with_chat_matches(
         .cloned()
         .collect::<Vec<_>>();
     let chat_matches = chat_matches.as_slice();
-    let session_project_ids = sessions
-        .iter()
-        .filter(|session| !is_hidden_thread(session))
-        .filter_map(|session| session.get("projectId").and_then(Value::as_str))
-        .collect::<std::collections::HashSet<_>>();
-    let project_options = projects
-        .iter()
-        .filter(|project| project.get("visibility").and_then(Value::as_str) != Some("hidden"))
-        .filter(|project| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| session_project_ids.contains(id))
-        })
-        .map(|project| {
-            json!({
-                "projectId": project["projectId"], "name": project["name"], "path": project["path"]
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut result = search_previous_sessions_with_chat_matches(
-        projects,
-        sessions,
-        &previous_params,
-        chat_matches,
-        &is_hidden_thread,
-    )?;
+    let (project_options, mut result) = repository.try_with_projects(|projects| {
+        let project_options = {
+            let session_project_ids = sessions
+                .iter()
+                .filter(|session| !is_hidden_thread(session))
+                .filter_map(|session| session.get("projectId").and_then(Value::as_str))
+                .collect::<std::collections::HashSet<_>>();
+            projects
+                .iter()
+                .filter(|project| {
+                    project.get("visibility").and_then(Value::as_str) != Some("hidden")
+                })
+                .filter(|project| {
+                    project
+                        .get("projectId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| session_project_ids.contains(id))
+                })
+                .map(|project| {
+                    json!({
+                        "projectId": project["projectId"], "name": project["name"], "path": project["path"]
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let result = search_previous_sessions_with_chat_matches(
+            projects,
+            sessions,
+            &previous_params,
+            chat_matches,
+            &is_hidden_thread,
+        )?;
+        Ok((project_options, result))
+    })?;
     result["projects"] = json!(project_options);
     if !chat_matches.is_empty() {
         result["chatMatches"] = Value::Array(
