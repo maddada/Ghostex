@@ -41,6 +41,7 @@ impl GhostexGpuiApp {
                                 .agents_workspace
                                 .terminal_session_ids()
                                 .contains(&session_id)
+                            || !this.native_chat_prewarm_remote_ready(session_id)
                         {
                             return true;
                         }
@@ -82,6 +83,7 @@ impl GhostexGpuiApp {
             .terminal_session_ids()
             .into_iter()
             .filter(|session_id| !self.native_chat_views.contains_key(session_id))
+            .filter(|session_id| self.native_chat_prewarm_remote_ready(*session_id))
             .filter(|session_id| {
                 self.agents_chat_mode_sessions.contains(session_id)
                     || self.agents_session_chat_eligible(*session_id)
@@ -102,6 +104,19 @@ impl GhostexGpuiApp {
             .map(|(_, _, session_id)| session_id)
             .take(room)
             .collect()
+    }
+
+    /// Whether `session_id` is ready to background-prewarm: local sessions are always eligible,
+    /// while remote sessions only prewarm once their machine has a live tunnel target so startup
+    /// does not mount offline remote `NativeChatView`s in RAM (explicit user clicks still open
+    /// immediately from cached retained snapshots via `ensure_native_chat`).
+    fn native_chat_prewarm_remote_ready(&self, session_id: TerminalSessionId) -> bool {
+        match self.workspace_terminal_key_for_shell_session(session_id) {
+            Some(GpuiWorkspaceTerminalSessionKey::Remote(key)) => self
+                .gpui_remote_gxserver_request_target(&key.remote_machine_id)
+                .is_some(),
+            _ => true,
+        }
     }
 
     fn native_chat_last_interaction(&self, session_id: TerminalSessionId) -> Option<String> {
