@@ -11576,7 +11576,7 @@
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts-screen-sharing",
-      "sectionTitle": "Screen sharing",
+      "sectionTitle": "Screenshot privacy",
       "type": "boolean",
       "default": false,
       "agentWritable": false
@@ -11584,11 +11584,11 @@
     {
       "key": "screenshotMode",
       "title": "Screenshot mode",
-      "subtitle": "Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen shares. A Screenshot mode chip shows while it is on. This setting stays on this computer. Find it in Accounts > Privacy.",
+      "subtitle": "Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen sharing. A Screenshot mode chip shows while it is on. This setting stays on this computer. Find it in Accounts > Privacy.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts-screen-sharing",
-      "sectionTitle": "Screen sharing",
+      "sectionTitle": "Screenshot privacy",
       "type": "boolean",
       "default": false,
       "agentWritable": true

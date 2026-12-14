@@ -79,7 +79,7 @@ pub struct QuickAccessExtension {
     pub kind: String,
 }
 
-/// A connected computer with Remote screen turned on: Quick Access offers "Open <name> Screen".
+/// A connected computer with Remote screen turned on: Quick Access offers "Open screen: <name>".
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct QuickAccessRemoteScreen {

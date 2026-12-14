@@ -27,7 +27,7 @@ const TABS: [(&str, &str); 6] = [
     ("Saved computers", "remoteMachines"),
     ("This computer", "currentMachine"),
     ("Tailscale", "tailscale"),
-    ("Screen sharing", "remoteScreen"),
+    ("Remote screen", "remoteScreen"),
     ("Advanced", "remoteAdvanced"),
 ];
 const OVERVIEW: &str = "overview";
@@ -150,7 +150,7 @@ impl GhostexGpuiApp {
         let title = match section.as_deref() {
             _ if editing => "Edit computer",
             _ if searching => "Matching controls",
-            Some("remoteScreen") => "Screen sharing",
+            Some("remoteScreen") => "Remote screen",
             Some("currentMachine") => "This computer",
             Some("tailscale") => "Tailscale",
             Some("remoteMachines" | "addComputer" | "addComputerSsh") => "Saved computers",

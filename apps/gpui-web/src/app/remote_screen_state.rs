@@ -16,4 +16,9 @@ impl GhostexGpuiApp {
     pub(crate) fn remote_screen_can_turn_on(&self, _machine_id: &str) -> bool {
         false
     }
+
+    /// A page never turns another computer's Remote screen on, so nothing is on its way.
+    pub(crate) fn remote_screen_turning_on(&self, _machine_id: &str) -> bool {
+        false
+    }
 }

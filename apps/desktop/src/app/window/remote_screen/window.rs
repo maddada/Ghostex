@@ -154,7 +154,7 @@ impl ScreenServer {
 fn refusal_words(code: &str) -> Option<&'static str> {
     Some(match code {
         "remoteScreenDeclined" => {
-            "Screen sharing declined. The computer said no. Ask again when someone is there."
+            "Remote screen declined. The computer said no. Ask again when someone is there."
         }
         "remoteScreenApprovalTimeout" => {
             "No answer from the computer. Nobody allowed it in time. Close this window and try again."

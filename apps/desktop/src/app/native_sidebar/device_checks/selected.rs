@@ -187,7 +187,7 @@ impl GhostexGpuiApp {
             } else if state == PairState::Missing {
                 panel = panel.child(muted(format!("Neither direction is saved. On a phone paired to both, open Settings → Connection and select {} and {}.",from.name,to.name)));
             } else {
-                panel = panel.child(muted("Both directions are saved. Each check shows whether its agent channel answered. Screen sharing is separate."));
+                panel = panel.child(muted("Both directions are saved. Each check shows whether its agent channel answered. Remote screen is separate."));
             }
             return panel
                 .child(
@@ -376,7 +376,7 @@ impl GhostexGpuiApp {
                 ));
             }
             steps = steps
-                .child(muted(format!("1   On {name} itself, open Settings → Devices → Screen sharing. Turn on Allow remote screen. Leave agent screen control off.")))
+                .child(muted(format!("1   On {name} itself, open Settings → Devices → Remote screen. Turn on Allow remote screen. Leave agent screen control off.")))
                 .child(muted(format!("2   On the viewing computer, select {name} → Open screen in the desktop app. On a phone use Settings → Connection → {name} → More → Open screen.")))
                 .child(muted(format!("3   On {name}, choose Allow once within a minute if asked. Unlock it and allow screen capture there. Stop sharing there when done.")));
             panel = panel.child(steps);
@@ -432,7 +432,7 @@ impl GhostexGpuiApp {
                         row.child(
                             button("Open screen", 0, Look::Primary, None)
                                 .aria_description(if screen_ready {
-                                    "Screen sharing is on. The owner may need to approve."
+                                    "Remote screen is on. The owner may need to approve."
                                 } else {
                                     "Shows the setup and approval steps."
                                 })
