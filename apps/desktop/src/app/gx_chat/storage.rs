@@ -66,9 +66,18 @@ struct CachedSingleton {
 /// `adopt_catalog` write updates this cache synchronously).
 const MODEL_CATALOG_RAM_TTL_MS: i64 = 5 * 60 * 1_000;
 
-fn singleton_cache() -> &'static Mutex<HashMap<&'static str, CachedSingleton>> {
-    static CACHE: OnceLock<Mutex<HashMap<&'static str, CachedSingleton>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+#[derive(Default)]
+struct SingletonCacheState {
+    entries: HashMap<&'static str, CachedSingleton>,
+    /// Per-store monotonic generation incremented at the start and completion (or invalidation) of
+    /// every singleton [`write`]. Reads capture the generation before touching storage and skip
+    /// caching if a write overlapped.
+    write_generations: HashMap<&'static str, u64>,
+}
+
+fn singleton_cache() -> &'static Mutex<SingletonCacheState> {
+    static CACHE: OnceLock<Mutex<SingletonCacheState>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(SingletonCacheState::default()))
 }
 
 /// Global singleton boot keys that are only written through [`write`] in this module and read on
@@ -95,37 +104,97 @@ fn is_cached_singleton(store: &ChatStore) -> bool {
     )
 }
 
-fn cache_get(store_id: &'static str, now_ms: i64) -> Option<Option<String>> {
-    let cache = singleton_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let entry = cache.get(store_id)?;
-    if entry.expires_at_ms.is_some_and(|exp| now_ms >= exp) {
-        return None;
-    }
-    Some(entry.value.clone())
-}
-
-fn cache_put(store: &'static ChatStore, value: Option<String>, now_ms: i64) {
-    if !is_cached_singleton(store) {
-        return;
-    }
-    let expires_at_ms = match store.backend {
+fn cache_expires_at(store: &'static ChatStore, now_ms: i64) -> Option<i64> {
+    match store.backend {
         Backend::Records(bounds) if bounds.max_age_ms.is_some() => {
             Some(now_ms + MODEL_CATALOG_RAM_TTL_MS)
         }
         _ => None,
-    };
+    }
+}
+
+/// Looks up `store` in the singleton cache, returning `Ok(cached)` on a live hit or
+/// `Err(write_generation)` on a miss/expiry so the caller can populate the cache only if no write
+/// overlapped the backend read.
+fn cache_get_or_generation(store: &'static ChatStore, now_ms: i64) -> Result<Option<String>, u64> {
+    let cache = singleton_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = cache.entries.get(store.id)
+        && !entry.expires_at_ms.is_some_and(|exp| now_ms >= exp)
+    {
+        return Ok(entry.value.clone());
+    }
+    Err(cache.write_generations.get(store.id).copied().unwrap_or(0))
+}
+
+fn cache_put_from_read(
+    store: &'static ChatStore,
+    value: Option<String>,
+    now_ms: i64,
+    read_generation: u64,
+) {
+    if !is_cached_singleton(store) {
+        return;
+    }
+    let expires_at_ms = cache_expires_at(store, now_ms);
     let mut cache = singleton_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    cache.insert(
+    let current_generation = cache.write_generations.get(store.id).copied().unwrap_or(0);
+    if current_generation != read_generation {
+        return;
+    }
+    cache.entries.insert(
         store.id,
         CachedSingleton {
             value,
             expires_at_ms,
         },
     );
+}
+
+fn cache_begin_write(store: &'static ChatStore) -> u64 {
+    if !is_cached_singleton(store) {
+        return 0;
+    }
+    let mut cache = singleton_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let generation = cache.write_generations.entry(store.id).or_insert(0);
+    *generation = generation.wrapping_add(1);
+    *generation
+}
+
+fn cache_put_from_write(
+    store: &'static ChatStore,
+    value: Option<String>,
+    now_ms: i64,
+    write_generation: u64,
+) {
+    if !is_cached_singleton(store) {
+        return;
+    }
+    let expires_at_ms = cache_expires_at(store, now_ms);
+    let mut cache = singleton_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let generation = cache.write_generations.entry(store.id).or_insert(0);
+    if *generation == write_generation {
+        *generation = generation.wrapping_add(1);
+        cache.entries.insert(
+            store.id,
+            CachedSingleton {
+                value,
+                expires_at_ms,
+            },
+        );
+    } else {
+        // Another write overlapped before this one finished updating the cache; evict so the next
+        // read reloads the authoritative stored value.
+        *generation = generation.wrapping_add(1);
+        cache.entries.remove(store.id);
+    }
 }
 
 fn cache_invalidate(store: &'static ChatStore) {
@@ -135,7 +204,9 @@ fn cache_invalidate(store: &'static ChatStore) {
     let mut cache = singleton_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    cache.remove(store.id);
+    let generation = cache.write_generations.entry(store.id).or_insert(0);
+    *generation = generation.wrapping_add(1);
+    cache.entries.remove(store.id);
 }
 
 const KIB: i64 = 1024;
@@ -455,15 +526,17 @@ pub(super) fn full_key(key: &StorageKey) -> Option<String> {
 pub(super) fn read(key: &StorageKey, now_ms: i64) -> Result<Option<String>, &'static str> {
     let store = store(&key.store).ok_or("unregistered")?;
     let name = full_key(key).ok_or("unregistered")?;
-    if !store.collection
-        && is_cached_singleton(store)
-        && let Some(cached) = cache_get(store.id, now_ms)
-    {
-        return Ok(cached);
-    }
+    let read_generation = if !store.collection && is_cached_singleton(store) {
+        match cache_get_or_generation(store, now_ms) {
+            Ok(cached) => return Ok(cached),
+            Err(generation) => Some(generation),
+        }
+    } else {
+        None
+    };
     let value = storage_backend::read(store.id, store.backend, &name, now_ms)?;
-    if !store.collection {
-        cache_put(store, value.clone(), now_ms);
+    if let Some(generation) = read_generation {
+        cache_put_from_read(store, value.clone(), now_ms, generation);
     }
     Ok(value)
 }
@@ -480,26 +553,31 @@ pub(super) fn read_batch(
 ) -> Result<BatchOutput, &'static str> {
     let mut values: Vec<Result<Option<String>, &'static str>> = vec![Ok(None); keys.len()];
     let mut uncached_specs: Vec<BatchReadSpec> = Vec::with_capacity(keys.len());
-    let mut uncached_map: Vec<(usize, &'static ChatStore)> = Vec::with_capacity(keys.len());
+    let mut uncached_map: Vec<(usize, &'static ChatStore, Option<u64>)> =
+        Vec::with_capacity(keys.len());
 
     for (index, &(store_id, suffix)) in keys.iter().enumerate() {
         let store = store(store_id).ok_or("unregistered")?;
         if !store.collection && !suffix.is_empty() {
             return Err("unregistered");
         }
-        if !store.collection
-            && is_cached_singleton(store)
-            && let Some(cached) = cache_get(store.id, now_ms)
-        {
-            values[index] = Ok(cached);
-            continue;
-        }
+        let read_generation = if !store.collection && is_cached_singleton(store) {
+            match cache_get_or_generation(store, now_ms) {
+                Ok(cached) => {
+                    values[index] = Ok(cached);
+                    continue;
+                }
+                Err(generation) => Some(generation),
+            }
+        } else {
+            None
+        };
         uncached_specs.push(BatchReadSpec {
             store_id: store.id,
             backend: store.backend,
             name: format!("{}{}", store.prefix, suffix),
         });
-        uncached_map.push((index, store));
+        uncached_map.push((index, store, read_generation));
     }
 
     let mut scan_specs: Vec<BatchScanSpec> = Vec::with_capacity(scans.len());
@@ -534,13 +612,13 @@ pub(super) fn read_batch(
     match storage_backend::read_batch(&uncached_specs, &scan_specs, now_ms) {
         Ok(batch) => {
             let mut backend_errors = 0usize;
-            for ((out_index, store), result) in
+            for ((out_index, store, read_generation), result) in
                 uncached_map.into_iter().zip(batch.values.into_iter())
             {
                 match result {
                     Ok(value) => {
-                        if !store.collection {
-                            cache_put(store, value.clone(), now_ms);
+                        if let Some(generation) = read_generation {
+                            cache_put_from_read(store, value.clone(), now_ms, generation);
                         }
                         values[out_index] = Ok(value);
                     }
@@ -575,7 +653,7 @@ pub(super) fn read_batch(
             })
         }
         Err(reason) => {
-            for (out_index, _) in uncached_map {
+            for (out_index, _, _) in uncached_map {
                 values[out_index] = Err(reason);
             }
             for (out_index, _) in scan_offsets {
@@ -641,10 +719,15 @@ pub(super) fn write(
     {
         return Err("entry");
     }
+    let write_generation = if !store.collection {
+        Some(cache_begin_write(store))
+    } else {
+        None
+    };
     match storage_backend::write(store.id, store.backend, &name, value, now_ms) {
         Ok(()) => {
-            if !store.collection {
-                cache_put(store, value.map(str::to_string), now_ms);
+            if let Some(generation) = write_generation {
+                cache_put_from_write(store, value.map(str::to_string), now_ms, generation);
             }
             Ok(())
         }
