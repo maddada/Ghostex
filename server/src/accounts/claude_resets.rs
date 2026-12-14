@@ -148,14 +148,12 @@ pub(crate) fn default_login_tokens(home: &Path) -> Option<(Vec<String>, String)>
     if !crate::agent_data_access::sign_ins_allowed() {
         return None;
     }
-    let config: Value = serde_json::from_slice(
-        &std::fs::read(ghostex_paths::agent_homes::claude_json_path(&home)).ok()?,
-    )
-    .ok()?;
-    let organization = config["oauthAccount"]["organizationUuid"]
-        .as_str()
-        .filter(|value| !value.is_empty())?
-        .to_string();
+    let summary = super::claude_json_cache::read_claude_json_summary(
+        &ghostex_paths::agent_homes::claude_json_path(&home),
+    )?;
+    let organization = summary
+        .organization_uuid
+        .filter(|value| !value.is_empty())?;
     let tokens = usable_tokens(vec![
         keychain("Claude Code-credentials"),
         file(&home.join(".claude/.credentials.json")),
@@ -198,16 +196,16 @@ fn usable_tokens(sources: Vec<Option<String>>) -> Vec<String> {
 }
 
 fn default_login_matches(home: &Path, email: &str, organization: &str) -> bool {
-    std::fs::read(ghostex_paths::agent_homes::claude_json_path(&home))
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-        .is_some_and(|config| {
-            let account = &config["oauthAccount"];
-            account["emailAddress"]
-                .as_str()
-                .is_some_and(|e| e.eq_ignore_ascii_case(email))
-                && account["organizationUuid"].as_str() == Some(organization)
-        })
+    super::claude_json_cache::read_claude_json_summary(
+        &ghostex_paths::agent_homes::claude_json_path(&home),
+    )
+    .is_some_and(|summary| {
+        summary
+            .email_address
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case(email))
+            && summary.organization_uuid.as_deref() == Some(organization)
+    })
 }
 
 /// The Keychain service Claude Code derives for a `CLAUDE_CONFIG_DIR`: the first eight hex digits of its SHA-256.
