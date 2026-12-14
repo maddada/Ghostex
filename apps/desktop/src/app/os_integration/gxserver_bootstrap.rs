@@ -75,6 +75,11 @@ impl GhostexGpuiApp {
             let startup_started = std::time::Instant::now();
             let mut startup_diagnostics = Vec::new();
             #[cfg(target_os = "windows")]
+            let defer_native_package_refresh = !windows_first_run_setup_active
+                && windows_terminal_backend::current_preference()
+                    == windows_terminal_backend::WindowsTerminalBackendPreference::PowerShell
+                && !windows_terminal_backend::package_update_required();
+            #[cfg(target_os = "windows")]
             {
                 /*
                 CDXC:PlatformSupport 2026-07-15:
@@ -122,51 +127,63 @@ impl GhostexGpuiApp {
                         cx.notify();
                     });
                 }
-                let progress_tx = windows_setup_progress_tx.clone();
-                let preparation = cx
-                    .background_executor()
-                    .spawn(async move {
-                        if let Some(progress_tx) = progress_tx {
-                            windows_terminal_backend::prepare_gxserver_for_current_settings_with_progress(
-                                &mut |phase| {
-                                    let _ = progress_tx.unbounded_send(phase);
-                                },
-                            )
-                        } else {
-                            windows_terminal_backend::prepare_gxserver_for_current_settings()
-                        }
-                    })
-                    .await;
-                match preparation {
-                    Ok(windows_terminal_backend::ResolvedWindowsTerminalBackend::PowerShell) => {}
-                    Ok(windows_terminal_backend::ResolvedWindowsTerminalBackend::Wsl { .. }) => {}
-                    Err(message) => {
-                        if windows_first_run_setup_active {
+                if defer_native_package_refresh {
+                    // CDXC:PlatformSupport 2026-12-14 WHY:
+                    // On native PowerShell Windows, probe 127.0.0.1:58746 first so a live,
+                    // build-matched gxserver reaches localLive immediately without blocking on
+                    // managed-package verification; run `refresh_native_package_existing` in the
+                    // background right after localLive (or synchronously below if gxserver must
+                    // be started or replaced).
+                    cx.background_executor()
+                        .spawn(async { windows_terminal_backend::record_native_app_dir() })
+                        .await;
+                } else {
+                    let progress_tx = windows_setup_progress_tx.clone();
+                    let preparation = cx
+                        .background_executor()
+                        .spawn(async move {
+                            if let Some(progress_tx) = progress_tx {
+                                windows_terminal_backend::prepare_gxserver_for_current_settings_with_progress(
+                                    &mut |phase| {
+                                        let _ = progress_tx.unbounded_send(phase);
+                                    },
+                                )
+                            } else {
+                                windows_terminal_backend::prepare_gxserver_for_current_settings()
+                            }
+                        })
+                        .await;
+                    match preparation {
+                        Ok(windows_terminal_backend::ResolvedWindowsTerminalBackend::PowerShell) => {}
+                        Ok(windows_terminal_backend::ResolvedWindowsTerminalBackend::Wsl { .. }) => {}
+                        Err(message) => {
+                            if windows_first_run_setup_active {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.windows_first_run_setup_state =
+                                        GpuiWindowsFirstRunSetupState::Failed(message.clone());
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            let title = if windows_terminal_backend::current_preference()
+                                == windows_terminal_backend::WindowsTerminalBackendPreference::PowerShell
+                            {
+                                "Ghostex could not prepare its background service"
+                            } else {
+                                "WSL runtime setup needed"
+                            };
                             let _ = this.update(cx, |this, cx| {
-                                this.windows_first_run_setup_state =
-                                    GpuiWindowsFirstRunSetupState::Failed(message.clone());
-                                cx.notify();
+                                this.show_gpui_gxserver_bootstrap_toast(
+                                    "warning",
+                                    title,
+                                    &message,
+                                    true,
+                                    cx,
+                                );
+                                this.replay_sidebar_gxserver_bootstrap(cx);
                             });
                             return;
                         }
-                        let title = if windows_terminal_backend::current_preference()
-                            == windows_terminal_backend::WindowsTerminalBackendPreference::PowerShell
-                        {
-                            "Ghostex could not prepare its background service"
-                        } else {
-                            "WSL runtime setup needed"
-                        };
-                        let _ = this.update(cx, |this, cx| {
-                            this.show_gpui_gxserver_bootstrap_toast(
-                                "warning",
-                                title,
-                                &message,
-                                true,
-                                cx,
-                            );
-                            this.replay_sidebar_gxserver_bootstrap(cx);
-                        });
-                        return;
                     }
                 }
             }
@@ -217,6 +234,20 @@ impl GhostexGpuiApp {
                         record_gpui_app_launched_telemetry(cx.background_executor());
                         cx.notify();
                     });
+                    #[cfg(target_os = "windows")]
+                    if defer_native_package_refresh {
+                        cx.background_executor()
+                            .spawn(async {
+                                if let Err(error) =
+                                    windows_terminal_backend::refresh_native_package_existing()
+                                {
+                                    log::warn!(
+                                        "Background managed Windows CLI package refresh failed: {error}"
+                                    );
+                                }
+                            })
+                            .detach();
+                    }
                     return;
                 }
                 GpuiLocalGxserverHealthState::Healthy {
@@ -370,6 +401,27 @@ impl GhostexGpuiApp {
                     );
                 });
                 return;
+            }
+
+            #[cfg(target_os = "windows")]
+            if defer_native_package_refresh {
+                let preparation = cx
+                    .background_executor()
+                    .spawn(async { windows_terminal_backend::prepare_gxserver_for_current_settings() })
+                    .await;
+                if let Err(message) = preparation {
+                    let _ = this.update(cx, |this, cx| {
+                        this.show_gpui_gxserver_bootstrap_toast(
+                            "warning",
+                            "Ghostex could not prepare its background service",
+                            &message,
+                            true,
+                            cx,
+                        );
+                        this.replay_sidebar_gxserver_bootstrap(cx);
+                    });
+                    return;
+                }
             }
 
             let Some(binary) = gpui_resolve_local_gxserver_binary() else {
