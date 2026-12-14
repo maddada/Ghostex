@@ -108,6 +108,11 @@ pub struct MenusState {
     pub accounts_poll_due_ms: Option<i64>,
     /// What the poll was keyed on, so a provider or switch change re-reads at once.
     pub accounts_key: Option<String>,
+    /// Poll ticks skipped while the read in `accounts_request` was still out, so a read whose
+    /// answer never arrives is given up on (`menus/lifecycle.rs` `poll_accounts`).
+    pub accounts_skipped_polls: u8,
+    /// The chat was off screen since the last account read, so showing it reads again at once.
+    pub accounts_hidden_since_read: bool,
     /// The account-switch card's own machine.
     pub account_switch: AccountSwitchState,
     /// The account the user picked for a busy chat, while its "A task is running" card asks how to
@@ -163,6 +168,8 @@ impl Default for MenusState {
             accounts_request: None,
             accounts_poll_due_ms: None,
             accounts_key: None,
+            accounts_skipped_polls: 0,
+            accounts_hidden_since_read: false,
             account_switch: AccountSwitchState::default(),
             busy_switch: None,
             option_dispatch_id: None,

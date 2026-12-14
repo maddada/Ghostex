@@ -81,6 +81,7 @@ fn accounts(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     }
     state.menus.accounts_generation += 1;
     state.menus.accounts_busy = true;
+    state.menus.accounts_skipped_polls = 0;
     state.menus.account_error = None;
     // The panel's own request is NOT a poll: `setInterval` keeps its own 30 second schedule and
     // only skips a tick while one read is pending. Clearing the stamp here made the poll due the

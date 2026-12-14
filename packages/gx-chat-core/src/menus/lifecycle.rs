@@ -394,21 +394,47 @@ fn poll_accounts(
         state.menus.accounts_poll_due_ms = Some(armed_at + ACCOUNTS_POLL_MS);
         return request_session_accounts(state);
     }
+    if state.core.hidden {
+        state.menus.accounts_hidden_since_read = true;
+    } else if state.menus.accounts_hidden_since_read {
+        // Shown again: the account may have changed while it was off screen (a wake that moved
+        // it, a restart, a switch made elsewhere), so the mark is read now, not on the next tick.
+        state.menus.accounts_poll_due_ms = Some(now_ms + ACCOUNTS_POLL_MS);
+        return request_session_accounts(state);
+    }
     if !state.core.timer_fired(ACCOUNTS_POLL_TIMER) {
         return Vec::new();
     }
     state.menus.accounts_poll_due_ms = Some(now_ms + ACCOUNTS_POLL_MS);
-    // `if (!pending.current) void requestAccounts({ operation: 'session' })`
+    // `if (!pending.current) void requestAccounts({ operation: 'session' })`, but not for ever: a
+    // read still out after `ACCOUNTS_LOST_AFTER_POLLS` ticks lost its answer, and a new read
+    // (a new generation, so a late answer to the old one is dropped) takes its place.
     if state.menus.accounts_busy {
-        return Vec::new();
+        state.menus.accounts_skipped_polls = state.menus.accounts_skipped_polls.saturating_add(1);
+        if state.menus.accounts_skipped_polls < ACCOUNTS_LOST_AFTER_POLLS {
+            return Vec::new();
+        }
     }
     request_session_accounts(state)
 }
+
+/// How many poll ticks an account read may stay unanswered before it is read again.
+///
+/// CDXC:AgentProviders 2026-12-14 WHY:
+/// The chat's model pill draws the session's account mark from its last account read, and a new
+/// read waited for ever while one was out. A desktop view the warm pool closes while its read is on
+/// the wire never hands the answer back to the chat, which the host keeps and gives to the next
+/// view, so its mark froze: a session that moved from SP to account 70 showed SP for hours while
+/// gxserver answered 70 (2026-12-14, W477). Three ticks (60 to 90 seconds) is past the longest a
+/// desktop call legitimately waits (60 s, plus 20 s across a gxserver restart, native_chat/rpc.rs).
+const ACCOUNTS_LOST_AFTER_POLLS: u8 = 3;
 
 /// `requestAccounts({ operation: 'session' })`.
 fn request_session_accounts(state: &mut ChatState) -> Vec<Effect> {
     state.menus.accounts_generation += 1;
     state.menus.accounts_busy = true;
+    state.menus.accounts_skipped_polls = 0;
+    state.menus.accounts_hidden_since_read = false;
     state.menus.account_error = None;
     let request_id = state.core.allocate_request_id();
     state.menus.accounts_request = Some(request_id);
