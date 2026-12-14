@@ -87,8 +87,7 @@ fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<T
     let mut messages = Vec::new();
     let mut before = None;
     for _ in 0..TURN_MAX_PAGES {
-        let Ok(page_arc) = read_session_chat_tail_page(agent, &path, TURN_PAGE_ROWS, before)
-        else {
+        let Ok(page_arc) = read_session_chat_tail_page(agent, &path, TURN_PAGE_ROWS, before) else {
             break;
         };
         let SessionChatTailPage::Page {

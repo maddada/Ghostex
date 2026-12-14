@@ -190,8 +190,9 @@ pub(crate) fn tail_messages_within(
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let page = crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
-        .ok()?;
+    let page =
+        crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
+            .ok()?;
     let SessionChatTailPage::Page { messages, .. } = &*page else {
         return None;
     };

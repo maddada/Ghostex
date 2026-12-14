@@ -283,7 +283,8 @@ impl<'a> TimelineIndex<'a> {
             } else {
                 let timeline = self.timelines[tl as usize];
                 let start_idx = start as usize;
-                let window = &timeline[start_idx..timeline.len().min(start_idx + RESULT_SCAN_LIMIT)];
+                let window =
+                    &timeline[start_idx..timeline.len().min(start_idx + RESULT_SCAN_LIMIT)];
                 let direct_len = window.len().min(DIRECT_SCAN_BUDGET);
                 let mut open = wanted.len();
                 for row in &window[..direct_len] {
@@ -362,10 +363,15 @@ impl<'a> TimelineIndex<'a> {
 /// Whether `message` carries at least one `ToolCall` with a `call_id`.
 #[inline]
 pub fn has_identified_tool_call(message: &ChatMessage) -> bool {
-    message
-        .blocks
-        .iter()
-        .any(|block| matches!(block, ChatBlock::ToolCall { call_id: Some(_), .. }))
+    message.blocks.iter().any(|block| {
+        matches!(
+            block,
+            ChatBlock::ToolCall {
+                call_id: Some(_),
+                ..
+            }
+        )
+    })
 }
 
 /// When each of `message`'s calls started and, once answered, ended: [`tool_spans`] and

@@ -882,6 +882,12 @@ fn spawn_post_subscribe_repair(state: &AppState) {
         let Ok(sessions) = repository.list_presentation_sessions() else {
             return;
         };
-        let _ = run_due_repair_passes(&state, &db, &repository, &sessions, "presentation-subscribe");
+        let _ = run_due_repair_passes(
+            &state,
+            &db,
+            &repository,
+            &sessions,
+            "presentation-subscribe",
+        );
     });
 }

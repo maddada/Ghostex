@@ -1239,8 +1239,10 @@ fn read_panel_thread_stamp(db: &Connection) -> (i64, Option<String>) {
     db.prepare_cached("SELECT COUNT(*), MAX(updatedAt) FROM coordinator_threads")
         .ok()
         .and_then(|mut stmt| {
-            stmt.query_row([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)))
-                .ok()
+            stmt.query_row([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .ok()
         })
         .unwrap_or((0, None))
 }

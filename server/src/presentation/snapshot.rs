@@ -85,9 +85,11 @@ impl CachedPresentationSnapshot {
         if !icon_refs {
             return Arc::clone(&self.snapshot);
         }
-        Arc::clone(self.icon_refs_snapshot.get_or_init(|| {
-            Arc::new(crate::server::deduplicate_snapshot_icons(&self.snapshot))
-        }))
+        Arc::clone(
+            self.icon_refs_snapshot.get_or_init(|| {
+                Arc::new(crate::server::deduplicate_snapshot_icons(&self.snapshot))
+            }),
+        )
     }
 
     pub(crate) fn ws_event(
@@ -191,8 +193,7 @@ pub(crate) fn get_cached_presentation_snapshot(
     let cache = snapshot_cache().lock().ok()?;
     let now = Instant::now();
     cache.iter().find_map(|item| {
-        if item.key == *key
-            && now.duration_since(item.cached_at) < PRESENTATION_SNAPSHOT_CACHE_TTL
+        if item.key == *key && now.duration_since(item.cached_at) < PRESENTATION_SNAPSHOT_CACHE_TTL
         {
             Some(Arc::clone(&item.entry))
         } else {

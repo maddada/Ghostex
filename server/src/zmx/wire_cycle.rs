@@ -412,82 +412,81 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
         return;
     };
     #[cfg(unix)]
-    let live_candidates: Vec<_> =
-        if let Some(present_sockets) = present_sockets {
-            let prefix = format!("{server_id}-");
-            let own_sockets: Vec<&str> = present_sockets
-                .iter()
-                .map(String::as_str)
-                .filter(|name| name.starts_with(&prefix))
-                .collect();
-            if own_sockets.is_empty() {
-                return;
-            }
-            let parsed_keys: Option<Vec<(&str, &str)>> = own_sockets
-                .iter()
-                .map(|name| parse_derived_zmx_session_key(name, server_id))
-                .collect();
-            let rows = match parsed_keys {
-                Some(keys) => match list_wire_cycle_rows_for_keys(repository, &keys) {
-                    Ok(rows) => rows,
-                    Err(_) => return,
-                },
-                None => match list_wire_cycle_rows(repository) {
-                    Ok(rows) => rows,
-                    Err(_) => return,
-                },
-            };
-            rows.into_iter()
-                .filter(|row| row.recorded_generation != Some(current_generation))
-                .filter_map(|row| {
-                    let zmx_name = crate::ids::create_zmx_session_name(
-                        server_id,
-                        &row.project_id,
-                        &row.session_id,
-                    );
-                    present_sockets.contains(&zmx_name).then_some((
-                        row.project_id,
-                        row.session_id,
-                        zmx_name,
-                        row.recorded_generation,
-                        row.stopped,
-                    ))
-                })
-                .collect()
-        } else {
-            let Ok(rows) = list_wire_cycle_rows(repository) else {
-                return;
-            };
-            let candidates: Vec<_> = rows
-                .into_iter()
-                .filter(|row| row.recorded_generation != Some(current_generation))
-                .map(|row| {
-                    let zmx_name = crate::ids::create_zmx_session_name(
-                        server_id,
-                        &row.project_id,
-                        &row.session_id,
-                    );
-                    (
-                        row.project_id,
-                        row.session_id,
-                        zmx_name,
-                        row.recorded_generation,
-                        row.stopped,
-                    )
-                })
-                .collect();
-            let live = zmx_session_daemons_present(
-                &candidates
-                    .iter()
-                    .map(|(_, _, zmx_name, _, _)| zmx_name.as_str())
-                    .collect::<Vec<_>>(),
-            );
-            candidates
-                .into_iter()
-                .zip(live)
-                .filter_map(|(candidate, live)| live.then_some(candidate))
-                .collect()
+    let live_candidates: Vec<_> = if let Some(present_sockets) = present_sockets {
+        let prefix = format!("{server_id}-");
+        let own_sockets: Vec<&str> = present_sockets
+            .iter()
+            .map(String::as_str)
+            .filter(|name| name.starts_with(&prefix))
+            .collect();
+        if own_sockets.is_empty() {
+            return;
+        }
+        let parsed_keys: Option<Vec<(&str, &str)>> = own_sockets
+            .iter()
+            .map(|name| parse_derived_zmx_session_key(name, server_id))
+            .collect();
+        let rows = match parsed_keys {
+            Some(keys) => match list_wire_cycle_rows_for_keys(repository, &keys) {
+                Ok(rows) => rows,
+                Err(_) => return,
+            },
+            None => match list_wire_cycle_rows(repository) {
+                Ok(rows) => rows,
+                Err(_) => return,
+            },
         };
+        rows.into_iter()
+            .filter(|row| row.recorded_generation != Some(current_generation))
+            .filter_map(|row| {
+                let zmx_name = crate::ids::create_zmx_session_name(
+                    server_id,
+                    &row.project_id,
+                    &row.session_id,
+                );
+                present_sockets.contains(&zmx_name).then_some((
+                    row.project_id,
+                    row.session_id,
+                    zmx_name,
+                    row.recorded_generation,
+                    row.stopped,
+                ))
+            })
+            .collect()
+    } else {
+        let Ok(rows) = list_wire_cycle_rows(repository) else {
+            return;
+        };
+        let candidates: Vec<_> = rows
+            .into_iter()
+            .filter(|row| row.recorded_generation != Some(current_generation))
+            .map(|row| {
+                let zmx_name = crate::ids::create_zmx_session_name(
+                    server_id,
+                    &row.project_id,
+                    &row.session_id,
+                );
+                (
+                    row.project_id,
+                    row.session_id,
+                    zmx_name,
+                    row.recorded_generation,
+                    row.stopped,
+                )
+            })
+            .collect();
+        let live = zmx_session_daemons_present(
+            &candidates
+                .iter()
+                .map(|(_, _, zmx_name, _, _)| zmx_name.as_str())
+                .collect::<Vec<_>>(),
+        );
+        candidates
+            .into_iter()
+            .zip(live)
+            .filter_map(|(candidate, live)| live.then_some(candidate))
+            .collect()
+    };
     #[cfg(not(unix))]
     let live_candidates: Vec<_> = {
         let Ok(rows) = list_wire_cycle_rows(repository) else {

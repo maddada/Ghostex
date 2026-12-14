@@ -762,7 +762,8 @@ pub async fn run_gxserver_foreground(
     }
     // Before the helper starts and replaces the record of which one hosted (tailcat/helper_notice.rs).
     crate::tailcat::helper_notice::snapshot_before_helper_start(&paths);
-    let tailcat_started_pre_gate = crate::cloud_boxes::box_mode::boot::devices_ticket_names().is_some();
+    let tailcat_started_pre_gate =
+        crate::cloud_boxes::box_mode::boot::devices_ticket_names().is_some();
     if tailcat_started_pre_gate {
         // On a Cloud Box, this only runs the fast allow-list trim against the boot ticket without
         // launching helpers, and must finish before `startup_gate.open()` so it never races the

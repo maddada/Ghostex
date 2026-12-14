@@ -96,9 +96,7 @@ pub(super) fn dirty_generation() -> u64 {
 
 pub(super) fn wait_dirty(seen_gen: u64, timeout: Duration) -> u64 {
     let (lock, cv) = dirty_signal();
-    let guard = lock
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if *guard != seen_gen {
         return *guard;
     }

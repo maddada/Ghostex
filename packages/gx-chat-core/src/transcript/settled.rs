@@ -740,8 +740,7 @@ impl SettledPrefix {
             }
             self.turn_order_max = self.order_max;
         }
-        let chunk_pictures =
-            crate::transcript::read_images::SeenPictures::user_picture_paths(rows);
+        let chunk_pictures = crate::transcript::read_images::SeenPictures::user_picture_paths(rows);
         self.prefix_seen_picture_paths
             .extend(chunk_pictures.iter().cloned());
         built.chunk.seen_picture_paths = chunk_pictures;

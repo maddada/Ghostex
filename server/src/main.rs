@@ -52,7 +52,10 @@ fn main() {
     // Before the runtime starts any thread: PATH is process-wide state.
     gxserver::prepare_process_environment();
     raise_open_file_limit();
-    let is_daemon = matches!(args.first().map(String::as_str), None | Some("--foreground"));
+    let is_daemon = matches!(
+        args.first().map(String::as_str),
+        None | Some("--foreground")
+    );
     let runtime = if is_daemon {
         let workers = std::thread::available_parallelism()
             .map(|count| count.get())

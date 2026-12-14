@@ -251,8 +251,8 @@ pub struct SessionChatMessage {
 /// `serde_json::to_value` + `serde_json::from_value` round-trip in hot indexing and sweep paths.
 pub(crate) fn to_chat_message(message: &SessionChatMessage) -> ghostex_gx_protocol::ChatMessage {
     use ghostex_gx_protocol::{
-        AsyncQuestion, ChatBlock, ChatMessage, ChatRole, ChatSource, CompactionInfo,
-        CustomMessage, PatchHunk, ToolPatch,
+        AsyncQuestion, ChatBlock, ChatMessage, ChatRole, ChatSource, CompactionInfo, CustomMessage,
+        PatchHunk, ToolPatch,
     };
     let role = match message.role {
         SessionChatRole::User => ChatRole::User,

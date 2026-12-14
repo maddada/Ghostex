@@ -2193,8 +2193,7 @@ impl Ledger {
                     // they have now (gx-chat-core's `said_in`, which leaves out a thread's report).
                     if !answers_ids.is_empty() || !tags_answered_in_words(&text).is_empty() {
                         let converted = crate::session_chat::to_chat_message(&message);
-                        let found =
-                            asker_entries(std::slice::from_ref(&converted), &self.found);
+                        let found = asker_entries(std::slice::from_ref(&converted), &self.found);
                         if !found.is_empty() {
                             self.tag_times.note(&found, converted.timestamp);
                             self.found.extend(found);
@@ -2231,8 +2230,7 @@ impl Ledger {
                         resource_index::scan_message(&converted),
                     );
                     if asks {
-                        let found =
-                            asker_entries(std::slice::from_ref(&converted), &self.found);
+                        let found = asker_entries(std::slice::from_ref(&converted), &self.found);
                         if !found.is_empty() {
                             self.tag_times.note(&found, converted.timestamp);
                             self.found.extend(found);
@@ -3193,7 +3191,15 @@ pub(crate) fn refresh(
     let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
         return;
     };
-    let _ = refresh_with_session(state, &db, &repository, &session, project_id, session_id, turn_end);
+    let _ = refresh_with_session(
+        state,
+        &db,
+        &repository,
+        &session,
+        project_id,
+        session_id,
+        turn_end,
+    );
 }
 
 fn refresh_with_session(
@@ -3308,14 +3314,7 @@ fn refresh_with_session(
     };
     let still_opened = opened_still_open(&opened, &open, &thread_waiting);
     if !is_active_thread && still_opened.len() != opened.len() {
-        let _ = write_id_list(
-            state,
-            db,
-            project_id,
-            session_id,
-            OPENED_KEY,
-            &still_opened,
-        );
+        let _ = write_id_list(state, db, project_id, session_id, OPENED_KEY, &still_opened);
         wrote_session = true;
     }
     let (open, newly) = leave_out_removed(open, newly, &opened);
@@ -3687,18 +3686,22 @@ fn sweep(state: &AppState) {
         .prepare_cached("SELECT DISTINCT projectId, sessionId FROM session_chat_queued_prompts")
         .ok()
         .and_then(|mut stmt| {
-            stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-                .ok()
-                .map(|rows| rows.flatten().collect())
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()
+            .map(|rows| rows.flatten().collect())
         })
         .unwrap_or_default();
     let coordinator_keys: HashSet<(String, String)> = db
         .prepare_cached("SELECT projectId, sessionId FROM coordinators")
         .ok()
         .and_then(|mut stmt| {
-            stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-                .ok()
-                .map(|rows| rows.flatten().collect())
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()
+            .map(|rows| rows.flatten().collect())
         })
         .unwrap_or_default();
     let page_records_gen = crate::visual_pages::page_records_generation();
@@ -3750,8 +3753,15 @@ fn sweep(state: &AppState) {
                 continue;
             }
         }
-        let wrote_session =
-            refresh_with_session(state, &db, &repository, session, project_id, session_id, None);
+        let wrote_session = refresh_with_session(
+            state,
+            &db,
+            &repository,
+            session,
+            project_id,
+            session_id,
+            None,
+        );
         if let Some(mut key) = skip_key {
             if wrote_session {
                 if let Ok(Some(fresh_session)) = repository.get_session(project_id, session_id) {

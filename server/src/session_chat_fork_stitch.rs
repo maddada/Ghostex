@@ -741,7 +741,12 @@ pub fn read_session_chat_tail_page_stitched(
                 if first_read && hop == 0 && window_end.is_none() {
                     codex_stats = page_stats.clone();
                 }
-                (messages.clone(), lifecycle.clone(), *has_more, *before_offset)
+                (
+                    messages.clone(),
+                    lifecycle.clone(),
+                    *has_more,
+                    *before_offset,
+                )
             }
         };
         if first_read {

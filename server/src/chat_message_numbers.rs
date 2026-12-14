@@ -111,7 +111,8 @@ fn chat_is_current(key: &ChatKey, expected: &Arc<Mutex<Known>>) -> bool {
     let all = chats()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    all.get(key).is_some_and(|entry| Arc::ptr_eq(entry, expected))
+    all.get(key)
+        .is_some_and(|entry| Arc::ptr_eq(entry, expected))
 }
 
 /// Deduplicates in-flight background older-page backfills per chat; if new candidates arrive while
@@ -264,8 +265,14 @@ fn assign_with_parent(
     if let Some(number) = number_in_chat(db, key, candidate.sent_at, &hash) {
         return Some(number);
     }
-    let inherited =
-        parent.and_then(|parent_id| number_in_chat(db, &(key.0.clone(), parent_id.to_string()), candidate.sent_at, &hash));
+    let inherited = parent.and_then(|parent_id| {
+        number_in_chat(
+            db,
+            &(key.0.clone(), parent_id.to_string()),
+            candidate.sent_at,
+            &hash,
+        )
+    });
     let (lines, chars) = quote_totals(&candidate.text);
     let prefix = quote_prefix(&candidate.text);
     let created_at = chrono::Utc::now().to_rfc3339();
@@ -455,11 +462,7 @@ fn stamp_known_in_memory(
 /// Loads already-stored message numbers from SQLite (one indexed SELECT, never reading older
 /// transcript pages or writing to SQLite), stamps known rows immediately, and returns unnumbered
 /// candidates for background backfill.
-fn stamp_known_loading(
-    messages: &mut [Value],
-    key: &ChatKey,
-    session_id: &str,
-) -> Vec<Candidate> {
+fn stamp_known_loading(messages: &mut [Value], key: &ChatKey, session_id: &str) -> Vec<Candidate> {
     let Some(paths) = PATHS.get() else {
         return Vec::new();
     };

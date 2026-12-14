@@ -483,13 +483,9 @@ fn transcript_activity(
     let Some(path) = path.file() else {
         return (None, None);
     };
-    let page = crate::session_chat_tail::read_session_chat_tail_page(
-        agent,
-        path,
-        QUIET_TAIL_ROWS,
-        None,
-    )
-    .ok();
+    let page =
+        crate::session_chat_tail::read_session_chat_tail_page(agent, path, QUIET_TAIL_ROWS, None)
+            .ok();
     let messages: &[SessionChatMessage] = match page.as_deref() {
         Some(SessionChatTailPage::Page { messages, .. }) => messages.as_slice(),
         _ => &[],

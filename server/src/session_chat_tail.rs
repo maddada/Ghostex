@@ -125,7 +125,9 @@ fn bytes_contain_ascii(haystack: &[u8], needle: &[u8]) -> bool {
             return text.contains(pattern);
         }
     }
-    haystack.windows(needle.len()).any(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 /// Fast byte-level prefilter used ONLY past the page window when looking solely for `lifecycle`

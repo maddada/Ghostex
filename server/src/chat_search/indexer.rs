@@ -161,8 +161,9 @@ impl Indexer {
 
     fn evict_idle_readers(&mut self) {
         let now = Instant::now();
-        self.readers
-            .retain(|_, (_, last_used)| now.saturating_duration_since(*last_used) < READER_IDLE_TTL);
+        self.readers.retain(|_, (_, last_used)| {
+            now.saturating_duration_since(*last_used) < READER_IDLE_TTL
+        });
         while self.readers.len() > MAX_OPEN_READERS {
             let Some(oldest_id) = self
                 .readers

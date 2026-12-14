@@ -732,8 +732,7 @@ pub(crate) fn page_from_thread(gxserver_state_dir: &Path, id: &str) -> Option<se
 }
 
 /// Replaces the record whole (written beside it, then renamed), so a reader never sees half.
-static PAGE_RECORDS_GENERATION: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(1);
+static PAGE_RECORDS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Monotonic generation bumped whenever any visual page record or answer record is written.
 pub(crate) fn page_records_generation() -> u64 {

@@ -10,11 +10,7 @@ use crate::domain::{project_from_row, project_row_from_sql, DomainResult};
 const MAX_DATABASES: usize = 4;
 
 /// Project fields omitted when `/api/listProjects` is called with `"slim": true`.
-const SLIM_PROJECT_KEYS: &[&str] = &[
-    "customAgents",
-    "customAgentOrder",
-    "previousSessionHistory",
-];
+const SLIM_PROJECT_KEYS: &[&str] = &["customAgents", "customAgentOrder", "previousSessionHistory"];
 
 /// Every project, parsed, as `list_projects` returns them.
 pub(crate) struct ProjectSet {

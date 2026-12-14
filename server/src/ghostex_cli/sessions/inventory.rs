@@ -63,7 +63,8 @@ pub fn fetch_live_gxserver_session_list_with_caller(
     flags: &Flags,
     only: Option<&[(String, String)]>,
 ) -> CliResult<(Value, Option<(String, String)>)> {
-    let projects_response = call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags)?;
+    let projects_response =
+        call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags)?;
     let recent_projects_response = call_gxserver_rpc("/api/listRecentProjects", &json!({}), flags)?;
     /*
      * CDXC:StateSync 2026-09-01:

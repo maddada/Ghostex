@@ -818,11 +818,10 @@ pub(crate) async fn handle_read_session_chat_http(
             .and_then(Value::as_bool)
             .unwrap_or(true)),
     );
-    let compact_above =
-        crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(Some(
-            settings.as_ref(),
-        ))
-            .min_tokens;
+    let compact_above = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
+        Some(settings.as_ref()),
+    )
+    .min_tokens;
     result.insert("compactChatsAbove".to_string(), json!(compact_above));
     // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-07 in
     // packages/gx-chat-core/src/composer/compact_prompt.rs); absent before the first pick.
