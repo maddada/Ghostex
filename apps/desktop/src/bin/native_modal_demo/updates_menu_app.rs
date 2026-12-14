@@ -39,6 +39,13 @@ pub(crate) mod native_chat {
 
 /// The chat host's computer icons (`app/gx_chat/session_directory.rs`): the preview has no
 /// computers, so every one wears the plain computer.
+// The Agents Hub editor warms the Files grammars; the preview colours with the bundled ones only.
+pub(crate) mod native_docs {
+    pub(crate) mod grammars {
+        pub(crate) fn register() {}
+    }
+}
+
 pub(crate) mod gx_chat {
     /// The lineup Ghostex ships, so Settings > Agents' Default model rows draw.
     pub(crate) fn current_model_catalog()
