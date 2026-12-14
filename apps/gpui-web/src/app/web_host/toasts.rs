@@ -180,6 +180,8 @@ impl GhostexGpuiApp {
             // Raised only by the app's note after Canvas's boards became drawings
             // (app/canvas/note.rs), which a page does not get.
             GpuiAppToastAction::OpenCanvas => {}
+            // Raised only by the app's Updates (app/updates/password.rs), which a page has not.
+            GpuiAppToastAction::OpenPasswordTerminal { .. } => {}
             // Desktop only: the web build answers chat file links with its own toast.
             GpuiAppToastAction::OpenChatFileInCode { .. } => {}
             GpuiAppToastAction::OpenAgentSettings | GpuiAppToastAction::InstallAgent { .. } => self
