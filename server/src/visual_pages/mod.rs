@@ -85,8 +85,8 @@ pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
     handle_publish_visual_page_http, publish_page, publish_system_page, published_page_summary,
-    rewrite_stored_page_tags, visual_block_for_published_page,
-    PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
+    read_published_page_summary, rewrite_stored_page_tags, visual_block_for_published_page,
+    PublishedPageSummaryRead, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,

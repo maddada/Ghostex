@@ -13,8 +13,7 @@ use super::{
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{
         clip_chars, is_requested_page, note_awaits_seen, note_requested_page, note_thread_origin,
-        page_source_path, read_record, write_page, VISUAL_PAGE_MAX_BYTES,
-        VISUAL_PAGE_TITLE_MAX_CHARS,
+        page_source_path, write_page, VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS,
     },
 };
 
@@ -867,25 +866,37 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) immediate_surface: bool,
 }
 
+pub(crate) enum PublishedPageSummaryRead {
+    Found(PublishedPageSummary),
+    NotApplicable,
+    ReadFailed,
+}
+
 /// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
-/// created from a cover's link).
-pub(crate) fn published_page_summary(
+/// created from a cover's link), distinguishing transient record-read failures from absent or
+/// non-applicable pages.
+pub(crate) fn read_published_page_summary(
     gxserver_state_dir: &std::path::Path,
     id: &str,
     project_id: &str,
     session_id: &str,
-) -> Option<PublishedPageSummary> {
-    let record = read_record(gxserver_state_dir, id)?;
+) -> PublishedPageSummaryRead {
+    let record = match super::store::read_record_shared_checked(gxserver_state_dir, id) {
+        super::store::RecordRead::Found(record) => record,
+        super::store::RecordRead::Missing => return PublishedPageSummaryRead::NotApplicable,
+        super::store::RecordRead::ReadFailed => return PublishedPageSummaryRead::ReadFailed,
+    };
     if record.get("openedFromFile") == Some(&Value::Bool(true))
         || super::file_page::linked_from(&record).is_some()
     {
-        return None;
+        return PublishedPageSummaryRead::NotApplicable;
     }
-    let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(
-        record.get("sessionRef").and_then(Value::as_str)?,
-    );
+    let Some(session_ref) = record.get("sessionRef").and_then(Value::as_str) else {
+        return PublishedPageSummaryRead::NotApplicable;
+    };
+    let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(session_ref);
     if project.as_deref() != Some(project_id) || session.as_deref() != Some(session_id) {
-        return None;
+        return PublishedPageSummaryRead::NotApplicable;
     }
     let tags = super::questions::stored_page_tags(gxserver_state_dir, id);
     let title = record
@@ -914,7 +925,7 @@ pub(crate) fn published_page_summary(
         .filter(|value| value.is_object())
         .cloned();
     let immediate_surface = from_thread.is_some();
-    Some(PublishedPageSummary {
+    PublishedPageSummaryRead::Found(PublishedPageSummary {
         id: id.to_string(),
         title,
         tags,
@@ -928,6 +939,20 @@ pub(crate) fn published_page_summary(
         from_thread,
         immediate_surface,
     })
+}
+
+/// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
+/// created from a cover's link).
+pub(crate) fn published_page_summary(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    project_id: &str,
+    session_id: &str,
+) -> Option<PublishedPageSummary> {
+    match read_published_page_summary(gxserver_state_dir, id, project_id, session_id) {
+        PublishedPageSummaryRead::Found(summary) => Some(summary),
+        PublishedPageSummaryRead::NotApplicable | PublishedPageSummaryRead::ReadFailed => None,
+    }
 }
 
 fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {

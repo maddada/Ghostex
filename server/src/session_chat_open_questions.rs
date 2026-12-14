@@ -1732,6 +1732,12 @@ fn is_agent_task_page(title: &str) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case("task:"))
 }
 
+#[derive(Default)]
+struct UnpastedRefreshFlags {
+    deferred_by_grace: bool,
+    summary_read_failed: bool,
+}
+
 /// Pages published by `(project_id, session_id)` via `ghostex show` whose ```visual block never
 /// appeared in a reply, past the mid-turn grace window. Surfaced into Needs you via the existing
 /// `linked_from` resource-index entry so every client (desktop, web, installed phones) shows them.
@@ -1743,7 +1749,7 @@ fn unpasted_published_pages(
     on_turn_end: bool,
     tag_times: &TranscriptTagTimes,
     cli_withdrawn: &HashMap<String, i64>,
-    mut deferred_by_grace: Option<&mut bool>,
+    mut flags: Option<&mut UnpastedRefreshFlags>,
 ) -> (Vec<OpenAsker>, Vec<ResourceEntry>) {
     let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
         return (Vec::new(), Vec::new());
@@ -1769,13 +1775,20 @@ fn unpasted_published_pages(
     let now = now_ms();
     let mut summaries = Vec::with_capacity(ids.len());
     for (idx, id) in ids.into_iter().enumerate() {
-        let Some(summary) = crate::visual_pages::published_page_summary(
+        let summary = match crate::visual_pages::read_published_page_summary(
             &state.paths.root_dir,
             &id,
             project_id,
             session_id,
-        ) else {
-            continue;
+        ) {
+            crate::visual_pages::PublishedPageSummaryRead::Found(summary) => summary,
+            crate::visual_pages::PublishedPageSummaryRead::NotApplicable => continue,
+            crate::visual_pages::PublishedPageSummaryRead::ReadFailed => {
+                if let Some(flags) = flags.as_deref_mut() {
+                    flags.summary_read_failed = true;
+                }
+                continue;
+            }
         };
         if summary.retired {
             continue;
@@ -1909,8 +1922,8 @@ fn unpasted_published_pages(
             && !direct_surface
             && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
         {
-            if let Some(deferred) = deferred_by_grace.as_deref_mut() {
-                *deferred = true;
+            if let Some(flags) = flags.as_deref_mut() {
+                flags.deferred_by_grace = true;
             }
             continue;
         }
@@ -2507,64 +2520,65 @@ fn read_open(
     db: &rusqlite::Connection,
     session: &Value,
     notify_turn: bool,
-    mut deferred_by_grace: Option<&mut bool>,
+    mut flags: Option<&mut UnpastedRefreshFlags>,
 ) -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
     let project_id = session.get("projectId").and_then(Value::as_str)?;
     let session_id = session.get("sessionId").and_then(Value::as_str)?;
     let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
-    let published_only =
-        |notify: bool, deferred: Option<&mut bool>| -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
-            let empty_times = TranscriptTagTimes::default();
-            let (unpasted_open, unpasted_entries) = unpasted_published_pages(
-                state,
-                db,
-                session,
-                &[],
-                notify,
-                &empty_times,
-                &cli_withdrawn,
-                deferred,
-            );
-            if unpasted_open.is_empty() && unpasted_entries.is_empty() {
-                return None;
-            }
-            let mut stored = None;
-            crate::session_chat_resources::store(
-                state,
-                db,
-                project_id,
-                session_id,
-                &mut stored,
-                unpasted_entries,
-            );
-            let newly = if notify {
-                unpasted_open
-                    .iter()
-                    .filter(|asker| !asker.seen_only && asker.latest_turn)
-                    .cloned()
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            Some((unpasted_open, newly))
+    let published_only = |notify: bool,
+                          flags: Option<&mut UnpastedRefreshFlags>|
+     -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
+        let empty_times = TranscriptTagTimes::default();
+        let (unpasted_open, unpasted_entries) = unpasted_published_pages(
+            state,
+            db,
+            session,
+            &[],
+            notify,
+            &empty_times,
+            &cli_withdrawn,
+            flags,
+        );
+        if unpasted_open.is_empty() && unpasted_entries.is_empty() {
+            return None;
+        }
+        let mut stored = None;
+        crate::session_chat_resources::store(
+            state,
+            db,
+            project_id,
+            session_id,
+            &mut stored,
+            unpasted_entries,
+        );
+        let newly = if notify {
+            unpasted_open
+                .iter()
+                .filter(|asker| !asker.seen_only && asker.latest_turn)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
         };
+        Some((unpasted_open, newly))
+    };
     let Some(agent) =
         resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())
     else {
-        return published_only(notify_turn, deferred_by_grace);
+        return published_only(notify_turn, flags);
     };
     let Some(path) = resolve_session_chat_transcript_path(
         agent,
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     ) else {
-        return published_only(notify_turn, deferred_by_grace);
+        return published_only(notify_turn, flags);
     };
     if agent == SessionChatTranscriptAgent::OpenCode {
         crate::session_chat_opencode::refresh_for_path(&path);
     }
     let Ok(version) = read_transcript_file_version(&path) else {
-        return published_only(notify_turn, deferred_by_grace);
+        return published_only(notify_turn, flags);
     };
     // Read before the ledger is taken: none of it needs the ledger.
     let queued = queued_answers(db, project_id, session_id);
@@ -2666,7 +2680,7 @@ fn read_open(
         notify_turn,
         &tag_times,
         &cli_withdrawn,
-        deferred_by_grace.as_deref_mut(),
+        flags.as_deref_mut(),
     );
     let mut open = open;
     for asker in linked_open.into_iter().chain(unpasted_open) {
@@ -3288,6 +3302,7 @@ pub(crate) fn refresh(
 struct RefreshOutcome {
     wrote_session: bool,
     deferred_unpasted_page: bool,
+    retry_needed: bool,
 }
 
 fn refresh_with_session(
@@ -3300,7 +3315,8 @@ fn refresh_with_session(
     turn_end: Option<bool>,
 ) -> RefreshOutcome {
     let mut wrote_session = false;
-    let mut deferred_unpasted_page = false;
+    let mut retry_needed = false;
+    let mut unpasted_flags = UnpastedRefreshFlags::default();
     let thread = crate::coordinators::read_thread(db, project_id, session_id)
         .ok()
         .flatten();
@@ -3321,7 +3337,7 @@ fn refresh_with_session(
     }
     let (open, newly) = if is_active_thread {
         // A running thread's questions go to its coordinator, but its pages are indexed.
-        let _ = read_open(state, db, session, false, Some(&mut deferred_unpasted_page));
+        let _ = read_open(state, db, session, false, Some(&mut unpasted_flags));
         (Vec::new(), Vec::new())
     } else {
         let (mut open, mut newly) = match read_open(
@@ -3329,7 +3345,7 @@ fn refresh_with_session(
             db,
             session,
             turn_end.is_some(),
-            Some(&mut deferred_unpasted_page),
+            Some(&mut unpasted_flags),
         ) {
             Some(found) => found,
             None => {
@@ -3344,12 +3360,13 @@ fn refresh_with_session(
                     turn_end.is_some(),
                     &empty_times,
                     &cli_withdrawn,
-                    Some(&mut deferred_unpasted_page),
+                    Some(&mut unpasted_flags),
                 );
                 if unpasted_open.is_empty() && unpasted_entries.is_empty() {
                     return RefreshOutcome {
                         wrote_session,
-                        deferred_unpasted_page,
+                        deferred_unpasted_page: unpasted_flags.deferred_by_grace,
+                        retry_needed: retry_needed || unpasted_flags.summary_read_failed,
                     };
                 }
                 let mut stored = None;
@@ -3413,8 +3430,11 @@ fn refresh_with_session(
     };
     let still_opened = opened_still_open(&opened, &open, &thread_waiting);
     if !is_active_thread && still_opened.len() != opened.len() {
-        let _ = write_id_list(state, db, project_id, session_id, OPENED_KEY, &still_opened);
-        wrote_session = true;
+        if write_id_list(state, db, project_id, session_id, OPENED_KEY, &still_opened).is_ok() {
+            wrote_session = true;
+        } else {
+            retry_needed = true;
+        }
     }
     let (open, newly) = leave_out_removed(open, newly, &opened);
     let raw_later_len = session
@@ -3462,15 +3482,20 @@ fn refresh_with_session(
             if notified_ids.len() > PUBLISHED_LIMIT {
                 notified_ids.drain(..notified_ids.len() - PUBLISHED_LIMIT);
             }
-            let _ = write_id_list(
+            if write_id_list(
                 state,
                 db,
                 project_id,
                 session_id,
                 PUBLISHED_NOTIFIED_KEY,
                 &notified_ids,
-            );
-            wrote_session = true;
+            )
+            .is_ok()
+            {
+                wrote_session = true;
+            } else {
+                retry_needed = true;
+            }
         }
     }
     if !is_active_thread {
@@ -3501,15 +3526,20 @@ fn refresh_with_session(
             }
         }
         if next_reminded != reminded {
-            let _ = write_id_list(
+            if write_id_list(
                 state,
                 db,
                 project_id,
                 session_id,
                 REMINDED_KEY,
                 &next_reminded,
-            );
-            wrote_session = true;
+            )
+            .is_ok()
+            {
+                wrote_session = true;
+            } else {
+                retry_needed = true;
+            }
         }
         let expired_until = !ended.is_empty();
         if expired_until {
@@ -3520,12 +3550,18 @@ fn refresh_with_session(
             let now = now_ms();
             next_until
                 .retain(|id, at| still.contains(id) && at.as_i64().is_some_and(|at| at > now));
-            let _ = write_until(db, project_id, session_id, &Value::Object(next_until));
-            wrote_session = true;
+            if write_until(db, project_id, session_id, &Value::Object(next_until)).is_ok() {
+                wrote_session = true;
+            } else {
+                retry_needed = true;
+            }
         }
         if still.len() != raw_later_len {
-            let _ = write_later(state, db, project_id, session_id, &still);
-            wrote_session = true;
+            if write_later(state, db, project_id, session_id, &still).is_ok() {
+                wrote_session = true;
+            } else {
+                retry_needed = true;
+            }
         }
     }
     let record = open_questions_record(&open);
@@ -3535,7 +3571,8 @@ fn refresh_with_session(
         if write_record(state, db, project_id, session_id, next.as_ref()).is_err() {
             return RefreshOutcome {
                 wrote_session,
-                deferred_unpasted_page,
+                deferred_unpasted_page: unpasted_flags.deferred_by_grace,
+                retry_needed: true,
             };
         }
         wrote_session = true;
@@ -3553,7 +3590,8 @@ fn refresh_with_session(
     }
     RefreshOutcome {
         wrote_session,
-        deferred_unpasted_page,
+        deferred_unpasted_page: unpasted_flags.deferred_by_grace,
+        retry_needed: retry_needed || unpasted_flags.summary_read_failed,
     }
 }
 
@@ -3841,20 +3879,23 @@ fn session_has_pending_sweep_timers(
     let working = crate::session_chat_follower::session_chat_hook_working(session);
     let now = now_ms();
     published.iter().filter_map(Value::as_str).any(|id| {
-        let Some(summary) = crate::visual_pages::published_page_summary(
+        match crate::visual_pages::read_published_page_summary(
             &state.paths.root_dir,
             id,
             project_id,
             session_id,
-        ) else {
-            return false;
-        };
-        !summary.retired
-            && !summary.answered
-            && !summary.immediate_surface
-            && summary.from_thread.is_none()
-            && !is_agent_task_page(&summary.title)
-            && !unpasted_past_grace(summary.created_ms, working, false, now)
+        ) {
+            crate::visual_pages::PublishedPageSummaryRead::Found(summary) => {
+                !summary.retired
+                    && !summary.answered
+                    && !summary.immediate_surface
+                    && summary.from_thread.is_none()
+                    && !is_agent_task_page(&summary.title)
+                    && !unpasted_past_grace(summary.created_ms, working, false, now)
+            }
+            crate::visual_pages::PublishedPageSummaryRead::NotApplicable => false,
+            crate::visual_pages::PublishedPageSummaryRead::ReadFailed => true,
+        }
     })
 }
 
@@ -3927,7 +3968,7 @@ fn sweep(state: &AppState) {
             .unwrap_or_default()
             .to_string();
         let transcript = transcript_version_for_session(session);
-        let mut key = SweepSkipKey {
+        let key = SweepSkipKey {
             updated_at,
             runtime_hash: sweep_runtime_hash(session),
             transcript,
@@ -3954,22 +3995,21 @@ fn sweep(state: &AppState) {
             session_id,
             None,
         );
-        let fresh_session = if outcome.wrote_session {
-            repository
-                .get_session(project_id, session_id)
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-        let checked_session = fresh_session.as_ref().unwrap_or(session);
-        // Never cache when refresh itself deferred a page due to the unpasted grace window, even
-        // if that grace expires between refresh and the timer check below.
-        if outcome.deferred_unpasted_page
+        // Never insert into `sweep_skip_cache` when:
+        // - `outcome.wrote_session`: mutating sweeps must not adopt a re-read row's runtime hash
+        //   as evidence that concurrent input changes (e.g. `set_later`) were processed; the next
+        //   sweep will confirm the settled steady state (`wrote_session == false`) and cache then.
+        // - `outcome.retry_needed`: a session DB write (such as `write_record`) or published-page
+        //   summary read failed transiently and must retry.
+        // - `outcome.deferred_unpasted_page` or `session_has_pending_sweep_timers`: a grace or
+        //   snooze timer must still wake a later sweep.
+        if outcome.wrote_session
+            || outcome.retry_needed
+            || outcome.deferred_unpasted_page
             || session_has_pending_sweep_timers(
                 state,
                 &db,
-                checked_session,
+                session,
                 project_id,
                 session_id,
                 is_coordinator,
@@ -3978,24 +4018,8 @@ fn sweep(state: &AppState) {
             if let Ok(mut cache) = sweep_skip_cache().lock() {
                 cache.remove(&observer_key);
             }
-        } else {
-            if let Some(ref fresh) = fresh_session {
-                key.updated_at = fresh
-                    .get("updatedAt")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                key.runtime_hash = sweep_runtime_hash(fresh);
-            }
-            if outcome.wrote_session && key.coordinator_revisions.is_some() {
-                key.coordinator_revisions = Some((
-                    crate::presentation::read_presentation_revision(&db).unwrap_or(0),
-                    crate::coordinators::work_items_write_generation(),
-                ));
-            }
-            if let Ok(mut cache) = sweep_skip_cache().lock() {
-                cache.insert(observer_key, key);
-            }
+        } else if let Ok(mut cache) = sweep_skip_cache().lock() {
+            cache.insert(observer_key, key);
         }
     }
     if let Ok(mut cache) = sweep_skip_cache().lock() {

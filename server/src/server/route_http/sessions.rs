@@ -709,19 +709,17 @@ pub(super) async fn route_sessions_http(
                 let slim = slim_payloads::wants(params, "slim");
                 let icon_refs = slim_payloads::wants(params, "iconRefs");
                 if only_sessions.is_none() {
-                    // When all presentation sessions were already repaired within REPAIR_EVERY and
-                    // the in-memory revision cache hits, serve the Arc<Value> directly without
-                    // re-reading SQLite or cloning the full snapshot tree.
+                    // When all presentation sessions in the cached snapshot were already repaired
+                    // within REPAIR_EVERY and the in-memory revision cache hits, serve the
+                    // Arc<Value> directly without re-reading SQLite or cloning the full tree.
+                    // Verifying every session row in the cached snapshot against `repaired_at()`
+                    // ensures a marker from an earlier inventory cannot validate a WS-cached
+                    // snapshot containing newly included sessions that still need repair.
                     let cached = if has_fresh_full_repair(db) {
-                        if let Some(cached) =
-                            try_get_cached_full_presentation_snapshot_in_sequence(
-                                &state, db, server_id,
-                            )?
-                        {
-                            Some(cached)
-                        } else {
-                            None
-                        }
+                        try_get_cached_full_presentation_snapshot_in_sequence(
+                            &state, db, server_id,
+                        )?
+                        .filter(|cached| all_snapshot_sessions_fresh(&cached.snapshot(false)))
                     } else {
                         None
                     };

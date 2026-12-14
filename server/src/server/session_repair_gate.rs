@@ -23,8 +23,8 @@ use super::*;
 
 const REPAIR_EVERY: Duration = Duration::from_secs(5);
 
-fn repaired_at() -> &'static Mutex<HashMap<(String, String), Instant>> {
-    static REPAIRED: OnceLock<Mutex<HashMap<(String, String), Instant>>> = OnceLock::new();
+fn repaired_at() -> &'static Mutex<HashMap<String, HashMap<String, Instant>>> {
+    static REPAIRED: OnceLock<Mutex<HashMap<String, HashMap<String, Instant>>>> = OnceLock::new();
     REPAIRED.get_or_init(Default::default)
 }
 
@@ -44,6 +44,35 @@ pub(crate) fn has_fresh_full_repair(db: &rusqlite::Connection) -> bool {
         .ok()
         .and_then(|map| map.get(path).copied())
         .is_some_and(|at| at.elapsed() < REPAIR_EVERY)
+}
+
+/// Whether every session row present in `snapshot["sessions"]` currently has a fresh per-session
+/// repair stamp (`< REPAIR_EVERY`). Prevents a `has_fresh_full_repair` marker from an earlier
+/// session inventory from validating a WS-cached snapshot that contains a newly included
+/// (unrepaired) session.
+pub(crate) fn all_snapshot_sessions_fresh(snapshot: &Value) -> bool {
+    let Some(sessions) = snapshot.get("sessions").and_then(Value::as_array) else {
+        return false;
+    };
+    if sessions.is_empty() {
+        return true;
+    }
+    let Ok(repaired) = repaired_at().lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    sessions.iter().all(|session| {
+        let (Some(project_id), Some(session_id)) = (
+            session.get("projectId").and_then(Value::as_str),
+            session.get("sessionId").and_then(Value::as_str),
+        ) else {
+            return false;
+        };
+        repaired
+            .get(project_id)
+            .and_then(|by_session| by_session.get(session_id))
+            .is_some_and(|at| now.duration_since(*at) < REPAIR_EVERY)
+    })
 }
 
 /// Records the earliest actual per-session repair timestamp across all presentation sessions of
@@ -75,7 +104,10 @@ fn take_due(sessions: &[Value]) -> (Vec<usize>, Option<Instant>) {
     };
     let now = Instant::now();
     // A stamp older than the window means "due" either way, so dropping it changes nothing.
-    repaired.retain(|_, at| now.duration_since(*at) < REPAIR_EVERY);
+    repaired.retain(|_, by_session| {
+        by_session.retain(|_, at| now.duration_since(*at) < REPAIR_EVERY);
+        !by_session.is_empty()
+    });
     let mut due = Vec::new();
     let mut earliest: Option<Instant> = None;
     for (index, session) in sessions.iter().enumerate() {
@@ -86,11 +118,17 @@ fn take_due(sessions: &[Value]) -> (Vec<usize>, Option<Instant>) {
         let Some(session_id) = text("sessionId") else {
             continue;
         };
-        let key = (project_id.to_string(), session_id.to_string());
-        let stamp = if let Some(&existing) = repaired.get(&key) {
+        let stamp = if let Some(existing) = repaired
+            .get(project_id)
+            .and_then(|by_session| by_session.get(session_id))
+            .copied()
+        {
             existing
         } else {
-            repaired.insert(key, now);
+            repaired
+                .entry(project_id.to_string())
+                .or_default()
+                .insert(session_id.to_string(), now);
             due.push(index);
             now
         };
