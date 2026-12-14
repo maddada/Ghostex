@@ -230,10 +230,15 @@ fn normalize_worktree_family_path(
         .to_string_lossy()
         .to_string();
     // CDXC:Worktrees 2026-12-14: a worktree made in the configured Worktrees folder
-    // (`worktree_sessions::worktree_parent_directory`) belongs to the family as well.
-    let in_worktrees_folder = crate::worktree_sessions::current_worktrees_folder()
-        .is_some_and(|folder| is_path_inside(&folder.to_string_lossy(), &worktree_path));
-    if !is_path_inside(&family_root, &worktree_path) && !in_worktrees_folder {
+    // (`worktree_sessions::worktree_parent_directory`) belongs to the family as well, and so does
+    // one git already lists for this repository (made there before the setting changed).
+    let in_family = is_path_inside(&family_root, &worktree_path)
+        || crate::worktree_sessions::is_in_worktrees_folder(Path::new(&worktree_path))
+        || crate::worktree_sessions::is_existing_worktree_place_of(
+            Path::new(&context.cwd),
+            Path::new(&worktree_path),
+        );
+    if !in_family {
         return Err(TypedOperationError::forbidden(format!(
             "{field} must stay inside the source project worktree family directory."
         )));

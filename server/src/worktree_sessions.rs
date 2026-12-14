@@ -150,14 +150,46 @@ pub fn configured_worktrees_folder(configured_folder: &str) -> Option<std::path:
         return None;
     }
     let path = crate::agent_hooks::probing::expand_home_path(configured);
-    path.is_absolute().then_some(path)
+    // Lexically, like the typed guard's paths (`..` collapsed, symlinks kept), so both compare alike.
+    path.is_absolute().then(|| {
+        std::path::PathBuf::from(crate::typed_operations::values::normalize_path_string(path))
+    })
 }
 
 /// The configured Worktrees folder read from settings; see [`configured_worktrees_folder`].
-pub fn current_worktrees_folder() -> Option<std::path::PathBuf> {
+fn current_worktrees_folder() -> Option<std::path::PathBuf> {
     configured_worktrees_folder(
         &crate::global_project_defaults::read_global_project_defaults().worktrees_folder,
     )
+}
+
+/// Whether `candidate` is inside the configured Worktrees folder (component-wise).
+pub fn is_in_worktrees_folder(candidate: &Path) -> bool {
+    current_worktrees_folder().is_some_and(|folder| candidate.starts_with(folder))
+}
+
+/// Whether `candidate` is a worktree git already lists for the repository at `source_path`, or
+/// sits in the same folder as one (where Rename puts it).
+///
+/// CDXC:Worktrees 2026-12-14 WHY: the Worktrees folder only decides where new worktrees go; one
+/// made there stays usable (remove, rename) after the setting is cleared or changed.
+pub fn is_existing_worktree_place_of(source_path: &Path, candidate: &Path) -> bool {
+    let Ok(output) = std::process::Command::new("git")
+        .arg("-C")
+        .arg(source_path)
+        .args(["worktree", "list", "--porcelain"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    output.status.success()
+        && String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .map(Path::new)
+            .any(|path| path == candidate || path.parent() == candidate.parent())
 }
 
 fn sibling_worktree_parent(source_path: &Path) -> &Path {
