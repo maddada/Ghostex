@@ -731,20 +731,23 @@ pub(super) async fn route_sessions_http(
                             let revision_before =
                                 crate::presentation::read_presentation_revision(db)?;
                             let data_version_before = read_db_data_version(db);
+                            let total_changes_before = db.total_changes();
                             let sessions = repository.list_presentation_sessions()?;
-                            let sessions_changed = run_due_repair_passes(
+                            let sessions_changed = run_due_full_repair_passes(
                                 &state,
                                 db,
                                 repository,
                                 &sessions,
                                 "read-presentation-snapshot",
                             )?;
-                            note_full_repair(db);
-                            let prefetched = (!sessions_changed).then_some((
-                                revision_before,
-                                data_version_before,
-                                sessions,
-                            ));
+                            let prefetched = (!sessions_changed
+                                && db.total_changes() == total_changes_before)
+                                .then_some((
+                                    revision_before,
+                                    data_version_before,
+                                    total_changes_before,
+                                    sessions,
+                                ));
                             read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
                                 &state, db, server_id, prefetched,
                             )?

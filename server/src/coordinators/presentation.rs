@@ -90,6 +90,10 @@ pub fn insert_coordinator_presentation_payload(
     if sessions.len() <= TARGETED_COORDINATOR_LOOKUP_LIMIT {
         let generated_at = now_iso();
         let mut chief: Option<Option<SessionKey>> = None;
+        // Reuse one main-coordinator selection per project across the entire payload (caching
+        // `None` too) so a concurrent `/api/setMainCoordinator` cannot label two rows main in one
+        // snapshot.
+        let mut mains_by_project: HashMap<String, Option<SessionKey>> = HashMap::new();
         for session in sessions {
             let key = session_key(session);
             let is_coordinator = read_coordinator(db, &key.0, &key.1)
@@ -106,7 +110,12 @@ pub fn insert_coordinator_presentation_payload(
             let chief_key = chief
                 .get_or_insert_with(|| crate::chief::read_record(db).map(|record| record.key()));
             let is_main = is_coordinator
-                && super::main_coordinator::main_coordinator_of(db, repository, &key.0)
+                && mains_by_project
+                    .entry(key.0.clone())
+                    .or_insert_with(|| {
+                        super::main_coordinator::main_coordinator_of(db, repository, &key.0)
+                    })
+                    .as_ref()
                     .is_some_and(|main| main.1 == key.1);
             insert_fields(
                 session,

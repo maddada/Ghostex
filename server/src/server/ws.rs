@@ -351,8 +351,12 @@ pub(crate) async fn handle_event_socket_scoped(
     });
     let thread_patches = super::chat_frame_dedupe::ThreadPatchOptIn::default();
     let sender_thread_patches = thread_patches.clone();
+    // Bounded pending control queue for `unsubscribeSessionChat` -> `ChatFrameMemory::prune`.
+    // Matches the bounded event queue so a stalled reader flooding unsubscribe commands cannot
+    // accumulate unbounded strings in RAM; overflow terminates via the existing overflow path.
+    const CHAT_FRAME_PRUNE_QUEUE_CAPACITY: usize = 256;
     let (chat_frame_prune_tx, mut chat_frame_prune_rx) =
-        tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+        tokio::sync::mpsc::channel::<(String, String)>(CHAT_FRAME_PRUNE_QUEUE_CAPACITY);
     // A paired phone's socket is pinged and its end logged (phone_link_log.rs).
     let phone = device_socket.is_some();
     let opened_at = std::time::Instant::now();
@@ -594,7 +598,7 @@ pub(crate) async fn handle_event_client_message(
     renderer_client_id: &mut Option<String>,
     session_chat_subscriptions: &mut HashSet<(String, String)>,
     chat_filter: Option<&RwLock<HashSet<(String, String)>>>,
-    chat_frame_prune_tx: &tokio::sync::mpsc::UnboundedSender<(String, String)>,
+    chat_frame_prune_tx: &tokio::sync::mpsc::Sender<(String, String)>,
     socket_icon_refs: bool,
     message: Message,
 ) -> bool {
@@ -713,7 +717,15 @@ pub(crate) async fn handle_event_client_message(
                 if session_chat_subscriptions.remove(&(project_id.clone(), session_id.clone())) {
                     unsubscribe_session_chat_follower(state, &project_id, &session_id);
                 }
-                let _ = chat_frame_prune_tx.send((project_id, session_id));
+                match chat_frame_prune_tx.try_send((project_id, session_id)) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                        outbound_tx.signal_overflow();
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        return false;
+                    }
+                }
             }
             true
         }
@@ -899,13 +911,12 @@ fn spawn_post_subscribe_repair(state: &AppState) {
         let Ok(sessions) = repository.list_presentation_sessions() else {
             return;
         };
-        let _ = run_due_repair_passes(
+        let _ = run_due_full_repair_passes(
             &state,
             &db,
             &repository,
             &sessions,
             "presentation-subscribe",
         );
-        note_full_repair(&db);
     });
 }

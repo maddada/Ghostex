@@ -376,8 +376,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
     let now_iso = crate::presentation::now_iso();
     let gave_up = crate::session_self_heal::gave_up_sessions();
     let supervisor = super::autopilot_judge::supervisor_key(&state.paths);
-    let (plans, covered) = repository
-        .with_projects(|all_projects| {
+    let Ok((plans, covered)) = repository.with_projects(|all_projects| {
             let projects: HashMap<&str, &Value> = all_projects
                 .iter()
                 .filter_map(|project| {
@@ -501,8 +500,9 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         );
     }
     (plans, covered)
-        })
-        .unwrap_or_default();
+    }) else {
+        return Vec::new();
+    };
     // A session whose turn ended too recently to judge is looked at again after its settle.
     for (key, pilot) in memory.pilots.iter_mut() {
         if std::mem::take(&mut pilot.recheck) {

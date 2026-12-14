@@ -33,7 +33,8 @@ fn full_repaired_at() -> &'static Mutex<HashMap<String, Instant>> {
     FULL_REPAIRED.get_or_init(Default::default)
 }
 
-/// Whether a full presentation-session repair pass completed for `db` within `REPAIR_EVERY`.
+/// Whether every presentation session of `db` is still within `REPAIR_EVERY` of its actual last
+/// repair stamp (stored as the earliest per-session stamp seen during the last full repair pass).
 pub(crate) fn has_fresh_full_repair(db: &rusqlite::Connection) -> bool {
     let Some(path) = db.path().filter(|path| !path.is_empty()) else {
         return false;
@@ -45,56 +46,72 @@ pub(crate) fn has_fresh_full_repair(db: &rusqlite::Connection) -> bool {
         .is_some_and(|at| at.elapsed() < REPAIR_EVERY)
 }
 
-/// Records that all presentation sessions of `db` were just checked for due repairs.
-pub(crate) fn note_full_repair(db: &rusqlite::Connection) {
+/// Records the earliest actual per-session repair timestamp across all presentation sessions of
+/// `db`, so a gated pass that skipped already-fresh sessions never extends their 5-second repair
+/// deadline.
+fn note_full_repair(db: &rusqlite::Connection, earliest_repaired_at: Option<Instant>) {
     let Some(path) = db.path().filter(|path| !path.is_empty()) else {
         return;
     };
     if let Ok(mut map) = full_repaired_at().lock() {
         let now = Instant::now();
         map.retain(|_, at| now.duration_since(*at) < REPAIR_EVERY * 4);
-        map.insert(path.to_string(), now);
+        match earliest_repaired_at {
+            Some(at) => {
+                map.insert(path.to_string(), at);
+            }
+            None => {
+                map.remove(path);
+            }
+        }
     }
 }
 
-/// The positions in `sessions` of the rows whose repair is due, each stamped now.
-fn take_due(sessions: &[Value]) -> Vec<usize> {
+/// The positions in `sessions` of the rows whose repair is due (each stamped `now`), plus the
+/// earliest actual repair timestamp across every valid session in `sessions`.
+fn take_due(sessions: &[Value]) -> (Vec<usize>, Option<Instant>) {
     let Ok(mut repaired) = repaired_at().lock() else {
-        return (0..sessions.len()).collect();
+        return ((0..sessions.len()).collect(), None);
     };
     let now = Instant::now();
     // A stamp older than the window means "due" either way, so dropping it changes nothing.
     repaired.retain(|_, at| now.duration_since(*at) < REPAIR_EVERY);
-    sessions
-        .iter()
-        .enumerate()
-        .filter_map(|(index, session)| {
-            let text = |key: &str| session.get(key).and_then(Value::as_str);
-            let key = (
-                text("projectId")?.to_string(),
-                text("sessionId")?.to_string(),
-            );
-            if repaired.contains_key(&key) {
-                return None;
-            }
+    let mut due = Vec::new();
+    let mut earliest: Option<Instant> = None;
+    for (index, session) in sessions.iter().enumerate() {
+        let text = |key: &str| session.get(key).and_then(Value::as_str);
+        let Some(project_id) = text("projectId") else {
+            continue;
+        };
+        let Some(session_id) = text("sessionId") else {
+            continue;
+        };
+        let key = (project_id.to_string(), session_id.to_string());
+        let stamp = if let Some(&existing) = repaired.get(&key) {
+            existing
+        } else {
             repaired.insert(key, now);
-            Some(index)
-        })
-        .collect()
+            due.push(index);
+            now
+        };
+        earliest = Some(match earliest {
+            Some(current) => current.min(stamp),
+            None => stamp,
+        });
+    }
+    (due, Some(earliest.unwrap_or(now)))
 }
 
-/// Runs the three repair passes over the rows of `sessions` that are due (see the module), and
-/// says whether any row changed, so the caller reads its list again.
-pub(crate) fn run_due_repair_passes(
+fn run_due_repair_passes_inner(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     sessions: &[Value],
     reason: &str,
-) -> std::result::Result<bool, DomainStateError> {
-    let due = take_due(sessions);
+) -> std::result::Result<(bool, Option<Instant>), DomainStateError> {
+    let (due, earliest) = take_due(sessions);
     if due.is_empty() {
-        return Ok(false);
+        return Ok((false, earliest));
     }
     let subset;
     let rows: &[Value] = if due.len() == sessions.len() {
@@ -109,5 +126,33 @@ pub(crate) fn run_due_repair_passes(
     let mut changed = sync_session_state_sidecars(state, db, repository, rows, reason)?;
     changed |= sync_zmx_provider_existence(state, db, repository, rows)?;
     changed |= sync_live_zmx_process_identities(state, db, repository, rows, None, reason)?;
+    Ok((changed, earliest))
+}
+
+/// Runs the three repair passes over the rows of `sessions` that are due (see the module), and
+/// says whether any row changed, so the caller reads its list again.
+pub(crate) fn run_due_repair_passes(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    sessions: &[Value],
+    reason: &str,
+) -> std::result::Result<bool, DomainStateError> {
+    let (changed, _) = run_due_repair_passes_inner(state, db, repository, sessions, reason)?;
+    Ok(changed)
+}
+
+/// Runs `run_due_repair_passes` over the full presentation session list of `db` and records the
+/// earliest actual per-session repair timestamp so `has_fresh_full_repair` stays true only while
+/// every session remains within its repair window.
+pub(crate) fn run_due_full_repair_passes(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    sessions: &[Value],
+    reason: &str,
+) -> std::result::Result<bool, DomainStateError> {
+    let (changed, earliest) = run_due_repair_passes_inner(state, db, repository, sessions, reason)?;
+    note_full_repair(db, earliest);
     Ok(changed)
 }

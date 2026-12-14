@@ -835,6 +835,12 @@ pub(crate) fn project_snapshot_with_families(
     let mut presentation_projects = Vec::new();
     let mut groups = Vec::new();
     let mut presentation_sessions = Vec::new();
+    // Take one live kernel mount-table snapshot for this projection pass so projecting hundreds of
+    // projects does not re-read `getmntinfo`/`/proc/self/mounts` per project and never reuses a
+    // stale cross-pass table.
+    let mounts = (!projects_sorted.is_empty())
+        .then(crate::project_folder_mounts::mounts)
+        .flatten();
     /*
     CDXC:Projects 2026-06-24-12:27:
     Parked Recent Projects remain durable gxserver projects but are not
@@ -875,7 +881,10 @@ pub(crate) fn project_snapshot_with_families(
             "sortKey": format!("{project_sort}:active"),
             "title": "Active",
         }));
-        presentation_projects.push(project_presentation_project(project));
+        presentation_projects.push(project_presentation_project_with_mounts(
+            project,
+            mounts.as_deref(),
+        ));
         presentation_sessions.extend(project_presentation_sessions);
     }
     json!({

@@ -266,9 +266,11 @@ pub(crate) fn try_get_cached_full_presentation_snapshot_in_sequence(
 ///
 /// Caller MUST hold `lock_presentation_event_sequence(state)` across this call (and, for
 /// WebSocket delivery, until the frame is enqueued) so revision and broadcast order stay aligned.
-/// When `prefetched` supplies `(revision_before, data_version_before, sessions)` read on the same
-/// connection with no local mutations, it is reused on a cache miss only if both `revision` and
-/// `PRAGMA data_version` still match inside the sequencer; otherwise sessions are re-read cleanly.
+/// When `prefetched` supplies `(revision_before, data_version_before, total_changes_before, sessions)`
+/// read on the same connection with no local mutations, it is reused on a cache miss only if
+/// `revision`, `PRAGMA data_version` (other connections), and `db.total_changes()` (this
+/// connection, e.g. same-connection repair marker writes) all still match inside the sequencer;
+/// otherwise sessions are re-read cleanly.
 pub(crate) fn read_or_build_cached_full_presentation_snapshot_locked(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -283,7 +285,7 @@ fn read_or_build_cached_full_presentation_snapshot_with_prefetched_locked(
     state: &AppState,
     db: &rusqlite::Connection,
     server_id: &str,
-    prefetched: Option<(i64, Option<i64>, Vec<Value>)>,
+    prefetched: Option<(i64, Option<i64>, u64, Vec<Value>)>,
 ) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
     let auto_settle_after_days = session_lifecycle::read_sweep_auto_settle_after_days(&state.paths);
     let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
@@ -305,8 +307,10 @@ fn read_or_build_cached_full_presentation_snapshot_with_prefetched_locked(
         return Ok(cached);
     }
     let sessions = match prefetched {
-        Some((rev_before, Some(dv_before), sessions))
-            if rev_before == revision && read_db_data_version(db) == Some(dv_before) =>
+        Some((rev_before, Some(dv_before), changes_before, sessions))
+            if rev_before == revision
+                && read_db_data_version(db) == Some(dv_before)
+                && db.total_changes() == changes_before =>
         {
             sessions
         }
@@ -347,7 +351,7 @@ pub(crate) fn read_cached_full_presentation_snapshot_in_sequence_with_prefetched
     state: &AppState,
     db: &rusqlite::Connection,
     server_id: &str,
-    prefetched: Option<(i64, Option<i64>, Vec<Value>)>,
+    prefetched: Option<(i64, Option<i64>, u64, Vec<Value>)>,
 ) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
     let _event_sequence = lock_presentation_event_sequence(state)?;
     read_or_build_cached_full_presentation_snapshot_with_prefetched_locked(

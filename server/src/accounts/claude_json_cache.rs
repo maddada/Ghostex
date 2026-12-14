@@ -47,15 +47,17 @@ impl ClaudeJsonSummary {
     }
 }
 
-fn cache() -> &'static Mutex<HashMap<PathBuf, (FileStamp, Option<ClaudeJsonSummary>)>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (FileStamp, Option<ClaudeJsonSummary>)>>> =
+fn cache() -> &'static Mutex<HashMap<PathBuf, (FileStamp, ClaudeJsonSummary)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (FileStamp, ClaudeJsonSummary)>>> =
         OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
 /// Reads the small extracted summary of `path` (a `.claude.json` file), reusing the cached entry
 /// whenever `(mtime, len)` is unchanged. Returns `None` when the file is missing, unreadable, or
-/// invalid JSON.
+/// invalid JSON. Only successful parses are cached so transient read failures (e.g. descriptor
+/// exhaustion or concurrent writes) retry on the next call instead of sticking under the same
+/// file stamp.
 pub(crate) fn read_claude_json_summary(path: &Path) -> Option<ClaudeJsonSummary> {
     let Ok(meta) = std::fs::metadata(path) else {
         if let Ok(mut guard) = cache().lock() {
@@ -67,16 +69,20 @@ pub(crate) fn read_claude_json_summary(path: &Path) -> Option<ClaudeJsonSummary>
     if let Ok(guard) = cache().lock() {
         if let Some((known_stamp, summary)) = guard.get(path) {
             if *known_stamp == stamp {
-                return summary.clone();
+                return Some(summary.clone());
             }
         }
     }
     let summary = parse_claude_json_summary(path);
     if let Ok(mut guard) = cache().lock() {
-        if guard.len() >= MAX_CACHED_PATHS && !guard.contains_key(path) {
-            guard.clear();
+        if let Some(ref parsed) = summary {
+            if guard.len() >= MAX_CACHED_PATHS && !guard.contains_key(path) {
+                guard.clear();
+            }
+            guard.insert(path.to_path_buf(), (stamp, parsed.clone()));
+        } else {
+            guard.remove(path);
         }
-        guard.insert(path.to_path_buf(), (stamp, summary.clone()));
     }
     summary
 }

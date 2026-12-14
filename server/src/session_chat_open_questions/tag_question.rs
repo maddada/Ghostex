@@ -43,7 +43,7 @@ pub(crate) fn chat_question(
         .get_session(project_id, session_id)
         .ok()
         .flatten()?;
-    let _ = super::read_open(state, db, &session, false);
+    let _ = super::read_open(state, db, &session, false, None);
     let queued = super::queued_answers(db, project_id, session_id);
     let cli_withdrawn = super::read_withdrawn_tags(db, project_id, session_id);
     let ledger_key = crate::server::session_observer_key(project_id, session_id);

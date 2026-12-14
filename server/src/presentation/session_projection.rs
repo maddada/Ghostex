@@ -6,6 +6,14 @@ use crate::session_status::{effective_working_started_at, meaningful_activity_at
 use super::*;
 
 pub(crate) fn project_presentation_project(project: &Value) -> Value {
+    let mounts = crate::project_folder_mounts::mounts();
+    project_presentation_project_with_mounts(project, mounts.as_deref())
+}
+
+pub(crate) fn project_presentation_project_with_mounts(
+    project: &Value,
+    mounts: Option<&[crate::project_folder_mounts::Mount]>,
+) -> Value {
     let project_id = string_field(project, "projectId").unwrap_or_default();
     let mut output = Map::new();
     output.insert("createdAt".to_string(), value_field(project, "createdAt"));
@@ -121,7 +129,8 @@ pub(crate) fn project_presentation_project(project: &Value) -> Value {
     insert_optional_value(&mut output, "path", project.get("path").cloned());
     // Whether the folder is there and why not, for the header's mark and its popover, read without
     // waking a sleeping disk or waiting on a dead share (project_folder_problem.rs).
-    let (path_state, path_problem) = crate::project_folder_problem::published_path_state(project);
+    let (path_state, path_problem) =
+        crate::project_folder_problem::published_path_state(project, mounts);
     output.insert(
         "pathState".to_string(),
         Value::String(path_state.as_str().to_string()),

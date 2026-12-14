@@ -784,26 +784,28 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
+fn agent_names_from_projects(projects: &[Value]) -> HashMap<String, String> {
+    crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
+        .as_array()
+        .map(|agents| {
+            agents
+                .iter()
+                .filter_map(|agent| {
+                    let id = text(agent, "agentId");
+                    let name = text(agent, "name");
+                    (!id.is_empty() && !name.is_empty()).then_some((id, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Launcher display names by agent id ("Claude" for a custom Claude launcher), as the sidebar and
 /// `ghostex agents types` show them.
 pub(super) fn agent_names(repository: &DomainRepository<'_>) -> HashMap<String, String> {
     repository
-        .with_projects(|projects| {
-            crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
-                .as_array()
-                .map(|agents| {
-                    agents
-                        .iter()
-                        .filter_map(|agent| {
-                            let id = text(agent, "agentId");
-                            let name = text(agent, "name");
-                            (!id.is_empty() && !name.is_empty()).then_some((id, name))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        })
-        .unwrap_or_default()
+        .with_projects(agent_names_from_projects)
+        .unwrap_or_else(|_| agent_names_from_projects(&[]))
 }
 
 fn sender_for(

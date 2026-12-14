@@ -113,7 +113,10 @@ fn path_problem_for(path: &str, fresh: bool) -> Option<Value> {
 /// isn't read is published as the watch last saw it, and as there (`available`) before the watch
 /// has seen it; a terminal or a new session refused for a missing folder has it read at once
 /// (`recheck_project_folder`), so its mark still comes.
-pub(crate) fn published_path_state(project: &Value) -> (ProjectPathState, Option<Value>) {
+pub(crate) fn published_path_state(
+    project: &Value,
+    mounts: Option<&[crate::project_folder_mounts::Mount]>,
+) -> (ProjectPathState, Option<Value>) {
     let Some(path) = project_path(project) else {
         return (ProjectPathState::Unavailable, None);
     };
@@ -131,10 +134,7 @@ pub(crate) fn published_path_state(project: &Value) -> (ProjectPathState, Option
         .and_then(|last| last["state"].as_str())
         .map(path_state_from_str);
     let was_missing = last_state.is_some_and(|state| state != ProjectPathState::Available);
-    let (how, mount) = crate::project_folder_mounts::watch_read(
-        path,
-        crate::project_folder_mounts::mounts().as_deref(),
-    );
+    let (how, mount) = crate::project_folder_mounts::watch_read(path, mounts);
     let read = match how {
         WatchRead::Read => true,
         WatchRead::WhileMissing => was_missing,
@@ -239,11 +239,13 @@ fn check(state: &AppState) {
         .lock()
         .map(|last| last.clone())
         .unwrap_or_default();
-    let asked: HashSet<String> = rechecks()
-        .lock()
-        .map(|mut asked| std::mem::take(&mut *asked))
-        .unwrap_or_default();
     let Ok(()) = repository.with_projects(|projects| {
+        // Drain explicit recheck requests only after project loading succeeds so a transient DB
+        // error cannot discard queued rechecks for WatchRead::Never network projects.
+        let asked: HashSet<String> = rechecks()
+            .lock()
+            .map(|mut asked| std::mem::take(&mut *asked))
+            .unwrap_or_default();
         for project in projects {
             if !crate::presentation::should_include_presentation_project(project) {
                 continue;
