@@ -30,10 +30,16 @@ use super::storage;
 /// mistaken for the failure.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct BootReads {
-    /// Reads that refused, which the caller adds to `storageRefused`.
+    /// Logical reads (and writes) that refused, which the caller adds to `storageRefused`.
     pub(super) errors: usize,
-    /// Reads attempted, refused or not.
+    /// Logical reads (and writes) attempted, cached or uncached.
     pub(super) attempts: usize,
+    /// Diagnostic count of uncached backend queries/scans executed during boot.
+    #[allow(dead_code)]
+    pub(super) backend_ops: usize,
+    /// Diagnostic count of uncached backend queries/scans that refused during boot.
+    #[allow(dead_code)]
+    pub(super) backend_errors: usize,
 }
 
 impl BootReads {
@@ -83,8 +89,16 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
 
     let (mut values, mut scan_rows) = match storage::read_batch(&keys, &scans, now_ms) {
         Ok(batch) => {
-            errors.attempts += batch.backend_ops;
-            errors.errors += batch.backend_errors;
+            // Decide total boot refusal from the logical reads rather than only uncached backend
+            // operations, so a warm boot with readable cached preferences preserves partial boot
+            // the same way a cold boot does when record reads fail.
+            let logical_attempts = batch.values.len() + batch.scans.len();
+            let logical_errors = batch.values.iter().filter(|slot| slot.is_err()).count()
+                + batch.scans.iter().filter(|slot| slot.is_err()).count();
+            errors.attempts += logical_attempts;
+            errors.errors += logical_errors;
+            errors.backend_ops += batch.backend_ops;
+            errors.backend_errors += batch.backend_errors;
             (batch.values, batch.scans)
         }
         Err(_) => {
@@ -92,6 +106,8 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
             let ops = keys.len() + scans.len();
             errors.attempts += ops;
             errors.errors += ops;
+            errors.backend_ops += ops;
+            errors.backend_errors += ops;
             (
                 vec![Err("unregistered"); keys.len()],
                 vec![Err("unregistered"); scans.len()],
@@ -123,26 +139,28 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
     let (_, quiet_view_raw) = take_slot(&mut values[14]);
     let (_, view_sync_raw) = take_slot(&mut values[15]);
 
-    if status_line_ok
-        && client_id_ok
-        && status_line_default.is_none()
-        && [claude_ok, codex_ok, cursor_ok, hermes_ok, pi_ok, basic_ok]
+    if status_line_ok && client_id_ok && status_line_default.is_none() {
+        let existing = stored_client_id.is_some();
+        let contexts_ok = [claude_ok, codex_ok, cursor_ok, hermes_ok, pi_ok, basic_ok]
             .into_iter()
-            .all(|ok| ok)
-    {
-        keep_status_line_for_existing_users(
-            stored_client_id.is_some(),
-            [
-                &mut claude_raw,
-                &mut codex_raw,
-                &mut cursor_raw,
-                &mut hermes_raw,
-                &mut pi_raw,
-                &mut basic_raw,
-            ],
-            now_ms,
-            errors,
-        );
+            .all(|ok| ok);
+        // Writing the `new` marker does not inspect context preferences; require all context reads
+        // to have succeeded only when migrating an existing profile.
+        if !existing || contexts_ok {
+            keep_status_line_for_existing_users(
+                existing,
+                [
+                    &mut claude_raw,
+                    &mut codex_raw,
+                    &mut cursor_raw,
+                    &mut hermes_raw,
+                    &mut pi_raw,
+                    &mut basic_raw,
+                ],
+                now_ms,
+                errors,
+            );
+        }
     }
 
     let client_id = match stored_client_id {

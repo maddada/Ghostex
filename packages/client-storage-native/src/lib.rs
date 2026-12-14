@@ -18,7 +18,7 @@ pub use storage_metadata::{
     RecordStoreUsage, apply_record_metadata, recompute_record_metadata, scan_record_usage,
 };
 pub use storage_records::{
-    MAX_BACKEND_BYTES, RecordRead, RecordStore, RecordWrite, read_record, storage_bytes,
-    write_record,
+    MAX_BACKEND_BYTES, RecordRead, RecordStore, RecordWrite, decode_record, read_record,
+    storage_bytes, write_record,
 };
 pub use storage_usage::RecordUsage;

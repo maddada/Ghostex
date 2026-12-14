@@ -231,25 +231,13 @@ fn in_placeholders(count: usize) -> String {
     out
 }
 
-/// Decodes one `records.value` JSON blob into its `raw` string, enforcing `max_age_ms` the exact
-/// same way `ghostex_client_storage::read_record` does.
+/// Decodes one `records.value` JSON blob into its `raw` string using the exact same envelope
+/// decoder and `max_age_ms` rules (including numeric-string timestamps) as point reads.
 fn decode_record_raw(text: &str, bounds: RecordBounds, now_ms: i64) -> Option<String> {
-    let row = serde_json::from_str::<serde_json::Value>(text).ok()?;
-    let raw = row.get("raw")?.as_str()?;
-    if bounds.max_age_ms.is_some_and(|limit| {
-        let updated_at = row
-            .get("updatedAt")
-            .and_then(|value| {
-                value
-                    .as_i64()
-                    .or_else(|| value.as_f64().map(|number| number as i64))
-            })
-            .unwrap_or_default();
-        now_ms - updated_at > limit
-    }) {
-        return None;
+    match ghostex_client_storage::decode_record(text, record_store(bounds), now_ms) {
+        RecordRead::Payload(raw) => Some(raw),
+        RecordRead::Missing | RecordRead::Expired => None,
     }
-    Some(raw.to_string())
 }
 
 /// Writes one row, or removes it when `value` is `None`.

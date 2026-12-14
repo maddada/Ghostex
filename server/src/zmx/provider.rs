@@ -1108,9 +1108,8 @@ pub(super) fn run_zmx_process_snapshot_probe() -> ZmxEndpointResult<(String, boo
     #[cfg(windows)]
     {
         let directory = super::session_directory();
-        let stdout = super::wmx_client::windows_process_snapshot(Path::new(&directory))
-            .map_err(|_| process_snapshot_unreadable())?;
-        return Ok((stdout, true));
+        return super::wmx_client::windows_process_snapshot(Path::new(&directory))
+            .map_err(|_| process_snapshot_unreadable());
     }
     #[cfg(not(windows))]
     {

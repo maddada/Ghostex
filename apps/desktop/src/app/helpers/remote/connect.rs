@@ -326,10 +326,20 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
             }
         });
     if let Some(cached_target) = cached_windows_target {
+        let cached_command =
+            if matches!(cached_target, GpuiRemoteExecutionTarget::WindowsPowerShell)
+                && config.wsl_distribution.is_none()
+            {
+                // Revalidate the remote-selected backend in the same SSH call so switching a Windows
+                // host from PowerShell to WSL takes effect even if native gxserver still responds.
+                gpui_remote_windows_cached_token_read_command()
+            } else {
+                gpui_remote_token_read_command_for(&cached_target)
+            };
         let cached_result = gpui_run_remote_ssh_in_execution_target(
             &config,
             &cached_target,
-            &gpui_remote_token_read_command_for(&cached_target),
+            &cached_command,
             GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
         );
         if gpui_remote_process_failure_is_authentication(&cached_result) {
@@ -355,8 +365,11 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
             execution_target = cached_target;
             token_result = cached_result;
         } else {
+            let backend_changed = cached_result
+                .stdout
+                .contains(GPUI_REMOTE_WINDOWS_BACKEND_CHANGED_MARKER);
             // Cached target failed with a non-auth, non-transport error (for example the machine
-            // changed OS or WSL backend): clear cache and fall back to a fresh target probe.
+            // changed OS or switched between PowerShell and WSL): clear cache and run a fresh probe.
             forget_execution_target(&config.remote_machine_id);
             match gpui_probe_remote_execution_target(&config) {
                 Ok(
@@ -368,7 +381,7 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                         &target_fingerprint,
                         &target,
                     );
-                    token_result = if target == cached_target {
+                    token_result = if target == cached_target && !backend_changed {
                         cached_result
                     } else {
                         gpui_run_remote_ssh_in_execution_target(

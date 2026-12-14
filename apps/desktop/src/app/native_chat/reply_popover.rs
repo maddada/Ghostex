@@ -99,6 +99,9 @@ pub(in crate::app::native_chat) struct ReplyPopoverState {
     /// Rows edited since their last save, saved `SAVE_AFTER` after the last edit.
     unsaved: HashSet<String>,
     save_generation: u64,
+    /// Incremented on every local Reply edit or drop so an in-flight `list` response cannot merge
+    /// stale server text over a newer local edit or clear.
+    mutation_generation: u64,
     /// Saves and drops waiting, sent one at a time so a late save cannot bring back a draft that
     /// was just sent (`pump_kept_replies`).
     queue: std::collections::VecDeque<serde_json::Value>,
@@ -632,12 +635,28 @@ impl NativeChatView {
     }
 
     /// Asks the session's gxserver for its drafts, once, and keeps them beside any typed since.
+    ///
+    /// Defers while local mutations are unsaved, queued, or in flight so a `list` request never
+    /// races ahead of a pending clear/edit and resurrects deleted text.
     fn load_kept_replies(&mut self, cx: &mut Context<Self>) {
-        if self.reply_popover.loaded || self.config.session_id.is_empty() {
+        if self.reply_popover.loaded
+            || self.config.session_id.is_empty()
+            || self.reply_popover.sending
+            || !self.reply_popover.queue.is_empty()
+            || !self.reply_popover.unsaved.is_empty()
+        {
             return;
         }
         self.reply_popover.loaded = true;
-        self.reply_drafts_call(json!({ "op": "list" }), cx, |chat, answer, cx| {
+        let load_generation = self.reply_popover.mutation_generation;
+        self.reply_drafts_call(json!({ "op": "list" }), cx, move |chat, answer, cx| {
+            // A local edit or clear ran while this `list` was in flight; discard the stale
+            // snapshot and re-load once pending mutations finish.
+            if chat.reply_popover.mutation_generation != load_generation {
+                chat.reply_popover.loaded = false;
+                chat.load_kept_replies(cx);
+                return;
+            }
             let Some(drafts) = answer
                 .as_ref()
                 .and_then(|answer| answer["drafts"].as_object())
@@ -732,6 +751,7 @@ impl NativeChatView {
     fn note_reply_edit(&mut self, row: String, cx: &mut Context<Self>) {
         self.reply_popover.unsaved.insert(row);
         self.reply_popover.save_generation += 1;
+        self.reply_popover.mutation_generation += 1;
         let generation = self.reply_popover.save_generation;
         cx.spawn(async move |chat, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
@@ -779,6 +799,7 @@ impl NativeChatView {
         for row in &rows {
             self.reply_popover.unsaved.remove(row);
         }
+        self.reply_popover.mutation_generation += 1;
         self.reply_popover
             .queue
             .push_back(json!({ "op": "drop", "rows": rows }));
@@ -805,7 +826,11 @@ impl NativeChatView {
             chat.reply_popover.sending = false;
             if answer.is_some() {
                 chat.reply_popover.queue.pop_front();
-                chat.pump_kept_replies(cx);
+                if chat.reply_popover.queue.is_empty() {
+                    chat.load_kept_replies(cx);
+                } else {
+                    chat.pump_kept_replies(cx);
+                }
             }
         });
     }

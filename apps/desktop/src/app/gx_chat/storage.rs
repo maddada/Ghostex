@@ -74,9 +74,15 @@ fn singleton_cache() -> &'static Mutex<HashMap<&'static str, CachedSingleton>> {
 /// Global singleton boot keys that are only written through [`write`] in this module and read on
 /// every chat boot. Caching them in memory avoids repeated SQLite reads and JSON envelope decoding
 /// when opening or switching chats.
-fn is_cached_singleton(store_id: &str) -> bool {
+///
+/// Browser-local stores (`Backend::Local` under `ghostex_web`) are never cached in Rust because
+/// `localStorage` is shared across browser tabs and another tab can update preferences at any time.
+fn is_cached_singleton(store: &ChatStore) -> bool {
+    if cfg!(ghostex_web) && matches!(store.backend, Backend::Local) {
+        return false;
+    }
     matches!(
-        store_id,
+        store.id,
         "statusLineDefault"
             | "chatClient"
             | "claudeContext"
@@ -101,7 +107,7 @@ fn cache_get(store_id: &'static str, now_ms: i64) -> Option<Option<String>> {
 }
 
 fn cache_put(store: &'static ChatStore, value: Option<String>, now_ms: i64) {
-    if !is_cached_singleton(store.id) {
+    if !is_cached_singleton(store) {
         return;
     }
     let expires_at_ms = match store.backend {
@@ -122,14 +128,14 @@ fn cache_put(store: &'static ChatStore, value: Option<String>, now_ms: i64) {
     );
 }
 
-fn cache_invalidate(store_id: &'static str) {
-    if !is_cached_singleton(store_id) {
+fn cache_invalidate(store: &'static ChatStore) {
+    if !is_cached_singleton(store) {
         return;
     }
     let mut cache = singleton_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    cache.remove(store_id);
+    cache.remove(store.id);
 }
 
 const KIB: i64 = 1024;
@@ -450,7 +456,7 @@ pub(super) fn read(key: &StorageKey, now_ms: i64) -> Result<Option<String>, &'st
     let store = store(&key.store).ok_or("unregistered")?;
     let name = full_key(key).ok_or("unregistered")?;
     if !store.collection
-        && is_cached_singleton(store.id)
+        && is_cached_singleton(store)
         && let Some(cached) = cache_get(store.id, now_ms)
     {
         return Ok(cached);
@@ -482,7 +488,7 @@ pub(super) fn read_batch(
             return Err("unregistered");
         }
         if !store.collection
-            && is_cached_singleton(store.id)
+            && is_cached_singleton(store)
             && let Some(cached) = cache_get(store.id, now_ms)
         {
             values[index] = Ok(cached);
@@ -644,7 +650,7 @@ pub(super) fn write(
         }
         Err(error) => {
             if !store.collection {
-                cache_invalidate(store.id);
+                cache_invalidate(store);
             }
             Err(error)
         }

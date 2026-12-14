@@ -61,10 +61,9 @@ pub(crate) fn gpui_run_remote_ssh_posix_sh_for_ghostex_env(
         && !gpui_remote_process_failure_is_authentication(&result)
         && !gpui_remote_process_failure_is_ssh_transport(&result);
     if should_fallback {
-        let login_result = gpui_run_remote_ssh(config, remote_command, timeout);
-        if login_result.exit_code == 0 || !login_result.stdout.is_empty() {
-            return login_result;
-        }
+        // Propagate the login-shell retry result directly (including timeout exit 124 or transport
+        // errors with empty stdout) rather than falling back to the earlier fast-probe exit 127.
+        return gpui_run_remote_ssh(config, remote_command, timeout);
     }
     result
 }

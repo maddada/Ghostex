@@ -997,16 +997,29 @@ pub(super) async fn route_chat_http(
             })
             .await
         }
+        // Refresh re-prepares HTML and may download external/loopback media (`videos/fetch.rs`),
+        // so run it on `spawn_blocking` outside `blocking_section` rather than holding a shared
+        // admission permit across network I/O.
         crate::visual_pages::REFRESH_VISUAL_PAGE_ENDPOINT => {
-            crate::server::blocking_section(|| {
-                crate::visual_pages::handle_refresh_visual_page_http(
-                    &state,
-                    endpoint.path,
-                    request_id,
-                    &body_json,
-                )
+            let state = state.clone();
+            let path = endpoint.path.clone();
+            let body = body_json.clone();
+            let id = request_id.clone();
+            match tokio::task::spawn_blocking(move || {
+                crate::visual_pages::handle_refresh_visual_page_http(&state, path, id, &body)
             })
             .await
+            {
+                Ok(routed) => routed,
+                Err(_) => crate::server::domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    crate::domain::DomainStateError {
+                        code: "internalError",
+                        message: "Could not refresh the page.".to_string(),
+                    },
+                ),
+            }
         }
         crate::visual_pages::STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT => {
             crate::server::blocking_section(|| {

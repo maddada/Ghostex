@@ -594,7 +594,10 @@ pub(super) fn list_live_endpoints(directory: &Path) -> Result<Vec<Endpoint>, Str
 /// (preserving the Windows PID-reuse creation-time guard) and `NtQueryInformationProcess`,
 /// avoiding spawning `wmx.exe` + `conhost.exe` every few seconds and avoiding scanning unrelated
 /// OS processes.
-pub(super) fn windows_process_snapshot(directory: &Path) -> Result<String, String> {
+///
+/// Returns `(snapshot_text, whole)`, where `whole` is `false` if a live session tree had more than
+/// `MAX_SNAPSHOT_PROCESSES` unique processes so callers never treat a truncated tree as complete.
+pub(super) fn windows_process_snapshot(directory: &Path) -> Result<(String, bool), String> {
     use crate::agent_hooks::nested_agent::ProcessTable;
     use crate::agent_hooks::wmx_pane::Process;
     use std::collections::{HashSet, VecDeque};
@@ -612,7 +615,7 @@ pub(super) fn windows_process_snapshot(directory: &Path) -> Result<String, Strin
     }
     output.push_str("__GHOSTEX_PS__\n");
     if root_pids.is_empty() {
-        return Ok(output);
+        return Ok((output, true));
     }
 
     let table = ProcessTable::read();
@@ -628,9 +631,14 @@ pub(super) fn windows_process_snapshot(directory: &Path) -> Result<String, Strin
         }
     }
     let mut emitted = 0usize;
+    let mut truncated = false;
     while let Some((pid, parent)) = queue.pop_front() {
-        if emitted >= MAX_SNAPSHOT_PROCESSES || !seen.insert(pid) {
+        if !seen.insert(pid) {
             continue;
+        }
+        if emitted >= MAX_SNAPSHOT_PROCESSES {
+            truncated = true;
+            break;
         }
         let command = Process::open(pid)
             .and_then(|process| process.command_line())
@@ -644,7 +652,7 @@ pub(super) fn windows_process_snapshot(directory: &Path) -> Result<String, Strin
             }
         }
     }
-    Ok(output)
+    Ok((output, !truncated))
 }
 
 /// CDXC:PlatformSupport 2026-11-05 WHY: A failed connect is a missing session host (exit 1, what `wmx.exe` prints for it), never a timeout. Windows refuses a loopback connect to a closed port only after about 2s of SYN retries, so the 2s connect limit fires first with `TimedOut`; mapped to exit 124 that made every session whose host died while its registry record stayed (a reboot) probe as "unknown", which is never woken, so it could not be opened or sent to (observed 2026-11-05 on four sessions). A host that accepts but does not answer still times out as "unknown", so a busy live session is never restarted.

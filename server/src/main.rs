@@ -63,7 +63,9 @@ fn main() {
             .clamp(4, 8);
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(workers)
-            .max_blocking_threads(64)
+            // Long-lived PTY I/O lives on dedicated threads (`terminal_ws.rs`), so this pool only
+            // serves bounded blocking tasks; idle threads are reaped after `thread_keep_alive`.
+            .max_blocking_threads(128)
             .thread_keep_alive(std::time::Duration::from_secs(30))
             .enable_all()
             .build()

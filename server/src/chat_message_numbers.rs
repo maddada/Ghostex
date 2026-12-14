@@ -630,6 +630,9 @@ fn backfill_batch(key: &ChatKey, batch: Vec<Candidate>) -> bool {
         return false;
     };
     let assigned = assign_batch(&db, key, &all);
+    // Release the pooled SQLite checkout before locking `CHATS` or `chat_arc` so concurrent
+    // backfills can never invert lock order against synchronous annotators holding `chat_arc`.
+    drop(db);
     if !chat_is_current(key, &chat_arc) {
         return false;
     }
