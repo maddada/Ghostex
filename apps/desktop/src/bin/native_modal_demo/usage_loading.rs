@@ -536,7 +536,7 @@ impl UsageWindowRoot {
         eprintln!("ask {id} again");
     }
 
-    /// The app reads this from Settings > Remote's update state; the preview's older computer has
+    /// The app reads this from Settings > Devices's update state; the preview's older computer has
     /// an update waiting.
     pub(crate) fn update_button(&self, computer: &Computer) -> Option<UpdateButton> {
         (!computer.this_computer).then(|| UpdateButton {

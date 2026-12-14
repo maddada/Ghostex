@@ -746,7 +746,7 @@ pub fn api_may_write(_key: &str, agent_writable: bool) -> bool {
 /// The coordinator, for the user (#535, merged as it came): Transcript width's new subtitle (a share of the window and only a maximum) waits in the held help patch with the rest of that change's Help.
 ///
 /// CDXC:RemotePairing 2026-11-11 DECISION:
-/// The coordinator, for the user ("rename it in the menu to Connect a Device"): Settings > Remote's
+/// The coordinator, for the user ("rename it in the menu to Connect a Device"): Settings > Devices's
 /// Connect a phone button and the line that names it read Connect a Device (and its neighbour Connect a
 /// computer reads Connect a Computer); Help keeps the old words
 /// until the release (release-11.3.1/help/connect-a-device.patch).

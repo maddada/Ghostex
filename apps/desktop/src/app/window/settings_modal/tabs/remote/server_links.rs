@@ -2,7 +2,7 @@
 //! Edit dialog and, for this computer, on the Remote page.
 //!
 //! CDXC:ServerLinks 2026-11-19 DECISION:
-//! User (4B on the server link design): "build the Paired computers list in Settings > Remote in this
+//! User (4B on the server link design): "build the Paired computers list in Settings > Devices in this
 //! change", so a link two headless servers keep between themselves is seen and ended from the app
 //! like any paired device. The list asks that computer's own gxserver (`/api/serverLinks`, through
 //! the machine's tunnel for a remote one), so its rows are exactly what that computer keeps. Each

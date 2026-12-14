@@ -88,7 +88,7 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        // Settings > Remote > the machine's Update gxserver or Reinstall: replace the package Ghostex installed there.
+        // Settings > Devices > the machine's Update gxserver or Reinstall: replace the package Ghostex installed there.
         let reinstalling = !automatic
             && command
                 .get("reinstall")
@@ -205,7 +205,7 @@ impl GhostexGpuiApp {
                 {
                     result.state = GpuiRemoteGxserverConnectState::PairingRequired;
                     result.message = format!(
-                        "Since Ghostex 11.1, {name}'s Easy Connect lets in only computers paired with it, so this one is turned away. On {name}, open Settings > Remote and copy its Easy Connect code, then paste it into this machine's Easy Connect code here (Settings > Remote, Edit) and Save, or use Pair in the pair-again notice.",
+                        "Since Ghostex 11.1, {name}'s Easy Connect lets in only computers paired with it, so this one is turned away. On {name}, open Settings > Devices and copy its Easy Connect code, then paste it into this machine's Easy Connect code here (Settings > Devices, Edit) and Save, or use Pair in the pair-again notice.",
                         name = saved_machine_name(&pairing_machine_id)
                     );
                 }
@@ -281,7 +281,7 @@ impl GhostexGpuiApp {
                         None,
                         cx,
                     );
-                    // Its Ghostex version and update, for the machine tab and Settings > Remote (app_update.rs).
+                    // Its Ghostex version and update, for the machine tab and Settings > Devices (app_update.rs).
                     self.refresh_remote_app_update(remote_machine_id.clone(), cx);
                     // Its sidebar meters read again now, so cards faded while it was away clear
                     // without waiting for the 30-second poll (titlebar/account_usage.rs).

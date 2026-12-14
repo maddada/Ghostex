@@ -72,7 +72,7 @@ pub(crate) fn handle_connected_computers_http(
             rpc_error(
                 "forbidden",
                 if linked {
-                    "That computer is linked to this one as a server: only you can change its link (ghostex computers, or Settings › Remote)."
+                    "That computer is linked to this one as a server: only you can change its link (ghostex computers, or Settings › Devices)."
                 } else {
                     "Only this computer's Ghostex app can connect or disconnect other computers."
                 },

@@ -246,7 +246,7 @@ impl IntegrationsTab {
                         format!("New terminals on {machine} run {path}.")
                     } else {
                         format!(
-                            "New terminals on {machine} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Remote to set it up again."
+                            "New terminals on {machine} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Devices to set it up again."
                         )
                     },
                     badge: None,

@@ -170,7 +170,7 @@ impl GhostexGpuiApp {
                         }
                     })));
                 } else if c.handoff {
-                    panel = panel.child(muted(format!("On {}, open Remote → Check all. Select One-way · {} → {}, then Connect both ways. Or select that pair in Remote on a phone paired to both. Approve the return on {}.",from.name,from.name,to.name,from.name)));
+                    panel = panel.child(muted(format!("On {}, open Settings → Devices → Check all. Select One-way · {} → {}, then Connect both ways. Or select that pair under Settings → Connection on a phone paired to both. Approve the return on {}.",from.name,from.name,to.name,from.name)));
                 } else {
                     panel = panel.child(muted(format!("Continue on {} or a phone paired to both. This viewer can’t authorize that direction.",from.name)));
                     line = line.child(
@@ -185,7 +185,7 @@ impl GhostexGpuiApp {
             } else if state == PairState::Unknown {
                 panel = panel.child(muted("Check all for fresh reports. Reconnect or update Ghostex on any computer without a report. Missing information never authorizes pairing."));
             } else if state == PairState::Missing {
-                panel = panel.child(muted(format!("Neither direction is saved. On a phone paired to both, open Remote → Review missing connections and select {} and {}.",from.name,to.name)));
+                panel = panel.child(muted(format!("Neither direction is saved. On a phone paired to both, open Settings → Connection and select {} and {}.",from.name,to.name)));
             } else {
                 panel = panel.child(muted("Both directions are saved. Each check shows whether its agent channel answered. Screen sharing is separate."));
             }
@@ -376,7 +376,7 @@ impl GhostexGpuiApp {
                 ));
             }
             steps = steps
-                .child(muted(format!("1   On {name} itself, open Remote → Screen sharing. Turn on Allow remote screen. Leave agent screen control off.")))
+                .child(muted(format!("1   On {name} itself, open Settings → Devices → Screen sharing. Turn on Allow remote screen. Leave agent screen control off.")))
                 .child(muted(format!("2   On the viewing computer, select {name} → Open screen in the desktop app. On a phone use Settings → Connection → {name} → More → Open screen.")))
                 .child(muted(format!("3   On {name}, choose Allow once within a minute if asked. Unlock it and allow screen capture there. Stop sharing there when done.")));
             panel = panel.child(steps);

@@ -40,7 +40,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("browserUse", "How agents use websites: in your own signed-in Chrome with OpenCode Browse, or in Ghostex's own Browser."),
     ("computerUse", "Let agents use the apps on your computer: install and manage Fast Computer Use and SpaceO, and allow what they need."),
     ("grokBot", "Control your agents from xAI's Grok Bot on your phone, with a step-by-step setup."),
-    ("remote", "Your phone and your other computers."),
+    ("remote", "Your computers and phones."),
     ("sync", "Carry Spaces, settings, skills and agents between your computers."),
     ("projects", "Per-project worktree command, docs folders and cloud box choices."),
     ("about", "Your version, links and privacy."),

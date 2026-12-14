@@ -42,7 +42,7 @@ fn unavailable_reason(disabled: bool, state: Option<&str>) -> Option<String> {
     match state {
         Some("connected") => None,
         Some("connecting" | "downloadingRemoteServerPackage") => Some("Connecting…".to_string()),
-        Some("installApprovalRequired") => Some("Needs setup in Settings > Remote".to_string()),
+        Some("installApprovalRequired") => Some("Needs setup in Settings > Devices".to_string()),
         Some(
             "authFailed"
             | "sshFailed"

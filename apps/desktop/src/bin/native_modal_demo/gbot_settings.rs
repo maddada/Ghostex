@@ -134,7 +134,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 .detach();
             }
             GbotSettingsModalCommand::Reveal { path } => eprintln!("reveal {path}"),
-            GbotSettingsModalCommand::OpenRemoteSettings => eprintln!("open Settings > Remote"),
+            GbotSettingsModalCommand::OpenRemoteSettings => eprintln!("open Settings > Devices"),
             GbotSettingsModalCommand::ChoosePicture { reply } => reply.finish(Ok(None), cx),
             GbotSettingsModalCommand::SharedMemory { text, reply } => reply.finish(
                 Ok(serde_json::json!({ "text": text.unwrap_or_default(), "lines": 0 })),

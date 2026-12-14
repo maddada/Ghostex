@@ -425,7 +425,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuCommand::command(message::open_automations_page()),
     ));
     // CDXC:RemotePairing 2026-11-14 DECISION: User, on the Easy Connect page (Q4 "Two items"):
-    // separate Connect a Phone and Connect a Computer, here and on Settings > Remote. Connect a
+    // separate Connect a Phone and Connect a Computer, here and on Settings > Devices. Connect a
     // Computer opens the Connect a computer window. Supersedes the 2026-11-11 single "Connect a
     // Device" row.
     more.push(intent("Connect a Phone", "devices", "remoteSetup"));
@@ -492,7 +492,11 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuCommand::command(message::open_external_url(DISCORD_URL)),
     ));
     // Opens the Send Bug / Feedback pop-up (apps/desktop/src/app/window/feedback_modal/).
-    more.push(intent("Send Bug / Feedback with AI", "message-circle", "feedback"));
+    more.push(intent(
+        "Send Bug / Feedback with AI",
+        "message-circle",
+        "feedback",
+    ));
     more.push(MenuItem::separator());
 
     // Search by Prompt left Tools on 2026-11-27 (CDXC:Sessions in gx-core sidebar_rail.rs), and

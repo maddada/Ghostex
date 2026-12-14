@@ -20,7 +20,7 @@ const APP_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
 /// app, so its status never carries `appVersion` and its phase is `appNotRunning`; the machine row
 /// read that as "can't tell its version". Its gxserver version is the one that matters there: it
 /// shows as up to date when it is this app's version or newer, otherwise it names its version and
-/// Settings > Remote's Update gxserver, which is how such a server updates.
+/// Settings > Devices's Update gxserver, which is how such a server updates.
 fn version_at_least(version: &str, floor: &str) -> bool {
     let parts = |text: &str| -> Vec<u64> {
         text.trim()
@@ -143,9 +143,9 @@ impl GhostexGpuiApp {
                         "note".into(),
                         json!(match server_version.as_deref() {
                             Some(version) => format!(
-                                "Server only, on {version}. Update it with Update gxserver in Settings > Remote."
+                                "Server only, on {version}. Update it with Update gxserver in Settings > Devices."
                             ),
-                            None => "Server only. Update it with Update gxserver in Settings > Remote."
+                            None => "Server only. Update it with Update gxserver in Settings > Devices."
                                 .to_string(),
                         }),
                     );

@@ -152,6 +152,8 @@ impl GhostexGpuiApp {
             .cloned()
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        // A new Settings window starts Devices fresh: its graph reloads when it shows.
+        self.close_device_checks(cx);
         if request.preview_state.is_none()
             && (request.initial_tab
                 == Some(crate::app::window::settings_modal::model::SettingsTabId::Remote)
@@ -170,8 +172,10 @@ impl GhostexGpuiApp {
                         )
                     })))
         {
-            self.route_remote(request, cx);
-            return;
+            // Settings opens on Devices, whose page the app draws on what was asked.
+            self.prepare_devices(request.clone(), cx);
+            request.initial_tab =
+                Some(crate::app::window::settings_modal::model::SettingsTabId::Remote);
         }
         request.account_launch_group = self.local_account_launch_group();
         if let Some(id) = self.focused_agents_or_companion_shell_session_id()
@@ -210,6 +214,7 @@ impl GhostexGpuiApp {
             request,
             sidebar_state,
             open_forms,
+            devices_page: Some(self.devices_page(cx)),
         };
         let bridge = self.app_modal_host_bridge_event_handler(cx);
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
@@ -281,6 +286,7 @@ impl GhostexGpuiApp {
             request,
             sidebar_state,
             open_forms: serde_json::Value::Null,
+            devices_page: None,
         };
         let bridge = self.app_modal_host_bridge_event_handler(cx);
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
@@ -491,6 +497,7 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::Close => {
                 self.release_native_app_modal_window(kind, cx);
+                self.close_device_checks(cx);
             }
             SettingsModalCommand::OpenThemeEditor => {
                 self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);

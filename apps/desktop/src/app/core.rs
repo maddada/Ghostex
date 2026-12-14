@@ -957,7 +957,7 @@ pub struct GhostexGpuiApp {
         crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
-    /// The open security notice's Easy Connect computer pairings, by Settings > Remote id.
+    /// The open security notice's Easy Connect computer pairings, by Settings > Devices id.
     pub(crate) security_notice_computer_pairing:
         Vec<(String, crate::app::window::NoticeComputerPairing)>,
     pub(crate) agents_terminal_runtime_osc_states:

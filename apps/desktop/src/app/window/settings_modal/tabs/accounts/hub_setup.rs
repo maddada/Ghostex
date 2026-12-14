@@ -1,6 +1,6 @@
 //! Set up a hub in Settings > Accounts (`Pane::SetUpHub`): the same setup as `ghostex accounts
 //! hub setup` (server/src/accounts/hub/setup/, `POST /api/cliproxyHubSetup`), run on this computer
-//! or on a machine from Settings > Remote, with its progress while it runs, what it did, and
+//! or on a machine from Settings > Devices, with its progress while it runs, what it did, and
 //! Sign in buttons for Claude and Codex accounts on the new hub.
 //!
 //! CDXC:AgentProviders 2026-12-13 DECISION: User, on the CLIProxyAPI hub setup page: "i want a button in the settings for this please in accounts page". The button runs the CLI's own setup on the computer picked here; when that is another computer, this computer is connected to the hub too, as the CLI does, and the keys the hub computer answers go straight into this computer's hub list and are dropped.
@@ -42,7 +42,7 @@ pub(crate) enum SetupStatus {
 /// user looks elsewhere.
 #[derive(Default)]
 pub(crate) struct HubSetup {
-    /// The computer it runs on: `None` is this computer, else a Settings > Remote machine id.
+    /// The computer it runs on: `None` is this computer, else a Settings > Devices machine id.
     pub(crate) target: Option<String>,
     pub(crate) target_name: String,
     pub(crate) status: SetupStatus,
@@ -72,7 +72,7 @@ fn text(p: &SettingsPalette, value: &str, muted: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The computers a hub can be set up on: this one and the connected Settings > Remote machines.
+/// The computers a hub can be set up on: this one and the connected Settings > Devices machines.
 fn targets(page: &AccountsTab, cx: &App) -> Vec<(Option<String>, String)> {
     let store = page.store.read(cx);
     super::super::machine_picker::machine_choices(
@@ -397,14 +397,14 @@ impl AccountsTab {
                 true,
             ));
 
-        // The computers, as rows: names can be long, and Settings > Remote can list many.
+        // The computers, as rows: names can be long, and Settings > Devices can list many.
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, (machine_id, name)) in choices.into_iter().enumerate() {
             let selected = machine_id == target;
             let detail = if machine_id.is_none() {
                 "This computer"
             } else {
-                "Connected in Settings > Remote"
+                "Connected in Settings > Devices"
             };
             let pick_name = name.clone();
             rows.push(list_item(

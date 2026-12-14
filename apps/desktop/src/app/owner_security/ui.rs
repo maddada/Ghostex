@@ -342,7 +342,7 @@ impl GhostexGpuiApp {
         };
         /*
         CDXC:Security 2026-11-17 FIX:
-        The user's Windows PC was in Settings > Remote twice (over SSH, where this app is one of its owners, and through Easy Connect, added later with a key it never approved). Each entry showed that computer's requests: one as a card with Approve, one as "Approve on M7-Desktop", which sent the user to the Windows screen they never use. A request now shows once, through the first entry (by id) of that computer that can approve it, or as one notice when none can; each entry works out the same one, and showing it takes down the others' card for that request.
+        The user's Windows PC was in Settings > Devices twice (over SSH, where this app is one of its owners, and through Easy Connect, added later with a key it never approved). Each entry showed that computer's requests: one as a card with Approve, one as "Approve on M7-Desktop", which sent the user to the Windows screen they never use. A request now shows once, through the first entry (by id) of that computer that can approve it, or as one notice when none can; each entry works out the same one, and showing it takes down the others' card for that request.
         */
         let siblings =
             crate::app::remote_conn::connected_computers::gpui_remote_machines_sharing_server_id(

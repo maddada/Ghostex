@@ -228,9 +228,10 @@ impl GhostexPaths {
         self.state_dir.join("sidebar-rail-gbots-pinned")
     }
 
-    /// Written once Remote has joined the saved rail pins.
-    pub fn sidebar_rail_remote_marker_file(&self) -> PathBuf {
-        self.state_dir.join("sidebar-rail-remote-pinned")
+    /// Written once Devices has come off the saved rail pins
+    /// (`migrate_sidebar_rail_devices_once` in the desktop app).
+    pub fn sidebar_rail_devices_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-devices-unpinned")
     }
 
     pub fn hub_secret_folders_marker_file(&self) -> PathBuf {

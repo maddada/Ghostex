@@ -625,7 +625,7 @@ impl AccountsTab {
             step(vec![
                 heading("Or let Ghostex set it up"),
                 paragraph(
-                    "On Linux and macOS, run this in a terminal outside Ghostex, with the always-on machine's name as Settings > Remote shows it (leave out --computer to use this machine). It installs CLIProxyAPI there and keeps it running, or takes over the one already running, and connects both machines to it. Then skip to step 5, or sign accounts in from the terminal with ghostex accounts hub sign-in claude or codex.",
+                    "On Linux and macOS, run this in a terminal outside Ghostex, with the always-on machine's name as Settings > Devices shows it (leave out --computer to use this machine). It installs CLIProxyAPI there and keeps it running, or takes over the one already running, and connects both machines to it. Then skip to step 5, or sign accounts in from the terminal with ghostex accounts hub sign-in claude or codex.",
                 ),
                 setup_cmd,
             ]),

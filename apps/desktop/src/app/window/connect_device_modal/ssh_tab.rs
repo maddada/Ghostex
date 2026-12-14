@@ -1,5 +1,5 @@
 //! Connect a computer's SSH details tab: the Add a computer form (name, SSH host, username,
-//! password, and Advanced), the same one Settings > Remote's Add a computer dialog shows. Both use
+//! password, and Advanced), the same one Settings > Devices's Add a computer dialog shows. Both use
 //! `settings_modal/tabs/remote/ssh_form.rs` for the fields' limits, wording and checks.
 //!
 //! CDXC:RemotePairing 2026-11-16 DECISION:

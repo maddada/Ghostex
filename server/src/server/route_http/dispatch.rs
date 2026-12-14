@@ -418,7 +418,7 @@ async fn route_http_unboxed(
             return crate::connected_computers::peer_refusal(
                 "agentAccessOff",
                 format!(
-                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Remote > Remote machines."
+                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Devices > Saved computers."
                 ),
                 request_id,
             );

@@ -141,7 +141,7 @@ pub(crate) struct SecurityUpgradeModalState {
     pub(crate) code: SecurityNoticeCode,
     /// The live code as text, for Copy Easy Connect code (with its one-time secret).
     pub(crate) code_text: Option<String>,
-    /// Each Easy Connect computer's pairing in progress, by its Settings > Remote id.
+    /// Each Easy Connect computer's pairing in progress, by its Settings > Devices id.
     pub(crate) computer_pairing: Vec<(String, NoticeComputerPairing)>,
 }
 
@@ -203,7 +203,7 @@ pub(crate) enum SecurityUpgradeModalCommand {
         machine_id: String,
         code: String,
     },
-    /// Settings > Remote, to turn on Easy Connect when no code can be made.
+    /// Settings > Devices, to turn on Easy Connect when no code can be made.
     OpenRemoteSettings,
     /// A phone's page is open: make the live pairing code and keep it fresh.
     ShowCode,
@@ -533,7 +533,7 @@ impl GpuiSecurityUpgradeModalWindow {
 
     /*
     CDXC:Security 2026-11-09 DECISION:
-    User (9 Nov): "please why do i see 9 devices here??? i don't have 9 devices connected even, there's something wrong". An old pairing nobody can or needs to pair again (never used, an older pairing of the same phone, a phone that signs in over SSH now) is a `Leftover` row: not counted in Settings > Remote's line, and its row offers Forget, which asks "Forget …?" in the row (as Paired devices' Remove does) and then drops that old record from the notice only.
+    User (9 Nov): "please why do i see 9 devices here??? i don't have 9 devices connected even, there's something wrong". An old pairing nobody can or needs to pair again (never used, an older pairing of the same phone, a phone that signs in over SSH now) is a `Leftover` row: not counted in Settings > Devices's line, and its row offers Forget, which asks "Forget …?" in the row (as Paired devices' Remove does) and then drops that old record from the notice only.
     */
     fn render_forget(&self, row: &SecurityNoticeRow, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
@@ -814,7 +814,7 @@ impl GpuiSecurityUpgradeModalWindow {
                 .child(small_button(
                     &p,
                     "security-upgrade-open-remote",
-                    "Open Remote settings",
+                    "Open Devices",
                     |this: &mut Self, window, cx| {
                         this.send(SecurityUpgradeModalCommand::OpenRemoteSettings, window, cx)
                     },

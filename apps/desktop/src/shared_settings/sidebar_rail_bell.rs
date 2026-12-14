@@ -106,16 +106,19 @@ pub fn migrate_sidebar_rail_gbots_once() {
     );
 }
 
-/// Convert the fixed Remote button to a pin once so unpinning it later sticks.
-pub fn migrate_sidebar_rail_remote_once() {
+/// Takes Devices off the saved rail pins once, when it moved into Settings (CDXC:RemoteMachines
+/// 2026-12-14 DECISION on `unpin_remote_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
+/// Its own marker, `sidebar-rail-devices-unpinned`, so it also reaches a file the 2026-12-13 pin
+/// step already changed; pinning it again afterwards sticks.
+pub fn migrate_sidebar_rail_devices_once() {
     edit_rail_pins_once(
-        ghostex_storage_paths().sidebar_rail_remote_marker_file(),
-        ghostex_settings_catalog::pin_remote_on_saved_rail_pins,
+        ghostex_storage_paths().sidebar_rail_devices_marker_file(),
+        ghostex_settings_catalog::unpin_remote_on_saved_rail_pins,
         (
-            "saved rail pins, Remote pinned",
-            "no saved rail pins without Remote",
+            "saved rail pins, Devices unpinned",
+            "no saved rail pins with Devices",
         ),
-        "pin Remote on the rail",
+        "take Devices off the rail",
     );
 }
 

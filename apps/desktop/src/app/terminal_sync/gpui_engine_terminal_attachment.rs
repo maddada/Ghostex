@@ -220,7 +220,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Attachment unavailable",
-                "This computer's connection details are missing. Add them in Settings > Remote, then try again.",
+                "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
                 cx,
             );
             return;

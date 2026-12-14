@@ -323,7 +323,7 @@ impl GhostexGpuiApp {
             self.remote_machine_status_messages
                 .remove(remote_machine_id);
         }
-        // Settings > Remote counts connected machines on its Remote machines tab, and draws each
+        // Settings > Devices counts connected machines on its Remote machines tab, and draws each
         // failing machine's reason on its tile, so this goes out after the reason is updated.
         self.publish_remote_machine_connect_states(cx);
         // Every connect transition funnels through here, so this is also where the store learns

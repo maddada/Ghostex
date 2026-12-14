@@ -282,12 +282,7 @@ impl GhostexGpuiApp {
             }
         }
         self.open_session = Some(session.clone());
-        // Avoid renewing the previously hidden session's lease between selections.
-        if self.native_sidebar.checks.open {
-            self.close_device_checks(cx);
-        } else {
-            self.web_report_shown_sessions(cx);
-        }
+        self.web_report_shown_sessions(cx);
         let chat_view_unavailable =
             ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, &session);
         if !chat_view_unavailable {

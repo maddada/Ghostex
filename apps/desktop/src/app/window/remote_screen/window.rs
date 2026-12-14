@@ -160,7 +160,7 @@ fn refusal_words(code: &str) -> Option<&'static str> {
             "No answer from the computer. Nobody allowed it in time. Close this window and try again."
         }
         "remoteScreenOff" => {
-            "Remote screen is off on that computer. Turn it on in its Settings > Remote."
+            "Remote screen is off on that computer. Turn it on in its Settings > Devices."
         }
         "remoteScreenHelperMissing" => {
             "That computer's Ghostex can't share its screen. Update Ghostex there and try again."

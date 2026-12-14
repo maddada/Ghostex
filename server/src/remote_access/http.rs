@@ -153,7 +153,7 @@ pub(crate) async fn handle_remote_access_http(
                 {
                     let db = open_gxserver_database(&paths)?;
                     // A closed sheet doesn't drop the live code: the 11.0.1 notice shows the same
-                    // code while Settings > Remote polls without `openTunnel`, and the code lapses by
+                    // code while Settings > Devices polls without `openTunnel`, and the code lapses by
                     // itself within five minutes.
                     let secret = if show_code {
                         let secret = pairing_runtime.ensure_secret(&db)?;

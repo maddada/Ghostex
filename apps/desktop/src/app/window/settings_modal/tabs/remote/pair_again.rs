@@ -1,8 +1,8 @@
-//! Settings > Remote's "Pair again" line: while any phone or computer from before 11.0.1 still
+//! Settings > Devices's "Pair again" line: while any phone or computer from before 11.0.1 still
 //! waits to be paired again (`waiting` of `/api/securityUpgradeNotice`), a line at the top of the
 //! page says how many and reopens the security notice, whose QR and Pair buttons do the pairing.
 //!
-//! CDXC:Security 2026-11-08 DECISION: User (Q1729): Remind me later brings the notice back tomorrow, at most twice more, "with a 'Pair again' line kept in Settings > Remote until done".
+//! CDXC:Security 2026-11-08 DECISION: User (Q1729): Remind me later brings the notice back tomorrow, at most twice more, "with a 'Pair again' line kept in Settings > Devices until done".
 //! SEE-ALSO: server/src/security_upgrade.rs, apps/desktop/src/app/security_upgrade_modal_lifecycle.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::store::post_store_message;

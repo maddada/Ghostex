@@ -399,7 +399,7 @@ async fn update_component(component: &str) -> Result<(), Outcome> {
     }
 }
 
-/// Settings > Remote's Install of the Easy Connect helper when it is missing, else its Update
+/// Settings > Devices's Install of the Easy Connect helper when it is missing, else its Update
 /// (server/src/tailcat/install.rs), followed until it ends.
 async fn update_easy_connect(state: &AppState) -> Result<(), Outcome> {
     use crate::tailcat::install;
@@ -413,7 +413,7 @@ async fn update_easy_connect(state: &AppState) -> Result<(), Outcome> {
         .await
         .unwrap_or(true)
     };
-    // An install or update that already runs (started in Settings > Remote) is followed below.
+    // An install or update that already runs (started in Settings > Devices) is followed below.
     if missing {
         install::start_installation(paths, runtime);
     } else {

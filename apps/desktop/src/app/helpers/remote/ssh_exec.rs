@@ -611,7 +611,7 @@ pub(crate) fn gpui_remote_ssh_dial_refusal(config: &GpuiRemoteMachineConfig) -> 
         || refused(user)
     {
         return Err(
-            "The saved remote machine's SSH user or host is not valid. Edit the machine in Settings > Remote."
+            "The saved remote machine's SSH user or host is not valid. Edit the machine in Settings > Devices."
                 .to_string(),
         );
     }

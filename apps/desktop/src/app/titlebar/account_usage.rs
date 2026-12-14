@@ -164,7 +164,7 @@ fn note_failed_read(account: &mut Value, counted: bool, now: f64) {
     }
 }
 
-/// A computer's name as the user saved it in Settings > Remote, or this computer's own name.
+/// A computer's name as the user saved it in Settings > Devices, or this computer's own name.
 pub(crate) fn machine_label(machine: &str) -> String {
     if matches!(machine, "" | "local") {
         return crate::host_name::local_computer_name();

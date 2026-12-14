@@ -196,7 +196,7 @@ pub enum PairDeviceError {
     ApprovalDeclined,
     /// The tailcat key the request names belongs to another paired device (another device key):
     /// the request cannot be that device (`paired_devices::tailcat_key_held_by_another_device`).
-    /// `name` and `paired` (the day, as Settings > Remote words it) say which entry holds it, so
+    /// `name` and `paired` (the day, as Settings > Devices words it) say which entry holds it, so
     /// the user removes the right one. Only a caller that spent a valid code gets this far.
     KeyHeldByAnotherDevice {
         name: String,
@@ -405,12 +405,12 @@ fn approval_action(
             ),
             if params.tailcat_client_key.is_some() {
                 format!(
-                    "Approve only if the phone shows the same three words: {}. It already works here through its own SSH login; approving also lets it connect through Easy Connect from any network when Tailscale is off, until you remove it in Settings › Remote.",
+                    "Approve only if the phone shows the same three words: {}. It already works here through its own SSH login; approving also lets it connect through Easy Connect from any network when Tailscale is off, until you remove it in Settings › Devices.",
                     words.join(" · ")
                 )
             } else {
                 format!(
-                    "Approve only if the phone shows the same three words: {}. It already works here through its own SSH login (reading, replying, Stop and typing); approving also lets it approve requests with Face ID and answer secret requests, until you remove it in Settings › Remote.",
+                    "Approve only if the phone shows the same three words: {}. It already works here through its own SSH login (reading, replying, Stop and typing); approving also lets it approve requests with Face ID and answer secret requests, until you remove it in Settings › Devices.",
                     words.join(" · ")
                 )
             },
@@ -431,7 +431,7 @@ fn approval_action(
                 params.platform, params.device_name
             ),
             format!(
-                "Approve only if that computer shows the same three words: {}. Approving lets it reach this computer through Easy Connect and lets the agents on it start, message and read agents here (a server link), and the two computers keep your synced settings the same (Settings › Sync); it gets no sign-in to this computer. {}{}. It stays until you remove it in Settings › Remote.",
+                "Approve only if that computer shows the same three words: {}. Approving lets it reach this computer through Easy Connect and lets the agents on it start, message and read agents here (a server link), and the two computers keep your synced settings the same (Settings › Sync); it gets no sign-in to this computer. {}{}. It stays until you remove it in Settings › Devices.",
                 words.join(" · "),
                 ghostex_gx_protocol::plain_ask::SERVER_LINK_SERVER_ID,
                 params.server_link.as_ref().map(|link| link.server_id.as_str()).unwrap_or_default()
@@ -449,7 +449,7 @@ fn approval_action(
                 )
             } else {
                 format!(
-                    "Approve only if that computer shows the same three words: {}. Approving lets it open your chats and terminals here through Easy Connect, signing in with its own key, until you remove it in Settings › Remote.",
+                    "Approve only if that computer shows the same three words: {}. Approving lets it open your chats and terminals here through Easy Connect, signing in with its own key, until you remove it in Settings › Devices.",
                     words.join(" · ")
                 )
             },
@@ -1454,7 +1454,7 @@ fn finish_pairing(
                 &pending.device_key.public_key,
             )?;
             // A phone trusted over SSH earlier and now pairing for Easy Connect too: this entry replaces
-            // its SSH-only one, so Settings › Remote lists the phone once.
+            // its SSH-only one, so Settings › Devices lists the phone once.
             if pending.over_ssh && pending.tailcat_client_key.is_some() {
                 for device in super::paired_devices::earlier_ssh_trusts_of_same_device(
                     context.db,
@@ -1593,7 +1593,7 @@ fn finish_pairing(
     );
     let summary = match (&pending.auto_approved, pending.over_ssh) {
         // The notice the owner sees for a pairing nobody clicked (bell, phones, Settings › Security).
-        // Its title in the bell; the phone's name is the row's subtitle. Remove is in Settings › Remote.
+        // Its title in the bell; the phone's name is the row's subtitle. Remove is in Settings › Devices.
         (Some(node), _) => {
             format!("Your phone was added for Easy Connect, from your Tailscale device {node}")
         }
@@ -1840,7 +1840,7 @@ fn log_replaced_pairing_kept(
 }
 
 /// The refusal naming the entry that holds the key (review of finding 6, finding 2): its name and
-/// the day it paired, in the words Settings > Remote uses for it ("today", "yesterday", "Nov 10").
+/// the day it paired, in the words Settings > Devices uses for it ("today", "yesterday", "Nov 10").
 fn key_held_by(holder: &RemotePairedDeviceRecord) -> PairDeviceError {
     PairDeviceError::KeyHeldByAnotherDevice {
         name: holder.name.clone(),
@@ -1848,7 +1848,7 @@ fn key_held_by(holder: &RemotePairedDeviceRecord) -> PairDeviceError {
     }
 }
 
-/// As `format_paired_device_day` in the desktop's Settings > Remote model.
+/// As `format_paired_device_day` in the desktop's Settings > Devices model.
 pub(crate) fn paired_day(iso: &str, now: chrono::DateTime<chrono::Local>) -> String {
     use chrono::Datelike as _;
     let Ok(time) = chrono::DateTime::parse_from_rfc3339(iso) else {

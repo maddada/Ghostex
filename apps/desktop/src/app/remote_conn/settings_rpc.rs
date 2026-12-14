@@ -253,7 +253,7 @@ pub(crate) fn settings_remote_answer(
     // A gxserver from before the endpoint does not know the path.
     if status_code == 404 {
         return Err(format!(
-            "{name} runs an older Ghostex that can't do this yet. Update Ghostex on {name} (Settings > Remote), then try again."
+            "{name} runs an older Ghostex that can't do this yet. Update Ghostex on {name} (Settings > Devices), then try again."
         ));
     }
     Err(gpui_gxserver_rejection_message(body)
@@ -271,7 +271,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let refused = match gpui_normalize_remote_machine_id(&machine_id) {
-            None => Err("That machine is not in Settings > Remote.".to_string()),
+            None => Err("That machine is not in Settings > Devices.".to_string()),
             Some(machine_id) => {
                 let name = machine_name(&machine_id);
                 match (
@@ -280,7 +280,7 @@ impl GhostexGpuiApp {
                 ) {
                     (None, _) => Err(format!("Ghostex can't send that request to {name}.")),
                     (_, None) => Err(format!(
-                        "{name} is not connected. Connect to it in Settings > Remote first."
+                        "{name} is not connected. Connect to it in Settings > Devices first."
                     )),
                     (Some(params), Some(target)) => Ok((name, params, target)),
                 }
@@ -323,7 +323,7 @@ impl GhostexGpuiApp {
                             settings_remote_answer(&name, status_code, &body)
                         }
                         Err(_) => Err(format!(
-                            "{name} did not answer. Check that it is still connected in Settings > Remote."
+                            "{name} did not answer. Check that it is still connected in Settings > Devices."
                         )),
                     }
                 })

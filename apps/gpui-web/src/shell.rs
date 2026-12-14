@@ -471,12 +471,10 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// Selection survives a trip to Device checks. Only the visible session
-    /// can claim a grid, keep a terminal displayed or suppress a notification.
+    /// Only the visible session can claim a grid, keep a terminal displayed or suppress a
+    /// notification.
     pub(crate) fn web_visible_session(&self) -> Option<&ghostex_gx_core::SessionKey> {
-        self.open_session
-            .as_ref()
-            .filter(|_| !self.native_sidebar.checks.open)
+        self.open_session.as_ref()
     }
 
     /// Reports whether this GPUI web window is focused and which sessions it currently shows so
@@ -635,42 +633,32 @@ impl Render for GhostexGpuiApp {
                 gpui::transparent_black()
             })
             .child(header)
-            .map(|column| {
-                if self.native_sidebar.checks.open {
-                    column.child(self.render_device_checks(window, cx))
-                } else {
-                    column
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .flex()
-                                .child(match surface {
-                                    Some(surface) => div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h_full()
-                                        .overflow_hidden()
-                                        .child(surface),
-                                    None => div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_color(rgb(0x8a8a8a))
-                                        .child(
-                                            status
-                                                .unwrap_or_else(|| "Select a session".to_string()),
-                                        ),
-                                })
-                                .children(beads)
-                                .children(changes)
-                                .children(side_chat),
-                        )
-                        .children(terminal_bar)
-                }
-            });
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(match surface {
+                        Some(surface) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(surface),
+                        None => div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(rgb(0x8a8a8a))
+                            .child(status.unwrap_or_else(|| "Select a session".to_string())),
+                    })
+                    .children(beads)
+                    .children(changes)
+                    .children(side_chat),
+            )
+            .children(terminal_bar);
         // The gutter between the card and the page's edges.
         let margin = px(WORK_AREA_FRAME_MARGIN);
         let card = column

@@ -140,7 +140,7 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
             .find(|row| text(row, "serverId") == server_id)
         else {
             return Err(CliError::Other(format!(
-                "The link with {other} was removed on {here} before it was approved (ghostex computers remove --force, or Remove in Settings › Remote), so its code no longer works. Run ghostex computers add again with a new code."
+                "The link with {other} was removed on {here} before it was approved (ghostex computers remove --force, or Remove in Settings › Devices), so its code no longer works. Run ghostex computers add again with a new code."
             )));
         };
         match text(&row, "state") {
@@ -266,7 +266,7 @@ fn waiting_approval(row: &Value) -> Option<String> {
 
 /*
 CDXC:ServerLinks 2026-12-03 DECISION:
-User: "`ghostex computers remove` cancelled an in-flight pairing and expired the code the user had just pasted ('The link with orc is gone'). Don't cancel pending requests silently; warn or require a flag." A link that still waits for an approval (its own pairing, or the other computer's ask to link back) is removed only with `--force`, the flag `ghostex cloud delete` and `ghostex agents switch-account` use for "do it although something is still in flight"; without it nothing is removed and the refusal says what waits and how to cancel it. A link that is linked or ended is removed as before. The app's Remove button in Settings › Remote is a click on that row and is unchanged.
+User: "`ghostex computers remove` cancelled an in-flight pairing and expired the code the user had just pasted ('The link with orc is gone'). Don't cancel pending requests silently; warn or require a flag." A link that still waits for an approval (its own pairing, or the other computer's ask to link back) is removed only with `--force`, the flag `ghostex cloud delete` and `ghostex agents switch-account` use for "do it although something is still in flight"; without it nothing is removed and the refusal says what waits and how to cancel it. A link that is linked or ended is removed as before. The app's Remove button in Settings › Devices is a click on that row and is unchanged.
 */
 /// `ghostex computers remove <name> [--force]`.
 pub(crate) fn remove(args: &[String]) -> CliResult<()> {

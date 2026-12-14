@@ -1,9 +1,9 @@
-//! Remote screen, the row at the bottom of Settings > Remote: its switch, then (only while it is
+//! Remote screen, the row at the bottom of Settings > Devices: its switch, then (only while it is
 //! on) whether this computer can capture its screen, file transfers, agent access and the devices
 //! that are always allowed. Also the Open screen row in a connected computer's dialog.
 //!
 //! CDXC:RemoteScreen 2026-12-06 DECISION:
-//! The user picked a section inside Settings > Remote for Remote screen's controls (Q664, option A
+//! The user picked a section inside Settings > Devices for Remote screen's controls (Q664, option A
 //! of the controls page), with the rows as drawn there: Allow remote screen, Screen capture
 //! permission, File transfers, Allow agents to use this screen and the always allowed devices with
 //! Remove. The rows under the switch hide while it is off (the Settings dependent-row rule). A

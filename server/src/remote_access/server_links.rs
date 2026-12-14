@@ -8,7 +8,7 @@
 //! pairing and connecting flow"), with their answers 1A (both ways, a second approval card for the
 //! other server's door; narrowed on 2026-12-05, below), 1A on Fable 5.2's review (no SSH key: the Easy Connect tunnel and the
 //! agents' grant only), 2A (all of Fable 5.2's tighter rules), 3A (removing on one server ends both
-//! directions) and 4B (a Paired computers list in Settings > Remote). How it works:
+//! directions) and 4B (a Paired computers list in Settings > Devices). How it works:
 //! - `ghostex computers add <code>` on B pairs B with A like any computer (`/api/pairDevice`, three
 //!   words, A's owner approves on the app or a phone), with `serverLink: { serverId }`. The owner
 //!   approves the link and its server id together (they are in the approval's params).
@@ -334,13 +334,13 @@ pub struct LinkSides<'a> {
 
 /*
 CDXC:ServerLinks 2026-12-03 DECISION:
-User (pairing a fresh headless Linux server, Warchief, with their Mac took about 30 minutes): "when a link is rejected as a terminal approval because the target has no owner, say so and say what to do, e.g. 'Warchief has no owner yet. Connect it from <computer>'s Settings > Remote > Connect a Computer with this code.' Don't just say 'approve in the app'. Keep the real-user-input safety check." With no owner device the only approval a computer takes is its terminal's (or an app reaching it over SSH, the same token file), which `link_approval` refuses, so the advice to approve in the app could never succeed. The words now name both computers and the way that works. `begin_pairing` (pair_device.rs) refuses such a link before any card, and the dialer doesn't ask for a link back while this computer has no owner (`maybe_connect_back`); this wording also covers a card made before those checks. `link_approval` still takes only "owner" and "device".
+User (pairing a fresh headless Linux server, Warchief, with their Mac took about 30 minutes): "when a link is rejected as a terminal approval because the target has no owner, say so and say what to do, e.g. 'Warchief has no owner yet. Connect it from <computer>'s Settings > Devices > Connect a Computer with this code.' Don't just say 'approve in the app'. Keep the real-user-input safety check." With no owner device the only approval a computer takes is its terminal's (or an app reaching it over SSH, the same token file), which `link_approval` refuses, so the advice to approve in the app could never succeed. The words now name both computers and the way that works. `begin_pairing` (pair_device.rs) refuses such a link before any card, and the dialer doesn't ask for a link back while this computer has no owner (`maybe_connect_back`); this wording also covers a card made before those checks. `link_approval` still takes only "owner" and "device".
 */
 /// Why a server link can't be approved on `no_owner`, a computer with no owner device yet, and
 /// what to do: connect it from `other`'s app with `no_owner`'s code.
 pub fn no_owner_refusal(no_owner: &str, other: &str) -> String {
     format!(
-        "{no_owner} has no owner yet, so a server link can't be approved there: only Ghostex on a computer or phone that owns {no_owner} can approve one, and {no_owner}'s terminal (or an app that reaches it over SSH) counts as a terminal. Connect {no_owner} from {other}'s Settings › Remote › Connect a Computer instead: paste {no_owner}'s code there (ghostex computer-code on {no_owner} prints it) and type y in that terminal on {no_owner} when the words match. If {other} has no Ghostex app, pair your phone with {no_owner} first so it has an owner, then run ghostex computers add again."
+        "{no_owner} has no owner yet, so a server link can't be approved there: only Ghostex on a computer or phone that owns {no_owner} can approve one, and {no_owner}'s terminal (or an app that reaches it over SSH) counts as a terminal. Connect {no_owner} from {other}'s Settings › Devices › Connect a Computer instead: paste {no_owner}'s code there (ghostex computer-code on {no_owner} prints it) and type y in that terminal on {no_owner} when the words match. If {other} has no Ghostex app, pair your phone with {no_owner} first so it has an owner, then run ghostex computers add again."
     )
 }
 
@@ -439,7 +439,7 @@ pub fn door_link_offer(
             && live_devices.contains(device_id)
     }) {
         return Err(
-            "Another computer is already linked here under that server id. Remove it in Settings › Remote first."
+            "Another computer is already linked here under that server id. Remove it in Settings › Devices first."
                 .to_string(),
         );
     }
@@ -847,7 +847,7 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
         *seen = ask.timestamp_ms;
     }
     // A linked computer has no app to run `paired-device-seen`; its verified ask (a grant renews
-    // every minute) is what shows its row as connected in Settings › Remote (GitHub #1477).
+    // every minute) is what shows its row as connected in Settings › Devices (GitHub #1477).
     if let Err(error) = RemotePairingRepository::new(context.db).touch_device_seen(&device.id) {
         eprintln!(
             "[gxserver] server link: couldn't note {} as seen ({error:#})",

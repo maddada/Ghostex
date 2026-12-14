@@ -121,7 +121,7 @@ IDENTITY AND RECIPIENTS
   create, send, and close return JSON; --json is also accepted for errors.
 
 OTHER COMPUTERS
-  When the user has connected another computer (Settings > Remote > Remote
+  When the user has connected another computer (Settings > Devices > Remote
   machines on either side), any agent here can use its sessions, and its
   agents can use this computer's. `ghostex computers` lists them.
     ghostex sessions --computer <name>       its projects (ids) and sessions

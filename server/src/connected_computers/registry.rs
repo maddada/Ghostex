@@ -18,7 +18,7 @@ const MAX_NAME_CHARS: usize = 80;
 /// Which side opened the connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Direction {
-    /// This computer's desktop app connected to it (a machine in Settings > Remote > Remote machines).
+    /// This computer's desktop app connected to it (a machine in Settings > Devices > Saved computers).
     Outbound,
     /// It connected to this computer, and its desktop app told this gxserver how to reach it back.
     Inbound,
@@ -36,7 +36,7 @@ impl Direction {
 /// A computer this gxserver forwards its agents' requests to.
 ///
 /// CDXC:RemoteMachines 2026-11-03 DECISION:
-/// The user chose that any agent on a computer may start, message and read sessions on every computer it is connected to, in both directions, with no question asked: "connecting a computer is permission enough". The one gate is the computer's Agent access switch in Settings > Remote > Remote machines (on by default), which `agent_access` carries; while it is off every agent request to or from that computer is refused with a plain error.
+/// The user chose that any agent on a computer may start, message and read sessions on every computer it is connected to, in both directions, with no question asked: "connecting a computer is permission enough". The one gate is the computer's Agent access switch in Settings > Devices > Saved computers (on by default), which `agent_access` carries; while it is off every agent request to or from that computer is refused with a plain error.
 /// SEE-ALSO: apps/desktop/src/app/remote_conn/connected_computers.rs (registers and renews these), server/src/ghostex_cli/rpc.rs (the CLI's `--computer` and refs of another computer), server/src/coordinators/remote_threads.rs (threads on another computer).
 #[derive(Clone)]
 pub(crate) struct ConnectedComputer {
@@ -48,7 +48,7 @@ pub(crate) struct ConnectedComputer {
     pub(crate) agent_access: bool,
     /// Whose switch turned Agent access off, for the refusal's wording.
     pub(crate) off_by: Option<OffBy>,
-    /// The id this computer's desktop app keeps for it (Settings > Remote > Remote machines), so a
+    /// The id this computer's desktop app keeps for it (Settings > Devices > Saved computers), so a
     /// message held for it (held_sends.rs) finds it even when the app only knew that id.
     pub(crate) machine_id: Option<String>,
     /// Connected, but the owner hasn't yet let the two computers' agents reach each other.
@@ -147,7 +147,7 @@ struct PeerGrant {
     /// future caller that issues grants for someone else.
     owner_issued: bool,
     /// Issued through the grant route (`/api/issueComputerGrant`: the owner's app connecting it in
-    /// Settings > Remote, or the token file), not for a server link, whose card only asked to link
+    /// Settings > Devices, or the token file), not for a server link, whose card only asked to link
     /// the two computers' agents (`issue_server_link_grant`). Only such a computer may switch
     /// CLIProxyAPI and GBots here (`app_connected`, machine_extensions.rs). Grants live in memory
     /// only: after an update each comes back on its next renewal (within a minute), as its kind.

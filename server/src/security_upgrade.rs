@@ -11,11 +11,11 @@
 //! `/api/securityUpgradeNotice`: `op: "read"` (the default) answers the rows with their status
 //! now, whether the notice is due, and how many still wait; `op: "later"` hides it for a day (twice
 //! at most, then for good); `op: "done"` hides it for good; `op: "forget"` with a row's `id`
-//! leaves that row out from then on. Settings > Remote keeps a "Pair again"
+//! leaves that row out from then on. Settings > Devices keeps a "Pair again"
 //! line while any row still waits.
 //!
 //! CDXC:Security 2026-11-08 DECISION:
-//! User (GitHub #495, rollout): "on first start of 11.0.1, a one-time notice explaining Ghostex got more secure and asking to re-pair machines/phones that use Easy Connect, shown ONLY to users with active Easy Connect machines/devices." Then, of the first toast: "This is a very ugly notice man. Show it in the middle of the screen and make it clearer please." The user picked (Q1726 B) the notice that holds the live pairing QR, ticks each phone off as it pairs again and gives each computer its own Pair button, and on the phone opens straight into the scanner; (Q1727) one row per pairing, same names included; (Q1728) pairings not used for over a month left out; (Q1729) Remind me later shows it again tomorrow, at most twice more, with a "Pair again" line in Settings > Remote until every row is done.
+//! User (GitHub #495, rollout): "on first start of 11.0.1, a one-time notice explaining Ghostex got more secure and asking to re-pair machines/phones that use Easy Connect, shown ONLY to users with active Easy Connect machines/devices." Then, of the first toast: "This is a very ugly notice man. Show it in the middle of the screen and make it clearer please." The user picked (Q1726 B) the notice that holds the live pairing QR, ticks each phone off as it pairs again and gives each computer its own Pair button, and on the phone opens straight into the scanner; (Q1727) one row per pairing, same names included; (Q1728) pairings not used for over a month left out; (Q1729) Remind me later shows it again tomorrow, at most twice more, with a "Pair again" line in Settings > Devices until every row is done.
 //! CDXC:Security 2026-11-08 WHY: pairing v2 rewrites the pairing data when it starts, so the list is taken before any of that runs (`snapshot_before_pairing_changes` is called before gxserver's storage opens), reading only the columns phones had before 11.0.1.
 //! SEE-ALSO: apps/desktop/src/app/window/security_upgrade_modal.rs (the notice), apps/desktop/src/app/gx_store/security_notice.rs (when it opens), server/src/remote_access/ (pairing).
 
@@ -58,7 +58,7 @@ pub(crate) struct NoticePhone {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NoticeComputer {
-    /// Its id in Settings > Remote (`remoteMachines[].id`).
+    /// Its id in Settings > Devices (`remoteMachines[].id`).
     pub(crate) id: String,
     pub(crate) name: String,
     /// Its Easy Connect address then; a new one means it was paired again.
@@ -115,7 +115,7 @@ pub(crate) enum RowStatus {
     Waiting,
     /// Paired again since the update.
     Paired,
-    /// Removed from this computer (a phone in Paired devices, a computer in Settings > Remote, or
+    /// Removed from this computer (a phone in Paired devices, a computer in Settings > Devices, or
     /// a computer turned off): nothing left to pair, so it leaves the notice.
     Removed,
     /// It scanned the new code and waits for the owner's approval, with three words to compare
@@ -445,7 +445,7 @@ pub(crate) fn phone_statuses(
 /// SEAM (pairing v2, GitHub #495): whether each computer of the notice was paired again: a
 /// pairing with its Easy Connect address recorded since the update
 /// (`remote_access::computer_pairing`, CDXC:Security 2026-11-08 FIX there), or a new address in
-/// its Settings > Remote entry; or removed (gone, turned off, or moved off Easy Connect).
+/// its Settings > Devices entry; or removed (gone, turned off, or moved off Easy Connect).
 pub(crate) fn computer_statuses(
     computers: &[NoticeComputer],
     settings: Option<&Value>,
@@ -664,7 +664,7 @@ pub(crate) fn view_with_pairings(
     let ssh_computers = ssh_computers(settings);
     /*
     CDXC:Security 2026-11-09 FIX:
-    User (9 Nov): "please why do i see 9 devices here??? i don't have 9 devices connected even, there's something wrong". `waiting` is what Settings > Remote's "N phones and computers still use the old pairing and can't connect" line counts, so it counts only rows that still wait to be paired again: not a device waiting for Approve (`pending`, counted apart; it already asked with the new pairing), not a leftover (never used, an older pairing of the same phone, a phone that signs in over SSH now), and not a name from a names-only record whose pairing is gone. The notice still opens by itself for a pending device.
+    User (9 Nov): "please why do i see 9 devices here??? i don't have 9 devices connected even, there's something wrong". `waiting` is what Settings > Devices's "N phones and computers still use the old pairing and can't connect" line counts, so it counts only rows that still wait to be paired again: not a device waiting for Approve (`pending`, counted apart; it already asked with the new pairing), not a leftover (never used, an older pairing of the same phone, a phone that signs in over SSH now), and not a name from a names-only record whose pairing is gone. The notice still opens by itself for a pending device.
     */
     let count = |status: &str| {
         phones

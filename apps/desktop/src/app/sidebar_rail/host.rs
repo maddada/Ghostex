@@ -32,15 +32,13 @@ impl GhostexGpuiApp {
         match key {
             // Settings and the compact Theme editor are windows over the app, never a view on the
             // rail, so neither shows as on (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`).
-            "search" | "commands" | "settings" | "theme" => state.available = true,
+            // Devices opens Settings on its page (CDXC:RemoteMachines 2026-12-14 in
+            // settings_modal/shell.rs `DevicesPage`), so like Settings it never shows as on.
+            "search" | "commands" | "settings" | "theme" | "remote" => state.available = true,
             // The Usage takeover (app/window/usage_window/): on while it is on screen.
             "usage" => {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::Usage);
-            }
-            "remote" => {
-                state.available = true;
-                state.showing = self.native_sidebar.checks.open;
             }
             // CDXC:Chief 2026-11-27 DECISION:
             // User: "icon in the rail for a Ask Ghostex AI shows red dot when it needs something lets not show dot on thhat rail icon pls". The rail's Ask Ghostex AI button draws no dot or badge in any state of its session (needs you or working); its sidebar row, notifications, Needs you and Inbox still show it.

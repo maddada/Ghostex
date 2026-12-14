@@ -1,4 +1,4 @@
-//! The Advanced collapsible at the bottom of Settings > Remote (remote-advanced.tsx (deleted 2026-10-01)).
+//! The Advanced collapsible at the bottom of Settings > Devices (remote-advanced.tsx (deleted 2026-10-01)).
 //!
 //! (Since 2026-11-10 it sits behind the page's Advanced row, with the Relay picker moved in from
 //! the Easy Connect card; see CDXC:RemotePairing 2026-11-10 in mod.rs.)

@@ -780,7 +780,7 @@ pub(crate) fn modal_text_area_with_paste(
 
 /// A pairing's three words, side by side in raised boxes, as the biggest thing on screen: the one
 /// drawing of them on the computer, for the Connect a phone window, the approval notice and the
-/// waiting row in Settings > Remote (CDXC:RemotePairing 2026-11-10 in
+/// waiting row in Settings > Devices (CDXC:RemotePairing 2026-11-10 in
 /// window/connect_device_modal.rs). `compact` is the Settings row's smaller size.
 pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -> AnyElement {
     let (height, size, line) = if compact {
