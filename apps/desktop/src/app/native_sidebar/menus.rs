@@ -1514,7 +1514,15 @@ impl GhostexGpuiApp {
                             )
                         })
                         .when_some(image, |row, image| {
-                            row.child(gpui::img(image).size(px(16.0 * scale)).flex_shrink_0())
+                            row.child(
+                                gpui::img(image)
+                                    .size(px(16.0 * scale))
+                                    .flex_shrink_0()
+                                    // A Space logo keeps its tile's rounded corners (selectors.rs).
+                                    .when(item["imageRounded"] == true, |image| {
+                                        image.rounded(px(3.0 * scale))
+                                    }),
+                            )
                         })
                         .when_some(color, |row, color| {
                             if badge {
