@@ -898,7 +898,9 @@ pub(crate) fn read_published_page_summary(
     if project.as_deref() != Some(project_id) || session.as_deref() != Some(session_id) {
         return PublishedPageSummaryRead::NotApplicable;
     }
-    let tags = super::questions::stored_page_tags(gxserver_state_dir, id);
+    let Some(tags) = super::questions::stored_page_tags_checked(gxserver_state_dir, id) else {
+        return PublishedPageSummaryRead::ReadFailed;
+    };
     let title = record
         .get("title")
         .and_then(Value::as_str)
