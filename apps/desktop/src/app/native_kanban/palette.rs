@@ -103,13 +103,16 @@ impl KanbanPalette {
                 ink(light, 0.08),
             )
         } else {
+            // Opaque, the lanes are the Settings window's surface and the cards, controls and
+            // panels its raised panel (CDXC:DesignSystem 2026-12-14 on `SettingsBackdrop`).
+            let settings = crate::app::helpers::SettingsBackdrop::current();
             (
                 chat.background,
-                chat.input,
-                chat.card_panel,
-                chat.input,
-                chat.card_panel,
-                chat.border,
+                settings.surface,
+                settings.card,
+                settings.card,
+                settings.card,
+                settings.line,
             )
         };
         // CDXC:DesignSystem 2026-12-09 DECISION: User picked "Hover: one 4% wash everywhere?" on

@@ -23,18 +23,24 @@ pub(crate) const LIST_PANE_WIDTH: f32 = 368.0;
 
 /// The two-pane frame every tab draws in.
 pub(crate) fn hub_layout(hp: &HubPalette) -> gpui::Div {
-    h_flex()
-        .relative()
+    let frame = match hp.backdrop {
+        Some(backdrop) => backdrop.panel(12.0),
+        None => div()
+            .relative()
+            .bg(hsla(hp.panel))
+            .border_1()
+            .border_color(hsla(hp.line))
+            .rounded(px(12.0))
+            .overflow_hidden(),
+    };
+    frame
+        .flex()
+        .flex_row()
         .flex_1()
         .size_full()
         .min_w_0()
         .min_h_0()
         .items_stretch()
-        .bg(hsla(hp.panel))
-        .border_1()
-        .border_color(hsla(hp.line))
-        .rounded(px(12.0))
-        .overflow_hidden()
 }
 
 impl GpuiAgentsHubModalWindow {

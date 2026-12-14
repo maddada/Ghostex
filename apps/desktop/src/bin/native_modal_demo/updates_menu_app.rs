@@ -189,6 +189,35 @@ pub(crate) mod helpers {
         demo_frosted_art().is_some()
     }
 
+    /// app/helpers/settings_backdrop.rs: the preview's Agents Hub opens as a window, so nothing
+    /// resolves one; the type and its panel exist for the shared Hub files.
+    #[allow(dead_code)]
+    #[derive(Clone, Copy)]
+    pub(crate) struct SettingsBackdrop {
+        pub(crate) surface: Hsla,
+        pub(crate) card: Hsla,
+        pub(crate) line: Hsla,
+        pub(crate) light: bool,
+    }
+
+    impl SettingsBackdrop {
+        #[allow(dead_code)]
+        pub(crate) fn panel(&self, radius: f32) -> gpui::Div {
+            use gpui::prelude::*;
+            div()
+                .relative()
+                .overflow_hidden()
+                .rounded(px(radius))
+                .border_1()
+                .border_color(self.line)
+                .bg(self.surface)
+                .children(art_window_glass_backdrop(
+                    gpui::Corners::all(px(radius)),
+                    self.light,
+                ))
+        }
+    }
+
     fn demo_frosted_art() -> Option<std::sync::Arc<gpui::RenderImage>> {
         static ART: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> =
             std::sync::OnceLock::new();
