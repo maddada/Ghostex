@@ -1196,24 +1196,83 @@ fn session_exists(db: &Connection, key: &SessionKey) -> bool {
 /// How many rebuilds' changed lists `RebuildLog` keeps for callers that waited on them.
 const REBUILD_LOG_LEN: usize = 32;
 
+/// How long an idle coordinator tick may skip full panel rebuilds when no generation or expiry moves.
+const PANEL_TICK_SKIP_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Snapshot of every input generation and next wall-clock expiry after a full rebuild, used by
+/// [`refresh_coordinator_panels_tick`] to skip redundant 2-second idle rebuilds.
+struct PanelTickSkipState {
+    db_path: String,
+    presentation_revision: i64,
+    work_items_gen: u64,
+    live_gen: u64,
+    dirty_gen: u64,
+    thread_stamp: (i64, Option<String>),
+    next_expiry: std::time::Instant,
+}
+
 /// The rebuilds that ran most recently: the request number each one started after, and the
 /// panels it changed.
 struct RebuildLog {
     /// Oldest first, at most `REBUILD_LOG_LEN`.
     finished: std::collections::VecDeque<(u64, Vec<SessionKey>)>,
+    skip_state: Option<PanelTickSkipState>,
 }
 
 /// Counts calls to `refresh_coordinator_panels`; a rebuild that starts after call `n` was counted
 /// read everything that call's caller wrote before calling.
 static REBUILD_REQUESTS: AtomicU64 = AtomicU64::new(0);
+/// Bumped by explicit mutation-triggered rebuilds so the periodic tick never skips them.
+static PANEL_DIRTY_GEN: AtomicU64 = AtomicU64::new(1);
 
 fn rebuild_log() -> &'static Mutex<RebuildLog> {
     static LOG: OnceLock<Mutex<RebuildLog>> = OnceLock::new();
     LOG.get_or_init(|| {
         Mutex::new(RebuildLog {
             finished: std::collections::VecDeque::new(),
+            skip_state: None,
         })
     })
+}
+
+fn read_panel_thread_stamp(db: &Connection) -> (i64, Option<String>) {
+    db.prepare_cached("SELECT COUNT(*), MAX(updatedAt) FROM coordinator_threads")
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_row([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)))
+                .ok()
+        })
+        .unwrap_or((0, None))
+}
+
+/// Periodic 2-second supervisor tick entry point: skips rebuilding every coordinator's panel when
+/// no session, thread, work-item, live-state, or mutation generation moved and no working thread or
+/// wall-clock expiry (`recent`, snooze, 30s safety refresh) is due.
+pub fn refresh_coordinator_panels_tick(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+) -> Vec<SessionKey> {
+    if let Some(db_path) = db.path().filter(|path| !path.is_empty()) {
+        let now_inst = std::time::Instant::now();
+        if let Ok(log) = rebuild_log().lock() {
+            if let Some(skip) = log.skip_state.as_ref() {
+                if now_inst < skip.next_expiry
+                    && skip.db_path == db_path
+                    && skip.work_items_gen == super::work::work_items_write_generation()
+                    && skip.live_gen == super::live::live_generation()
+                    && skip.dirty_gen == PANEL_DIRTY_GEN.load(Ordering::Acquire)
+                {
+                    let rev = crate::presentation::read_presentation_revision(db).unwrap_or(-1);
+                    if rev == skip.presentation_revision
+                        && read_panel_thread_stamp(db) == skip.thread_stamp
+                    {
+                        return Vec::new();
+                    }
+                }
+            }
+        }
+    }
+    refresh_coordinator_panels_inner(db, repository, false)
 }
 
 /// CDXC:Coordinators 2026-12-08 WHY:
@@ -1229,6 +1288,17 @@ pub fn refresh_coordinator_panels(
     db: &Connection,
     repository: &DomainRepository<'_>,
 ) -> Vec<SessionKey> {
+    refresh_coordinator_panels_inner(db, repository, true)
+}
+
+fn refresh_coordinator_panels_inner(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    explicit_mutation: bool,
+) -> Vec<SessionKey> {
+    if explicit_mutation {
+        PANEL_DIRTY_GEN.fetch_add(1, Ordering::AcqRel);
+    }
     let asked = REBUILD_REQUESTS.fetch_add(1, Ordering::SeqCst) + 1;
     // A rebuild that panicked leaves the log as it was, so it stays usable.
     let mut log = rebuild_log()
@@ -1254,7 +1324,24 @@ pub fn refresh_coordinator_panels(
         return changed;
     }
     let started_after = REBUILD_REQUESTS.load(Ordering::SeqCst);
-    let changed = rebuild_coordinator_panels(db, repository);
+    let pre_rev = crate::presentation::read_presentation_revision(db).unwrap_or(-1);
+    let pre_work_gen = super::work::work_items_write_generation();
+    let pre_live_gen = super::live::live_generation();
+    let pre_dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
+    let pre_thread_stamp = read_panel_thread_stamp(db);
+    let (changed, next_expiry) = rebuild_coordinator_panels(db, repository);
+    log.skip_state = next_expiry.and_then(|expiry| {
+        let db_path = db.path().filter(|path| !path.is_empty())?.to_string();
+        Some(PanelTickSkipState {
+            db_path,
+            presentation_revision: pre_rev,
+            work_items_gen: pre_work_gen,
+            live_gen: pre_live_gen,
+            dirty_gen: pre_dirty_gen,
+            thread_stamp: pre_thread_stamp,
+            next_expiry: expiry,
+        })
+    });
     if log.finished.len() == REBUILD_LOG_LEN {
         log.finished.pop_front();
     }
@@ -1265,11 +1352,11 @@ pub fn refresh_coordinator_panels(
 fn rebuild_coordinator_panels(
     db: &Connection,
     repository: &DomainRepository<'_>,
-) -> Vec<SessionKey> {
+) -> (Vec<SessionKey>, Option<std::time::Instant>) {
     // Thread brief's briefs become work items once (brief_import.rs).
     super::brief_import::import_briefs_once(db);
     let Ok(coordinators) = list_coordinators(db) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     // Coordinators and their threads keep no work items of their own (session_work.rs).
     let mut not_ordinary: std::collections::HashSet<SessionKey> = coordinators
@@ -1449,7 +1536,7 @@ fn rebuild_coordinator_panels(
         *sessions = next_sessions;
     }
     let Ok(mut panels) = panels().lock() else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     // The sidebar's tag catalog, for the board's tag chips and its Tags menu.
     let custom_tags =
@@ -1745,6 +1832,47 @@ fn rebuild_coordinator_panels(
             );
         }
     }
+    // Determine whether an idle supervisor tick may safely skip rebuilding until `next_expiry`:
+    // skip only when no thread is actively working and no lead links require live polling, capped
+    // at `PANEL_TICK_SKIP_MAX` and bounded by the earliest `recent` or snooze expiry.
+    let now_inst = std::time::Instant::now();
+    let has_working = next_fresh
+        .values()
+        .any(|(_, row)| row["state"] == "working")
+        || !lead_links.is_empty()
+        || !remote_threads.is_empty();
+    let next_expiry = if has_working {
+        None
+    } else {
+        let mut earliest = now_inst + PANEL_TICK_SKIP_MAX;
+        let clamp_utc = |earliest: &mut std::time::Instant, at: chrono::DateTime<chrono::Utc>| {
+            let delta_ms = (at - now).num_milliseconds();
+            if delta_ms <= 0 {
+                *earliest = now_inst;
+            } else {
+                let target = now_inst + std::time::Duration::from_millis(delta_ms as u64);
+                if target < *earliest {
+                    *earliest = target;
+                }
+            }
+        };
+        for cached in next_rows.values() {
+            if let Some(until) = cached.recent_until {
+                clamp_utc(&mut earliest, until);
+            }
+        }
+        for (_, row) in next_fresh.values() {
+            if let Some(until) = recent_until(row) {
+                clamp_utc(&mut earliest, until);
+            }
+        }
+        for input in next_inputs.values() {
+            if let Some(expiry) = input.next_snooze_expiry {
+                clamp_utc(&mut earliest, expiry);
+            }
+        }
+        Some(earliest)
+    };
     if let Ok(mut rows) = rows().lock() {
         *rows = next_rows;
     }
@@ -1777,7 +1905,7 @@ fn rebuild_coordinator_panels(
         &topics,
         not_ordinary,
     ));
-    changed
+    (changed, next_expiry)
 }
 
 #[cfg(test)]

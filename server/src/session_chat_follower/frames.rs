@@ -447,6 +447,9 @@ pub(super) fn emit_appended_frame(
     lifecycle: Option<&SessionChatTurnLifecycle>,
     superseded_message_ids: &[String],
 ) {
+    if !messages.is_empty() {
+        crate::chat_search::notify_dirty();
+    }
     let mut rows = match serde_json::to_value(messages) {
         Ok(Value::Array(rows)) => rows,
         _ => Vec::new(),

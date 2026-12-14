@@ -247,6 +247,108 @@ pub struct SessionChatMessage {
     pub compaction: Option<SessionChatCompaction>,
 }
 
+/// Direct conversion from `SessionChatMessage` to `ghostex_gx_protocol::ChatMessage`, avoiding a
+/// `serde_json::to_value` + `serde_json::from_value` round-trip in hot indexing and sweep paths.
+pub(crate) fn to_chat_message(message: &SessionChatMessage) -> ghostex_gx_protocol::ChatMessage {
+    use ghostex_gx_protocol::{
+        AsyncQuestion, ChatBlock, ChatMessage, ChatRole, ChatSource, CompactionInfo,
+        CustomMessage, PatchHunk, ToolPatch,
+    };
+    let role = match message.role {
+        SessionChatRole::User => ChatRole::User,
+        SessionChatRole::Assistant => ChatRole::Assistant,
+        SessionChatRole::Reasoning => ChatRole::Reasoning,
+        SessionChatRole::Tool => ChatRole::Tool,
+        SessionChatRole::System => ChatRole::System,
+    };
+    let source = match message.source {
+        SessionChatSource::Transcript => ChatSource::Transcript,
+        SessionChatSource::Hook => ChatSource::Hook,
+        SessionChatSource::Client => ChatSource::Client,
+    };
+    let blocks = message
+        .blocks
+        .iter()
+        .map(|block| match block {
+            SessionChatBlock::Text { text } => ChatBlock::Text { text: text.clone() },
+            SessionChatBlock::ToolCall {
+                name,
+                input,
+                call_id,
+            } => ChatBlock::ToolCall {
+                name: name.clone(),
+                input: input.clone(),
+                call_id: call_id.clone(),
+            },
+            SessionChatBlock::ToolResult {
+                output,
+                is_error,
+                call_id,
+                patch,
+            } => ChatBlock::ToolResult {
+                output: output.clone(),
+                is_error: *is_error,
+                call_id: call_id.clone(),
+                patch: patch.as_ref().map(|p| ToolPatch {
+                    created: p.created,
+                    hunks: p
+                        .hunks
+                        .iter()
+                        .map(|h| PatchHunk {
+                            old_start: h.old_start,
+                            new_start: h.new_start,
+                            heading: h.heading.clone(),
+                            lines: h.lines.clone(),
+                        })
+                        .collect(),
+                }),
+            },
+            SessionChatBlock::ImageRef { path, url, alt } => ChatBlock::ImageRef {
+                path: path.clone(),
+                url: url.clone(),
+                alt: alt.clone(),
+            },
+        })
+        .collect();
+    let async_questions = message.async_questions.as_ref().map(|items| {
+        items
+            .iter()
+            .map(|q| AsyncQuestion {
+                title: q.title.clone(),
+                options: q.options.clone(),
+            })
+            .collect()
+    });
+    let custom_message = message.custom_message.as_ref().map(|custom| CustomMessage {
+        custom_type: custom.custom_type.clone(),
+        details: custom.details.clone(),
+    });
+    let compaction = message.compaction.as_ref().map(|info| CompactionInfo {
+        tokens_before: info.tokens_before,
+        tokens_after: info.tokens_after,
+    });
+    ChatMessage {
+        id: message.id.clone(),
+        role,
+        blocks,
+        async_questions,
+        timestamp: message.timestamp,
+        source,
+        turn_id: message.turn_id.clone(),
+        byte_offset: message.byte_offset,
+        queued: message.queued,
+        deferred_work: None,
+        startup_delivery: None,
+        api_error: message.api_error.clone(),
+        mention_paths: None,
+        custom_message,
+        message_number: None,
+        message_ref: None,
+        held_notes: None,
+        compaction,
+    }
+}
+
 /// Token counts recorded on an agent's compaction event, in raw tokens.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -732,6 +732,14 @@ pub(crate) fn page_from_thread(gxserver_state_dir: &Path, id: &str) -> Option<se
 }
 
 /// Replaces the record whole (written beside it, then renamed), so a reader never sees half.
+static PAGE_RECORDS_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic generation bumped whenever any visual page record or answer record is written.
+pub(crate) fn page_records_generation() -> u64 {
+    PAGE_RECORDS_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
 fn write_record(
     gxserver_state_dir: &Path,
     id: &str,
@@ -745,6 +753,7 @@ fn write_record(
     )
     .and_then(|()| fs::rename(&temporary, &path))?;
     store_record_cache(&path, Arc::new(record.clone()));
+    PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }
 
@@ -765,6 +774,7 @@ fn write_answers_record(
     #[cfg(unix)]
     fs::File::open(visual_pages_dir(gxserver_state_dir))?.sync_all()?;
     store_record_cache(&path, Arc::new(record.clone()));
+    PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }
 

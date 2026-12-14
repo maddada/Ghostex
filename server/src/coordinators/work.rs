@@ -686,6 +686,10 @@ pub fn note_work_items_written() {
     WORK_ITEMS_WRITE_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
+pub fn work_items_write_generation() -> u64 {
+    WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
 #[derive(Default)]
 struct AllItemsCache {
     db_path: Option<String>,

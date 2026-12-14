@@ -52,7 +52,8 @@ struct Parent {
 struct ParentCacheEntry {
     version: TranscriptFileVersion,
     consumed_to: u64,
-    parent: Parent,
+    applied_starts: Vec<crate::hookless_activity::ClaudeProcessStart>,
+    parent: Arc<Parent>,
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -450,7 +451,7 @@ fn read_parent_record(parent: &mut Parent, record: &Value) {
 ///
 /// CDXC:SessionStatus 2026-12-08 WHY:
 /// The read state is kept per transcript, one reader at a time, and only the least recently read transcript is dropped when the cache is full. The cache used to empty itself completely at 128 transcripts and let every caller start its own read: with 139 Claude sessions the option detector's sweep emptied it every pass, so 598 MB and 357 MB coordinator transcripts were parsed again from the first byte by several readers at once (about 48 MB/s read for hours, 4 GB of memory, and requests stalled 16 to 160 s behind the CPU and memory pressure). Measured on a test server with the 598 MB transcript and 150 sessions: 34.7 GB read by this function in 3 minutes.
-fn read_parent(path: &Path) -> anyhow::Result<Parent> {
+fn read_parent(path: &Path) -> anyhow::Result<Arc<Parent>> {
     let slot = parent_slot(path);
     let mut guard = slot
         .lock()
@@ -462,6 +463,14 @@ fn read_parent(path: &Path) -> anyhow::Result<Parent> {
         .and_then(|stem| stem.to_str())
         .map(crate::hookless_activity::read_claude_process_starts)
         .unwrap_or_default();
+    if let Some(entry) = guard.as_ref() {
+        if entry.version == version
+            && entry.consumed_to >= version.size
+            && entry.applied_starts == starts
+        {
+            return Ok(Arc::clone(&entry.parent));
+        }
+    }
     let entry = guard
         .take()
         .filter(|entry| {
@@ -471,16 +480,23 @@ fn read_parent(path: &Path) -> anyhow::Result<Parent> {
         .unwrap_or_else(|| ParentCacheEntry {
             version: version.clone(),
             consumed_to: 0,
-            parent: Parent::default(),
+            applied_starts: Vec::new(),
+            parent: Arc::new(Parent::default()),
         });
     // What was read before an error is kept, so the next read goes on from there.
     let entry = guard.insert(entry);
     let size = version.size;
     entry.version = version;
-    read_parent_records(path, entry, size, &starts)?;
-    // Starts after the newest record: the process has written nothing since.
-    apply_process_starts(&mut entry.parent, &starts, i64::MAX);
-    Ok(entry.parent.clone())
+    if entry.consumed_to < size {
+        read_parent_records(path, entry, size, &starts)?;
+    }
+    if entry.applied_starts != starts {
+        let parent = Arc::make_mut(&mut entry.parent);
+        // Starts after the newest record: the process has written nothing since.
+        apply_process_starts(parent, &starts, i64::MAX);
+        entry.applied_starts = starts;
+    }
+    Ok(Arc::clone(&entry.parent))
 }
 
 fn read_parent_records(
@@ -489,6 +505,10 @@ fn read_parent_records(
     size: u64,
     starts: &[crate::hookless_activity::ClaudeProcessStart],
 ) -> anyhow::Result<()> {
+    if entry.consumed_to >= size {
+        return Ok(());
+    }
+    let parent = Arc::make_mut(&mut entry.parent);
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(entry.consumed_to))?;
     let mut reader = BufReader::new(file.take(size.saturating_sub(entry.consumed_to)));
@@ -512,9 +532,9 @@ fn read_parent_records(
         // A complete line that is not JSON never becomes JSON, so it is passed over like a blank one.
         if let Ok(record) = serde_json::from_slice::<Value>(&bytes) {
             if let Some(at) = timestamp(&record) {
-                apply_process_starts(&mut entry.parent, starts, at);
+                apply_process_starts(parent, starts, at);
             }
-            read_parent_record(&mut entry.parent, &record);
+            read_parent_record(parent, &record);
         }
         entry.consumed_to += read as u64;
     }
@@ -523,7 +543,163 @@ fn read_parent_records(
 
 type ParentSlot = Arc<Mutex<Option<ParentCacheEntry>>>;
 
-const PARENT_CACHE_CAPACITY: usize = 1024;
+const PARENT_CACHE_CAPACITY: usize = 256;
+const SUBAGENTS_DIR_CACHE_CAPACITY: usize = 256;
+const SUBAGENT_META_CACHE_CAPACITY: usize = 1024;
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+
+impl FileStamp {
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        Self {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct SubagentsDirCache {
+    clock: u64,
+    entries: HashMap<PathBuf, (FileStamp, Vec<(String, PathBuf)>, u64)>,
+}
+
+fn read_subagent_jsonl_files(directory: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
+    let stamp = match fs::metadata(directory) {
+        Ok(meta) => FileStamp::from_metadata(&meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    static DIR_CACHE: OnceLock<Mutex<SubagentsDirCache>> = OnceLock::new();
+    let cache = DIR_CACHE.get_or_init(Mutex::default);
+    if let Ok(mut guard) = cache.lock() {
+        guard.clock += 1;
+        let clock = guard.clock;
+        if let Some((cached_stamp, files, used)) = guard.entries.get_mut(directory) {
+            if *cached_stamp == stamp {
+                *used = clock;
+                return Ok(files.clone());
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let files = match fs::read_dir(directory) {
+        Ok(files) => files,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in files {
+        let entry = entry?;
+        let filename = entry.file_name();
+        let Some(id) = filename
+            .to_str()
+            .and_then(|s| s.strip_prefix("agent-"))
+            .and_then(|s| s.strip_suffix(".jsonl"))
+        else {
+            continue;
+        };
+        if !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            continue;
+        }
+        found.push((id.to_string(), entry.path()));
+    }
+    if let Ok(mut guard) = cache.lock() {
+        guard.clock += 1;
+        let clock = guard.clock;
+        if guard.entries.len() >= SUBAGENTS_DIR_CACHE_CAPACITY
+            && !guard.entries.contains_key(directory)
+        {
+            if let Some(oldest) = guard
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, _, used))| *used)
+                .map(|(k, _)| k.clone())
+            {
+                guard.entries.remove(&oldest);
+            }
+        }
+        guard
+            .entries
+            .insert(directory.to_path_buf(), (stamp, found.clone(), clock));
+    }
+    Ok(found)
+}
+
+#[derive(Clone, Default)]
+struct CachedSubagentMeta {
+    tool_use_id: Option<String>,
+    agent_type: Option<String>,
+    description: Option<String>,
+}
+
+#[derive(Default)]
+struct SubagentMetaCache {
+    clock: u64,
+    entries: HashMap<PathBuf, (FileStamp, CachedSubagentMeta, u64)>,
+}
+
+fn read_subagent_meta(meta_path: &Path) -> anyhow::Result<Option<CachedSubagentMeta>> {
+    let stamp = match fs::metadata(meta_path) {
+        Ok(meta) => FileStamp::from_metadata(&meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    static META_CACHE: OnceLock<Mutex<SubagentMetaCache>> = OnceLock::new();
+    let cache = META_CACHE.get_or_init(Mutex::default);
+    if let Ok(mut guard) = cache.lock() {
+        guard.clock += 1;
+        let clock = guard.clock;
+        if let Some((cached_stamp, parsed, used)) = guard.entries.get_mut(meta_path) {
+            if *cached_stamp == stamp {
+                *used = clock;
+                return Ok(Some(parsed.clone()));
+            }
+        }
+    }
+    let file = match File::open(meta_path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(64 * 1024).read_to_end(&mut bytes)?;
+    let value = serde_json::from_slice::<Value>(&bytes)?;
+    let parsed = CachedSubagentMeta {
+        tool_use_id: value
+            .get("toolUseId")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        agent_type: text(value.get("agentType")),
+        description: text(value.get("description")),
+    };
+    if let Ok(mut guard) = cache.lock() {
+        guard.clock += 1;
+        let clock = guard.clock;
+        if guard.entries.len() >= SUBAGENT_META_CACHE_CAPACITY
+            && !guard.entries.contains_key(meta_path)
+        {
+            if let Some(oldest) = guard
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, _, used))| *used)
+                .map(|(k, _)| k.clone())
+            {
+                guard.entries.remove(&oldest);
+            }
+        }
+        guard
+            .entries
+            .insert(meta_path.to_path_buf(), (stamp, parsed.clone(), clock));
+    }
+    Ok(Some(parsed))
+}
 
 /// The transcript's read state; callers of one transcript take turns on it.
 fn parent_slot(path: &Path) -> ParentSlot {
@@ -567,7 +743,7 @@ struct ParentSlots {
 pub(crate) fn read_claude_workflow_runs(
     path: &Path,
 ) -> anyhow::Result<crate::session_chat_claude_workflows::WorkflowRuns> {
-    Ok(read_parent(path)?.workflows)
+    Ok(read_parent(path)?.workflows.clone())
 }
 
 /// The background shells and monitors still running in this session, at most `count` (the footer's).
@@ -605,53 +781,28 @@ pub(crate) fn read_claude_fleet(
         return Ok(None);
     };
     let root = Path::new(path);
-    let mut parent = read_parent(root)?;
+    let parent = read_parent(root)?;
+    let mut children = parent.children.clone();
     let directory = root.with_extension("").join("subagents");
-    let files = match fs::read_dir(&directory) {
-        Ok(files) => Some(files),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.into()),
-    };
-    for entry in files.into_iter().flatten() {
-        let entry = entry?;
-        let filename = entry.file_name();
-        let Some(id) = filename
-            .to_str()
-            .and_then(|s| s.strip_prefix("agent-"))
-            .and_then(|s| s.strip_suffix(".jsonl"))
-        else {
-            continue;
-        };
-        if !id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        {
-            continue;
-        }
-        let metadata = match File::open(entry.path().with_extension("meta.json")) {
-            Ok(file) => {
-                let mut bytes = Vec::new();
-                file.take(64 * 1024).read_to_end(&mut bytes)?;
-                Some(serde_json::from_slice::<Value>(&bytes)?)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.into()),
-        };
+    for (id, entry_path) in read_subagent_jsonl_files(&directory)? {
+        let metadata = read_subagent_meta(&entry_path.with_extension("meta.json"))?;
         // The directory also contains internal prompt-suggestion transcripts, without launch metadata.
-        if !parent.children.contains_key(id)
-            && metadata.as_ref().and_then(|m| m.get("toolUseId")).is_none()
+        if !children.contains_key(&id)
+            && metadata
+                .as_ref()
+                .and_then(|m| m.tool_use_id.as_deref())
+                .is_none()
         {
             continue;
         }
         let launch = metadata
             .as_ref()
-            .and_then(|m| m.get("toolUseId"))
-            .and_then(Value::as_str)
+            .and_then(|m| m.tool_use_id.as_deref())
             .and_then(|id| parent.launches.get(id))
             .cloned();
-        let child = parent.children.entry(id.to_string()).or_default();
+        let child = children.entry(id).or_default();
         child.model = crate::session_chat_subagent::model::read(
-            &entry.path(),
+            &entry_path,
             SessionChatTranscriptAgent::Claude,
         )?;
         if let Some(launch) = launch {
@@ -659,14 +810,10 @@ pub(crate) fn read_claude_fleet(
             child.launch = launch;
         }
         if let Some(meta) = metadata {
-            child.launch.name = text(meta.get("agentType")).or(child.launch.name.take());
-            child.launch.task = child
-                .launch
-                .task
-                .take()
-                .or_else(|| text(meta.get("description")));
+            child.launch.name = meta.agent_type.or(child.launch.name.take());
+            child.launch.task = child.launch.task.take().or(meta.description);
         }
-        if let Some(turn) = latest_child_turn(&entry.path(), SessionChatTranscriptAgent::Claude)? {
+        if let Some(turn) = latest_child_turn(&entry_path, SessionChatTranscriptAgent::Claude)? {
             if child
                 .turn
                 .as_ref()
@@ -677,7 +824,7 @@ pub(crate) fn read_claude_fleet(
         }
     }
     for agent in parent.workflows.running_agents(&root.with_extension(""))? {
-        let child = parent.children.entry(agent.id).or_default();
+        let child = children.entry(agent.id).or_default();
         child.model = crate::session_chat_subagent::model::read(
             &agent.path,
             SessionChatTranscriptAgent::Claude,
@@ -711,8 +858,7 @@ pub(crate) fn read_claude_fleet(
         .chain(hook_started)
         .max()
         .unwrap_or(0);
-    let mut current: Vec<_> = parent
-        .children
+    let mut current: Vec<_> = children
         .into_iter()
         .filter_map(|(id, child)| {
             let turn = child.turn.filter(|turn| turn.timestamp >= boundary)?;
