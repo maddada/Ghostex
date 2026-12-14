@@ -211,7 +211,7 @@ pub(crate) fn blocking_section<R>(work: impl FnOnce() -> R) -> R {
     }
 }
 
-const MAX_BLOCKED_SECTIONS: usize = 128;
+const MAX_BLOCKED_SECTIONS: usize = 24;
 
 static BLOCKED_SECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 

@@ -382,6 +382,17 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
     logger: &GxserverLogger,
     server_id: &str,
 ) {
+    // Check the zmx socket directory before locating or invoking `zmx version`: when no live
+    // sockets exist for this server, there are zero daemons to cycle and we avoid a 5s probe wait.
+    #[cfg(unix)]
+    let present_sockets = super::zmx_present_session_sockets();
+    #[cfg(unix)]
+    if let Some(present_sockets) = present_sockets.as_ref() {
+        let prefix = format!("{server_id}-");
+        if !present_sockets.iter().any(|name| name.starts_with(&prefix)) {
+            return;
+        }
+    }
     let Ok(zmx) = require_zmx() else {
         return;
     };
@@ -402,7 +413,7 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
     };
     #[cfg(unix)]
     let live_candidates: Vec<_> =
-        if let Some(present_sockets) = super::zmx_present_session_sockets() {
+        if let Some(present_sockets) = present_sockets {
             let prefix = format!("{server_id}-");
             let own_sockets: Vec<&str> = present_sockets
                 .iter()
