@@ -442,6 +442,22 @@ fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), Stri
 /// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone
 /// keeps them), without computing custom-agent sidebar launchers.
 pub(crate) fn rows_only_of(projects: &[Value], sessions: &[Value], now: i64) -> Vec<Value> {
+    rows_only_of_with_local_lookups(projects, sessions, now, true)
+}
+
+/// Same as [`rows_only_of`] for a connected remote computer's projects/sessions: skips local host
+/// transcript/GBots/git/work/links lookups so remote Claude session IDs never scan this computer's
+/// `~/.claude/projects` directory.
+pub(crate) fn rows_only_of_remote(projects: &[Value], sessions: &[Value], now: i64) -> Vec<Value> {
+    rows_only_of_with_local_lookups(projects, sessions, now, false)
+}
+
+fn rows_only_of_with_local_lookups(
+    projects: &[Value],
+    sessions: &[Value],
+    now: i64,
+    allow_local_lookups: bool,
+) -> Vec<Value> {
     let projects_by_id: HashMap<&str, &Value> = projects
         .iter()
         .filter_map(|project| {
@@ -466,11 +482,12 @@ pub(crate) fn rows_only_of(projects: &[Value], sessions: &[Value], now: i64) -> 
             {
                 return None;
             }
-            let presentation = crate::presentation::project_presentation_session(
+            let presentation = crate::presentation::project_presentation_session_with_local_lookups(
                 project,
                 "group",
                 session,
                 &generated_at,
+                allow_local_lookups,
             );
             let row = crate::ghostex_cli::sessions::mobile_summary_for_session(
                 session,
@@ -494,6 +511,15 @@ pub(crate) fn rows_of(
         .cloned()
         .unwrap_or_default();
     let rows = rows_only_of(projects, sessions, now);
+    (rows, launchers)
+}
+
+fn rows_of_remote(projects: &[Value], sessions: &[Value], now: i64) -> (Vec<Value>, Vec<Value>) {
+    let launchers = crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let rows = rows_only_of_remote(projects, sessions, now);
     (rows, launchers)
 }
 
@@ -575,7 +601,7 @@ fn read_remote(
     .get("sessions")?
     .as_array()?
     .clone();
-    Some(rows_of(&projects, &sessions, now))
+    Some(rows_of_remote(&projects, &sessions, now))
 }
 
 /// CDXC:Notifications 2026-11-11 DECISION: User, on which computer's banner wins while the phone is locked:
