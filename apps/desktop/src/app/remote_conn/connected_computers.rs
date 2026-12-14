@@ -28,8 +28,9 @@ struct MachineRegistration {
     last_renewal: Option<Instant>,
     /// The server id it was registered under, to unregister it when its last connection ends.
     server_id: Option<String>,
-    /// The connections (by their tunnel's local port) that still reach it, across windows.
-    holders: HashSet<u16>,
+    /// The connections (by their unique per-connection holder id) that still reach it, across
+    /// windows.
+    holders: HashSet<u64>,
     /// When the way back may be tried again after the machine refused it.
     reverse_retry_at: Option<Instant>,
     /// The request letting this pair connect that each side's gxserver is waiting on: the
@@ -62,6 +63,7 @@ fn state() -> MutexGuard<'static, HashMap<String, MachineRegistration>> {
 
 struct RegistrationJob {
     machine_id: String,
+    holder_id: u64,
     name: String,
     agent_access: bool,
     target: GpuiRemoteGxserverRequestTarget,
@@ -74,7 +76,7 @@ struct RegistrationJob {
 
 struct RegistrationOutcome {
     machine_id: String,
-    local_port: u16,
+    holder_id: u64,
     /// Requests this renewal waits on, to show as approval cards (machine id `None` for this
     /// computer's gxserver).
     waiting: Vec<(
@@ -213,7 +215,7 @@ impl GhostexGpuiApp {
             let mut registration = state();
             let machine = registration.entry(machine_id.clone()).or_default();
             // A connection not seen before is a (re)connect: its tokens are new either way.
-            let new_connection = machine.holders.insert(connection.local_port);
+            let new_connection = machine.holders.insert(connection.holder_id);
             if machine.in_flight && !force && !reverse_changed && !new_connection {
                 continue;
             }
@@ -227,6 +229,7 @@ impl GhostexGpuiApp {
                 && machine.reverse_retry_at.is_none_or(|at| at <= now);
             jobs.push(RegistrationJob {
                 machine_id: machine_id.clone(),
+                holder_id: connection.holder_id,
                 name: gpui_remote_machine_name_from_settings(machine_id)
                     .unwrap_or_else(|| machine_id.clone()),
                 agent_access,
@@ -408,7 +411,7 @@ impl GhostexGpuiApp {
         match self
             .remote_gxserver_connections
             .get_mut(outcome.machine_id.as_str())
-            .filter(|connection| connection.local_port == outcome.local_port)
+            .filter(|connection| connection.holder_id == outcome.holder_id)
         {
             Some(connection) => {
                 if let Some(mut old) = connection.reverse_tunnel.replace(reverse) {
@@ -419,34 +422,63 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The connection on `local_port` to a machine ended. The machine is forgotten (so this
-    /// computer's agents stop reaching it, and its agents stop reaching this computer) only when no
-    /// other window still connects to it; otherwise that window registers its own connection again
-    /// on its next tick.
+    /// The connection identified by `holder_id` to a machine ended. The machine is forgotten (so
+    /// this computer's agents stop reaching it, and its agents stop reaching this computer) only
+    /// when no other window still connects to it; otherwise that window registers its own
+    /// connection again on its next tick.
     pub(crate) fn unregister_connected_computer(
         &mut self,
         remote_machine_id: &str,
-        local_port: u16,
+        holder_id: u64,
     ) {
-        let Some(server_id) = release_connection(&mut state(), remote_machine_id, local_port)
-        else {
+        let Some(server_id) = release_connection(&mut state(), remote_machine_id, holder_id) else {
             return;
         };
-        let _ = std::thread::Builder::new()
-            .name("ghostex-unregister-computer".into())
-            .spawn(move || {
-                for path in [
-                    "/api/unregisterConnectedComputer",
-                    "/api/revokeComputerGrant",
-                ] {
-                    let _ = gxserver_post_typed_operation(
-                        path,
-                        &json!({ "serverId": server_id }),
-                        RPC_TIMEOUT,
-                    );
-                }
-            });
+        spawn_unregister_connected_computer(server_id);
     }
+
+    /// Drops a replaced connection's `holder_id` after its replacement has already been registered
+    /// by `renew_connected_computers`, so stale holder ids never leak without briefly emptying the
+    /// holder set or resetting `last_renewal`.
+    pub(crate) fn release_replaced_connected_computer_holder(
+        &mut self,
+        remote_machine_id: &str,
+        replaced_holder_id: u64,
+    ) {
+        let server_id = {
+            let mut registration = state();
+            let Some(machine) = registration.get_mut(remote_machine_id) else {
+                return;
+            };
+            machine.holders.remove(&replaced_holder_id);
+            if !machine.holders.is_empty() {
+                return;
+            }
+            registration
+                .remove(remote_machine_id)
+                .and_then(|machine| machine.server_id)
+        };
+        if let Some(server_id) = server_id {
+            spawn_unregister_connected_computer(server_id);
+        }
+    }
+}
+
+fn spawn_unregister_connected_computer(server_id: String) {
+    let _ = std::thread::Builder::new()
+        .name("ghostex-unregister-computer".into())
+        .spawn(move || {
+            for path in [
+                "/api/unregisterConnectedComputer",
+                "/api/revokeComputerGrant",
+            ] {
+                let _ = gxserver_post_typed_operation(
+                    path,
+                    &json!({ "serverId": server_id }),
+                    RPC_TIMEOUT,
+                );
+            }
+        });
 }
 
 /// Whether a machine's registration is renewed this tick: always when `now_needed`, else once a
@@ -458,16 +490,16 @@ fn renewal_due(machine: &MachineRegistration, now_needed: bool, now: Instant) ->
             .is_none_or(|at| now.saturating_duration_since(at) >= RENEW_EVERY)
 }
 
-/// Lets go of the connection on `local_port`. Returns the server id to forget when it was the
-/// machine's last connection in any window; otherwise the machine is renewed on the next tick, so
-/// the window still connected registers its own tunnel again.
+/// Lets go of the connection identified by `holder_id`. Returns the server id to forget when it
+/// was the machine's last connection in any window; otherwise the machine is renewed on the next
+/// tick, so the window still connected registers its own tunnel again.
 fn release_connection(
     registration: &mut HashMap<String, MachineRegistration>,
     machine_id: &str,
-    local_port: u16,
+    holder_id: u64,
 ) -> Option<String> {
     let machine = registration.get_mut(machine_id)?;
-    machine.holders.remove(&local_port);
+    machine.holders.remove(&holder_id);
     if !machine.holders.is_empty() {
         machine.last_renewal = None;
         return None;
@@ -571,7 +603,7 @@ fn issue_grants(
 fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
     let mut outcome = RegistrationOutcome {
         machine_id: job.machine_id.clone(),
-        local_port: job.target.local_port,
+        holder_id: job.holder_id,
         waiting: Vec::new(),
         opened_reverse: None,
         reverse_failed: false,

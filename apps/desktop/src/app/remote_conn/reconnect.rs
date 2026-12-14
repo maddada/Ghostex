@@ -269,12 +269,14 @@ impl GhostexGpuiApp {
                     nothing kills on drop, so terminate it explicitly or every
                     reconnect leaks a live tunnel process.
                     */
-                    if let Some(mut replaced) = self
+                    let replaced_holder_id = self
                         .remote_gxserver_connections
                         .insert(remote_machine_id.clone(), connection)
-                    {
-                        replaced.terminate();
-                    }
+                        .map(|mut replaced| {
+                            let holder_id = replaced.holder_id;
+                            replaced.terminate();
+                            holder_id
+                        });
                     self.restart_gpui_remote_gxserver_presentation_stream(
                         remote_machine_id.clone(),
                         gpui_remote_gxserver_presentation_client_id(remote_machine_id.as_str()),
@@ -288,6 +290,12 @@ impl GhostexGpuiApp {
                     self.refresh_titlebar_accounts(cx);
                     // Agents here can use the machine, and the machine's agents this computer.
                     self.renew_connected_computers(true, cx);
+                    if let Some(replaced_holder_id) = replaced_holder_id {
+                        self.release_replaced_connected_computer_holder(
+                            remote_machine_id.as_str(),
+                            replaced_holder_id,
+                        );
+                    }
                     let reconnects_active_remote_docs = self
                         .latest_sidebar_project_snapshot
                         .as_ref()
