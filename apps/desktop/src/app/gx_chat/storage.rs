@@ -37,18 +37,21 @@ pub(super) struct BatchScanSpec {
     pub(super) prefix: String,
 }
 
-/// Raw results from `storage_backend::read_batch`.
+/// Raw results from `storage_backend::read_batch`, preserving per-item errors so one unreadable
+/// row or failed scan never discards readable preferences or sibling records.
 pub(super) struct BatchReadResult {
-    pub(super) values: Vec<Option<String>>,
-    pub(super) scans: Vec<Vec<(String, String)>>,
+    pub(super) values: Vec<Result<Option<String>, &'static str>>,
+    pub(super) scans: Vec<Result<Vec<(String, String)>, &'static str>>,
 }
 
 /// Resolved output from [`read_batch`].
 pub(super) struct BatchOutput {
-    pub(super) values: Vec<Option<String>>,
-    pub(super) scans: Vec<Vec<(String, String)>>,
+    pub(super) values: Vec<Result<Option<String>, &'static str>>,
+    pub(super) scans: Vec<Result<Vec<(String, String)>, &'static str>>,
     /// Number of uncached reads + scans actually queried from the backend.
     pub(super) backend_ops: usize,
+    /// Number of uncached reads + scans that failed in the backend.
+    pub(super) backend_errors: usize,
 }
 
 /// Cached value of one global singleton boot key, invalidated on every [`write`].
@@ -461,12 +464,15 @@ pub(super) fn read(key: &StorageKey, now_ms: i64) -> Result<Option<String>, &'st
 
 /// Reads multiple point keys and prefix scans in one batched backend pass, serving cached global
 /// singletons from memory and querying only the uncached keys and scans under one DB lock.
+///
+/// Per-item backend errors stay isolated to their slots so a failed record or scan never discards
+/// cached singletons or readable sibling values.
 pub(super) fn read_batch(
     keys: &[(&str, &str)],
     scans: &[(&str, &str)],
     now_ms: i64,
 ) -> Result<BatchOutput, &'static str> {
-    let mut values: Vec<Option<String>> = vec![None; keys.len()];
+    let mut values: Vec<Result<Option<String>, &'static str>> = vec![Ok(None); keys.len()];
     let mut uncached_specs: Vec<BatchReadSpec> = Vec::with_capacity(keys.len());
     let mut uncached_map: Vec<(usize, &'static ChatStore)> = Vec::with_capacity(keys.len());
 
@@ -479,7 +485,7 @@ pub(super) fn read_batch(
             && is_cached_singleton(store.id)
             && let Some(cached) = cache_get(store.id, now_ms)
         {
-            values[index] = cached;
+            values[index] = Ok(cached);
             continue;
         }
         uncached_specs.push(BatchReadSpec {
@@ -492,7 +498,8 @@ pub(super) fn read_batch(
 
     let mut scan_specs: Vec<BatchScanSpec> = Vec::with_capacity(scans.len());
     let mut scan_offsets: Vec<(usize, usize)> = Vec::with_capacity(scans.len());
-    let mut scan_outputs: Vec<Vec<(String, String)>> = vec![Vec::new(); scans.len()];
+    let mut scan_outputs: Vec<Result<Vec<(String, String)>, &'static str>> =
+        vec![Ok(Vec::new()); scans.len()];
     for (index, &(store_id, prefix)) in scans.iter().enumerate() {
         let store = store(store_id).ok_or("unregistered")?;
         if !store.collection {
@@ -514,28 +521,68 @@ pub(super) fn read_batch(
             values,
             scans: scan_outputs,
             backend_ops: 0,
+            backend_errors: 0,
         });
     }
 
-    let batch = storage_backend::read_batch(&uncached_specs, &scan_specs, now_ms)?;
-    for ((out_index, store), value) in uncached_map.into_iter().zip(batch.values.into_iter()) {
-        if !store.collection {
-            cache_put(store, value.clone(), now_ms);
-        }
-        values[out_index] = value;
-    }
-    for ((out_index, offset), rows) in scan_offsets.into_iter().zip(batch.scans.into_iter()) {
-        scan_outputs[out_index] = rows
-            .into_iter()
-            .filter_map(|(key, raw)| Some((key.get(offset..)?.to_string(), raw)))
-            .collect();
-    }
+    match storage_backend::read_batch(&uncached_specs, &scan_specs, now_ms) {
+        Ok(batch) => {
+            let mut backend_errors = 0usize;
+            for ((out_index, store), result) in
+                uncached_map.into_iter().zip(batch.values.into_iter())
+            {
+                match result {
+                    Ok(value) => {
+                        if !store.collection {
+                            cache_put(store, value.clone(), now_ms);
+                        }
+                        values[out_index] = Ok(value);
+                    }
+                    Err(reason) => {
+                        backend_errors += 1;
+                        values[out_index] = Err(reason);
+                    }
+                }
+            }
+            for ((out_index, offset), result) in
+                scan_offsets.into_iter().zip(batch.scans.into_iter())
+            {
+                match result {
+                    Ok(rows) => {
+                        scan_outputs[out_index] = Ok(rows
+                            .into_iter()
+                            .filter_map(|(key, raw)| Some((key.get(offset..)?.to_string(), raw)))
+                            .collect());
+                    }
+                    Err(reason) => {
+                        backend_errors += 1;
+                        scan_outputs[out_index] = Err(reason);
+                    }
+                }
+            }
 
-    Ok(BatchOutput {
-        values,
-        scans: scan_outputs,
-        backend_ops,
-    })
+            Ok(BatchOutput {
+                values,
+                scans: scan_outputs,
+                backend_ops,
+                backend_errors,
+            })
+        }
+        Err(reason) => {
+            for (out_index, _) in uncached_map {
+                values[out_index] = Err(reason);
+            }
+            for (out_index, _) in scan_offsets {
+                scan_outputs[out_index] = Err(reason);
+            }
+            Ok(BatchOutput {
+                values,
+                scans: scan_outputs,
+                backend_ops,
+                backend_errors: backend_ops,
+            })
+        }
+    }
 }
 
 /// Every live record of a collection store whose SUFFIX starts with `prefix`, as

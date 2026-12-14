@@ -65,7 +65,7 @@ impl GhostexGpuiApp {
                     != target.as_ref().map(|t| (t.local_port, t.token.as_str()))
             };
             if changed {
-                view.update(cx, |view, _| view.config.remote = target);
+                view.update(cx, |view, cx| view.set_remote_target(target, cx));
             }
             if !machines.contains(&machine_id) {
                 machines.push(machine_id);

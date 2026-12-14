@@ -78,6 +78,15 @@ fn remember_execution_target(
     fingerprint: &ExecutionTargetFingerprint,
     target: &GpuiRemoteExecutionTarget,
 ) {
+    // Never cache an implicit Windows WSL default distribution across connections: if the user
+    // changes their remote default WSL distro (e.g. Ubuntu -> Debian), each new connection must
+    // resolve the current default while keeping it pinned for that connection's lifetime.
+    if matches!(target, GpuiRemoteExecutionTarget::WindowsWsl { .. })
+        && fingerprint.wsl_distribution.is_none()
+    {
+        forget_execution_target(machine_id);
+        return;
+    }
     let mut cache = execution_target_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -88,6 +97,45 @@ fn remember_execution_target(
             target: target.clone(),
         },
     );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_check_remote_wsl_this_computer(
+    config: &GpuiRemoteMachineConfig,
+    execution_target: &GpuiRemoteExecutionTarget,
+    this_computer: &mut bool,
+    local_instance_seen: &mut Option<GpuiRemoteGxserverInstance>,
+) {
+    if *this_computer
+        || !config.reinstall_package
+        || !matches!(
+            execution_target,
+            GpuiRemoteExecutionTarget::WindowsWsl { .. }
+        )
+    {
+        return;
+    }
+    let local_now = local_instance_seen
+        .clone()
+        .or_else(gpui_local_gxserver_instance);
+    if local_now.is_some() {
+        let remote = gpui_remote_identity_instance(
+            gpui_run_remote_ssh_in_execution_target(
+                config,
+                execution_target,
+                gpui_remote_identity_read_command(),
+                GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
+            )
+            .stdout
+            .as_str(),
+        );
+        let local_after = gpui_local_gxserver_instance();
+        *this_computer = gpui_remote_is_this_computer(remote.as_ref(), local_now.as_ref())
+            || gpui_remote_is_this_computer(remote.as_ref(), local_after.as_ref());
+        *local_instance_seen = local_after.or(local_now);
+    } else {
+        *local_instance_seen = None;
+    }
 }
 
 fn forget_execution_target(machine_id: &str) {
@@ -264,16 +312,18 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
     let mut combined_posix_probe = false;
     let mut token_result: GpuiRemoteProcessResult;
 
-    // Fast path for a machine previously identified as native Windows or WSL: skip POSIX probes
-    // (which fail on Windows OpenSSH) and go straight to the cached target, falling back to a full
-    // probe if the target stops answering cleanly.
+    // Fast path for a machine previously identified as native Windows or an explicitly configured
+    // WSL distribution: skip POSIX probes (which fail on Windows OpenSSH) and go straight to the
+    // cached target, falling back to a full probe if the target stops answering cleanly. Implicit
+    // WSL defaults (`wsl_distribution: None`) are never cached across connections so switching the
+    // remote default distro takes effect immediately.
     let cached_windows_target =
         cached_execution_target(&config.remote_machine_id, &target_fingerprint).filter(|target| {
-            matches!(
-                target,
-                GpuiRemoteExecutionTarget::WindowsPowerShell
-                    | GpuiRemoteExecutionTarget::WindowsWsl { .. }
-            )
+            match target {
+                GpuiRemoteExecutionTarget::WindowsPowerShell => true,
+                GpuiRemoteExecutionTarget::WindowsWsl { .. } => config.wsl_distribution.is_some(),
+                GpuiRemoteExecutionTarget::PosixHost => false,
+            }
         });
     if let Some(cached_target) = cached_windows_target {
         let cached_result = gpui_run_remote_ssh_in_execution_target(
@@ -295,33 +345,12 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
         if cached_result.exit_code == 0 {
             execution_target = cached_target;
             token_result = cached_result;
-            if config.reinstall_package
-                && matches!(
-                    execution_target,
-                    GpuiRemoteExecutionTarget::WindowsWsl { .. }
-                )
-            {
-                let local_now = gpui_local_gxserver_instance();
-                if local_now.is_some() {
-                    let remote = gpui_remote_identity_instance(
-                        gpui_run_remote_ssh_in_execution_target(
-                            &config,
-                            &execution_target,
-                            gpui_remote_identity_read_command(),
-                            GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
-                        )
-                        .stdout
-                        .as_str(),
-                    );
-                    this_computer =
-                        gpui_remote_is_this_computer(remote.as_ref(), local_now.as_ref())
-                            || gpui_remote_is_this_computer(
-                                remote.as_ref(),
-                                gpui_local_gxserver_instance().as_ref(),
-                            );
-                }
-                local_instance_seen = local_now;
-            }
+            gpui_check_remote_wsl_this_computer(
+                &config,
+                &execution_target,
+                &mut this_computer,
+                &mut local_instance_seen,
+            );
         } else if gpui_remote_process_failure_is_ssh_transport(&cached_result) {
             execution_target = cached_target;
             token_result = cached_result;
@@ -350,6 +379,14 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                         )
                     };
                     execution_target = target;
+                    // Check WSL self-connection identity even when token reading failed (e.g. exit
+                    // 126) so Reinstall is still rejected if the daemon belongs to this computer.
+                    gpui_check_remote_wsl_this_computer(
+                        &config,
+                        &execution_target,
+                        &mut this_computer,
+                        &mut local_instance_seen,
+                    );
                 }
                 Ok(GpuiRemoteExecutionTarget::PosixHost) => {
                     remember_execution_target(
@@ -360,10 +397,11 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                     let local_before = gpui_local_gxserver_instance();
                     let probe_command =
                         gpui_remote_posix_connect_probe_command(local_before.as_ref());
-                    let probe = gpui_run_remote_ssh_posix_sh(
+                    let probe = gpui_run_remote_ssh_posix_sh_for_ghostex_env(
                         &config,
                         &probe_command,
                         GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
+                        None,
                     );
                     let local_after = gpui_local_gxserver_instance();
                     let remote_identity = gpui_remote_identity_instance(&probe.stdout);
@@ -434,10 +472,11 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
         */
         let local_before = gpui_local_gxserver_instance();
         let probe_command = gpui_remote_posix_connect_probe_command(local_before.as_ref());
-        let probe = gpui_run_remote_ssh_posix_sh(
+        let probe = gpui_run_remote_ssh_posix_sh_for_ghostex_env(
             &config,
             &probe_command,
             GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
+            None,
         );
         if gpui_remote_process_failure_is_authentication(&probe) {
             // The login itself was refused: probing the platform would only be another failed login.
@@ -484,10 +523,11 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                 }
             }
         } else if probe.stdout.contains("__GHOSTEX_REMOTE_SELF_SKIPPED__") {
-            gpui_run_remote_ssh_posix_sh(
+            gpui_run_remote_ssh_posix_sh_for_ghostex_env(
                 &config,
                 gpui_remote_token_read_command(),
                 GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
+                None,
             )
         } else {
             combined_posix_probe = probe
@@ -542,32 +582,12 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                     );
                     execution_target = target;
                     preprobed_platform = None;
-                    if !this_computer
-                        && config.reinstall_package
-                        && matches!(
-                            execution_target,
-                            GpuiRemoteExecutionTarget::WindowsWsl { .. }
-                        )
-                        && local_instance_seen.is_some()
-                    {
-                        let remote = gpui_remote_identity_instance(
-                            gpui_run_remote_ssh_in_execution_target(
-                                &config,
-                                &execution_target,
-                                gpui_remote_identity_read_command(),
-                                GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
-                            )
-                            .stdout
-                            .as_str(),
-                        );
-                        this_computer = gpui_remote_is_this_computer(
-                            remote.as_ref(),
-                            local_instance_seen.as_ref(),
-                        ) || gpui_remote_is_this_computer(
-                            remote.as_ref(),
-                            gpui_local_gxserver_instance().as_ref(),
-                        );
-                    }
+                    gpui_check_remote_wsl_this_computer(
+                        &config,
+                        &execution_target,
+                        &mut this_computer,
+                        &mut local_instance_seen,
+                    );
                 }
                 Ok(GpuiRemoteExecutionTarget::PosixHost) => {
                     remember_execution_target(
@@ -1337,10 +1357,11 @@ pub(crate) fn gpui_remote_reaches_this_computer(
         }
         let local_before = gpui_local_gxserver_instance();
         let remote = gpui_remote_identity_instance(
-            gpui_run_remote_ssh_posix_sh(
+            gpui_run_remote_ssh_posix_sh_for_ghostex_env(
                 config,
                 gpui_remote_identity_read_command(),
                 GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
+                None,
             )
             .stdout
             .as_str(),

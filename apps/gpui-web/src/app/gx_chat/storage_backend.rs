@@ -71,11 +71,11 @@ pub(super) fn read_batch(
 ) -> Result<BatchReadResult, &'static str> {
     let mut values = Vec::with_capacity(reads.len());
     for spec in reads {
-        values.push(read(spec.store_id, spec.backend, &spec.name, now_ms)?);
+        values.push(read(spec.store_id, spec.backend, &spec.name, now_ms));
     }
     let mut scan_results = Vec::with_capacity(scans.len());
     for spec in scans {
-        scan_results.push(scan(spec.bounds, &spec.prefix, now_ms)?);
+        scan_results.push(scan(spec.bounds, &spec.prefix, now_ms));
     }
     Ok(BatchReadResult {
         values,

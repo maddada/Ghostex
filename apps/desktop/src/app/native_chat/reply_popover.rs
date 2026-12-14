@@ -642,6 +642,10 @@ impl NativeChatView {
                 .as_ref()
                 .and_then(|answer| answer["drafts"].as_object())
             else {
+                // Retry once a remote tunnel connects if the initial load ran while offline.
+                if answer.is_none() {
+                    chat.reply_popover.loaded = false;
+                }
                 return;
             };
             let scope = chat.kept_reply_key("");
@@ -785,18 +789,47 @@ impl NativeChatView {
     }
 
     /// Sends the next waiting save or drop once the one before it has answered.
+    ///
+    /// Keeps the head operation queued until gxserver acknowledges it so edits typed while a
+    /// cached remote chat is still offline are never dropped, and stops pumping on failure until
+    /// a later edit or `set_remote_target` resumes the queue after connection.
     fn pump_kept_replies(&mut self, cx: &mut Context<Self>) {
         if self.reply_popover.sending {
             return;
         }
-        let Some(params) = self.reply_popover.queue.pop_front() else {
+        let Some(params) = self.reply_popover.queue.front().cloned() else {
             return;
         };
         self.reply_popover.sending = true;
-        self.reply_drafts_call(params, cx, |chat, _, cx| {
+        self.reply_drafts_call(params, cx, |chat, answer, cx| {
             chat.reply_popover.sending = false;
-            chat.pump_kept_replies(cx);
+            if answer.is_some() {
+                chat.reply_popover.queue.pop_front();
+                chat.pump_kept_replies(cx);
+            }
         });
+    }
+
+    /// Updates the remote tunnel target on this mounted chat view and resumes any Reply draft
+    /// loads or saves that waited while the chat was offline.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn set_remote_target(
+        &mut self,
+        target: Option<crate::GpuiRemoteGxserverRequestTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        let connected = target.is_some();
+        self.config.remote = target;
+        if connected {
+            if !self.reply_popover.unsaved.is_empty() {
+                self.save_kept_replies(cx);
+            } else {
+                self.pump_kept_replies(cx);
+            }
+            if !self.reply_popover.loaded {
+                self.load_kept_replies(cx);
+            }
+        }
     }
 
     /// One `/api/sessionReplyDrafts` call to the session's gxserver (a Cloud Box's own when it is

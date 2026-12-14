@@ -203,19 +203,20 @@ pub(crate) fn gpui_remote_managed_gxserver_package_update(
         }
         return Ok(None);
     }
-    let run_probe = |cmd: &str| {
-        if matches!(execution_target, GpuiRemoteExecutionTarget::PosixHost) {
-            gpui_run_remote_ssh_posix_sh(config, cmd, GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT)
-        } else {
-            gpui_run_remote_ssh_in_execution_target(
-                config,
-                execution_target,
-                cmd,
-                GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
-            )
-        }
+    let target_probe = if matches!(execution_target, GpuiRemoteExecutionTarget::PosixHost) {
+        gpui_run_remote_ssh_posix_sh(
+            config,
+            gpui_remote_platform_probe_command_for(execution_target),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+        )
+    } else {
+        gpui_run_remote_ssh_in_execution_target(
+            config,
+            execution_target,
+            gpui_remote_platform_probe_command_for(execution_target),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+        )
     };
-    let target_probe = run_probe(gpui_remote_platform_probe_command_for(execution_target));
     let Some(target) = (target_probe.exit_code == 0)
         .then(|| gpui_extract_remote_install_target(target_probe.stdout.as_str()))
         .flatten()
@@ -229,7 +230,21 @@ pub(crate) fn gpui_remote_managed_gxserver_package_update(
         return Ok(None);
     };
     let expected_identity = gpui_bundled_remote_gxserver_package_build_identity(&target);
-    let installed_identity = run_probe(gpui_remote_managed_gxserver_build_identity_command());
+    let installed_identity = if matches!(execution_target, GpuiRemoteExecutionTarget::PosixHost) {
+        gpui_run_remote_ssh_posix_sh_for_ghostex_env(
+            config,
+            gpui_remote_managed_gxserver_build_identity_command(),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+            Some(3),
+        )
+    } else {
+        gpui_run_remote_ssh_in_execution_target(
+            config,
+            execution_target,
+            gpui_remote_managed_gxserver_build_identity_command(),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+        )
+    };
     if installed_identity.exit_code != 0 {
         if config.reinstall_package {
             if installed_identity

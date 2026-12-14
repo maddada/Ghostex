@@ -74,14 +74,15 @@ pub(super) fn scan(
 }
 
 /// Reads multiple rows and prefix scans inside one shared read-connection lock and batched
-/// `WHERE key IN (...)` queries, matching the semantics of individual [`read`] and [`scan`] calls.
+/// `WHERE key IN (...)` queries, isolating per-row decode/conversion errors and per-scan errors
+/// so one malformed row or failed scan never discards readable sibling values.
 pub(super) fn read_batch(
     reads: &[BatchReadSpec],
     scans: &[BatchScanSpec],
     now_ms: i64,
 ) -> Result<BatchReadResult, &'static str> {
     crate::app::gx_store::with_read_connection(|connection| {
-        let mut values: Vec<Option<String>> = vec![None; reads.len()];
+        let mut values: Vec<Result<Option<String>, &'static str>> = vec![Ok(None); reads.len()];
 
         let mut local_indices: Vec<usize> = Vec::new();
         let mut record_indices: Vec<(usize, RecordBounds)> = Vec::new();
@@ -95,24 +96,54 @@ pub(super) fn read_batch(
         if !local_indices.is_empty() {
             let placeholders = in_placeholders(local_indices.len());
             let sql = format!("SELECT key, value FROM preferences WHERE key IN ({placeholders})");
-            let mut statement = connection.prepare_cached(&sql).map_err(|_| "query")?;
-            let params: Vec<&dyn rusqlite::ToSql> = local_indices
-                .iter()
-                .map(|&idx| &reads[idx].name as &dyn rusqlite::ToSql)
-                .collect();
-            let mut by_key: HashMap<String, String> = HashMap::with_capacity(local_indices.len());
-            let rows = statement
-                .query_map(rusqlite::params_from_iter(params), |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(|_| "query")?;
-            for row in rows {
-                let (key, value) = row.map_err(|_| "query")?;
-                by_key.insert(key, value);
+            let mut by_key: HashMap<String, Result<String, &'static str>> =
+                HashMap::with_capacity(local_indices.len());
+            let mut query_ok = false;
+            if let Ok(mut statement) = connection.prepare_cached(&sql) {
+                let params: Vec<&dyn rusqlite::ToSql> = local_indices
+                    .iter()
+                    .map(|&idx| &reads[idx].name as &dyn rusqlite::ToSql)
+                    .collect();
+                if let Ok(rows) = statement.query_map(rusqlite::params_from_iter(params), |row| {
+                    Ok((row.get::<_, String>(0), row.get::<_, String>(1)))
+                }) {
+                    query_ok = true;
+                    for row in rows {
+                        match row {
+                            Ok((Ok(key), Ok(value))) => {
+                                by_key.insert(key, Ok(value));
+                            }
+                            Ok((Ok(key), Err(_))) => {
+                                by_key.insert(key, Err("query"));
+                            }
+                            Ok((Err(_), _)) | Err(_) => {
+                                query_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
-            for &idx in &local_indices {
-                if let Some(value) = by_key.get(&reads[idx].name) {
-                    values[idx] = Some(value.clone());
+            if query_ok {
+                for &idx in &local_indices {
+                    if let Some(entry) = by_key.remove(&reads[idx].name) {
+                        values[idx] = entry.map(Some);
+                    }
+                }
+            } else {
+                // Fall back per key on the same connection so one corrupt row cannot taint others.
+                for &idx in &local_indices {
+                    values[idx] = connection
+                        .query_row(
+                            "SELECT value FROM preferences WHERE key=?1",
+                            [reads[idx].name.as_str()],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .map(Some)
+                        .or_else(|error| match error {
+                            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                            _ => Err("query"),
+                        });
                 }
             }
         }
@@ -120,24 +151,53 @@ pub(super) fn read_batch(
         if !record_indices.is_empty() {
             let placeholders = in_placeholders(record_indices.len());
             let sql = format!("SELECT key, value FROM records WHERE key IN ({placeholders})");
-            let mut statement = connection.prepare_cached(&sql).map_err(|_| "read")?;
-            let params: Vec<&dyn rusqlite::ToSql> = record_indices
-                .iter()
-                .map(|&(idx, _)| &reads[idx].name as &dyn rusqlite::ToSql)
-                .collect();
-            let mut by_key: HashMap<String, String> = HashMap::with_capacity(record_indices.len());
-            let rows = statement
-                .query_map(rusqlite::params_from_iter(params), |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(|_| "read")?;
-            for row in rows {
-                let (key, value) = row.map_err(|_| "read")?;
-                by_key.insert(key, value);
+            let mut by_key: HashMap<String, Result<String, &'static str>> =
+                HashMap::with_capacity(record_indices.len());
+            let mut query_ok = false;
+            if let Ok(mut statement) = connection.prepare_cached(&sql) {
+                let params: Vec<&dyn rusqlite::ToSql> = record_indices
+                    .iter()
+                    .map(|&(idx, _)| &reads[idx].name as &dyn rusqlite::ToSql)
+                    .collect();
+                if let Ok(rows) = statement.query_map(rusqlite::params_from_iter(params), |row| {
+                    Ok((row.get::<_, String>(0), row.get::<_, String>(1)))
+                }) {
+                    query_ok = true;
+                    for row in rows {
+                        match row {
+                            Ok((Ok(key), Ok(value))) => {
+                                by_key.insert(key, Ok(value));
+                            }
+                            Ok((Ok(key), Err(_))) => {
+                                by_key.insert(key, Err("read"));
+                            }
+                            Ok((Err(_), _)) | Err(_) => {
+                                query_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
-            for &(idx, bounds) in &record_indices {
-                if let Some(text) = by_key.get(&reads[idx].name) {
-                    values[idx] = decode_record_raw(text, bounds, now_ms);
+            if query_ok {
+                for &(idx, bounds) in &record_indices {
+                    if let Some(entry) = by_key.remove(&reads[idx].name) {
+                        values[idx] = entry.map(|text| decode_record_raw(&text, bounds, now_ms));
+                    }
+                }
+            } else {
+                for &(idx, bounds) in &record_indices {
+                    values[idx] = connection
+                        .query_row(
+                            "SELECT value FROM records WHERE key=?1",
+                            [reads[idx].name.as_str()],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .map(|text| decode_record_raw(&text, bounds, now_ms))
+                        .or_else(|error| match error {
+                            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                            _ => Err("read"),
+                        });
                 }
             }
         }
@@ -149,7 +209,7 @@ pub(super) fn read_batch(
                 record_store(scan.bounds),
                 &scan.prefix,
                 now_ms,
-            )?);
+            ));
         }
 
         Ok(BatchReadResult {

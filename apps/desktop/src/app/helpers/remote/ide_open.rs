@@ -97,10 +97,12 @@ fn gpui_remote_post_riding_out_cuts(
     loop {
         let mut dropped = false;
         let answer = gpui_wait_out_gxserver_starting(deadline, |remaining| {
-            gpui_remote_gxserver_post_attempt(target, path, params, remaining).map_err(|failure| {
-                dropped = matches!(failure, RemotePostFailure::Dropped);
-                failure.into_message(repeatable)
-            })
+            gpui_remote_gxserver_post_attempt(target, path, params, remaining, repeatable).map_err(
+                |failure| {
+                    dropped = matches!(failure, RemotePostFailure::Dropped);
+                    failure.into_message(repeatable)
+                },
+            )
         });
         if !dropped || retries_left == 0 || std::time::Instant::now() >= deadline {
             return answer;
@@ -149,7 +151,7 @@ fn gpui_remote_gxserver_post_typed_operation_once(
     timeout: Duration,
 ) -> Result<(u16, String), String> {
     let repeatable = gxserver_request_is_safe_to_repeat(path, params);
-    gpui_remote_gxserver_post_attempt(target, path, params, timeout)
+    gpui_remote_gxserver_post_attempt(target, path, params, timeout, repeatable)
         .map_err(|failure| failure.into_message(repeatable))
 }
 
@@ -247,6 +249,8 @@ fn remote_read_error_is_dropped(error: &std::io::Error) -> bool {
 
 enum RemotePostAttempt {
     Failed(RemotePostFailure),
+    /// The reused kept socket failed before any request bytes were written (or closed with an
+    /// empty response on a request proven safe to repeat).
     KeptConnectionGone,
 }
 
@@ -267,13 +271,14 @@ fn gpui_remote_gxserver_post_attempt(
     path: &str,
     params: &serde_json::Value,
     timeout: Duration,
+    repeatable: bool,
 ) -> Result<(u16, String), RemotePostFailure> {
-    match gpui_remote_gxserver_post_on_connection(target, path, params, timeout, true) {
-        // A kept socket closed by the remote daemon or SSH tunnel before carrying the request:
-        // retry once on a fresh TCP connection.
-        Err(RemotePostAttempt::KeptConnectionGone) => {
-            gpui_remote_gxserver_post_on_connection(target, path, params, timeout, false)
-        }
+    match gpui_remote_gxserver_post_on_connection(target, path, params, timeout, true, repeatable) {
+        // Retry once on a fresh TCP connection only when the kept socket failed before writing or
+        // the request is explicitly safe to repeat.
+        Err(RemotePostAttempt::KeptConnectionGone) => gpui_remote_gxserver_post_on_connection(
+            target, path, params, timeout, false, repeatable,
+        ),
         answer => answer,
     }
     .map_err(|attempt| match attempt {
@@ -288,6 +293,7 @@ fn gpui_remote_gxserver_post_on_connection(
     params: &serde_json::Value,
     timeout: Duration,
     use_kept: bool,
+    repeatable: bool,
 ) -> Result<(u16, String), RemotePostAttempt> {
     /*
     CDXC:RemoteMachines 2026-06-24-16:48:
@@ -357,7 +363,13 @@ fn gpui_remote_gxserver_post_on_connection(
                 .as_ref()
                 .map_or(true, remote_read_error_is_dropped))
     {
-        return Err(RemotePostAttempt::KeptConnectionGone);
+        // Once `write_all` has been attempted, an empty EOF on a reused socket does not prove the
+        // remote daemon never received the POST: only replay requests proven safe to repeat, and
+        // surface `Dropped` for non-repeatable mutations (such as `/api/createAgentSession`).
+        if repeatable {
+            return Err(RemotePostAttempt::KeptConnectionGone);
+        }
+        return Err(RemotePostFailure::Dropped.into());
     }
     if reusable {
         remote_keep_connection(stream, target.local_port, &target.machine_id);

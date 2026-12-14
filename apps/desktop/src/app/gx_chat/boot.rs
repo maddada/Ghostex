@@ -81,41 +81,55 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
         ("modelOutbox", session_key),
     ];
 
-    let (mut values, mut scan_rows, batch_failed) = match storage::read_batch(&keys, &scans, now_ms)
-    {
+    let (mut values, mut scan_rows) = match storage::read_batch(&keys, &scans, now_ms) {
         Ok(batch) => {
             errors.attempts += batch.backend_ops;
-            (batch.values, batch.scans, false)
+            errors.errors += batch.backend_errors;
+            (batch.values, batch.scans)
         }
         Err(_) => {
             // Preserve `BootReads::all_refused()` when client storage is completely unavailable.
             let ops = keys.len() + scans.len();
             errors.attempts += ops;
             errors.errors += ops;
-            (vec![None; keys.len()], vec![Vec::new(); scans.len()], true)
+            (
+                vec![Err("unregistered"); keys.len()],
+                vec![Err("unregistered"); scans.len()],
+            )
         }
     };
 
-    let non_empty = |slot: Option<String>| slot.filter(|raw| !raw.is_empty());
+    let take_slot = |slot: &mut Result<Option<String>, &'static str>| -> (bool, Option<String>) {
+        match std::mem::replace(slot, Ok(None)) {
+            Ok(raw) => (true, raw.filter(|text| !text.is_empty())),
+            Err(_) => (false, None),
+        }
+    };
 
-    let status_line_default = non_empty(values[0].take());
-    let stored_client_id = non_empty(values[1].take());
-    let stored_draft = non_empty(values[2].take());
-    let model_catalog_raw = non_empty(values[3].take());
-    let mut claude_raw = non_empty(values[4].take());
-    let mut codex_raw = non_empty(values[5].take());
-    let mut cursor_raw = non_empty(values[6].take());
-    let mut hermes_raw = non_empty(values[7].take());
-    let mut pi_raw = non_empty(values[8].take());
-    let mut basic_raw = non_empty(values[9].take());
-    let notices_raw = non_empty(values[10].take());
-    let summary_raw = non_empty(values[11].take());
-    let verbose_raw = non_empty(values[12].take());
-    let simple_raw = non_empty(values[13].take());
-    let quiet_view_raw = non_empty(values[14].take());
-    let view_sync_raw = non_empty(values[15].take());
+    let (status_line_ok, status_line_default) = take_slot(&mut values[0]);
+    let (client_id_ok, stored_client_id) = take_slot(&mut values[1]);
+    let (_, stored_draft) = take_slot(&mut values[2]);
+    let (_, model_catalog_raw) = take_slot(&mut values[3]);
+    let (claude_ok, mut claude_raw) = take_slot(&mut values[4]);
+    let (codex_ok, mut codex_raw) = take_slot(&mut values[5]);
+    let (cursor_ok, mut cursor_raw) = take_slot(&mut values[6]);
+    let (hermes_ok, mut hermes_raw) = take_slot(&mut values[7]);
+    let (pi_ok, mut pi_raw) = take_slot(&mut values[8]);
+    let (basic_ok, mut basic_raw) = take_slot(&mut values[9]);
+    let (_, notices_raw) = take_slot(&mut values[10]);
+    let (_, summary_raw) = take_slot(&mut values[11]);
+    let (_, verbose_raw) = take_slot(&mut values[12]);
+    let (_, simple_raw) = take_slot(&mut values[13]);
+    let (_, quiet_view_raw) = take_slot(&mut values[14]);
+    let (_, view_sync_raw) = take_slot(&mut values[15]);
 
-    if !batch_failed && status_line_default.is_none() {
+    if status_line_ok
+        && client_id_ok
+        && status_line_default.is_none()
+        && [claude_ok, codex_ok, cursor_ok, hermes_ok, pi_ok, basic_ok]
+            .into_iter()
+            .all(|ok| ok)
+    {
         keep_status_line_for_existing_users(
             stored_client_id.is_some(),
             [
@@ -133,7 +147,10 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
 
     let client_id = match stored_client_id {
         Some(stored) => stored,
-        None => mint_client_id(now_ms, errors),
+        None if client_id_ok => mint_client_id(now_ms, errors),
+        // Never overwrite an unreadable `chatClient` preference or mask `all_refused()` with a
+        // replacement write when the read itself failed.
+        None => generate_client_id(now_ms),
     };
     let stored = stored_draft.map(|raw| decode_stored_draft(&raw));
     let entry = entry_with_version(stored.as_ref());
@@ -151,8 +168,8 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
     let quiet_view = decode_verbose(quiet_view_raw.as_deref());
     let view_sync = parse(view_sync_raw);
 
-    let model_outbox_rows = scan_rows.pop().unwrap_or_default();
-    let option_rows = scan_rows.pop().unwrap_or_default();
+    let model_outbox_rows = scan_rows.pop().and_then(Result::ok).unwrap_or_default();
+    let option_rows = scan_rows.pop().and_then(Result::ok).unwrap_or_default();
 
     ComposerBootRead {
         session_key: session_key.to_string(),
@@ -409,12 +426,8 @@ pub(super) fn client_id(now_ms: i64, errors: &mut BootReads) -> String {
     mint_client_id(now_ms, errors)
 }
 
-fn mint_client_id(now_ms: i64, errors: &mut BootReads) -> String {
-    let key = StorageKey {
-        store: "chatClient".to_string(),
-        suffix: String::new(),
-    };
-    let created = format!(
+fn generate_client_id(now_ms: i64) -> String {
+    format!(
         "gx-{}{}",
         base36(u64::from_be_bytes(
             super::platform::random_bytes()[..8]
@@ -422,7 +435,15 @@ fn mint_client_id(now_ms: i64, errors: &mut BootReads) -> String {
                 .unwrap_or_default()
         )),
         base36(now_ms.max(0) as u64)
-    );
+    )
+}
+
+fn mint_client_id(now_ms: i64, errors: &mut BootReads) -> String {
+    let key = StorageKey {
+        store: "chatClient".to_string(),
+        suffix: String::new(),
+    };
+    let created = generate_client_id(now_ms);
     errors.attempt();
     if storage::write(&key, Some(&created), now_ms).is_err() {
         errors.refused();

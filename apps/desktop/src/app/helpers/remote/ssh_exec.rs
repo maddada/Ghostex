@@ -28,7 +28,8 @@ pub(crate) fn gpui_run_remote_ssh(
 }
 
 /// Runs a non-interactive POSIX command through `/bin/sh -lc` rather than `/bin/zsh -lic`,
-/// avoiding interactive `.zshrc` startup cost on self-contained connect/status probes.
+/// avoiding interactive `.zshrc` startup cost on self-contained probes that do not depend on
+/// Ghostex environment overrides (such as `uname`).
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn gpui_run_remote_ssh_posix_sh(
     config: &GpuiRemoteMachineConfig,
@@ -37,6 +38,35 @@ pub(crate) fn gpui_run_remote_ssh_posix_sh(
 ) -> GpuiRemoteProcessResult {
     let command = gpui_posix_sh_remote_command(remote_command);
     gpui_run_remote_ssh_raw(config, command.as_str(), timeout)
+}
+
+/// Runs a Ghostex state-dependent POSIX command through `/bin/sh -lc` for fast startup, preserving
+/// `GHOSTEX_HOME` / `XDG_*` exported in `.zshrc`:
+/// - Inside the same SSH exec, if `GHOSTEX_HOME` is unset and `~/.zshrc` mentions `GHOSTEX_HOME`,
+///   `XDG_DATA_HOME`, or `XDG_STATE_HOME`, it delegates directly to `zsh -lic`.
+/// - If `/bin/sh -lc` still returns exit `127` (or `fallback_exit_code`, e.g. `3` for missing
+///   managed build-identity) because those env vars live in a file sourced by `.zshrc`, it falls
+///   back once to `gpui_run_remote_ssh` (`zsh -lic`).
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn gpui_run_remote_ssh_posix_sh_for_ghostex_env(
+    config: &GpuiRemoteMachineConfig,
+    remote_command: &str,
+    timeout: Duration,
+    fallback_exit_code: Option<i32>,
+) -> GpuiRemoteProcessResult {
+    let command = gpui_posix_sh_ghostex_env_remote_command(remote_command);
+    let result = gpui_run_remote_ssh_raw(config, command.as_str(), timeout);
+    let should_fallback = (result.exit_code == 127
+        || fallback_exit_code.is_some_and(|code| result.exit_code == code))
+        && !gpui_remote_process_failure_is_authentication(&result)
+        && !gpui_remote_process_failure_is_ssh_transport(&result);
+    if should_fallback {
+        let login_result = gpui_run_remote_ssh(config, remote_command, timeout);
+        if login_result.exit_code == 0 || !login_result.stdout.is_empty() {
+            return login_result;
+        }
+    }
+    result
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -630,6 +660,17 @@ pub(crate) fn gpui_login_shell_remote_command(command: &str) -> String {
 pub(crate) fn gpui_posix_sh_remote_command(command: &str) -> String {
     let quoted_command = gpui_shell_single_quote(command);
     format!("exec /bin/sh -lc {quoted_command}")
+}
+
+/// Wraps `command` in `/bin/sh -lc`, delegating to `zsh -lic` in the same SSH exec only when
+/// `GHOSTEX_HOME` is unset and `~/.zshrc` references Ghostex or XDG storage roots.
+pub(crate) fn gpui_posix_sh_ghostex_env_remote_command(command: &str) -> String {
+    let login_command = gpui_login_shell_remote_command(command);
+    let inner = format!(
+        "if [ -z \"${{GHOSTEX_HOME:-}}\" ] && [ -r \"$HOME/.zshrc\" ] && grep -Eq 'GHOSTEX_HOME|XDG_DATA_HOME|XDG_STATE_HOME' \"$HOME/.zshrc\" 2>/dev/null; then {login_command}; fi; {command}"
+    );
+    let quoted_inner = gpui_shell_single_quote(&inner);
+    format!("exec /bin/sh -lc {quoted_inner}")
 }
 
 /// The options every tunnel's ssh process runs with.
