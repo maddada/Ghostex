@@ -324,7 +324,7 @@ pub const PAGES: &[PageFlags] = &[
             "grokIdleCompaction",
             "grokIdleCompactAbove",
             "chiefShowOnAllSpaces",
-            "chiefConfirmNewChat",
+            "homeSecretFolders",
             "gbotsChiefAddsOnItsOwn",
             "claudePromptSuggestions",
         ],

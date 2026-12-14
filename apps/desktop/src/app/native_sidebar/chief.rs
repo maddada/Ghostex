@@ -6,7 +6,7 @@
 //! CDXC:Chief 2026-11-08 DECISION:
 //! User (Q1734, Q1735, Q1740, Q1743, Q1747): "own row but under spaces bar please (stays static while switching space)", with the Ghostex flower; "ask which agent on first open"; the menu's Close is "Disable Extension", which turns the extension off (hides the row, stops the agent, keeps its chat and memory); with computers combined "this computer's row plus a count", whose "+N" unfolds the other computers' Chief rows the way a coordinator's threads fold.
 //! CDXC:Chief 2026-11-08 DECISION:
-//! User (Q1911, Q1910, Q1991, Q1993): the row is now the header of the home project (gx-core `home_headers`, drawn by project_header.rs in the project header's place): its click opens Chief's chat, its chevron folds the home's sessions, its menu is Chief's items over the project's own (Move to Space included). With computers combined the homes are one list under this one header, each other computer's chat with its chip (Q1993, gx-core merged.rs). Resting on the row opens its card beside the sidebar (Q1991, window/main_hub_card.rs). The row under the Spaces bar stays only for a computer with no home project (an older gxserver) and in the Unified sidebar. New Chat and Change Agent ask first (`chiefConfirmNewChat`, window/chief_new_chat_modal.rs).
+//! User (Q1911, Q1910, Q1991, Q1993): the row is now the header of the home project (gx-core `home_headers`, drawn by project_header.rs in the project header's place): its click opens Chief's chat, its chevron folds the home's sessions, its menu is Chief's items over the project's own (Move to Space included). With computers combined the homes are one list under this one header, each other computer's chat with its chip (Q1993, gx-core merged.rs). Resting on the row opens its card beside the sidebar (Q1991, window/main_hub_card.rs). The row under the Spaces bar stays only for a computer with no home project (an older gxserver) and in the Unified sidebar. New Chat and Change Agent ask first (window/chief_new_chat_modal.rs).
 //! SEE-ALSO: packages/gx-core/src/sidebar_view/chief.rs (which rows), server/src/chief/ (the session and `/api/chief`).
 
 use gpui::AppContext as _;
@@ -62,19 +62,6 @@ pub(crate) fn native_home(
         chief: view.chief.as_ref().map(native_chief),
     }
 }
-
-/// Whether New Chat and Change Agent ask first (`chiefConfirmNewChat`, on by default).
-fn confirm_new_chat_on() -> bool {
-    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-    settings
-        .object()
-        .get(CONFIRM_NEW_CHAT_SETTING)
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
-}
-
-const CONFIRM_NEW_CHAT_SETTING: &str = "chiefConfirmNewChat";
-const SHOW_ON_ALL_SPACES_SETTING: &str = "chiefShowOnAllSpaces";
 
 /// The Chief of Staff card's key for the row under the Spaces bar (a home header's is its group id).
 const STATIC_ROW_KEY: &str = "chief-row";
@@ -479,46 +466,18 @@ impl GhostexGpuiApp {
         )
     }
 
-    /// Main Hub's own items over the home project's menu: where it shows, whether New Chat asks,
-    /// the secret folders, and Start Chief of Staff before its first open.
+    /// Main Hub's own items over the home project's menu: only Start Chief of Staff, before its
+    /// first open.
     ///
     /// CDXC:Chief 2026-11-08 DECISION:
-    /// User: "Please don't make Main Hub a thread AND a project header ... Let's just always pin 1 thread to the top of Main Hub called Chief of Staff, and we can have general sessions there too". Main Hub's header is only the home project's: a click folds it, its menu is the project's with Main Hub's settings on top, and its card stays. Chief of Staff is a session row pinned first under it whose own menu has New Chat, Change Agent and its editors (`native_sidebar_session_menu_with_chief`); before the first open a "Pick an agent" row stands in its place (rows.rs). Supersedes the header that opened Chief's chat.
+    /// User: "Please don't make Main Hub a thread AND a project header ... Let's just always pin 1 thread to the top of Main Hub called Chief of Staff, and we can have general sessions there too". Main Hub's header is only the home project's: a click folds it, and its card stays. Chief of Staff is a session row pinned first under it whose own menu has New Chat, Change Agent and its editors (`native_sidebar_session_menu_with_chief`); before the first open a "Pick an agent" row stands in its place (rows.rs). Supersedes the header that opened Chief's chat.
+    ///
+    /// CDXC:Chief 2026-12-14 DECISION:
+    /// User (Q1557, picked "A. Ghostex AI only"): the Ghostex AI menu has only what fits it. Show on All Spaces stays a Settings Power User Flag only, Ask Before New Chat is gone (always on), the folders agents can't read stay in Settings only, and New GBot… left ("gbot is really not related to ask ghostex ai"). The project rows it keeps are gx-core's `home_project_menu`. Supersedes the 2026-11-08 menu with Main Hub's settings on top.
     pub(crate) fn native_sidebar_home_menu(&self, machine_id: &str) -> Value {
         let mut items = Vec::new();
         if self.native_sidebar_chief_of(machine_id).is_none() {
             items.push(json!({ "label": format!("Start {}", super::chief_row_view::CHIEF_NAME), "icon": "plus", "command": chief_command("open", machine_id) }));
-        }
-        // The first GBot has no GBots heading to add it from yet (native_sidebar/gbots_rows.rs).
-        if machine_id == ghostex_gx_core::LOCAL_MACHINE_ID && super::gbots_rows::gbots_on() {
-            items.push(json!({ "label": "New GBot…", "icon": "robot", "command": { "type": "gbots", "op": "newGbot" } }));
-        }
-        // The settings are this computer's; another computer's home is drawn in its own entry
-        // only when this one has none.
-        if machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
-            let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-            let settings = settings.object();
-            let on = |key: &str, default: bool| {
-                settings
-                    .get(key)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(default)
-            };
-            items.push(json!({
-                "label": "Show on All Spaces",
-                "icon": "stack",
-                "checked": on(SHOW_ON_ALL_SPACES_SETTING, false),
-                "command": { "type": "chief", "op": "toggleSetting", "key": SHOW_ON_ALL_SPACES_SETTING },
-            }));
-            items.push(json!({
-                "label": "Ask Before New Chat",
-                "icon": "help-circle",
-                "checked": on(CONFIRM_NEW_CHAT_SETTING, true),
-                "command": { "type": "chief", "op": "toggleSetting", "key": CONFIRM_NEW_CHAT_SETTING },
-            }));
-            if cfg!(not(ghostex_web)) {
-                items.push(json!({ "label": "Folders Agents Can't Read…", "icon": "lock", "command": chief_command("homeSettings", machine_id) }));
-            }
         }
         json!(items)
     }
@@ -626,7 +585,7 @@ impl GhostexGpuiApp {
                 if let Some(agent_id) = command.get("agentId").and_then(Value::as_str) {
                     params["agentId"] = json!(agent_id);
                 }
-                if op != "open" && confirm_new_chat_on() {
+                if op != "open" {
                     self.ask_before_native_sidebar_chief_new_chat(machine, params, cx);
                 } else {
                     self.change_native_sidebar_chief(&machine, params, cx);
@@ -645,24 +604,6 @@ impl GhostexGpuiApp {
                 }
             }
             "earlier" => self.show_native_sidebar_chief_earlier(&machine, window, cx),
-            "toggleSetting" => {
-                if let Some(key @ (SHOW_ON_ALL_SPACES_SETTING | CONFIRM_NEW_CHAT_SETTING)) =
-                    command.get("key").and_then(Value::as_str)
-                {
-                    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-                    let default = key == CONFIRM_NEW_CHAT_SETTING;
-                    let current = settings
-                        .object()
-                        .get(key)
-                        .and_then(Value::as_bool)
-                        .unwrap_or(default);
-                    self.save_native_sidebar_chief_setting(key, !current, cx);
-                }
-            }
-            "homeSettings" => {
-                #[cfg(not(ghostex_web))]
-                self.open_gpui_settings_tab("agents", Some(window), cx);
-            }
             _ => {}
         }
     }
@@ -722,8 +663,8 @@ impl GhostexGpuiApp {
         .to_sidebar_session_id()
     }
 
-    /// New Chat and Change Agent ask first while `chiefConfirmNewChat` is on: the dialog's
-    /// "Don't ask again" turns it off.
+    /// New Chat and Change Agent always ask first (CDXC:Chief 2026-12-14 in
+    /// window/chief_new_chat_modal.rs).
     fn ask_before_native_sidebar_chief_new_chat(
         &mut self,
         machine: String,
@@ -756,10 +697,7 @@ impl GhostexGpuiApp {
         let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
             app.release_native_app_modal_window(GpuiAppModalKind::ChiefNewChat, cx);
-            if let ChiefNewChatModalCommand::Start { dont_ask_again } = command {
-                if dont_ask_again {
-                    app.save_native_sidebar_chief_confirm(false, cx);
-                }
+            if let ChiefNewChatModalCommand::Start = command {
                 app.change_native_sidebar_chief(&machine, params.clone(), cx);
             }
             cx.notify();
@@ -777,37 +715,6 @@ impl GhostexGpuiApp {
             },
             cx,
         );
-    }
-
-    /// Saves `chiefConfirmNewChat` the way Settings does.
-    fn save_native_sidebar_chief_confirm(&mut self, ask: bool, cx: &mut gpui::Context<Self>) {
-        self.save_native_sidebar_chief_setting(CONFIRM_NEW_CHAT_SETTING, ask, cx);
-    }
-
-    /// Saves one of Main Hub's switches the way Settings does.
-    fn save_native_sidebar_chief_setting(
-        &mut self,
-        key: &str,
-        on: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        #[cfg(not(ghostex_web))]
-        {
-            let mut patch = serde_json::Map::new();
-            patch.insert(key.to_string(), json!(on));
-            self.handle_gpui_app_modal_update_settings_patch_message(
-                &json!({
-                    "patch": patch,
-                    "source": "sidebar:chief",
-                    "type": "updateSettingsPatch",
-                }),
-                cx,
-            );
-        }
-        #[cfg(ghostex_web)]
-        {
-            let _ = (key, on, cx);
-        }
     }
 
     fn chief_target_or_toast(
