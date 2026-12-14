@@ -88,25 +88,22 @@ pub(super) fn endpoint_pid_alive(endpoint_path: &Path, pid: u32) -> bool {
     let mut image_buf = [0u16; 1024];
     let mut len = image_buf.len() as u32;
     // SAFETY: `image_buf` holds `len` UTF-16 code units.
-    let image = if unsafe {
-        QueryFullProcessImageNameW(process.0, 0, image_buf.as_mut_ptr(), &mut len)
-    } != 0
-    {
-        String::from_utf16_lossy(&image_buf[..len as usize])
-    } else {
-        let mut wide = vec![0u16; 32_768];
-        let mut wide_len = wide.len() as u32;
-        if unsafe { QueryFullProcessImageNameW(process.0, 0, wide.as_mut_ptr(), &mut wide_len) }
-            == 0
+    let image =
+        if unsafe { QueryFullProcessImageNameW(process.0, 0, image_buf.as_mut_ptr(), &mut len) }
+            != 0
         {
-            return false;
-        }
-        String::from_utf16_lossy(&wide[..wide_len as usize])
-    };
-    let Some(filename) = Path::new(&image)
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
+            String::from_utf16_lossy(&image_buf[..len as usize])
+        } else {
+            let mut wide = vec![0u16; 32_768];
+            let mut wide_len = wide.len() as u32;
+            if unsafe { QueryFullProcessImageNameW(process.0, 0, wide.as_mut_ptr(), &mut wide_len) }
+                == 0
+            {
+                return false;
+            }
+            String::from_utf16_lossy(&wide[..wide_len as usize])
+        };
+    let Some(filename) = Path::new(&image).file_name().and_then(|name| name.to_str()) else {
         return false;
     };
     if !filename.eq_ignore_ascii_case("wmx.exe")
@@ -122,10 +119,14 @@ pub(super) fn endpoint_pid_alive(endpoint_path: &Path, pid: u32) -> bool {
     {
         return false;
     }
-    let created_100ns = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    let created_100ns =
+        (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
     let Ok(modified) = fs::metadata(endpoint_path)
         .and_then(|meta| meta.modified())
-        .and_then(|time| time.duration_since(UNIX_EPOCH).map_err(std::io::Error::other))
+        .and_then(|time| {
+            time.duration_since(UNIX_EPOCH)
+                .map_err(std::io::Error::other)
+        })
     else {
         return false;
     };
@@ -170,7 +171,10 @@ fn prune_dead_endpoint_files(json_path: &Path, dead_pid: u32, dead_token: &str) 
     }
     if let Ok(bytes) = fs::read(json_path) {
         if let Ok(current) = serde_json::from_slice::<Endpoint>(&bytes) {
-            if current.pid == Some(dead_pid) && current.token == dead_token && !lock_held_at(&lock_path) {
+            if current.pid == Some(dead_pid)
+                && current.token == dead_token
+                && !lock_held_at(&lock_path)
+            {
                 let _ = fs::remove_file(json_path);
             }
         }
@@ -216,7 +220,10 @@ pub(crate) fn prune_stale_session_files(directory: &Path) -> usize {
         let is_live = fs::read(&json_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Endpoint>(&bytes).ok())
-            .is_some_and(|ep| ep.pid.is_some_and(|pid| endpoint_pid_alive(&json_path, pid)));
+            .is_some_and(|ep| {
+                ep.pid
+                    .is_some_and(|pid| endpoint_pid_alive(&json_path, pid))
+            });
         if !is_live && !lock_held_at(&lock_path) && fs::remove_file(&json_path).is_ok() {
             pruned += 1;
         }

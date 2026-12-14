@@ -508,7 +508,9 @@ fn listener_owner(port: u16, _known_pid: Option<u32>, accept_ssh_login: bool) ->
     match windows::process_user(socket.pid) {
         windows::ProcessUser::Trusted => Owner::Ours(Some(socket.pid)),
         windows::ProcessUser::Other => Owner::Other,
-        windows::ProcessUser::Hidden => windows::classify_hidden_listener(port, socket, accept_ssh_login),
+        windows::ProcessUser::Hidden => {
+            windows::classify_hidden_listener(port, socket, accept_ssh_login)
+        }
     }
 }
 
@@ -992,7 +994,8 @@ mod windows {
                 )
             };
             if status == STATUS_INFO_LENGTH_MISMATCH {
-                let needed_units = (usize::from(info.image_name.MaximumLength) / 2).saturating_add(16);
+                let needed_units =
+                    (usize::from(info.image_name.MaximumLength) / 2).saturating_add(16);
                 capacity_units = needed_units.max(capacity_units * 2).min(32_000);
                 continue;
             }
@@ -1067,11 +1070,7 @@ mod windows {
     /// service (as the Service Control Manager names it) are OpenSSH processes, each started after
     /// its parent. Windows' process list names every process's parent and start time without
     /// opening it, and no account but an administrator can start a process under the service.
-    fn is_openssh_login_in(
-        processes: &HashMap<u32, ProcessEntry>,
-        pid: u32,
-        service: u32,
-    ) -> bool {
+    fn is_openssh_login_in(processes: &HashMap<u32, ProcessEntry>, pid: u32, service: u32) -> bool {
         let mut current = pid;
         // The service, the login's monitor, the login's own process; two more for new layouts.
         for _ in 0..5 {
