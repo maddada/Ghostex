@@ -1,8 +1,9 @@
 //! Preview of an account usage pop-up, drawn from the app's own files (app/window/account_usage/
 //! and app/window/resources_style.rs): Claude account SP, signed out on M7-Desktop and macbook 14,
 //! signed in on this computer, with m7-old marked Not used. `GHOSTEX_NATIVE_MODAL_DEMO_STATE`:
-//! `signed-out` (the default: m7-old is Not used, so the pop-up says nothing about it), `hub`
-//! (new Claude sessions start on a CLIProxyAPI hub, so there is no Computers card) or `codex` (a
+//! `signed-out` (the default: m7-old is Not used, so the pop-up says nothing about it; click the
+//! Computers bar to open its menu), `signed-in` (every computer signed in: the bar is quiet), `hub`
+//! (new Claude sessions start on a CLIProxyAPI hub, so there is no Computers bar) or `codex` (a
 //! Codex account signed out on one other computer). Clicks print what the app would run.
 use gpui::{AppContext as _, Entity};
 use serde_json::{Value, json};
@@ -167,8 +168,24 @@ fn account(state: &str) -> Value {
     } else {
         vec![
             computer("local", "m7-arch", "signedIn"),
-            computer("remote-1", "M7-Desktop", "signedOut"),
-            computer("remote-2", "macbook 14", "signedOut"),
+            computer(
+                "remote-1",
+                "M7-Desktop",
+                if state == "signed-in" {
+                    "signedIn"
+                } else {
+                    "signedOut"
+                },
+            ),
+            computer(
+                "remote-2",
+                "macbook 14",
+                if state == "signed-in" {
+                    "signedIn"
+                } else {
+                    "signedOut"
+                },
+            ),
             computer("remote-3", "m7-old", "ignored"),
         ]
     };

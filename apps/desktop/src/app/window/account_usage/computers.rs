@@ -1,8 +1,8 @@
-//! The usage pop-up's Computers card: where the account is signed out, signed in or can't be
-//! reached, each computer with a way to its page in Settings > Accounts.
+//! The usage pop-up's Computers dropdown: one bar at the top that says where the account is signed
+//! out, and a menu of every computer with Sign in and a way to its page in Settings > Accounts.
 
-use super::super::resources_style::RESOURCE_CONTROL_RADIUS;
-use super::panel::{AccountUsagePanel, SECTION_GAP, SECTION_LABEL_HEIGHT, section_label};
+use super::super::resources_style::{RESOURCE_CONTROL_RADIUS, RESOURCE_PANEL_RADIUS};
+use super::panel::{AccountUsagePanel, SECTION_GAP};
 use super::{data::*, style::*};
 use crate::*;
 use gpui::SharedString;
@@ -33,19 +33,51 @@ pub(super) struct ComputersCard {
 }
 
 impl ComputersCard {
-    /// "Signed in on 1 of 4".
-    fn summary(&self) -> String {
-        let signed_in = self
-            .rows
+    /// The bar's words: `(before, amber count, after)`, "Signed out on " "2" " of 3 computers",
+    /// or a quiet "Signed in on 3 computers" with no count.
+    fn summary(&self) -> (String, Option<String>, String) {
+        let total = self.rows.len();
+        let count = |state| self.rows.iter().filter(|row| row.state == state).count();
+        let signed_out = count(ComputerState::SignedOut);
+        let signed_in = count(ComputerState::SignedIn);
+        if signed_out > 0 && total == 1 {
+            let place = match self.rows[0].machine {
+                None => "this computer".to_string(),
+                Some(_) => self.rows[0].name.clone(),
+            };
+            return (format!("Signed out on {place}"), None, String::new());
+        }
+        if signed_out > 0 {
+            return (
+                "Signed out on ".into(),
+                Some(signed_out.to_string()),
+                format!(" of {total} computers"),
+            );
+        }
+        if signed_in == total {
+            (
+                format!("Signed in on {total} computers"),
+                None,
+                String::new(),
+            )
+        } else {
+            (
+                format!("Signed in on {signed_in} of {total} computers"),
+                None,
+                String::new(),
+            )
+        }
+    }
+
+    fn signed_out(&self) -> bool {
+        self.rows
             .iter()
-            .filter(|row| row.state == ComputerState::SignedIn)
-            .count();
-        format!("Signed in on {signed_in} of {}", self.rows.len())
+            .any(|row| row.state == ComputerState::SignedOut)
     }
 }
 
 /// CDXC:AgentProviders 2026-12-14 DECISION:
-/// User, of the amber box at the top of the usage pop-up: "the sign in area is very ugly now and i hate how it's showing there", and of its "Not used" rows: "i hate how these stay here all the time"; then, of the card built from the design page (Q1481 A, Q1482 E): "this empty space here is ugly!! i don't see a point of showing the x button there. instead we can have a setting button next to login button so we can see all stats for this account on that machine pls in settings. and also no need to say "signed out" on each one please!". So: a plain COMPUTERS card shaped like the limits card, one row per computer with no state words but "Can't reach", Sign in one click on a signed-out row, and on every row a settings button that opens Settings > Accounts on this account on that computer. There is no "Don't use" x: a computer marked Not used never shows here, and Settings > Accounts > the account > Computers has "Don't use there" and "Use here again". The card shows while the account is signed out on some computer. Supersedes the 2026-12-13 card (with its x and "Signed out" words) and the 2026-11-20 amber banner; the 2026-11-20 "fix it with 1 click" still holds.
+/// User, of the amber box at the top of the usage pop-up: "the sign in area is very ugly now and i hate how it's showing there"; of the card that replaced it: "this empty space here is ugly!! i don't see a point of showing the x button there. instead we can have a setting button next to login button so we can see all stats for this account on that machine pls in settings. and also no need to say "signed out" on each one please!"; then "please make this whole accounts area at the top a dropdown instead of what ur showing now" (design page Q1537, the slim bar, recommended). So the top of the pop-up is one bar, "Signed out on 2 of 3 computers" with an amber dot and count, or a quiet "Signed in on 3 computers"; clicking it opens a menu inside the pop-up, over the limits, with one row per computer: Sign in where it is signed out, "Can't reach" where it didn't answer, and on every row a settings button that opens Settings > Accounts on this account on that computer. The bar shows while the account is saved on two or more computers or is signed out somewhere. There is no "Don't use" x: a computer marked Not used never shows here, and Settings > Accounts > the account > Computers has "Don't use there" and "Use here again". Supersedes the 2026-12-13 card and the 2026-11-20 amber banner; the 2026-11-20 "fix it with 1 click" still holds (Sign in is two clicks now, the user's choice).
 ///
 /// The computers come from `signInComputers` (`usage_popup_account`).
 pub(super) fn computers_card(account: &Value) -> Option<ComputersCard> {
@@ -56,9 +88,13 @@ pub(super) fn computers_card(account: &Value) -> Option<ComputersCard> {
         "unreachable" => Some(ComputerState::Unreachable),
         _ => Some(ComputerState::SignedIn),
     };
-    if !computers
+    let shown = computers
         .iter()
-        .any(|computer| state(computer) == Some(ComputerState::SignedOut))
+        .filter(|computer| state(computer).is_some());
+    if shown.clone().count() < 2
+        && !computers
+            .iter()
+            .any(|computer| state(computer) == Some(ComputerState::SignedOut))
     {
         return None;
     }
@@ -95,15 +131,16 @@ pub(super) fn covers_shown(account: &Value) -> bool {
 }
 
 const ROW_HEIGHT: f32 = 30.0;
-const CARD_PADDING_Y: f32 = 4.0;
+const BAR_HEIGHT: f32 = 30.0;
+const MENU_PADDING: f32 = 4.0;
 
-/// The card's height with its label and the gap under it, 0 without one.
+/// The bar's height with the gap under it, 0 without one. The open menu lies over the limits and
+/// adds nothing.
 pub(super) fn computers_card_height(account: &Value) -> f32 {
-    let Some(card) = computers_card(account) else {
+    if computers_card(account).is_none() {
         return 0.0;
-    };
-    let rows = card.rows.len() as f32;
-    SECTION_LABEL_HEIGHT + CARD_PADDING_Y * 2.0 + 2.0 + rows * ROW_HEIGHT + SECTION_GAP
+    }
+    BAR_HEIGHT + SECTION_GAP
 }
 
 /// A laptop's icon for a name that says so, else a desktop's.
@@ -120,35 +157,108 @@ fn device_icon(name: &str) -> &'static str {
 }
 
 impl AccountUsagePanel {
-    pub(super) fn render_computers(&self, card: ComputersCard) -> AnyElement {
+    pub(super) fn render_computers(
+        &self,
+        card: ComputersCard,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
         let p = self.palette;
-        let summary = card.summary();
-        let count = card.rows.len();
-        let rows = card
-            .rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| self.render_computer_row(row, index + 1 < count));
-        v_flex()
+        let open = self.computers_open;
+        let signed_out = card.signed_out();
+        let (before, count, after) = card.summary();
+        let words = h_flex()
+            .min_w_0()
+            .flex_1()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(px(12.5))
+            .text_color(if signed_out { p.ink } else { p.muted })
+            .child(before)
+            .children(count.map(|count| {
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(amber())
+                    .child(count)
+            }))
+            .child(after);
+        let bar = h_flex()
+            .id("account-usage-computers")
+            .w_full()
+            .h(px(BAR_HEIGHT))
+            .px(px(10.0))
+            .gap(px(7.0))
+            .items_center()
+            .rounded(px(RESOURCE_CONTROL_RADIUS))
+            .border_1()
+            .border_color(if open {
+                chrome_ink().opacity(0.28).into()
+            } else {
+                p.line
+            })
+            .bg(super::super::resources_style::resource_card_fill())
+            .cursor_pointer()
+            .hover(|this| this.bg(chrome_ink().opacity(0.06)))
+            .tab_index(0)
+            .focus_visible(|this| this.shadow(focus_ring()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_computers(cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.toggle_computers(cx);
+                }
+            }))
+            .when(signed_out, |this| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .size(px(7.0))
+                        .rounded_full()
+                        .bg(amber()),
+                )
+            })
+            .child(words)
+            .child(chevron(!open, open, p.muted));
+        let menu = open.then(|| {
+            let rows = card
+                .rows
+                .into_iter()
+                .map(|row| self.render_computer_row(row));
+            gpui::deferred(
+                v_flex()
+                    .id("account-usage-computers-menu")
+                    .absolute()
+                    .top(px(BAR_HEIGHT + 4.0))
+                    .left_0()
+                    .right_0()
+                    .p(px(MENU_PADDING))
+                    .gap(px(1.0))
+                    .rounded(px(RESOURCE_PANEL_RADIUS))
+                    .border_1()
+                    .border_color(titlebar_popup_menu_border_color())
+                    .bg(popup_window_panel_surface(titlebar_background()))
+                    .shadow(vec![shadow(0.0, 8.0, 24.0, gpui::black().opacity(0.45))])
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.set_computers_open(false, cx);
+                    }))
+                    .children(rows),
+            )
+            .with_priority(1)
+        });
+        div()
+            .relative()
             .w_full()
             .flex_shrink_0()
             .mb(px(SECTION_GAP))
-            .child(
-                section_label("COMPUTERS").child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.muted)
-                        .child(summary),
-                ),
-            )
-            .child(p.card().py(px(CARD_PADDING_Y)).children(rows))
+            .child(bar)
+            .children(menu)
             .into_any_element()
     }
 
-    fn render_computer_row(&self, row: ComputerRow, divided: bool) -> AnyElement {
+    fn render_computer_row(&self, row: ComputerRow) -> AnyElement {
         let p = self.palette;
         let open = |sign_in: bool| {
             let (id, app) = (self.id, self.main_app.clone());
@@ -180,9 +290,11 @@ impl AccountUsagePanel {
         let mut line = h_flex()
             .w_full()
             .min_h(px(ROW_HEIGHT))
+            .px(px(8.0))
             .items_center()
             .gap(px(8.0))
-            .when(divided, |this| this.border_b_1().border_color(p.line))
+            .rounded(px(RESOURCE_CONTROL_RADIUS))
+            .hover(|this| this.bg(chrome_ink().opacity(0.06)))
             .child(titlebar_svg_icon(device_icon(&row.name), 13.0, p.muted))
             .child(name);
         line = match row.state {
@@ -304,8 +416,28 @@ mod tests {
             ]
         );
         assert_eq!(card.rows[0].machine.as_deref(), Some("remote-1"));
-        assert_eq!(card.summary(), "Signed in on 1 of 3");
+        assert_eq!(
+            card.summary(),
+            (
+                "Signed out on ".to_string(),
+                Some("1".to_string()),
+                " of 3 computers".to_string()
+            )
+        );
         assert!(!covers_shown(&sp));
+    }
+
+    #[test]
+    fn the_bar_shows_quietly_while_every_computer_is_signed_in() {
+        let sp = account(vec![
+            computer("local", "m7-arch", "signedIn", true),
+            computer("remote-1", "M7-Desktop", "signedIn", false),
+        ]);
+        let card = computers_card(&sp).unwrap();
+        assert!(!card.signed_out());
+        assert_eq!(card.summary().0, "Signed in on 2 computers");
+        let alone = account(vec![computer("local", "m7-arch", "signedIn", true)]);
+        assert_eq!(computers_card(&alone), None);
     }
 
     #[test]

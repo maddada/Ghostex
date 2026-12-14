@@ -22,6 +22,8 @@ pub(crate) struct AccountUsagePanel {
     pub(super) palette: Palette,
     pub(super) models_open: bool,
     pub(super) resets_open: bool,
+    /// The Computers dropdown's menu is open (`computers.rs`).
+    pub(super) computers_open: bool,
     /// The reset awaiting the inline "Use this reset?" confirmation, by `credit_keys` key.
     pub(super) confirming: Option<String>,
     pub(super) claiming: Option<String>,
@@ -78,6 +80,7 @@ impl AccountUsagePanel {
             palette: Palette::new(provider),
             models_open: false,
             resets_open: false,
+            computers_open: false,
             revealed: false,
             reveal: None,
             resets_fold: crate::fold_motion::FoldMotion::settled(true),
@@ -158,6 +161,10 @@ impl AccountUsagePanel {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.computers_open {
+            self.set_computers_open(false, cx);
+            return true;
+        }
         if !self.resets_open {
             return false;
         }
@@ -177,6 +184,17 @@ impl AccountUsagePanel {
         self.models_open = !self.models_open;
         self.set_resets_open(false, cx);
         cx.notify();
+    }
+
+    pub(super) fn toggle_computers(&mut self, cx: &mut gpui::Context<Self>) {
+        self.set_computers_open(!self.computers_open, cx);
+    }
+
+    pub(super) fn set_computers_open(&mut self, open: bool, cx: &mut gpui::Context<Self>) {
+        if self.computers_open != open {
+            self.computers_open = open;
+            cx.notify();
+        }
     }
 
     pub(super) fn toggle_resets(&mut self, cx: &mut gpui::Context<Self>) {
@@ -701,8 +719,8 @@ impl Render for AccountUsagePanel {
             window.request_animation_frame();
         }
         let notice = shown_notice(&self.account, self.now).map(|notice| self.render_notice(notice));
-        let computers =
-            super::computers::computers_card(&self.account).map(|card| self.render_computers(card));
+        let computers = super::computers::computers_card(&self.account)
+            .map(|card| self.render_computers(card, cx));
         let panel = cx.entity().downgrade();
         let reported = self.reported_height.clone();
         let body_height = self.body_height.clone();
