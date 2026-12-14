@@ -70,34 +70,35 @@ pub(crate) fn run_bot_refresh_once(state: &Arc<AppState>) -> Result<(), DomainSt
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects = repository.list_projects()?;
-    let bots: Vec<(&str, &str)> = projects
-        .iter()
-        .filter(|project| crate::presentation::should_include_presentation_project(project))
-        .filter_map(|project| {
-            Some((
-                project.get("projectId").and_then(Value::as_str)?,
-                bot_profile(project)?,
-            ))
-        })
-        .collect();
-    let profiles = || bots.iter().map(|&(_, profile)| profile);
-    let mut changed = refresh_published_bot_gateways(&hermes_home(), profiles());
-    if bot_automations_enabled(&state.paths) {
-        changed.extend(refresh_published_bot_runs_today(&hermes_home(), profiles()));
-    }
-    for (project_id, profile) in bots {
-        if changed.iter().any(|changed| changed == profile) {
-            schedule_presentation_project_delta(
-                state,
-                &db,
-                &repository,
-                project_id,
-                "projectUpdated",
-            )?;
+    repository.try_with_projects(|projects| {
+        let bots: Vec<(&str, &str)> = projects
+            .iter()
+            .filter(|project| crate::presentation::should_include_presentation_project(project))
+            .filter_map(|project| {
+                Some((
+                    project.get("projectId").and_then(Value::as_str)?,
+                    bot_profile(project)?,
+                ))
+            })
+            .collect();
+        let profiles = || bots.iter().map(|&(_, profile)| profile);
+        let mut changed = refresh_published_bot_gateways(&hermes_home(), profiles());
+        if bot_automations_enabled(&state.paths) {
+            changed.extend(refresh_published_bot_runs_today(&hermes_home(), profiles()));
         }
-    }
-    Ok(())
+        for (project_id, profile) in bots {
+            if changed.iter().any(|changed| changed == profile) {
+                schedule_presentation_project_delta(
+                    state,
+                    &db,
+                    &repository,
+                    project_id,
+                    "projectUpdated",
+                )?;
+            }
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn log_bot_warning(state: &Arc<AppState>, event: &str, message: &str) {

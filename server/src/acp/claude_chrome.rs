@@ -281,15 +281,8 @@ fn resolve_claude_config_json_path(
 }
 
 fn read_claude_in_chrome_default_enabled(path: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
-    };
-    let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
-        return false;
-    };
-    data.get("claudeInChromeDefaultEnabled")
-        .and_then(Value::as_bool)
-        == Some(true)
+    crate::accounts::claude_json_cache::read_claude_json_summary(path)
+        .is_some_and(|summary| summary.claude_in_chrome_default_enabled)
 }
 
 /// Whether the installed `claude` CLI accepts `--prompt-suggestions`; one older than it would

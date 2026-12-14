@@ -37,6 +37,8 @@ pub(crate) struct Mount {
 }
 
 /// The mount table, or `None` where it can't be read without touching a file system.
+/// Callers that project many projects in one pass take one snapshot and reuse it across that pass
+/// so the kernel mount table is read once per pass without retaining a cross-pass stale window.
 pub(crate) fn mounts() -> Option<Vec<Mount>> {
     platform_mounts()
 }

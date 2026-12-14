@@ -370,31 +370,30 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         return Vec::new();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects: HashMap<String, Value> = repository
-        .list_projects()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|project| {
-            autopilot::remember_project(&project);
-            Some((project["projectId"].as_str()?.to_string(), project))
-        })
-        .collect();
     let Ok(sessions) = repository.list_sessions_excluding_stopped(None) else {
         return Vec::new();
     };
     let now_iso = crate::presentation::now_iso();
     let gave_up = crate::session_self_heal::gave_up_sessions();
     let supervisor = super::autopilot_judge::supervisor_key(&state.paths);
-    let mut plans = Vec::new();
-    let mut covered = HashSet::new();
-    for session in &sessions {
-        let key = (
-            text_field(session, "projectId"),
-            text_field(session, "sessionId"),
-        );
-        let Some(project) = projects.get(&key.0) else {
-            continue;
-        };
+    let Ok((plans, covered)) = repository.with_projects(|all_projects| {
+            let projects: HashMap<&str, &Value> = all_projects
+                .iter()
+                .filter_map(|project| {
+                    autopilot::remember_project(project);
+                    Some((project["projectId"].as_str()?, project))
+                })
+                .collect();
+            let mut plans = Vec::new();
+            let mut covered = HashSet::new();
+            for session in &sessions {
+                let key = (
+                    text_field(session, "projectId"),
+                    text_field(session, "sessionId"),
+                );
+                let Some(&project) = projects.get(key.0.as_str()) else {
+                    continue;
+                };
         // The supervisor gets only the update-prompt rule: a Codex supervisor reloaded or started
         // anew shows it, and nothing else would get it past it.
         if supervisor.as_ref() == Some(&key) {
@@ -500,6 +499,10 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
             &now_iso,
         );
     }
+    (plans, covered)
+    }) else {
+        return Vec::new();
+    };
     // A session whose turn ended too recently to judge is looked at again after its settle.
     for (key, pilot) in memory.pilots.iter_mut() {
         if std::mem::take(&mut pilot.recheck) {
@@ -521,7 +524,7 @@ fn checkup(
     state: &AppState,
     memory: &mut Memory,
     sessions: &[Value],
-    projects: &HashMap<String, Value>,
+    projects: &HashMap<&str, &Value>,
     supervisor: Option<&SessionKey>,
     period_ms: i64,
     now: i64,
@@ -566,7 +569,7 @@ fn checkup(
         super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
             title: text_field(session, "title"),
             project: projects
-                .get(&key.0)
+                .get(key.0.as_str())
                 .map(|project| text_field(project, "name"))
                 .unwrap_or_default(),
             key,

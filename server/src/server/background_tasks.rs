@@ -234,27 +234,24 @@ pub(crate) fn run_session_lifecycle_sweep_once(
     built once per sweep; a session whose project row is gone resolves `None` and
     keeps the old "unknown settles nothing" behaviour.
     */
-    let projects = repository.list_projects()?;
-    let projects_by_id: HashMap<&str, &Value> = projects
-        .iter()
-        .filter_map(|project| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .map(|project_id| (project_id, project))
-        })
-        .collect();
-    let outcome = session_lifecycle::run_session_lifecycle_sweep(
-        &repository,
-        &options,
-        &|session: &Value| {
+    let outcome = repository.try_with_projects(|projects| {
+        let projects_by_id: HashMap<&str, &Value> = projects
+            .iter()
+            .filter_map(|project| {
+                project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .map(|project_id| (project_id, project))
+            })
+            .collect();
+        session_lifecycle::run_session_lifecycle_sweep(&repository, &options, &|session: &Value| {
             let project = session
                 .get("projectId")
                 .and_then(Value::as_str)
                 .and_then(|project_id| projects_by_id.get(project_id).copied());
             session_git_status::session_pull_request_disposition(session, project)
-        },
-    )?;
+        })
+    })?;
     for (project_id, session_id) in &outcome.changed {
         schedule_presentation_session_delta(state, &db, &repository, project_id, session_id)?;
     }
@@ -406,81 +403,67 @@ pub(crate) fn run_session_git_status_refresh_once(
     too; every other project still waits for Sidebar V2.
     */
     let branch_titles = crate::work_mode::issues_workflow_settings().title_sessions_by_branch;
-    let work_mode_projects: HashSet<String> = repository
-        .list_projects()?
-        .iter()
-        .filter(|project| branch_titles || crate::work_mode::project_work_mode(project))
-        .filter_map(|project| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .collect();
-    if !sidebar_v2_selected && work_mode_projects.is_empty() {
-        return Ok(());
-    }
-    let probes_session = |session: &Value| {
-        sidebar_v2_selected
-            || session
-                .get("projectId")
-                .and_then(Value::as_str)
-                .is_some_and(|project_id| work_mode_projects.contains(project_id))
-    };
-    /*
-    Only LIVE sessions are probed, and many of them share a checkout, so the
-    cache is fed the DEDUPLICATED cwd set: one git (and at most one `gh`) call
-    answers every row pointing at that directory.
-
-    This is narrower than what presentation publishes: pinned and stopped rows
-    reach the sidebar too, and they are deliberately NOT probed. The trade-off is
-    that such a row shows whatever git status its cwd last had (or none at all,
-    if nothing live ever pointed there) rather than costing a git spawn a minute
-    for a checkout nobody is working in.
-
-    CDXC:Git 2026-07-30 (effective cwd):
-    The set is built from each session's EFFECTIVE cwd (`session.cwd` else
-    `project.path`, see `session_git_status::effective_session_git_cwd`), so the
-    project ROOT of a cwd-less agent session actually gets probed. One project
-    lookup map per pass keeps that resolution O(1) per session, and because the
-    cache is keyed by cwd, one probe of the project path lights up every row
-    pointing at it — including the stopped and pinned rows this pass never probes
-    for.
-    */
-    let projects = repository.list_projects()?;
-    let projects_by_id: HashMap<&str, &Value> = projects
-        .iter()
-        .filter_map(|project| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .map(|project_id| (project_id, project))
-        })
-        .collect();
-    let session_project = |session: &Value| -> Option<&Value> {
-        session
-            .get("projectId")
-            .and_then(Value::as_str)
-            .and_then(|project_id| projects_by_id.get(project_id).copied())
-    };
-    // Both loops below skip every row that is not active, and a stopped row never is
-    // (`effective_lifecycle_state` refuses to promote it), so the stopped rows are left in SQL.
-    let sessions = repository.list_sessions_excluding_stopped(None)?;
-    let mut cwds: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for session in &sessions {
-        if !crate::presentation::is_active(session) || !probes_session(session) {
-            continue;
+    let Some((sessions, cwds)) = repository.try_with_projects(|projects| {
+        let work_mode_projects: HashSet<&str> = projects
+            .iter()
+            .filter(|project| branch_titles || crate::work_mode::project_work_mode(project))
+            .filter_map(|project| project.get("projectId").and_then(Value::as_str))
+            .collect();
+        if !sidebar_v2_selected && work_mode_projects.is_empty() {
+            return Ok(None);
         }
-        let Some(cwd) =
-            session_git_status::effective_session_git_cwd(session, session_project(session))
-        else {
-            continue;
+        let probes_session = |session: &Value| {
+            sidebar_v2_selected
+                || session
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|project_id| work_mode_projects.contains(project_id))
         };
-        if seen.insert(cwd.clone()) {
-            cwds.push(cwd);
+        let projects_by_id: HashMap<&str, &Value> = projects
+            .iter()
+            .filter_map(|project| {
+                project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .map(|project_id| (project_id, project))
+            })
+            .collect();
+        let session_project = |session: &Value| -> Option<&Value> {
+            session
+                .get("projectId")
+                .and_then(Value::as_str)
+                .and_then(|project_id| projects_by_id.get(project_id).copied())
+        };
+        // Both loops below skip every row that is not active, and a stopped row never is
+        // (`effective_lifecycle_state` refuses to promote it), so the stopped rows are left in SQL.
+        let sessions = repository.list_sessions_excluding_stopped(None)?;
+        let mut cwds: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut active_session_cwds: Vec<(String, String, String)> = Vec::new();
+        for session in &sessions {
+            if !crate::presentation::is_active(session) {
+                continue;
+            }
+            let Some(cwd) =
+                session_git_status::effective_session_git_cwd(session, session_project(session))
+            else {
+                continue;
+            };
+            if probes_session(session) && seen.insert(cwd.clone()) {
+                cwds.push(cwd.clone());
+            }
+            if let (Some(project_id), Some(session_id)) = (
+                session.get("projectId").and_then(Value::as_str),
+                session.get("sessionId").and_then(Value::as_str),
+            ) {
+                active_session_cwds.push((project_id.to_string(), session_id.to_string(), cwd));
+            }
         }
-    }
+        Ok(Some((active_session_cwds, cwds)))
+    })?
+    else {
+        return Ok(());
+    };
 
     // The cwd set is already limited to what may be probed, so the gate is open for it.
     let changed: HashSet<String> =
@@ -490,24 +473,10 @@ pub(crate) fn run_session_git_status_refresh_once(
     if changed.is_empty() {
         return Ok(());
     }
-    for session in &sessions {
-        if !crate::presentation::is_active(session) {
+    for (project_id, session_id, cwd) in &sessions {
+        if !changed.contains(cwd) {
             continue;
         }
-        let Some(cwd) =
-            session_git_status::effective_session_git_cwd(session, session_project(session))
-        else {
-            continue;
-        };
-        if !changed.contains(&cwd) {
-            continue;
-        }
-        let (Some(project_id), Some(session_id)) = (
-            session.get("projectId").and_then(Value::as_str),
-            session.get("sessionId").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
         schedule_presentation_session_delta(state, &db, &repository, project_id, session_id)?;
     }
     Ok(())
@@ -604,48 +573,47 @@ pub(crate) fn run_project_git_remote_refresh_once(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects = repository.list_projects()?;
     let priority_ids = priority_project_ids(&db);
-    let paths = prioritized_project_paths(
-        &projects,
-        &priority_ids,
-        project_git_remote::project_git_remote_key,
-    );
+    let paths = repository.with_projects(|projects| {
+        prioritized_project_paths(
+            projects,
+            &priority_ids,
+            project_git_remote::project_git_remote_key,
+        )
+    })?;
 
     let pass_started_at = now_iso();
     let (changed_list, definitive) =
         project_git_remote::refresh_project_git_remote_cache_with_results(&paths, enabled);
     // Re-read projects after probes complete so any project added or unparked mid-pass is kept
     // out of pruning and also receives deltas if it shares a changed family root.
-    let fresh_projects = repository.list_projects()?;
-    let fresh_wanted_paths: Vec<String> = fresh_projects
-        .iter()
-        .filter(|project| crate::presentation::should_include_presentation_project(project))
-        .filter_map(project_git_remote::project_git_remote_key)
-        .collect();
+    let changed: HashSet<String> = changed_list.into_iter().collect();
+    let (fresh_wanted_paths, changed_project_ids) = repository.with_projects(|fresh_projects| {
+        let mut wanted = Vec::new();
+        let mut delta_ids = Vec::new();
+        for project in fresh_projects {
+            if !crate::presentation::should_include_presentation_project(project) {
+                continue;
+            }
+            let Some(path) = project_git_remote::project_git_remote_key(project) else {
+                continue;
+            };
+            if changed.contains(&path) {
+                if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+                    delta_ids.push(project_id.to_string());
+                }
+            }
+            wanted.push(path);
+        }
+        (wanted, delta_ids)
+    })?;
     project_git_remote::persist_project_git_remote_results_to_db(
         &db,
         &definitive,
         &fresh_wanted_paths,
         &pass_started_at,
     );
-    let changed: HashSet<String> = changed_list.into_iter().collect();
-    if changed.is_empty() {
-        return Ok(());
-    }
-    for project in &fresh_projects {
-        if !crate::presentation::should_include_presentation_project(project) {
-            continue;
-        }
-        let Some(path) = project_git_remote::project_git_remote_key(project) else {
-            continue;
-        };
-        if !changed.contains(&path) {
-            continue;
-        }
-        let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
-            continue;
-        };
+    for project_id in &changed_project_ids {
         schedule_presentation_project_delta(state, &db, &repository, project_id, "projectUpdated")?;
     }
     Ok(())
@@ -673,9 +641,21 @@ pub(crate) fn run_project_icon_refresh_once(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects = repository.list_projects()?;
     let priority_ids = priority_project_ids(&db);
-    let paths = prioritized_project_paths(&projects, &priority_ids, project_icon::project_icon_key);
+    let (paths, published_entries) = repository.with_projects(|projects| {
+        let paths =
+            prioritized_project_paths(projects, &priority_ids, project_icon::project_icon_key);
+        let entries: Vec<(String, String)> = projects
+            .iter()
+            .filter(|project| crate::presentation::should_include_presentation_project(project))
+            .filter_map(|project| {
+                let path = project_icon::project_icon_key(project)?;
+                let project_id = project.get("projectId")?.as_str()?.to_string();
+                Some((project_id, path))
+            })
+            .collect();
+        (paths, entries)
+    })?;
 
     let changed: HashSet<String> = project_icon::refresh_project_icon_cache(&paths)
         .into_iter()
@@ -683,19 +663,10 @@ pub(crate) fn run_project_icon_refresh_once(
     if changed.is_empty() {
         return Ok(());
     }
-    for project in &projects {
-        if !crate::presentation::should_include_presentation_project(project) {
+    for (project_id, path) in &published_entries {
+        if !changed.contains(path) {
             continue;
         }
-        let Some(path) = project_icon::project_icon_key(project) else {
-            continue;
-        };
-        if !changed.contains(&path) {
-            continue;
-        }
-        let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
-            continue;
-        };
         schedule_presentation_project_delta(state, &db, &repository, project_id, "projectUpdated")?;
     }
     Ok(())
@@ -711,33 +682,31 @@ pub(crate) fn run_project_repos_refresh_once(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects = repository.list_projects()?;
-    let mut paths: Vec<String> = Vec::new();
-    for project in &projects {
-        if !crate::presentation::should_include_presentation_project(project) {
-            continue;
-        }
-        if let Some(path) = project.get("path").and_then(Value::as_str) {
-            if !paths.iter().any(|existing| existing == path) {
-                paths.push(path.to_string());
+    let (paths, published_entries) = repository.with_projects(|projects| {
+        let mut paths: Vec<String> = Vec::new();
+        let mut entries: Vec<(String, String)> = Vec::new();
+        for project in projects {
+            if !crate::presentation::should_include_presentation_project(project) {
+                continue;
+            }
+            if let Some(path) = project.get("path").and_then(Value::as_str) {
+                if !paths.iter().any(|existing| existing == path) {
+                    paths.push(path.to_string());
+                }
+                if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+                    entries.push((project_id.to_string(), path.to_string()));
+                }
             }
         }
-    }
+        (paths, entries)
+    })?;
     let changed: HashSet<String> = crate::multi_repo::cache::refresh(&paths)
         .into_iter()
         .collect();
-    for project in &projects {
-        let Some(path) = project.get("path").and_then(Value::as_str) else {
-            continue;
-        };
-        if !changed.contains(path)
-            || !crate::presentation::should_include_presentation_project(project)
-        {
+    for (project_id, path) in &published_entries {
+        if !changed.contains(path) {
             continue;
         }
-        let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
-            continue;
-        };
         schedule_presentation_project_delta(state, &db, &repository, project_id, "projectUpdated")?;
     }
     Ok(())

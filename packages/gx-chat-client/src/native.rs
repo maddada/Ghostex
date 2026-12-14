@@ -383,18 +383,18 @@ impl Link {
                     }
                 }
             }
-            let compress = self.machine_id != LOCAL_MACHINE_ID;
+            let remote = self.machine_id != LOCAL_MACHINE_ID;
             let end = match connect(
                 &self.endpoint,
                 handshake_timeout(&self.machine_id),
                 self.uses_waker(),
-                compress,
+                remote,
                 self.catalog_revision.as_deref(),
             ) {
                 Ok(mut socket) => {
                     self.attempts = 0;
                     self.connected.store(true, Ordering::Release);
-                    let end = self.serve(&mut socket, compress);
+                    let end = self.serve(&mut socket, remote);
                     self.connected.store(false, Ordering::Release);
                     // Best effort: gxserver drops a vanished client's followers either way.
                     let _ = socket.close(None);
@@ -485,8 +485,8 @@ impl Link {
         }
     }
 
-    fn serve(&mut self, socket: &mut WebSocket<Counted>, compress: bool) -> End {
-        let end = self.serve_reading(socket, compress);
+    fn serve(&mut self, socket: &mut WebSocket<Counted>, remote: bool) -> End {
+        let end = self.serve_reading(socket, remote);
         // What was read before the socket ended still reaches the host in order, as it did when
         // every frame went straight over; a stopping host gets nothing more.
         if !matches!(end, End::Stop) {
@@ -550,7 +550,7 @@ impl Link {
         }
     }
 
-    fn serve_reading(&mut self, socket: &mut WebSocket<Counted>, compress: bool) -> End {
+    fn serve_reading(&mut self, socket: &mut WebSocket<Counted>, remote: bool) -> End {
         #[cfg(unix)]
         if let Some(waker) = &self.waker {
             waker.drain();
@@ -558,15 +558,15 @@ impl Link {
         for (key, follower) in &self.followers {
             if send(
                 socket,
-                wire::subscribe_message(key, follower.limit, follower.position.clone()),
+                wire::subscribe_message(key, follower.limit, follower.position.clone(), remote),
             )
             .is_err()
             {
                 return End::Lost;
             }
         }
-        let mut liveness = (self.machine_id != LOCAL_MACHINE_ID).then(|| Liveness::new(socket));
-        let mut inflater = compress.then(FrameInflater::new);
+        let mut liveness = remote.then(|| Liveness::new(socket));
+        let mut inflater = remote.then(FrameInflater::new);
         loop {
             if let Some(liveness) = liveness.as_mut() {
                 if liveness.check(socket).is_err() {
@@ -599,14 +599,14 @@ impl Link {
                         None => {
                             self.followers
                                 .insert(key.clone(), FollowerState::new(limit));
-                            send(socket, wire::subscribe_message(&key, limit, None))
+                            send(socket, wire::subscribe_message(&key, limit, None, remote))
                         }
                     },
                     Command::Refresh(key) => match self.followers.get_mut(&key) {
                         Some(follower) => {
                             follower.position = None;
                             let limit = follower.limit;
-                            send(socket, wire::subscribe_message(&key, limit, None))
+                            send(socket, wire::subscribe_message(&key, limit, None, remote))
                         }
                         None => continue,
                     },
@@ -868,10 +868,13 @@ fn connect(
     endpoint: &Endpoint,
     handshake_timeout: Duration,
     use_nonblocking: bool,
-    deflate: bool,
+    remote: bool,
     catalog_revision: Option<&str>,
 ) -> Result<WebSocket<Counted>, ConnectFailure> {
-    let url = wire::events_url_with_options(&endpoint.base_url, deflate, catalog_revision, true)
+    // Only remote links ask for `encoding=deflate` and `toolOutputs=cut`; local loopback traffic
+    // keeps full outputs so gxserver does not populate `session_chat_tool_outputs::KEPT` on local
+    // desktop reads.
+    let url = wire::events_url_with_options(&endpoint.base_url, remote, catalog_revision, remote)
         .ok_or(ConnectFailure::Other)?;
     let authority = endpoint
         .base_url

@@ -42,13 +42,16 @@ pub(crate) fn login_identity(provider: Provider, root: &Path, home: &Path) -> Op
     if !crate::agent_data_access::sign_ins_allowed() {
         return None;
     }
-    let path = match provider {
-        Provider::Codex => root.join("auth.json"),
-        Provider::Claude if root == ghostex_paths::agent_homes::claude_default_home(&home) => {
+    if provider == Provider::Claude {
+        let path = if root == ghostex_paths::agent_homes::claude_default_home(&home) {
             ghostex_paths::agent_homes::claude_json_path(&home)
-        }
-        Provider::Claude => root.join(".claude.json"),
-    };
+        } else {
+            root.join(".claude.json")
+        };
+        return super::claude_json_cache::read_claude_json_summary(&path)
+            .and_then(|summary| summary.login_identity());
+    }
+    let path = root.join("auth.json");
     let stamp = std::fs::metadata(&path)
         .ok()
         .map(|meta| (meta.modified().ok(), meta.len()));
@@ -58,38 +61,27 @@ pub(crate) fn login_identity(provider: Provider, root: &Path, home: &Path) -> Op
             return identity.clone();
         }
     }
-    let identity = read_login_identity(provider, &path);
+    let identity = read_codex_login_identity(&path);
     if let (Some(stamp), Ok(mut memo)) = (stamp, memo().lock()) {
         memo.insert(path, (stamp, identity.clone()));
     }
     identity
 }
 
-/// The login each account file named when it had this modification time and size.
+/// The login each Codex `auth.json` file named when it had this modification time and size.
 ///
 /// CDXC:AgentProviders 2026-11-10 WHY: the status probe of every working chat asked for its login
 /// each second, and each ask parsed a whole `.claude.json` (136 to 420 KB here) for two fields:
-/// 179 of 3,605 busy samples of gxserver. The file changes only on a login or a settings write, so
-/// its login is remembered until its modification time or size changes.
+/// 179 of 3,605 busy samples of gxserver. Claude `.claude.json` reads now share
+/// `accounts::claude_json_cache`, while Codex `auth.json` stays memoized here.
 type LoginStamp = (Option<std::time::SystemTime>, u64);
 static LOGIN_MEMO: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<PathBuf, (LoginStamp, Option<String>)>>,
 > = std::sync::OnceLock::new();
 
-fn read_login_identity(provider: Provider, path: &Path) -> Option<String> {
+fn read_codex_login_identity(path: &Path) -> Option<String> {
     let data: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    match provider {
-        Provider::Codex => super::codex_identity::codex_auth_identity(&data),
-        Provider::Claude => {
-            let account = data.get("oauthAccount")?;
-            let email = account.get("emailAddress")?.as_str()?;
-            let organization = account.get("organizationUuid")?.as_str()?;
-            if email.is_empty() || organization.is_empty() {
-                return None;
-            }
-            Some(format!("{}:{organization}", email.to_lowercase()))
-        }
-    }
+    super::codex_identity::codex_auth_identity(&data)
 }
 
 /// The login of the CLI home the session's current transcript was written in, which is the login the running CLI uses whatever account the session is assigned to.

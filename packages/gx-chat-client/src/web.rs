@@ -72,7 +72,7 @@ impl ChatStreams {
                 }
             };
             if fresh && state.open {
-                state.send(&wire::subscribe_message(&key, limit, None));
+                state.send(&wire::subscribe_message(&key, limit, None, true));
             }
             state.socket.is_none() && state.retry.is_none()
         };
@@ -93,7 +93,7 @@ impl ChatStreams {
             follower.limit
         });
         if let (true, Some(limit)) = (state.open, limit) {
-            state.send(&wire::subscribe_message(&key, limit, None));
+            state.send(&wire::subscribe_message(&key, limit, None, true));
         }
     }
 
@@ -237,7 +237,7 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
                 .followers
                 .iter()
                 .map(|(key, follower)| {
-                    wire::subscribe_message(key, follower.limit, follower.position.clone())
+                    wire::subscribe_message(key, follower.limit, follower.position.clone(), true)
                 })
                 .collect();
             for message in messages {
