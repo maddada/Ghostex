@@ -446,7 +446,7 @@ impl GhostexGpuiApp {
         self.stop_remote_browser_tunnel(remote_machine_id);
         if let Some(mut connection) = self.remote_gxserver_connections.remove(remote_machine_id) {
             connection.terminate();
-            self.unregister_connected_computer(remote_machine_id, connection.local_port);
+            self.unregister_connected_computer(remote_machine_id, connection.holder_id);
         }
         // Its sidebar meters stop counting its accounts' last state (CDXC:AgentProviders 2026-11-19
         // in titlebar/account_usage.rs `signed_out`): a dropped computer's stale "signed out"
@@ -479,7 +479,7 @@ impl GhostexGpuiApp {
         let mut connections = Vec::new();
         let drained: Vec<_> = self.remote_gxserver_connections.drain().collect();
         for (machine_id, connection) in drained {
-            self.unregister_connected_computer(&machine_id, connection.local_port);
+            self.unregister_connected_computer(&machine_id, connection.holder_id);
             crate::app::titlebar::account_usage::flag_stopped_machine_accounts(
                 &mut self.titlebar_accounts,
                 &machine_id,

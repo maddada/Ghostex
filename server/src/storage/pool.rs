@@ -1,12 +1,11 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Condvar, Mutex, OnceLock,
+        Arc, Mutex,
     },
-    thread::ThreadId,
     time::{Duration, Instant},
 };
 
@@ -19,92 +18,12 @@ use super::apply_wal_durability;
 pub(super) const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 /// Open connections kept for reuse.
-const POOLED_CONNECTIONS_MAX_IDLE: usize = 10;
+const POOLED_CONNECTIONS_MAX_IDLE: usize = 16;
 /// Connections kept warm indefinitely when the server is quiet; burst connections above this count
 /// are trimmed once they sit idle for `POOLED_CONNECTION_IDLE_TTL` so post-burst SQLite page
 /// caches do not linger forever.
 const POOLED_CONNECTIONS_WARM_IDLE: usize = 4;
 const POOLED_CONNECTION_IDLE_TTL: Duration = Duration::from_secs(60);
-/// Maximum concurrent distinct-thread checkouts of `state.db` connections. Additional threads wait
-/// cleanly on a condvar instead of opening dozens of throwaway SQLite connections (each holding up
-/// to 3 `state.db*` descriptors). Nested checkouts on a thread that already holds a connection
-/// bypass the wait so re-entrant call chains can never deadlock.
-const POOLED_CONNECTIONS_MAX_ACTIVE: usize = 16;
-
-#[derive(Default)]
-struct ActivePoolState {
-    active_slots: usize,
-    held_by_thread: HashMap<ThreadId, usize>,
-}
-
-struct ActivePoolGate {
-    state: Mutex<ActivePoolState>,
-    available: Condvar,
-}
-
-fn active_pool_gate() -> &'static ActivePoolGate {
-    static GATE: OnceLock<ActivePoolGate> = OnceLock::new();
-    GATE.get_or_init(|| ActivePoolGate {
-        state: Mutex::new(ActivePoolState::default()),
-        available: Condvar::new(),
-    })
-}
-
-struct ActivePermit {
-    owner_thread: ThreadId,
-    owns_slot: bool,
-}
-
-impl ActivePermit {
-    fn acquire() -> Self {
-        let gate = active_pool_gate();
-        let tid = std::thread::current().id();
-        let mut state = gate
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.held_by_thread.get(&tid).copied().unwrap_or(0) > 0 {
-            *state.held_by_thread.entry(tid).or_insert(0) += 1;
-            return Self {
-                owner_thread: tid,
-                owns_slot: false,
-            };
-        }
-        while state.active_slots >= POOLED_CONNECTIONS_MAX_ACTIVE {
-            state = gate
-                .available
-                .wait(state)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
-        state.active_slots += 1;
-        *state.held_by_thread.entry(tid).or_insert(0) += 1;
-        Self {
-            owner_thread: tid,
-            owns_slot: true,
-        }
-    }
-}
-
-impl Drop for ActivePermit {
-    fn drop(&mut self) {
-        let gate = active_pool_gate();
-        let mut state = gate
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(count) = state.held_by_thread.get_mut(&self.owner_thread) {
-            if *count <= 1 {
-                state.held_by_thread.remove(&self.owner_thread);
-            } else {
-                *count -= 1;
-            }
-        }
-        if self.owns_slot {
-            state.active_slots = state.active_slots.saturating_sub(1);
-            gate.available.notify_one();
-        }
-    }
-}
 
 /// Room for every hot statement the repositories prepare with `prepare_cached`.
 const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
@@ -131,7 +50,6 @@ pub struct GxserverDatabase {
     connection: Option<Connection>,
     work_items_dirty: Arc<AtomicBool>,
     path: PathBuf,
-    permit: Option<ActivePermit>,
 }
 
 impl Deref for GxserverDatabase {
@@ -160,7 +78,6 @@ impl Drop for GxserverDatabase {
             if self.work_items_dirty.swap(false, Ordering::AcqRel) {
                 crate::coordinators::note_work_items_write_finished();
             }
-            drop(self.permit.take());
             return;
         };
         if !connection.is_autocommit() {
@@ -170,7 +87,6 @@ impl Drop for GxserverDatabase {
             if self.work_items_dirty.swap(false, Ordering::AcqRel) {
                 crate::coordinators::note_work_items_write_finished();
             }
-            drop(self.permit.take());
             return;
         }
         // `is_autocommit()` is true, so any write on this connection has already committed to WAL.
@@ -217,9 +133,6 @@ impl Drop for GxserverDatabase {
                 }
             }
         }
-        // Release the active checkout permit after returning the connection to `POOL` so any woken
-        // waiter immediately reuses the pooled connection instead of opening a fresh one.
-        drop(self.permit.take());
         drop(evicted);
     }
 }
@@ -229,7 +142,6 @@ pub(super) fn borrow_gxserver_database(
     path: &Path,
     busy_timeout: Option<Duration>,
 ) -> Result<GxserverDatabase> {
-    let permit = ActivePermit::acquire();
     let pooled = {
         let mut pool = POOL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         pool.as_mut()
@@ -279,7 +191,6 @@ pub(super) fn borrow_gxserver_database(
         connection: Some(connection),
         work_items_dirty,
         path: path.to_path_buf(),
-        permit: Some(permit),
     })
 }
 

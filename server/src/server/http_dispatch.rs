@@ -233,7 +233,7 @@ pub(crate) async fn blocking_section<R>(work: impl FnOnce() -> R) -> R {
     })
 }
 
-const MAX_BLOCKED_SECTIONS: usize = 24;
+const MAX_BLOCKED_SECTIONS: usize = 64;
 
 fn blocked_section_semaphore() -> &'static tokio::sync::Semaphore {
     static SEMAPHORE: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();

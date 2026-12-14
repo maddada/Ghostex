@@ -60,7 +60,7 @@ fn main() {
         let workers = std::thread::available_parallelism()
             .map(|count| count.get())
             .unwrap_or(4)
-            .clamp(4, 8);
+            .clamp(4, 16);
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(workers)
             // Long-lived PTY I/O lives on dedicated threads (`terminal_ws.rs`), so this pool only
