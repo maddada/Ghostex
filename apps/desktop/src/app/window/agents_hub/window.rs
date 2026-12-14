@@ -86,9 +86,9 @@ pub(crate) struct AgentsHubModalConfig {
     /// Drawn inside the main window by the rail's Agents Hub takeover rather than in a window of
     /// its own: its shortcuts act only while it has focus, and nothing closes it on a click away.
     pub(crate) embedded: bool,
-    /// The chat box's fill and edge the embedded Hub paints its panes with
+    /// The Settings window's backdrop the embedded Hub paints its panes with
     /// (`HubPalette::embedded_in_main_window`); `None` keeps the dialog palette.
-    pub(crate) chat_panes: Option<(gpui::Rgba, gpui::Rgba)>,
+    pub(crate) backdrop: Option<crate::app::helpers::SettingsBackdrop>,
 }
 
 /// The Agent Sync filter over the agent list.
@@ -265,7 +265,7 @@ impl GpuiAgentsHubModalWindow {
     ) -> Self {
         let hp = HubPalette::resolve(config.palette);
         let hp = if config.embedded {
-            hp.embedded_in_main_window(config.chat_panes)
+            hp.embedded_in_main_window(config.backdrop)
         } else {
             hp
         };

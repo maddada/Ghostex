@@ -55,13 +55,16 @@ impl AutomatePalette {
     pub(crate) fn resolve(glass: bool) -> Self {
         let chat = ChatAppearance::current(&serde_json::Value::Null).on_window_glass(glass);
         let ink: Hsla = rgb(if chat.light { 0x000000 } else { 0xffffff }).into();
+        let settings = crate::app::helpers::SettingsBackdrop::current();
         let (page, card) = if glass {
             (
                 gpui::transparent_black(),
                 ink.opacity(if chat.light { 0.04 } else { 0.05 }),
             )
         } else {
-            (chat.background, chat.card_panel)
+            // Opaque, the cards take the Settings window's panel (CDXC:DesignSystem 2026-12-14 on
+            // `SettingsBackdrop`).
+            (chat.background, settings.card)
         };
         Self {
             font: chat.font.clone(),
@@ -74,7 +77,7 @@ impl AutomatePalette {
                 if glass {
                     ink.opacity(0.08)
                 } else {
-                    chat.border
+                    settings.line
                 },
             ),
             hover: crate::app::helpers::theme_role_or("hover", chat.light, ink.opacity(0.04)),
