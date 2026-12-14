@@ -96,6 +96,7 @@ fn all_startup_migration_markers_present() -> bool {
         paths.sidebar_rail_autopilot_marker_file(),
         paths.sidebar_rail_gbots_marker_file(),
         paths.sidebar_rail_devices_marker_file(),
+        paths.sidebar_rail_remote_screen_marker_file(),
         paths.default_theme_accent_marker_file(),
         paths.see_through_chat_fills_marker_file(),
         paths.theme_setups_split_marker_file(),

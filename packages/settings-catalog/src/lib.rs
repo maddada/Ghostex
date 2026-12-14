@@ -618,6 +618,29 @@ pub fn pin_gbots_on_saved_rail_pins(
     true
 }
 
+/// Pins Remote screen on the rail's saved pins (`sidebarRailPins`), once: right after All
+/// Automations, else after Ask Ghostex AI, else at the end of the top group. Returns whether it
+/// changed anything. The button is CDXC:RemoteScreen 2026-12-14 in gx-core `sidebar_rail.rs`;
+/// unpinning it afterwards sticks.
+pub fn pin_remote_screen_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("remoteScreen")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("allAutomations")
+        .or_else(|| after("mainHub"))
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("remoteScreen".to_string()));
+    true
+}
+
 /// Takes Devices (the rail key `remote`) off saved rail pins once.
 ///
 /// CDXC:RemoteMachines 2026-12-14 DECISION:
