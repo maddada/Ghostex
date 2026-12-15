@@ -1032,12 +1032,19 @@ pub fn session_chat_composer_input(agent: &str, screen: &str) -> Option<SessionC
     .trim()
     .to_string();
     // Cursor's caret inverts the first placeholder character while the rest stays faint.
+    // CDXC:AgentScreenDetection 2026-12-15 WHY: GitHub #1629: after a turn that failed on its
+    // login, Claude Code 2.1.346 shows "Once fixed, resend your message" in its empty input box the
+    // same way (`ESC[7mO ESC[2mnce fixed…`). Read as a draft it could not be cleared, so a message
+    // held until the user signed in again ended Not sent instead of going out.
     let placeholder = (!body.is_empty()
         && body.iter().enumerate().all(|(index, (_, style))| {
             style.faint
                 // Hermes's prompt_toolkit placeholder is italic; editable input inherits the terminal style.
                 || (agent == "hermes-agent" && style.italic)
-                || (agent == "cursor" && index == 0 && style.inverse && body.len() > 1)
+                || (matches!(agent, "cursor" | "claude" | "openclaude")
+                    && index == 0
+                    && style.inverse
+                    && body.len() > 1)
         })
         && !text.to_lowercase().contains("[paste"))
         || (agent == "antigravity" && is_antigravity_mode_hint(&text, &body))

@@ -758,7 +758,31 @@ pub(super) async fn send_session_chat_message_attempt(
                     recovery_status,
                     Some("waiting" | "retrying" | "needsAttention")
                 ));
-        if sign_in_blocked {
+        // CDXC:AgentProviders 2026-12-15 WHY: GitHub #1629: `/login` typed into a signed-out chat
+        // waited behind the sign-in with every other message, so the one thing that fixes the chat
+        // never reached Claude. A Terminal-based Claude signs in from it, the card's own Sign in;
+        // a Native chat can't run it, so it is refused with what to press instead of held.
+        let login_command = text.trim().eq_ignore_ascii_case("/login")
+            && crate::agents::identity::normalize_agent_id(
+                target
+                    .session
+                    .pointer("/runtimeSettings/agentName")
+                    .and_then(Value::as_str),
+            )
+            .as_deref()
+                == Some("claude");
+        if sign_in_blocked && login_command && crate::acp::session_is_acp(&target.session) {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "invalidState",
+                    message: "To sign in, press the sign-in button on the card above the chat box."
+                        .to_string(),
+                },
+            );
+        }
+        if sign_in_blocked && !login_command {
             state
                 .accounts
                 .recovery

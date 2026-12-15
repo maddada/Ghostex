@@ -178,7 +178,19 @@ pub(crate) fn refresh(
     if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT {
         error_at = usage_limit_error_at.or(error_at);
     }
-    let recovered = response_at.filter(|response| *response > error_at.unwrap_or(observed_at));
+    let mut recovered = response_at.filter(|response| *response > error_at.unwrap_or(observed_at));
+    // A Terminal-based Claude on the computer's own login that reads signed in again since its last
+    // sign-in error (the user ran `/login`, or signed in elsewhere on the computer): the error is
+    // old, so the messages waiting behind it go out (CDXC:AgentProviders 2026-12-15 in
+    // session_chat_own_login.rs). A sign-in error recorded after that is the login failing again.
+    if recovered.is_none()
+        && notice.sign_in_error()
+        && !crate::acp::session_is_acp(&row)
+        && crate::session_chat_own_login::runs_default_claude_login(repository, &row)
+    {
+        recovered = crate::session_chat_own_login::claude_signed_in_since()
+            .filter(|since| sign_in_error_at.is_none_or(|error| error < *since));
+    }
     if let Ok(mut entries) = cleared().lock() {
         if let Some(response_at) = recovered {
             entries.insert(

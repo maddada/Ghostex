@@ -1025,7 +1025,16 @@ impl SessionChatQueueRuntime {
         if let Some(notice) = (self.notice_reader)(project_id, session_id) {
             if crate::accounts::recovery::holds_queue(repository, &session, &notice) {
                 self.reset_gate(key);
-                return hold(head, WaitReason::AccountRecovery);
+                // A chat on the computer's own login has no account to recover: it waits for the
+                // sign-in (CDXC:AgentProviders 2026-12-15 in session_chat_own_login.rs).
+                let reason = if notice.sign_in_error()
+                    && crate::session_chat_own_login::uses_own_claude_login(repository, &session)
+                {
+                    WaitReason::MissingLogin
+                } else {
+                    WaitReason::AccountRecovery
+                };
+                return hold(head, reason);
             }
             // An agent that could not start on an account without a saved login: the row waits
             // behind the card and goes out once the user's fix starts the agent (CDXC:SessionChat

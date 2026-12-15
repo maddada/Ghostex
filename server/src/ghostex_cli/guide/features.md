@@ -4876,6 +4876,15 @@ fails, or the browser stays open for 15 minutes, the card says **Sign-in didn't
 finish** with **Try again**. A Terminal-based chat showing Antigravity's own
 sign-in menu gets **Sign in** too, which picks the browser sign-in in that
 menu; Codex's sign-in menu is answered in Terminal view.
+A message you send while the chat is signed out is kept, not lost: it shows in
+the chat with **Not signed in** ("Sends once you're signed in") and goes out
+by itself once the agent is signed in again (on a saved account, once the
+account is ready). Typing `/login` in a Terminal-based Claude chat goes
+straight to Claude and starts its sign-in; in a Native chat, use the card's
+sign-in button instead. To find a message you sent earlier in a chat, click
+the empty chat box and press the Up arrow (on the computer you sent it from;
+it brings back messages that never reached the agent too), or open the
+History pill above the chat box for the messages the agent received.
 Reconnecting a Codex account works while that account's sessions keep running.
 When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
