@@ -43,6 +43,72 @@ pub(crate) struct Checks {
     connect_from: Option<String>,
     pair: Option<(String, String)>,
     scroll: gpui::ScrollHandle,
+    /// Opening Devices reads the saved computers first, then checks them quietly.
+    quiet_followup: bool,
+    /// The last finished check found a failure (opens the details once when one appears).
+    trouble: bool,
+}
+
+/// The message a computer sends while another check is still running there: not a failure.
+const BUSY_ELSEWHERE: &str = "Checks already running. Try again shortly.";
+
+/// Computers whose last check failed or that sent no report, by name.
+fn failures(c: &Checks) -> Vec<String> {
+    let mut names = Vec::new();
+    for (label, report) in &c.reports {
+        match report {
+            Err(reason) if reason != BUSY_ELSEWHERE => names.push(label.clone()),
+            Ok(data) if data["checked"] == true => {
+                for row in rows(data).iter().filter(|r| r["state"] == "failed") {
+                    names.push(device_name(row).to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    names.retain(|name| seen.insert(name.clone()));
+    names
+}
+
+/// The first failing computer, as the selection key the graph and details use.
+fn first_failure(c: &Checks) -> Option<String> {
+    for (i, (_, report)) in c.reports.iter().enumerate() {
+        let Ok(data) = report else { continue };
+        if data["checked"] != true {
+            continue;
+        }
+        for (n, row) in rows(data).iter().enumerate() {
+            if row["state"] != "failed" {
+                continue;
+            }
+            if n == 0 {
+                return Some(format!("local:{i}"));
+            }
+            if saved_machine(row) {
+                return Some(format!("{i}:{}", text(row, "id")));
+            }
+        }
+    }
+    None
+}
+
+impl Checks {
+    /// After a check: a failure opens its evidence, and a new one selects its computer.
+    fn note_failures(&mut self) {
+        let trouble = !failures(self).is_empty();
+        self.details = trouble;
+        if trouble
+            && !self.trouble
+            && self.pair.is_none()
+            && !self.all
+            && self.connect_from.is_none()
+            && let Some(key) = first_failure(self)
+        {
+            self.expanded = Some(key);
+        }
+        self.trouble = trouble;
+    }
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -228,6 +294,7 @@ impl GhostexGpuiApp {
                     if let Some(report) = reports.into_iter().next() {
                         checks.reports[i] = report;
                     }
+                    checks.note_failures();
                     cx.notify();
                     return;
                 }
@@ -237,6 +304,10 @@ impl GhostexGpuiApp {
                 // still applies until the replacement actually arrives.
                 checks.displayed_generation = generation;
                 checks.reports = reports;
+                checks.note_failures();
+                if std::mem::take(&mut checks.quiet_followup) {
+                    app.request_device_checks(true, cx);
+                }
                 cx.notify();
             });
             if run {
@@ -246,6 +317,11 @@ impl GhostexGpuiApp {
                 let _ = this.update(cx, |app, cx| {
                     let checks = &mut app.native_sidebar.checks;
                     if checks.displayed_generation == generation {
+                        // While nothing has failed the page never asks for a recheck: it checks again by itself.
+                        if checks.open && !checks.trouble {
+                            app.request_device_checks(true, cx);
+                            return;
+                        }
                         checks.stale = true;
                         cx.notify();
                     }
@@ -311,18 +387,21 @@ impl GhostexGpuiApp {
         let expired = locals
             .iter()
             .any(|(_, _, r)| r["checked"] == true && expired_report(r));
+        let failing = failures(checks);
+        let trouble = !failing.is_empty();
         // One status line under the title replaces the separate status card.
-        // CDXC:RemoteMachines 2026-12-14 DECISION: User, on the "Check all to compare saved directions. No agent starts." line under Devices: "i don't need this". Before any check the title stands alone.
-        let status = if checks.busy {
-            Some("Checking connections…")
-        } else if checks.stale || expired {
-            Some("Stale checks. Recheck before reviewing connections.")
-        } else if !checked {
+        // CDXC:RemoteMachines 2026-12-14 DECISION: User, on the "Check all to compare saved directions. No agent starts." line under Devices: "i don't need this". Before any check the title stands alone. Since Q1625 (2026-12-15) the line, like Check all, shows only while a connection has failed.
+        let status = if !trouble {
             None
-        } else if !messages.is_empty() {
-            Some("Some reports are incomplete. Reconnect or update those computers, then recheck.")
+        } else if checks.busy {
+            Some("Checking connections…".to_owned())
+        } else if checks.stale || expired {
+            Some("Stale checks. Recheck before reviewing connections.".to_owned())
         } else {
-            Some("Select a computer to manage it. Drag one onto another to connect them.")
+            Some(format!(
+                "Connection problem: {}. The details are below. Fix it, then recheck.",
+                failing.join(", ")
+            ))
         };
         let actions = h_flex()
             .flex_none()
@@ -356,27 +435,29 @@ impl GhostexGpuiApp {
                     )
                 })),
             )
-            .child(
-                button(
-                    if checks.busy {
-                        "Checking…"
-                    } else if checked {
-                        "Recheck all"
-                    } else {
-                        "Check all"
-                    },
-                    0,
-                    Look::Primary,
-                    Some("titlebar/refresh.svg"),
+            .when(trouble, |actions| {
+                actions.child(
+                    button(
+                        if checks.busy {
+                            "Checking…"
+                        } else if checked {
+                            "Recheck all"
+                        } else {
+                            "Check all"
+                        },
+                        0,
+                        Look::Primary,
+                        Some("titlebar/refresh.svg"),
+                    )
+                    .aria_label("Check all")
+                    .when(!checks.busy && checks.running.is_none(), |v| {
+                        v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
+                    })
+                    .when(checks.busy || checks.running.is_some(), |v| {
+                        v.opacity(0.6).cursor_default()
+                    }),
                 )
-                .aria_label("Check all")
-                .when(!checks.busy && checks.running.is_none(), |v| {
-                    v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
-                })
-                .when(checks.busy || checks.running.is_some(), |v| {
-                    v.opacity(0.6).cursor_default()
-                }),
-            )
+            })
             .into_any_element();
         let header = controls::top_bar(
             controls::Back::None,
@@ -406,26 +487,6 @@ impl GhostexGpuiApp {
         {
             body = body.child(note(MESH_KEY.replace('\n', " ")))
         }
-        if checked && !checks.busy && !checks.stale {
-            let pcs = computers(checks);
-            let unknown = pcs
-                .iter()
-                .skip(1)
-                .filter(|p| report(checks, &p.id).is_none())
-                .map(|p| p.name.as_str())
-                .collect::<Vec<_>>();
-            if !unknown.is_empty() {
-                let next = if cfg!(ghostex_web) {
-                    "Open Devices in the desktop app or on a paired phone to check both directions."
-                } else {
-                    "Reconnect or update Ghostex there and recheck."
-                };
-                body = body.child(note(format!(
-                    "No current report from {}. {next}",
-                    unknown.join(", ")
-                )));
-            }
-        }
         let mut caption = None;
         if !locals.is_empty() {
             let (graph, route) = network(&edges, checks, self, cx);
@@ -434,7 +495,7 @@ impl GhostexGpuiApp {
         }
         body = body.child(self.graph_tools(checks, cx));
         body = body.child(self.mesh_panel(checks, caption, cx));
-        if !locals.is_empty() || !messages.is_empty() {
+        if trouble {
             body = body.child(
                 h_flex().child(
                     button(
@@ -460,7 +521,7 @@ impl GhostexGpuiApp {
                 ),
             );
         }
-        if checks.details {
+        if trouble && checks.details {
             let pc = computers(checks);
             let mut selected = Vec::new();
             if let Some((a, b)) = &checks.pair {
@@ -1022,6 +1083,8 @@ impl GhostexGpuiApp {
         if !self.native_sidebar.checks.open {
             self.native_sidebar.checks.open = true;
             self.native_sidebar.checks.legend_focus = Some(cx.focus_handle().tab_stop(true));
+            // CDXC:RemoteMachines 2026-12-15 DECISION: the user picked "Hide checks until something is wrong" (Q1625): Devices shows the computers and their settings, checks them quietly when it opens, and shows Check all and the evidence only when a connection fails. The saved computers are read first so the graph draws at once.
+            self.native_sidebar.checks.quiet_followup = true;
             self.request_device_checks(false, cx);
         }
         self.notify_native_sidebar(cx);

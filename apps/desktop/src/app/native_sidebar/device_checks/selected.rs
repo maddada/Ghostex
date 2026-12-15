@@ -170,7 +170,7 @@ impl GhostexGpuiApp {
                         }
                     })));
                 } else if c.handoff {
-                    panel = panel.child(muted(format!("On {}, open Settings → Devices → Check all. Select One-way · {} → {}, then Connect both ways. Or select that pair under Settings → Connection on a phone paired to both. Approve the return on {}.",from.name,from.name,to.name,from.name)));
+                    panel = panel.child(muted(format!("On {}, open Settings → Devices. Select One-way · {} → {}, then Connect both ways. Or select that pair under Settings → Connection on a phone paired to both. Approve the return on {}.",from.name,from.name,to.name,from.name)));
                 } else {
                     panel = panel.child(muted(format!("Continue on {} or a phone paired to both. This viewer can’t authorize that direction.",from.name)));
                     line = line.child(
@@ -183,7 +183,7 @@ impl GhostexGpuiApp {
                     );
                 }
             } else if state == PairState::Unknown {
-                panel = panel.child(muted("Check all for fresh reports. Reconnect or update Ghostex on any computer without a report. Missing information never authorizes pairing."));
+                panel = panel.child(muted("Reconnect or update Ghostex on any computer without a report. Missing information never authorizes pairing."));
             } else if state == PairState::Missing {
                 panel = panel.child(muted(format!("Neither direction is saved. On a phone paired to both, open Settings → Connection and select {} and {}.",from.name,to.name)));
             } else {
@@ -280,7 +280,7 @@ impl GhostexGpuiApp {
                 }
             })
             .unwrap_or("titlebar/device-desktop.svg");
-        // CDXC:RemoteMachines 2026-12-13 DECISION: the selected computer's card reads as one unit (user: "this area is very ugly and disorganized"): its name and state, one line of advice, then its actions with the main one filled and removal set apart. Add computer and Check all sit in the top bar, and missing connections under the graph.
+        // CDXC:RemoteMachines 2026-12-13 DECISION: the selected computer's card reads as one unit (user: "this area is very ugly and disorganized"): its name and state, one line of advice, then its actions with the main one filled and removal set apart. Add computer and Check all sit in the top bar (Check all only while a connection has failed, Q1625 2026-12-15), and missing connections under the graph.
         panel = panel.child(
             h_flex()
                 .gap(px(12.))
@@ -350,7 +350,7 @@ impl GhostexGpuiApp {
             match row.and_then(|r| r["state"].as_str()) {
                 _ if row.is_none() => "Check the saved entry before connecting.",
                 Some("failed") => {
-                    "The last check failed. Check power and network access, then retry with Check all."
+                    "The last check failed. Check power and network access, then recheck."
                 }
                 Some("off") => "Check the computer’s switch in Saved computers before retrying.",
                 _ if report(c, &id).is_none() => {
@@ -359,7 +359,7 @@ impl GhostexGpuiApp {
                 Some("live") => {
                     "The channel is live. No agent was started by the connection check."
                 }
-                _ => "Run Check all to test the saved connection.",
+                _ => "Not checked yet. Devices checks it each time it opens.",
             }
         };
         panel = panel.child(muted(hint));
