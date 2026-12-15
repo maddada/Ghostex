@@ -123,6 +123,37 @@ pub(super) enum RemoteFold {
     Advanced,
 }
 
+/// The Devices tabs (`device_checks/controls.rs` TABS keys) a Settings search matches, in tab
+/// order; `None` while nothing is searched. The Relay row is listed under Easy Connect but lives in
+/// Advanced, so it matches Advanced too, as the page draws it.
+pub(crate) fn search_tab_keys(store: &SettingsStore) -> Option<Vec<&'static str>> {
+    if !store.is_searching() {
+        return None;
+    }
+    let search = store.tab_search(SettingsTabId::Remote);
+    if !search.has_matches() {
+        return Some(Vec::new());
+    }
+    let shows = |anchor: &str| should_show_section(&search.section(anchor), None);
+    let relay = search
+        .section("easyConnect")
+        .visible_keys
+        .contains("easyConnectRelay");
+    Some(
+        [
+            "easyConnect",
+            "remoteMachines",
+            "currentMachine",
+            "tailscale",
+            "remoteScreen",
+            "remoteAdvanced",
+        ]
+        .into_iter()
+        .filter(|key| shows(key) || (*key == "remoteAdvanced" && relay))
+        .collect(),
+    )
+}
+
 impl RemoteFold {
     const ALL: [Self; 4] = [
         Self::ThisComputer,
@@ -1217,6 +1248,9 @@ impl Render for RemoteTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_deep_links(window, cx);
         let t = self.tokens(cx);
+        // Matches on several tabs: each block under its tab's name (CDXC:RemoteMachines 2026-12-15
+        // in native_sidebar/device_checks/controls.rs).
+        let tab_names = search_tab_keys(self.store.read(cx)).is_some_and(|keys| keys.len() > 1);
         let (search, searching, matching) = {
             let store = self.store.read(cx);
             let matching: Vec<SettingsTabId> = if store.is_searching() {
@@ -1263,6 +1297,9 @@ impl Render for RemoteTab {
                         layout.child(pair_again::pair_again_line(&t, self.pair_again_waiting, cx));
                 }
                 if (full || selected == "easyConnect") && (!searching || shows("easyConnect")) {
+                    if tab_names {
+                        layout = layout.child(search_tab_name("Pairing & access"));
+                    }
                     layout = layout.child(if rpc {
                         reach::reach_card(self, &t, rpc, cx)
                     } else {
@@ -1284,6 +1321,9 @@ impl Render for RemoteTab {
                 {
                     if cfg!(ghostex_web) {
                         layout=layout.child(div().child("Saved connections belong to the desktop host. Add, edit or remove them there under Settings → Devices → Saved computers."));
+                    }
+                    if tab_names {
+                        layout = layout.child(search_tab_name("Saved computers"));
                     }
                     let card = machines::machines_section(self, &t, window, cx);
                     layout = layout.child(
@@ -1374,6 +1414,18 @@ impl Render for RemoteTab {
             ))
             .children(overlays)
     }
+}
+
+/// A Devices tab's name over the search results that belong to it.
+fn search_tab_name(name: &'static str) -> gpui::AnyElement {
+    div()
+        .px(px(4.))
+        .mb(px(-8.))
+        .text_size(px(12.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .opacity(0.65)
+        .child(name)
+        .into_any_element()
 }
 
 /// `.settings-management-layout { gap: 16px }`.
