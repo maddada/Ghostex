@@ -31,12 +31,14 @@ struct SideChatScanStamp {
     presentation_rev_gen: u64,
     has_working_side_chat: bool,
     has_provisional_title: bool,
+    next_snooze_deadline_ms: Option<i64>,
 }
 
 struct SideChatScan {
     by_parent: HashMap<SessionKey, Vec<Value>>,
     parents: HashMap<SessionKey, Value>,
     has_provisional_title: bool,
+    next_snooze_deadline_ms: Option<i64>,
 }
 
 fn cache() -> &'static Mutex<Cache> {
@@ -84,6 +86,7 @@ fn side_chats_by_parent(
     let mut parents: HashMap<SessionKey, Value> = HashMap::new();
     let mut parent_titles: HashMap<SessionKey, (String, bool)> = HashMap::new();
     let mut has_provisional_title = false;
+    let mut next_snooze_deadline_ms: Option<i64> = None;
     // The partial `idx_sessions_side_chats` (migration 0064) serves this only while its `WHERE`
     // matches this one word for word; without it every tick reads every session's JSON.
     let mut statement = db
@@ -131,6 +134,13 @@ fn side_chats_by_parent(
         {
             has_provisional_title = true;
         }
+        if let Some(deadline) = crate::session_chat_open_questions::next_question_snooze_deadline_ms(
+            &session,
+            scan_now_ms,
+        ) {
+            next_snooze_deadline_ms =
+                Some(next_snooze_deadline_ms.map_or(deadline, |current| current.min(deadline)));
+        }
         if let Some(session_id) = session.get("sessionId").and_then(Value::as_str) {
             parents.insert(
                 (project_id.to_string(), session_id.to_string()),
@@ -146,6 +156,7 @@ fn side_chats_by_parent(
         by_parent,
         parents,
         has_provisional_title,
+        next_snooze_deadline_ms,
     })
 }
 
@@ -164,6 +175,7 @@ pub(crate) fn refresh_side_chat_panels(
     let db_stamp = db_path
         .as_deref()
         .map(crate::presentation::DbFileStamp::read);
+    let now_ms = crate::presentation::now_ms();
     if let (Some(db_path), Some(db_stamp), true) =
         (db_path.as_deref(), db_stamp.as_ref(), db.is_autocommit())
     {
@@ -171,6 +183,9 @@ pub(crate) fn refresh_side_chat_panels(
             if let Some(last) = cache.last_scan.as_ref() {
                 if !last.has_working_side_chat
                     && !last.has_provisional_title
+                    && last
+                        .next_snooze_deadline_ms
+                        .is_none_or(|deadline| now_ms < deadline)
                     && last.db_path == db_path
                     && &last.db_stamp == db_stamp
                     && last.sessions_write_gen == sessions_write_gen
@@ -185,6 +200,7 @@ pub(crate) fn refresh_side_chat_panels(
         by_parent: built,
         parents,
         has_provisional_title,
+        next_snooze_deadline_ms,
     }) = side_chats_by_parent(db, repository)
     else {
         return Vec::new();
@@ -204,6 +220,7 @@ pub(crate) fn refresh_side_chat_panels(
             presentation_rev_gen,
             has_working_side_chat,
             has_provisional_title,
+            next_snooze_deadline_ms,
         });
     } else {
         cache.last_scan = None;

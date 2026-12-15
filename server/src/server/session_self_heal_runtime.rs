@@ -33,7 +33,7 @@ struct SelfHealTickCache {
     running_index_stamp: (i64, Option<String>),
     candidates: Vec<CachedHealCandidate>,
     by_key: HashMap<SessionKey, usize>,
-    pending_gave_up: Vec<(SessionKey, GiveUpReason)>,
+    pending_gave_up: HashMap<SessionKey, (i64, GiveUpReason)>,
     had_active_heal_notice: bool,
     initialized: bool,
 }
@@ -51,7 +51,7 @@ impl SelfHealTickCache {
             running_index_stamp: (0, None),
             candidates: Vec::new(),
             by_key: HashMap::new(),
-            pending_gave_up: Vec::new(),
+            pending_gave_up: HashMap::new(),
             had_active_heal_notice: false,
             initialized: false,
         }
@@ -712,18 +712,25 @@ fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
     };
 
     let outcome = heal::observe(sightings, now);
-    cache.pending_gave_up.extend(outcome.gave_up);
+    let gave_up_now = heal::gave_up_sessions();
+    for (key, reason) in outcome.gave_up {
+        cache.pending_gave_up.insert(key, (now, reason));
+    }
+    // Discard any deferred give-up whose episode ended (e.g. session recovered or left `running`)
+    // or was superseded by a newer give-up episode before SQLite became available.
+    cache
+        .pending_gave_up
+        .retain(|key, (gave_up_at, _)| gave_up_now.get(key) == Some(gave_up_at));
     if !cache.pending_gave_up.is_empty() {
         if db.is_none() {
             db = open_gxserver_database(&state.paths).ok();
         }
         if let Some(conn) = db.as_ref() {
-            for (key, reason) in std::mem::take(&mut cache.pending_gave_up) {
+            for (key, (_, reason)) in std::mem::take(&mut cache.pending_gave_up) {
                 gave_up(state, conn, &key, &reason);
             }
         }
     }
-    let gave_up_now = heal::gave_up_sessions();
     if !gave_up_now.is_empty() || cache.had_active_heal_notice {
         if !gave_up_now.is_empty() {
             cache.had_active_heal_notice = true;

@@ -87,6 +87,7 @@ pub struct TickSessionCache<'a> {
     sessions_write_gen: u64,
     presentation_rev_gen: u64,
     db_unchanged: bool,
+    dirty_since_baseline: bool,
     tick_seq: u64,
     /// Per-tick memoized lookups so a key is checked in SQLite at most once per tick.
     tick_memo: HashMap<SessionKey, SessionLookup>,
@@ -144,6 +145,7 @@ impl<'a> TickSessionCache<'a> {
             sessions_write_gen,
             presentation_rev_gen,
             db_unchanged,
+            dirty_since_baseline: false,
             tick_seq,
             tick_memo: HashMap::new(),
             persistent,
@@ -303,11 +305,51 @@ impl<'a> TickSessionCache<'a> {
         lookup
     }
 
+    /// Revalidates this tick's memoized observations against a newer database baseline (for
+    /// example, right before rebuilding coordinator panels at the end of a supervisor tick).
+    ///
+    /// Returns `true` when the cache was already observed against the exact same baseline and no
+    /// in-tick invalidation happened. Otherwise clears `tick_memo`, marks every persistent entry
+    /// unverified (while retaining its `(hash, Arc<Value>)` for raw-column hash reuse), updates
+    /// the baseline stamps when persistent, and returns `false`.
+    pub(crate) fn revalidate_for_stamps(
+        &mut self,
+        db_path: Option<&str>,
+        db_stamp: Option<&DbFileStamp>,
+        sessions_write_gen: u64,
+        presentation_rev_gen: u64,
+    ) -> bool {
+        if self.can_persist
+            && !self.dirty_since_baseline
+            && db_path == Some(self.db_path.as_str())
+            && db_stamp == Some(&self.db_stamp)
+            && self.sessions_write_gen == sessions_write_gen
+            && self.presentation_rev_gen == presentation_rev_gen
+        {
+            return true;
+        }
+        self.tick_memo.clear();
+        self.db_unchanged = false;
+        for entry in self.persistent.values_mut() {
+            entry.verified_at_baseline = false;
+        }
+        if self.can_persist && db_path == Some(self.db_path.as_str()) {
+            if let Some(stamp) = db_stamp {
+                self.db_stamp = stamp.clone();
+            }
+            self.sessions_write_gen = sessions_write_gen;
+            self.presentation_rev_gen = presentation_rev_gen;
+            self.dirty_since_baseline = false;
+        }
+        false
+    }
+
     /// Invalidates one key after an in-tick write so subsequent steps in the same tick re-read it.
     pub fn invalidate(&mut self, key: &SessionKey) {
         self.tick_memo.remove(key);
         self.persistent.remove(key);
         self.db_unchanged = false;
+        self.dirty_since_baseline = true;
         for entry in self.persistent.values_mut() {
             entry.verified_at_baseline = false;
         }
@@ -318,6 +360,7 @@ impl<'a> TickSessionCache<'a> {
         self.tick_memo.clear();
         self.persistent.clear();
         self.db_unchanged = false;
+        self.dirty_since_baseline = true;
     }
 }
 

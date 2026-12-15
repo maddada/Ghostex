@@ -123,10 +123,20 @@ pub(crate) fn read_fleet(
     session: &serde_json::Value,
     screen: Option<&str>,
 ) -> anyhow::Result<Option<crate::session_chat_agent_fleet::SessionChatAgentFleet>> {
+    read_fleet_with_observation(
+        session,
+        crate::session_chat_fleet_progress::ScreenObservation::Observed(screen),
+    )
+}
+
+fn read_fleet_with_observation(
+    session: &serde_json::Value,
+    observation: crate::session_chat_fleet_progress::ScreenObservation<'_>,
+) -> anyhow::Result<Option<crate::session_chat_agent_fleet::SessionChatAgentFleet>> {
     // The display agent keeps `omp`, which the transcript agent folds into Pi.
     match session_chat_option_agent(session_chat_display_agent_for_session(session).as_deref()) {
         Some(SessionChatOptionAgent::Claude) => {
-            crate::session_chat_claude_fleet::read_claude_fleet(session, screen)
+            crate::session_chat_claude_fleet::read_claude_fleet(session, observation)
         }
         Some(SessionChatOptionAgent::Codex) => {
             crate::session_chat_codex_fleet::read_codex_fleet(session)
@@ -371,16 +381,38 @@ fn refresh_fleet_status(
         if stopping() {
             return;
         }
-        let fleet = read_fleet(
-            session,
-            capture.as_ref().map(|capture| capture.text.as_str()),
-        )
-        .unwrap_or_else(|_| {
-            state
-                .session_chat_option_cache
-                .lock()
-                .ok()
-                .and_then(|cache| cache.get(&key).and_then(|entry| entry.value.fleet.clone()))
+        let previous_fleet =
+            if option_agent == Some(SessionChatOptionAgent::Claude) && capture.is_none() {
+                state
+                    .session_chat_option_cache
+                    .lock()
+                    .ok()
+                    .and_then(|cache| cache.get(&key).and_then(|entry| entry.value.fleet.clone()))
+            } else {
+                None
+            };
+        let screen_observation = match capture.as_ref() {
+            Some(capture) => crate::session_chat_fleet_progress::ScreenObservation::Observed(Some(
+                capture.text.as_str(),
+            )),
+            None if option_agent == Some(SessionChatOptionAgent::Claude) => {
+                crate::session_chat_fleet_progress::ScreenObservation::Skipped {
+                    previous: previous_fleet.as_ref().map(|fleet| fleet.agents.as_slice()),
+                }
+            }
+            None => crate::session_chat_fleet_progress::ScreenObservation::Observed(None),
+        };
+        let fleet = read_fleet_with_observation(session, screen_observation).unwrap_or_else(|_| {
+            previous_fleet
+                .or_else(|| {
+                    state
+                        .session_chat_option_cache
+                        .lock()
+                        .ok()
+                        .and_then(|cache| {
+                            cache.get(&key).and_then(|entry| entry.value.fleet.clone())
+                        })
+                })
                 .map(|fleet| fleet.unavailable())
         });
         if stopping() {

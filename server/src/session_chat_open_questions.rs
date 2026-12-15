@@ -400,6 +400,23 @@ pub(crate) fn later_ids(session: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Earliest future snooze expiry (`LATER_UNTIL_KEY`, epoch ms) among `LATER_KEY` ids that can
+/// still change [`later_ids`] (and thus [`open_question_count`]) without a database write.
+pub(crate) fn next_question_snooze_deadline_ms(session: &Value, now_ms: i64) -> Option<i64> {
+    let later = session
+        .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
+        .and_then(Value::as_array)?;
+    let until = session
+        .pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"))
+        .and_then(Value::as_object)?;
+    later
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|id| until.get(id).and_then(Value::as_i64))
+        .filter(|&at| at > now_ms)
+        .min()
+}
+
 /// The forms and pages this session's user removed without answering, as last recorded.
 pub(crate) fn removed_ids(session: &Value) -> Vec<String> {
     session

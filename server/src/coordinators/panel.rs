@@ -1135,6 +1135,7 @@ struct PanelTickSkipState {
     dirty_gen: u64,
     threads_write_gen: u64,
     sessions_write_gen: u64,
+    presentation_rev_gen: u64,
     rollout_gen: u64,
     remote_thread_stamp: (i64, Option<String>),
     next_expiry: std::time::Instant,
@@ -1203,6 +1204,8 @@ pub fn refresh_coordinator_panels_tick_with_sessions(
             let dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
             let threads_write_gen = coordinator_threads_write_generation();
             let sessions_write_gen = crate::domain::sessions_write_generation();
+            let presentation_rev_gen =
+                crate::presentation::presentation_revision_write_generation();
             let rollout_gen = super::v2_rollout::rollout_write_generation();
             if let Ok(log) = rebuild_log().lock() {
                 if let Some(skip) = log.skip_state.as_ref() {
@@ -1213,6 +1216,7 @@ pub fn refresh_coordinator_panels_tick_with_sessions(
                         && skip.dirty_gen == dirty_gen
                         && skip.threads_write_gen == threads_write_gen
                         && skip.sessions_write_gen == sessions_write_gen
+                        && skip.presentation_rev_gen == presentation_rev_gen
                         && skip.rollout_gen == rollout_gen
                     {
                         if skip.db_stamp == db_stamp {
@@ -1288,21 +1292,35 @@ fn refresh_coordinator_panels_inner(
         .path()
         .filter(|path| !path.is_empty())
         .map(str::to_string);
-    let pre_db_stamp = pre_db_path
-        .as_deref()
-        .map(crate::presentation::DbFileStamp::read);
-    let pre_rev = crate::presentation::read_presentation_revision(db).unwrap_or(-1);
     let pre_work_gen = super::work::work_items_write_generation();
     let pre_live_gen = super::live::live_generation();
     let pre_dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
     let pre_threads_active = super::records::coordinator_threads_active_writers();
     let pre_threads_write_gen = coordinator_threads_write_generation();
     let pre_sessions_write_gen = crate::domain::sessions_write_generation();
+    let pre_presentation_rev_gen = crate::presentation::presentation_revision_write_generation();
     let pre_rollout_gen = super::v2_rollout::rollout_write_generation();
+    let pre_db_stamp = pre_db_path
+        .as_deref()
+        .map(crate::presentation::DbFileStamp::read);
+    let pre_rev = crate::presentation::read_presentation_revision(db).unwrap_or(-1);
     let pre_remote_stamp = read_remote_thread_stamp(db);
+    // Ensure shared tick observations match the panel baseline before rebuilding so a concurrent
+    // write (e.g. background title sync between earlier tick steps and panel rebuild) is never
+    // masked by an earlier memoized session under newer skip stamps.
+    let baseline_matches = sessions.revalidate_for_stamps(
+        pre_db_path.as_deref(),
+        pre_db_stamp.as_ref(),
+        pre_sessions_write_gen,
+        pre_presentation_rev_gen,
+    );
+    let coordinators = if baseline_matches { coordinators } else { None };
     let (changed, next_expiry) = rebuild_coordinator_panels(db, repository, coordinators, sessions);
     log.skip_state = next_expiry.and_then(|expiry| {
-        if pre_threads_active != 0 || super::records::coordinator_threads_active_writers() != 0 {
+        if !db.is_autocommit()
+            || pre_threads_active != 0
+            || super::records::coordinator_threads_active_writers() != 0
+        {
             return None;
         }
         let db_path = pre_db_path?;
@@ -1316,6 +1334,7 @@ fn refresh_coordinator_panels_inner(
             dirty_gen: pre_dirty_gen,
             threads_write_gen: pre_threads_write_gen,
             sessions_write_gen: pre_sessions_write_gen,
+            presentation_rev_gen: pre_presentation_rev_gen,
             rollout_gen: pre_rollout_gen,
             remote_thread_stamp: pre_remote_stamp,
             next_expiry: expiry,

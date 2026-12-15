@@ -53,12 +53,58 @@ fn progress(line: &str) -> Option<Progress<'_>> {
     None
 }
 
+/// How the terminal screen was sampled for Claude's footer reconciliation.
+pub(crate) enum ScreenObservation<'a> {
+    /// A terminal screen was captured (`Some`) or the session has no terminal screen (`None`,
+    /// e.g. Native/ACP).
+    Observed(Option<&'a str>),
+    /// Screen capture was skipped or unavailable (e.g. idle capture backoff); preserve previously
+    /// visible screen-derived idle children that still belong to the current Claude process until
+    /// a later capture supplies evidence.
+    Skipped {
+        previous: Option<&'a [SessionChatSubAgent]>,
+    },
+}
+
 /// CDXC:SessionStatus 2026-09-10 DECISION:
 /// User: Claude subagents listed at the bottom of the terminal should also appear in the chat Subagents card.
 pub(crate) fn reconcile(
     mut children: Vec<ClaudeChild>,
-    screen: Option<&str>,
+    observation: ScreenObservation<'_>,
 ) -> Vec<SessionChatSubAgent> {
+    let screen = match observation {
+        ScreenObservation::Observed(screen) => screen,
+        ScreenObservation::Skipped { previous } => {
+            let previous = previous.unwrap_or(&[]);
+            return children
+                .into_iter()
+                .filter_map(|mut child| {
+                    if child.agent.working || child.resident {
+                        return Some(child.agent);
+                    }
+                    // Only idle, non-resident (`!working && !done`) children in the cached roster
+                    // were kept visible by a prior screen footer row; preserve them and their
+                    // screen-derived footer fields until the next real capture.
+                    let prev = previous.iter().find(|prev| {
+                        !prev.working
+                            && !prev.done
+                            && child.agent.id.is_some()
+                            && prev.id == child.agent.id
+                    })?;
+                    if let Some(task) = prev.task.as_ref().filter(|task| !task.is_empty()) {
+                        child.agent.task = Some(task.clone());
+                    }
+                    if prev.elapsed_seconds.is_some() {
+                        child.agent.elapsed_seconds = prev.elapsed_seconds;
+                    }
+                    if prev.tokens.is_some() {
+                        child.agent.tokens = prev.tokens.clone();
+                    }
+                    Some(child.agent)
+                })
+                .collect();
+        }
+    };
     let lines = normalized_screen_lines(screen.unwrap_or_default());
     let rows: Vec<_> = agent_fleet_block_start(&lines)
         .into_iter()
