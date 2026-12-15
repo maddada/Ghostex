@@ -8,6 +8,92 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/maddada/Ghostex/releases</link>
         <description>Sparkle appcast for Ghostex macOS releases.</description>
         <item>
+            <title>13.5.0</title>
+            <pubDate>Tue, 15 Dec 2026 06:17:08 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.5.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>130500</sparkle:version>
+            <sparkle:shortVersionString>13.5.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Ghostex 13.5.0
+
+## 13.5.0 - 2026-12-15
+
+**Ghostex 13.5.0 is out.** A faster and lighter Ghostex, projects with several folders, your computers and phones in one Settings > Devices page, Manual accounts that keep their chats, a Background model you pick yourself, and a Catch up that goes through your whole Inbox.
+
+### ⚡ Faster and lighter
+
+- **Ghostex uses less CPU and memory**, starts sooner and does less in the background while idle, most of all with many projects and chats.
+- **Chats on connected computers open faster.** They show what you saw last straight away, and links to other computers send less data and answer sooner.
+- **Windows: Ghostex starts faster**, and the prompt editor starts only when you use it and stops when idle.
+- **Linux: Ghostex uses less memory.**
+- **Several Ghostex windows no longer trip over each other's remote connections.**
+
+### 🌐 Devices and remote computers
+
+- **Your computers and phones live in Settings > Devices.** It opens on the map of every connection, with pairing, saved computers, Tailscale and screen sharing in tabs beside it. The rail item is now called Devices and sits in the rail's ⋯ list.
+- **A Remote screen button on the sidebar rail** lists the computers whose screen you can open, turns it on for the ones that are off, and has a Configure row. It shows while another computer is saved.
+- **Click the computer tile you're on in Remote screen** for its card, with Open screen first.
+- **Searching Settings for a Devices setting opens its tab and flashes the row.**
+- **A connection's details read as one sentence** with what to do, and Show the 4 checks lists each step only when you want it. Devices checks quietly and shows Check all and the evidence only when a connection fails.
+- **Boosts and the `*` picker work in chats on connected computers**, also when the chat opened before the computer answered.
+
+### 👤 Accounts
+
+- **Manual (flexible) and Manual (rigid)** replace Only when I pick it in Settings > Accounts > Use this account. Flexible is never picked by itself and its chats move on at a limit. Rigid keeps its chats: they wait for the reset or show a card, and a coordinator on it starts its threads on it too.
+- **Turning an account off stays on that computer.** Settings sync no longer turns it off, or moves chats off it, on your other computers.
+- **The usage pop-up's computers area is one dropdown bar** that says where the account is signed out and lists each computer with Sign in and its settings.
+- **Claude limit resets that only cover Fable say so**, in Settings > Accounts, the usage pop-up, Usage > Limits and `ghostex accounts`.
+
+### 💬 Chat
+
+- **Pick the Background model on its own page**, Settings > Background model, on the computer and the phone. Choose Automatic, Off, or any agent, model and effort. It names chats and writes commit messages, Catch Me Up and the other small background jobs.
+- **A signed-out Claude chat says why your messages wait** ("Not signed in. Sends once you're signed in.") and sends them after you sign in.
+- **A failed Codex model change no longer holds your next messages.** They go to the model the agent runs now, and the red dot stays until you pick a model again.
+- **A chat you are using is never parked**, and typing to an agent without prompt hooks (like Antigravity) unparks it.
+- **No project chats start in a folder you pick.** Set it in Settings > Projects > Global settings > No project, or Settings > Chat on the phone; No project's menu has Configure to get there.
+- **Coordinator updates and internal notes stay out of the chat.**
+- **The Ghostex AI menu is shorter**, and its New Chat and Change Agent always ask first. New users get one-click setup chips in its first reply.
+- **The model picker shows effort and reasoning as one labelled row** that fits whether an agent has one control or two, on the computer and the phone.
+- **A Hermes chat waits while Hermes updates itself** and sends your message when it is back, instead of marking it Not sent.
+- **Long replies that arrive in one piece show up again** instead of drawing as an empty line.
+- **Stopping an agent no longer pauses Autopilot** on that chat.
+
+### 🗂️ Projects and look
+
+- **A project can have several folders.** Add them from Folders in the project's menu or with `ghostex project-folder add`. Agents can work in all of them, Changes and Commit cover each folder's repository, Quick Access searches them, and the project header shows a folder count that unfolds the list.
+- **Make new worktrees on another disk** with Settings > Projects > Global Defaults > Worktrees folder. Worktrees you already have keep working.
+- **Orchid Dusk is the second theme**, right after Default, with its own artwork and dithered look.
+- **Work area panels and the Changes commit bar use the Settings window's backdrop.**
+- **The More (⋯) menu shows each Space's own logo.**
+
+### 🧭 Coordinators and Inbox
+
+- **Catch up goes through your whole Inbox**: every ping, question, to-do and Finished status, not only Live pages, with each card's own buttons. On the computer and the phone.
+- **An opened Inbox card matches its row**, with the same icon and colour. Its status chip sits by the title, Reply and Details are icons, and its link opens in Ghostex's browser (right-click for your default browser).
+- **Live pages look calmer**: smaller titles, outlined chips, Recommended inside its card and a clear Picked state.
+- **No more duplicate ping cards or raw page IDs in the Inbox**, and coordinator updates stay short.
+- **Your coordinator overrides reach the new coordinators**, from the playbook, the Coordinator details box, the phone and settings sync.
+
+### 📱 On the phone
+
+- **The computers list is called Devices** and points at Settings > Devices.
+- **Tap the computer tab you're on for its menu**, with Open screen first.
+- **Settings > Background model and the No project folder** are on the phone too.
+- **Devices on the phone checks quietly** and shows Check all and the evidence only when a connection fails.
+
+### 🩹 Fixes and polish
+
+- **Scrolling a diff in Changes no longer crashes the app.**
+- **Send on a Live page works again** on pages with pick rows, and finished Live page rows keep Open on the right edge with ⋯ after the title.
+- **Setting up a fresh install says when you're offline** and lets you set up agents later. A failed setup always offers Continue without it, and the permissions tip names only what is still missing.
+- **Updating an agent that needs your password** shows a notice with Go to terminal, and the terminal says the password stays hidden while you type.
+
+If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
+]]></description>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.5.0/ghostex-13.5.0-arm64.dmg" length="81946680" type="application/octet-stream" sparkle:edSignature="Ha0rTigMvwjkCZ7skR3Y7RMbkaQ9Uw1Ayw3WHZnqWyrA6GNcZ0ckKML07c6Yr7yKNCuDQPM/5E5cVaDBTn+ZCQ=="/>
+        </item>
+        <item>
             <title>13.4.0</title>
             <pubDate>Sun, 13 Dec 2026 23:24:18 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.4.0</sparkle:fullReleaseNotesLink>
@@ -350,77 +436,6 @@ If anything goes wrong after updating, you can go back to the version you have n
 If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
 ]]></description>
             <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.0.0/ghostex-13.0.0-arm64.dmg" length="76976856" type="application/octet-stream" sparkle:edSignature="fLT3jSS3n7O60fRq/L/bNMg9Yji0Lqfl/zmXr8lnO/e92E4mSbFE/vHlNyvfSOptlJvywxCTsxjzSC4HTUn6Bg=="/>
-        </item>
-        <item>
-            <title>12.15.0</title>
-            <pubDate>Wed, 09 Dec 2026 12:37:09 +0000</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.15.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>121500</sparkle:version>
-            <sparkle:shortVersionString>12.15.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Ghostex 12.15.0
-
-## 12.15.0 - 2026-12-09
-
-**Ghostex 12.15.0 is out.** Pick several agents in first-run setup, agents set reminders for themselves, automations report where you choose, a steadier Inbox beside the Work panel, Coordinator 2.15 and faster long lists.
-
-### 👋 First run
-
-- **Pick several agents in setup:** the first setup screen keeps Claude Code, Codex, Antigravity and Grok Build up front and adds a More agents card that lists every other agent Ghostex supports (Pi, OpenCode, Copilot, Factory Droid and the rest), each saying whether it is installed. Pick as many as you like: Next installs each one that is missing, turns them all on, makes the first one you picked your default and helps you sign in to each. A line under the title says you can install more in Settings > Agents at any time.
-- **More agents knows what's installed:** fx, Muse Code, Freebuff and DeepSeek Harness now say Installed when they are, so Next doesn't install them again, and an agent Ghostex can't install for you yet shows only once it is installed.
-- **A livelier How Ghostex works page:** the page that opens after setup shows six real ways to use Ghostex, each with what you'd type ("live page: where is everything?", "show me options") and a picture of what you get back.
-- **The first chat starts right after setup:** a Native chat with an agent setup just installed starts it, instead of showing a raw command line; setup and Settings > Agents now agree on whether Codex is installed.
-
-### ⏰ Reminders and automations
-
-- **Agents set reminders for themselves:** an agent runs `ghostex reminder add "<message>" --in 2h` (or `--at "<time>"`) and the message arrives in its own chat at that time: after its reply if it is busy, waking it if it is asleep, reopening it if it was closed. The Automate page has a Reminders tab with who set each one, when it fires and Cancel.
-- **Automations report where you choose:** Report to on an automation picks Just me (sidebar), Ghostex AI, the project's coordinator or a specific chat. New automations start on your last pick, an agent's automations report back to the chat or coordinator that made them, and when the chosen chat is gone the report goes one step up with a note. A run with nothing to report stays quiet. ([#1459](https://github.com/maddada/Ghostex/issues/1459))
-- **Run now leaves a disabled automation disabled:** it runs once and stays off. ([#1460](https://github.com/maddada/Ghostex/issues/1460))
-
-### 🧭 Coordinators and the Inbox
-
-- **Coordinator 2.14 keeps Live page links in view:** every Live page a thread publishes shows as a card in the coordinator's chat and stays linked to the thread's work item, so its link is never lost.
-- **Coordinator 2.15:** a coordinator that puts an item on Later also sets a reminder for when to look again.
-- **Answers reach finished threads:** answering a question from a thread that already finished reopens it with your answer. ([#1499](https://github.com/maddada/Ghostex/issues/1499))
-- **Coordinator v2 is out!:** a chip above a v1 coordinator's chat box opens Meet Coordinators v2, which now has Migrate to Coordinator v2; the notice no longer opens on its own at start.
-- **The Inbox stays beside the docked Work panel:** Catch up, to-dos, Statuses, coming Live pages, Snoozed and Recent stay on the chat box, and Catch up and the Inbox keys skip what the panel already lists.
-- **The Inbox holds still under the pointer:** new rows wait behind an "N new" pill while the pointer (or a finger on the phone) is over the list, so a click never lands on a row that just moved. ([#1479](https://github.com/maddada/Ghostex/issues/1479))
-- **Dismiss can be undone:** a dismissed question waits in Recent, and Mark as unread brings it back and tells the agent it is open again.
-- **Recent follows what you handled:** Seen Live pages sit in Recent by when you marked them, not when they were published.
-- **Tidier Inbox rows:** In progress rows keep their title and description to one line each, with the full text on hover, and Catch up's buttons say what they do on hover.
-- **Pages stay in Pings:** a thread that pastes its own Live page no longer makes it look withdrawn in the coordinator's Inbox.
-- **Messages between agents read like a conversation:** in a coordinator's thread, a message from another agent is a bubble on the left with the sender's icon and name, the thread's own messages sit on the right, and a long one shows five lines with Show more, on the computer and the phone.
-
-### 💬 Chat
-
-- **Live page cards say Answered wherever you answered:** a page answered from the Inbox or another chat shows Answered too, and Star, Share and Export move to a ⋯ menu on the card's window bar, on the computer and the phone.
-- **Mention the agent you're talking to:** + in the chat box also lists this chat's own agent, last and marked This chat.
-- **Native or Terminal-based, explained:** the (i) beside Switch to Native or Terminal-based says who each one is for, and Settings > Agents > Session mode uses the same words.
-- **Questions don't fold away:** a question the agent is still waiting on stays open instead of hiding until you click. ([#1418](https://github.com/maddada/Ghostex/issues/1418))
-- **Message to cards find their thread:** a coordinator's message to a thread shows that thread's agent logo and a name that opens it.
-- **Boosts show as pills in Live page replies:** a Boost in a page's reply box looks like it does in the chat box.
-- **Local pictures show:** a picture linked as a plain `file:///` address now shows in the chat.
-
-### ⚙️ Settings and the app
-
-- **Settings logs open in a popup:** Security's activity log, Shared Chats' guest messages log and Autopilot's log keep one row with a summary and Open log, on the computer and the phone.
-- **A Space can be just its colour:** pick Color only at the top of a Space's icon list (Edit Space) to fill its tile with the Space's colour instead of an icon, on the computer and the phone. ([#1351](https://github.com/maddada/Ghostex/issues/1351))
-- **Long lists scroll faster:** the Unified sidebar, Quick Access, Browser History, Hotkeys, the Settings logs, Chat Resources and Files & Links draw only the rows on screen.
-- **Quieter search boxes:** a focused search box shows a neutral outline instead of a blue glow.
-- **Clearer feedback note:** the note under "Collect more data with an agent" shows only while that switch is off.
-- **The jobs popover no longer crashes the app:** Retry, Cancel and Dismiss work again. ([#1465](https://github.com/maddada/Ghostex/issues/1465))
-- **`ghostex computers` names this computer:** it marks which computer you are on and its server id. ([#1494](https://github.com/maddada/Ghostex/issues/1494))
-
-### 🔗 Connections
-
-- **Windows with WSL connects again:** the Windows app trusts and uses its own WSL server again. ([#1475](https://github.com/maddada/Ghostex/issues/1475), [#1488](https://github.com/maddada/Ghostex/issues/1488))
-- **Server links settle faster:** a working server link counts as seen, and each computer says where to approve the link back. ([#1477](https://github.com/maddada/Ghostex/issues/1477))
-- **Easy Connect recovers sooner:** when its relay check can't reach the relay it checks again a minute later and restarts itself, instead of staying down for up to 82 minutes. ([#1403](https://github.com/maddada/Ghostex/issues/1403))
-
-If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
-]]></description>
-            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.15.0/ghostex-12.15.0-arm64.dmg" length="76443024" type="application/octet-stream" sparkle:edSignature="aztjy0d+a6k1o9a5PkQIwFhbRFNdTLA+cJkF1qg1InxLT/ZMtYiuqOsLaMsjY7pVXigTCLrWo3v8q0GmoNYXCw=="/>
         </item>
         <item>
             <title>12.4.0</title>
@@ -865,6 +880,6 @@ If anything goes wrong after updating, you can go back to the version you have n
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: ARW46xeL9cJh22JYkB+CiavybyP+AfG87fJk+ZHgUf/osxJJ7sxvq/4cs5GmCNd/luonrPi8K59oe6KjPvpuBQ==
-length: 81221
+edSignature: UnjTm1/BJoElVOE8n0jlYNuBzhx1czQKeIeIenU9jH+++SU6qv0vvOqtpZt4e4SLzdi/lT09+2w7P4++kzrXCA==
+length: 80456
 -->
