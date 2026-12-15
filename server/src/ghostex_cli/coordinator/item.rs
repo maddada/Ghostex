@@ -1386,9 +1386,34 @@ fn print_check(work: &Value, problems: &[Problem]) {
             0 => "nothing in progress".to_string(),
             moving => format!("{moving} in progress (each on a running thread)"),
         }];
+        let all_needs_have_action = work["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["status"].as_str() == Some("needs"))
+            .all(|row| {
+                row["asks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|ask| ask["open"] == true)
+                    || row["escalatedAsk"]
+                        .as_str()
+                        .is_some_and(|tag| !tag.is_empty())
+                    || row["threads"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|t| t["state"].as_str() == Some("waiting"))
+            });
+        let needs_words = if all_needs_have_action {
+            "need you (each has its ask)"
+        } else {
+            "need you"
+        };
         for (status, words) in [
             ("waiting", "waiting (none due)"),
-            ("needs", "need you (each has its ask)"),
+            ("needs", needs_words),
             ("blocked", "blocked on you"),
         ] {
             if count(status) > 0 {

@@ -379,9 +379,11 @@ fn write_wake_dedup(db: &Connection, key: &str, map: &HashMap<String, String>) {
 }
 
 /// Finds open v2 work items that have sat unowned (zero active threads, zero open asks, zero
-/// active waits) for at least `unowned_pipeline_wake_ms()`, deduplicated per `(coord, item,
-/// signature)` so each unowned stretch wakes the coordinator once.
+/// active waits, and no open unanswered question Live page) for at least
+/// `unowned_pipeline_wake_ms()`, deduplicated per `(coord, item, signature)` so each unowned
+/// stretch wakes the coordinator once.
 pub fn find_unowned_pipeline_alerts(
+    gxserver_state_dir: &std::path::Path,
     db: &Connection,
     coord: &SessionKey,
     items: &[WorkItem],
@@ -391,6 +393,8 @@ pub fn find_unowned_pipeline_alerts(
 ) -> Vec<UnownedPipelineAlert> {
     let threshold_ms = unowned_pipeline_wake_ms();
     let outcomes = read_item_outcomes(db, coord);
+    let open_live_pages =
+        super::work::open_question_live_pages_for_coordinator(gxserver_state_dir, db, coord);
     let mut dedup = read_wake_dedup(db, UNOWNED_WAKE_KEY);
     let mut alerts = Vec::new();
     let mut active_dedup_keys: HashSet<String> = HashSet::new();
@@ -415,6 +419,22 @@ pub fn find_unowned_pipeline_alerts(
 
         // Skip items that have an open ask waiting on the user.
         if item.asks.iter().any(|ask| ask.is_open() && !ask.withdrawn) {
+            continue;
+        }
+        // CDXC:Coordinators 2026-12-15 FIX:
+        // Skip open `moving` items that already have an unanswered, non-retired question Live page
+        // attached (either via `item.links` or via an attached thread in `session_chat_resources`).
+        // Previously the ~2-minute sweep falsely woke `Ghostex PM v2` on W464 (3 times) and W470
+        // while the user's Live page was already open in Inbox > Pings, prompting the coordinator
+        // to run `item edit --status needs-you` and create a duplicate bare Done/Reply Ping card.
+        if !unmet_target
+            && super::work::open_question_live_page_tag_on_item(
+                gxserver_state_dir,
+                item,
+                Some(&open_live_pages),
+            )
+            .is_some()
+        {
             continue;
         }
         // Skip items that still have an open child item running.

@@ -6420,6 +6420,7 @@ fn collect_active_pipeline_wakes(
             }
         }
         let alerts = coordinators::find_unowned_pipeline_alerts(
+            &state.paths.root_dir,
             db,
             &coord_key,
             &items,

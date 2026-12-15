@@ -512,11 +512,14 @@ fn publish_page_detailed(
                 };
                 let url = format!("http://127.0.0.1:{}/visual/{id}", state.metadata.port);
                 let _ = crate::coordinators::attach_page_link_to_thread_item(
+                    &state.paths.root_dir,
                     &db,
                     coord_key,
                     worker_key,
                     &url,
                     &replaced_ids,
+                    &tags,
+                    awaits_seen,
                 );
                 if !replaced_ids.is_empty() {
                     crate::coordinators::forget_unlinked_coordinator_pages(

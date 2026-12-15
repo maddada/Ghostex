@@ -716,6 +716,110 @@ fn thread_wait_dock_row(item: &Value, thread: &Value, turns: &[Turn], now_ms: i6
     row
 }
 
+/// First `http://` or `https://` Live page URL (`/visual/<16..64 hex>`) found outside fenced code
+/// blocks in `text`, if any. Used to attach an `Open Live page` footer button on legacy ask or
+/// to-do cards that link a Live page when that page is not already open in Pings
+/// (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
+pub(super) fn first_live_page_url(text: &str) -> Option<String> {
+    let mut fenced = false;
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let lower = raw_line.to_ascii_lowercase();
+        let mut search = 0;
+        while let Some(rel) = lower[search..].find("/visual/") {
+            let at = search + rel;
+            let id_start = at + "/visual/".len();
+            let id_len = raw_line.as_bytes()[id_start..]
+                .iter()
+                .take_while(|b| b.is_ascii_hexdigit())
+                .count();
+            let id_end = id_start + id_len;
+            let right_ok = raw_line
+                .as_bytes()
+                .get(id_end)
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-'));
+            if (16..=64).contains(&id_len) && right_ok {
+                let prefix = &raw_line[..at];
+                let url_start = prefix
+                    .rfind(|c: char| {
+                        c.is_whitespace() || matches!(c, '(' | '[' | '<' | '"' | '\'' | '`')
+                    })
+                    .map_or(0, |idx| idx + 1);
+                let tail_end = raw_line[id_end..]
+                    .find(|c: char| {
+                        c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\'' | '`')
+                    })
+                    .map_or(raw_line.len(), |offset| id_end + offset);
+                let candidate = raw_line[url_start..tail_end]
+                    .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'));
+                let lower_cand = candidate.to_ascii_lowercase();
+                if (lower_cand.starts_with("http://") || lower_cand.starts_with("https://"))
+                    && visual_page_id_of(candidate).is_some()
+                {
+                    return Some(candidate.to_string());
+                }
+            }
+            search = id_start;
+        }
+    }
+    None
+}
+
+/// Extracts the lowercase page id from a `/visual/<id>` Live page URL, if `url` is one.
+fn visual_page_id_of(url: &str) -> Option<String> {
+    let trimmed = url
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    let (_, id) = trimmed.rsplit_once("/visual/")?;
+    let id = id.trim();
+    ((16..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| id.to_ascii_lowercase())
+}
+
+/// Whether an ask-less `status == "needs"` work item is already represented by an open Live page
+/// in this chat's Inbox, so emitting a bare `work-done:` Done/Reply Ping card would duplicate it
+/// (CDXC:Coordinators 2026-12-15 DECISION on W464/W470).
+fn item_covered_by_open_live_page(state: &ChatState, item: &Value) -> bool {
+    if !text(item, "escalatedAsk").is_empty() {
+        return false;
+    }
+    if item["openLivePage"] == true {
+        return true;
+    }
+    let linked_ids: Vec<String> = item["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|link| visual_page_id_of(text(link, "url")))
+        .chain(visual_page_id_of(text(item, "link")))
+        .collect();
+    if linked_ids.is_empty() {
+        return false;
+    }
+    let removed = crate::questions::later::removed_ids(state);
+    state.transcript_view.askers.iter().any(|asker| {
+        matches!(
+            asker.kind,
+            crate::transcript::open_questions::AskerKind::Page
+        ) && !asker.answered
+            && !asker.obsolete
+            && !removed.contains(&asker.id)
+            && linked_ids
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&asker.id))
+    })
+}
+
 /// The chips under an item card: the threads on it, its steps, what it asks of the user, its
 /// links. Never "You" or "Coordinator": the card's status already says whose turn it is.
 ///
@@ -804,7 +908,17 @@ pub fn item_chips(item: &Value, now_ms: i64) -> Vec<Value> {
                 "tone": crate::extras::coordinator_board::link_tone(link),
             })
         } else {
-            json!({ "kind": if kind == "link" { "file" } else { "link" }, "label": text(link, "label") })
+            let raw_label = text(link, "label");
+            let label = match visual_page_id_of(url) {
+                Some(page_id)
+                    if raw_label.trim().is_empty()
+                        || raw_label.trim().eq_ignore_ascii_case(&page_id) =>
+                {
+                    "Live page"
+                }
+                _ => raw_label,
+            };
+            json!({ "kind": if kind == "link" { "file" } else { "link" }, "label": label })
         };
         if !url.is_empty() {
             chip["command"] = json!({ "type": "openMarkdownLink", "href": url });
@@ -1309,10 +1423,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // the newer ones, so long-lived tasks do not squat in the first rows (they stay reachable under
     // the "N more" line and in the Work panel).
     let q_rows = question_rows(state, context, now_ms);
-    // Q4683 A: collect tags and page ids of open multi-question Live pages so page-owned item asks
-    // do not spawn duplicate standalone ask rows.
+    // Q4683 A + CDXC:Coordinators 2026-12-15 DECISION (G6vgz.Q1609): collect tags of open
+    // multi-question Live pages, and page ids of ALL open question Live pages (1+ questions,
+    // `seenOnly != true`), so standalone asks or to-dos pointing at an open question Live page do
+    // not spawn duplicate Ping rows outside it.
     let mut multi_page_tags: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut multi_page_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut open_question_page_ids: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
     for (_, row) in &q_rows {
         if row["page"] == true && row["seenOnly"] != true {
             let tags: Vec<&str> = row["tags"]
@@ -1325,10 +1442,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 for tag in tags {
                     multi_page_tags.insert(tag.to_ascii_uppercase());
                 }
-                let pid = text(row, "pageId").to_ascii_lowercase();
-                if !pid.is_empty() {
-                    multi_page_ids.insert(pid);
-                }
+            }
+            let pid = text(row, "pageId").to_ascii_lowercase();
+            if !pid.is_empty() {
+                open_question_page_ids.insert(pid);
             }
         }
     }
@@ -1361,6 +1478,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         needs.extend(
             live_todos
                 .into_iter()
+                .filter(|(_, row)| {
+                    open_question_page_ids.is_empty()
+                        || !text_references_any_page(
+                            &format!("{}\n{}", text(row, "title"), text(row, "body")),
+                            &open_question_page_ids,
+                        )
+                })
                 .map(|(at, row)| (now_ms - at > DAY_MS, at, row)),
         );
         snoozed_rows.extend(snoozed_todos);
@@ -1419,12 +1543,15 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 }
                 continue;
             }
-            // Q4683 A: suppress item asks owned by an open multi-question Live page.
+            // Q4683 A + G6vgz.Q1609: suppress item asks owned by or linking an open question Live
+            // page (whether it asks one question or several).
             let ask_tag = text(ask, "tag");
             if !ask_tag.is_empty() && multi_page_tags.contains(&ask_tag.to_ascii_uppercase()) {
                 continue;
             }
-            if !multi_page_ids.is_empty() && ask_references_any_page(ask, &multi_page_ids) {
+            if !open_question_page_ids.is_empty()
+                && ask_references_any_page(ask, &open_question_page_ids)
+            {
                 continue;
             }
             let key = format!("work-ask:{}:{ask_tag}", text(item, "ref"));
@@ -1524,6 +1651,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             });
             row["showInChat"] = show_in_chat(&turns, asked_in, &key);
             row["context"] = context_of(ask);
+            // If an ask (e.g. from an older server) links a Live page that is not already open in
+            // Pings, expose the floating card's native "Open Live page" button in its footer
+            // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
+            if let Some(url) = first_live_page_url(text(ask, "detail"))
+                .or_else(|| first_live_page_url(text(ask, "text")))
+            {
+                row["statusAction"] = super::inbox_statuses::status_action("Open Live page", &url);
+            }
             // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock (`reminder_of`).
             if reminder_of(ask, &key, state, now_ms) {
                 row["reminder"] = json!(true);
@@ -1651,6 +1786,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let Some(key) = done_answer_key(item) else {
             continue;
         };
+        if item_covered_by_open_live_page(state, item) {
+            continue;
+        }
         // Done pressed here: it leaves at once, as an answered ask does (CDXC:SessionChat
         // 2026-12-07 in `needs_you::rows_split`); a refused Done takes the pick back and it returns.
         if answers.contains_key(&key) {
@@ -1687,6 +1825,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "needs": true,
         });
         if !escalated_tag.is_empty() {
+            row["escalatedAsk"] = json!(escalated_tag);
             row["preview"] = json!(format!(
                 "Waiting on your pick on question {escalated_tag} for over 24 hours."
             ));
@@ -2080,26 +2219,47 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     format!("{what}{kept}")
 }
 
-/// Whether `ask` references any page id in `page_ids` (via `/p/<id>` in steps, detail or text).
+/// Whether `haystack` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>`).
+fn text_references_any_page(haystack: &str, page_ids: &std::collections::BTreeSet<String>) -> bool {
+    let lower = haystack.to_ascii_lowercase();
+    page_ids
+        .iter()
+        .any(|id| lower.contains(&format!("/visual/{id}")) || lower.contains(&format!("/p/{id}")))
+}
+
+/// Whether `ask` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>` in steps,
+/// detail or text).
 fn ask_references_any_page(ask: &Value, page_ids: &std::collections::BTreeSet<String>) -> bool {
     let haystack = format!(
         "{}\n{}\n{}",
         text(ask, "steps"),
         text(ask, "detail"),
         text(ask, "text")
-    )
-    .to_ascii_lowercase();
-    page_ids
-        .iter()
-        .any(|id| haystack.contains(&format!("/p/{id}")))
+    );
+    text_references_any_page(&haystack, page_ids)
 }
 
 /// Extracts dedupe keys (Q-tags and pageIds) for a dock row (Q4682 C).
 fn row_dedupe_keys(row: &Value) -> Vec<String> {
     let mut keys = Vec::new();
-    let page_id = text(row, "pageId").trim().to_ascii_lowercase();
-    if !page_id.is_empty() {
-        keys.push(format!("page:{page_id}"));
+    let mut push_page = |raw: &str| {
+        let page_id = raw.trim().to_ascii_lowercase();
+        if !page_id.is_empty() {
+            let k = format!("page:{page_id}");
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+    };
+    push_page(text(row, "pageId"));
+    let key = text(row, "key");
+    if text(row, "kind") == "item" || key.starts_with("work-done:") || key.starts_with("work-ask:")
+    {
+        for chip in row["chips"].as_array().into_iter().flatten() {
+            if let Some(id) = visual_page_id_of(text(&chip["command"], "href")) {
+                push_page(&id);
+            }
+        }
     }
     let mut push_tag = |raw: &str| {
         let t = raw.trim().to_ascii_uppercase();
@@ -2113,6 +2273,7 @@ fn row_dedupe_keys(row: &Value) -> Vec<String> {
         }
     };
     push_tag(text(row, "tag"));
+    push_tag(text(row, "escalatedAsk"));
     for tag in row["tags"]
         .as_array()
         .into_iter()
@@ -2124,7 +2285,6 @@ fn row_dedupe_keys(row: &Value) -> Vec<String> {
     for part in text(&row["reply"], "tag").split_whitespace() {
         push_tag(part);
     }
-    let key = text(row, "key");
     if let Some(tag) = key.strip_prefix("needs-you:") {
         push_tag(tag);
     } else if let Some(rest) = key.strip_prefix("work-ask:") {
@@ -2170,6 +2330,8 @@ fn duplicate_source_label(row: &Value) -> String {
             (true, false) => format!("Work ask: {title} ({tag})"),
             (true, true) => format!("Work ask: {title}"),
         }
+    } else if key.starts_with("work-done:") {
+        format!("Work item: {title}")
     } else if key.starts_with("needs-you:") {
         if tag.is_empty() {
             format!("To-do: {title}")
@@ -3674,9 +3836,17 @@ pub fn dock_row_keys(
             keys.insert(key.to_string());
         }
     }
+    let mut open_question_page_ids = std::collections::BTreeSet::new();
     for asker in crate::questions::open_questions::all_unanswered_at(state, now_ms) {
         if !asker.seen_only {
             keys.insert(format!("dock-questions:{}", asker.id));
+            if matches!(
+                asker.kind,
+                crate::transcript::open_questions::AskerKind::Page
+            ) && !asker.id.is_empty()
+            {
+                open_question_page_ids.insert(asker.id.to_ascii_lowercase());
+            }
         }
     }
     let answers = &state.extras.panels.board_answers;
@@ -3692,6 +3862,14 @@ pub fn dock_row_keys(
             }
             let tag = text(item, "tag");
             if tag.is_empty() {
+                continue;
+            }
+            if !open_question_page_ids.is_empty()
+                && text_references_any_page(
+                    &format!("{}\n{}", text(item, "title"), text(item, "detail")),
+                    &open_question_page_ids,
+                )
+            {
                 continue;
             }
             let key = format!("needs-you:{tag}");
@@ -3713,6 +3891,11 @@ pub fn dock_row_keys(
                 if ask["open"] != true {
                     continue;
                 }
+                if !open_question_page_ids.is_empty()
+                    && ask_references_any_page(ask, &open_question_page_ids)
+                {
+                    continue;
+                }
                 let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
                 if answers.contains_key(&key) || snoozed(ask, &key, state, now_ms) {
                     continue;
@@ -3720,7 +3903,7 @@ pub fn dock_row_keys(
                 keys.insert(key);
             }
             if let Some(key) = done_answer_key(item) {
-                if !answers.contains_key(&key) {
+                if !item_covered_by_open_live_page(state, item) && !answers.contains_key(&key) {
                     keys.insert(key);
                 }
             }
