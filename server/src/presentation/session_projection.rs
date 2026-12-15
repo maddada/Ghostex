@@ -6,6 +6,14 @@ use crate::session_status::{effective_working_started_at, meaningful_activity_at
 use super::*;
 
 pub(crate) fn project_presentation_project(project: &Value) -> Value {
+    let mounts = crate::project_folder_mounts::mounts();
+    project_presentation_project_with_mounts(project, mounts.as_deref())
+}
+
+pub(crate) fn project_presentation_project_with_mounts(
+    project: &Value,
+    mounts: Option<&[crate::project_folder_mounts::Mount]>,
+) -> Value {
     let project_id = string_field(project, "projectId").unwrap_or_default();
     let mut output = Map::new();
     output.insert("createdAt".to_string(), value_field(project, "createdAt"));
@@ -121,7 +129,8 @@ pub(crate) fn project_presentation_project(project: &Value) -> Value {
     insert_optional_value(&mut output, "path", project.get("path").cloned());
     // Whether the folder is there and why not, for the header's mark and its popover, read without
     // waking a sleeping disk or waiting on a dead share (project_folder_problem.rs).
-    let (path_state, path_problem) = crate::project_folder_problem::published_path_state(project);
+    let (path_state, path_problem) =
+        crate::project_folder_problem::published_path_state(project, mounts);
     output.insert(
         "pathState".to_string(),
         Value::String(path_state.as_str().to_string()),
@@ -254,6 +263,21 @@ pub(crate) fn project_presentation_session(
     session: &Value,
     generated_at: &str,
 ) -> Value {
+    project_presentation_session_with_local_lookups(project, group_id, session, generated_at, true)
+}
+
+/// Projects a session row into presentation shape. When `allow_local_lookups` is false (used when
+/// projecting a remote peer's sessions locally for the tray menu or Live Activity), skips lookups
+/// against this computer's local transcripts, GBots state, git/work/links caches, and in-memory
+/// host maps so remote session IDs never trigger local `~/.claude/projects` scans or inherit this
+/// host's unrelated local state.
+pub(crate) fn project_presentation_session_with_local_lookups(
+    project: &Value,
+    group_id: &str,
+    session: &Value,
+    generated_at: &str,
+    allow_local_lookups: bool,
+) -> Value {
     let title = project_session_title(session);
     let background_only = working_only_in_background(session, generated_at);
     let activity = if background_only {
@@ -269,8 +293,10 @@ pub(crate) fn project_presentation_session(
         presentation_actions(session, &activity),
     );
     output.insert("activity".to_string(), Value::String(activity.clone()));
-    // A GBot's chat: its bot and who opened it (server/src/gbots/presentation.rs).
-    crate::gbots::insert_gbots_session_presentation(session, &mut output);
+    if allow_local_lookups {
+        // A GBot's chat: its bot and who opened it (server/src/gbots/presentation.rs).
+        crate::gbots::insert_gbots_session_presentation(session, &mut output);
+    }
     // The open ```questions forms and question pages count too, while the agent works as well
     // (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions.rs). Only a running
     // session publishes them; `attention.kind` reads them in every lifecycle state.
@@ -296,7 +322,7 @@ pub(crate) fn project_presentation_session(
     // Present only while the session is stuck: working with no output for long enough, or a
     // thread idle although a background job waits for it, so the sidebar draws the red
     // not-moving dot (server/src/coordinators/stall.rs, idle_wait.rs).
-    if matches!(lifecycle_state.as_str(), "running" | "sleeping") {
+    if allow_local_lookups && matches!(lifecycle_state.as_str(), "running" | "sleeping") {
         let project_id = string_field(session, "projectId").unwrap_or_default();
         let session_id = string_field(session, "sessionId").unwrap_or_default();
         if let Some(since) = crate::coordinators::session_stuck_since(&project_id, &session_id)
@@ -382,10 +408,12 @@ pub(crate) fn project_presentation_session(
     for key in ["accountId", "accountName", "accountSlot"] {
         insert_optional_string(&mut output, key, read_runtime_text(session, key));
     }
-    if let Some(switchable_agents) =
-        crate::agents::switchable_session_agents_value(project, session)
-    {
-        output.insert("switchableAgents".to_string(), switchable_agents);
+    if allow_local_lookups {
+        if let Some(switchable_agents) =
+            crate::agents::switchable_session_agents_value(project, session)
+        {
+            output.insert("switchableAgents".to_string(), switchable_agents);
+        }
     }
     // CDXC:AgentBox 2026-10-01 SEE-ALSO: `PresentationSession.agentbox` in packages/gx-protocol/src/presentation.rs and `GxserverPresentationSession.agentbox` in packages/shared/gxserver-protocol-presentation.ts; absent for a session that runs on this computer.
     if let Some(agentbox) = crate::agentbox::presentation_agentbox_value(session) {
@@ -404,21 +432,23 @@ pub(crate) fn project_presentation_session(
     if crate::acp::session_is_non_cli(session) || crate::chat_import::is_read_only_import(session) {
         output.insert("nonCliMode".to_string(), Value::Bool(true));
     }
-    if let (Some(pid), Some(sid)) = (
-        string_field(session, "projectId"),
-        string_field(session, "sessionId"),
-    ) {
-        if crate::acp::pending_switch::is_pending(&pid, &sid) {
-            output.insert("switchToNativeQueued".to_string(), Value::Bool(true));
-        }
-        if crate::acp::host_mode_switching::is_raised(&pid, &sid) {
-            output.insert("switchingHostMode".to_string(), Value::Bool(true));
+    if allow_local_lookups {
+        if let (Some(pid), Some(sid)) = (
+            string_field(session, "projectId"),
+            string_field(session, "sessionId"),
+        ) {
+            if crate::acp::pending_switch::is_pending(&pid, &sid) {
+                output.insert("switchToNativeQueued".to_string(), Value::Bool(true));
+            }
+            if crate::acp::host_mode_switching::is_raised(&pid, &sid) {
+                output.insert("switchingHostMode".to_string(), Value::Bool(true));
+            }
         }
     }
     if activity == "attention" {
         output.insert(
             "attention".to_string(),
-            attention_state(session, generated_at),
+            attention_state_with_local_lookups(session, generated_at, allow_local_lookups),
         );
     }
     /*
@@ -451,24 +481,26 @@ pub(crate) fn project_presentation_session(
     project root. The published `cwd` field above stays raw on purpose: V2 uses it
     to tell a managed worktree checkout apart from a project-root session.
     */
-    insert_optional_value(
-        &mut output,
-        "gitStatus",
-        crate::session_git_status::effective_session_git_cwd(session, Some(project))
-            .and_then(|cwd| crate::session_git_status::published_session_git_status(&cwd)),
-    );
-    // CDXC:WorkMode 2026-10-09 SEE-ALSO: `PresentationSession.work` in packages/gx-protocol/src/presentation.rs; absent outside work mode, and built from caches only (server/src/work_mode/).
-    insert_optional_value(
-        &mut output,
-        "work",
-        crate::work_mode::presentation_session_work(project, session),
-    );
-    // CDXC:SessionLinks 2026-10-24 SEE-ALSO: `PresentationSession.links` in packages/gx-protocol/src/presentation.rs; every session, built from caches only (server/src/session_links/).
-    insert_optional_value(
-        &mut output,
-        "links",
-        crate::session_links::presentation_session_links(project, session),
-    );
+    if allow_local_lookups {
+        insert_optional_value(
+            &mut output,
+            "gitStatus",
+            crate::session_git_status::effective_session_git_cwd(session, Some(project))
+                .and_then(|cwd| crate::session_git_status::published_session_git_status(&cwd)),
+        );
+        // CDXC:WorkMode 2026-10-09 SEE-ALSO: `PresentationSession.work` in packages/gx-protocol/src/presentation.rs; absent outside work mode, and built from caches only (server/src/work_mode/).
+        insert_optional_value(
+            &mut output,
+            "work",
+            crate::work_mode::presentation_session_work(project, session),
+        );
+        // CDXC:SessionLinks 2026-10-24 SEE-ALSO: `PresentationSession.links` in packages/gx-protocol/src/presentation.rs; every session, built from caches only (server/src/session_links/).
+        insert_optional_value(
+            &mut output,
+            "links",
+            crate::session_links::presentation_session_links(project, session),
+        );
+    }
     output.insert("groupId".to_string(), Value::String(group_id.to_string()));
     /*
     CDXC:SessionSleep 2026-08-22:
@@ -522,12 +554,14 @@ pub(crate) fn project_presentation_session(
         }
     }
     // In work mode a session the person never renamed is titled by its branch.
-    if let Some(branch_title) = crate::work_mode::work_display_title(
-        project,
-        session,
-        output.get("titleSource").and_then(Value::as_str),
-    ) {
-        output.insert("displayTitle".to_string(), Value::String(branch_title));
+    if allow_local_lookups {
+        if let Some(branch_title) = crate::work_mode::work_display_title(
+            project,
+            session,
+            output.get("titleSource").and_then(Value::as_str),
+        ) {
+            output.insert("displayTitle".to_string(), Value::String(branch_title));
+        }
     }
     output.insert("kind".to_string(), value_field(session, "kind"));
     output.insert(
@@ -652,19 +686,21 @@ pub(crate) fn project_presentation_session(
             .and_then(|attention| attention.get("kind"))
             .and_then(Value::as_str)
             .map(str::to_string);
-        if let Some(program_status) =
-            crate::program_status::presentation_program_status(&project_id, &session_id).or_else(
-                || {
-                    crate::program_status::native_program_status(
-                        session,
-                        &activity,
-                        attention_kind.as_deref(),
-                        awaiting_approval,
-                        unanswered_question_count,
-                    )
-                },
+        let program_status = if allow_local_lookups {
+            crate::program_status::presentation_program_status(&project_id, &session_id)
+        } else {
+            None
+        }
+        .or_else(|| {
+            crate::program_status::native_program_status(
+                session,
+                &activity,
+                attention_kind.as_deref(),
+                awaiting_approval,
+                unanswered_question_count,
             )
-        {
+        });
+        if let Some(program_status) = program_status {
             output.insert("programStatus".to_string(), program_status);
         }
     }

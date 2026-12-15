@@ -502,11 +502,14 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 events::events_for(method, &arguments)
             };
             if method == "start" {
-                let socket_connected = world
+                let machine_id = world
                     .store
                     .get(&key)
-                    .map(|retained| transport::machine(&retained.identity))
-                    .is_some_and(|machine_id| world.transport.is_connected(machine_id));
+                    .map(|retained| transport::machine(&retained.identity));
+                let socket_connected =
+                    machine_id.is_some_and(|machine_id| world.transport.is_connected(machine_id));
+                let is_remote = machine_id
+                    .is_some_and(|machine_id| machine_id != super::identity::LOCAL_MACHINE_ID);
                 for event in &mut events {
                     if let Event::Start(config) = event {
                         // When the machine's chat socket is already up, avoid duplicating the
@@ -515,10 +518,12 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                         if socket_connected {
                             config.light_seed = true;
                         }
-                        // Cut oversized tool outputs (>8 KB) to head+facts+tail; `native_chat`
-                        // lazily fetches the full output via `readSessionChatToolOutput` when a
-                        // tool row is opened.
-                        config.cut_tool_outputs = true;
+                        // Cut oversized tool outputs (>8 KB) to head+facts+tail on remote and web
+                        // links only; local desktop loopback keeps full outputs so gxserver avoids
+                        // filling `session_chat_tool_outputs::KEPT` for local reads.
+                        if cfg!(ghostex_web) || is_remote {
+                            config.cut_tool_outputs = true;
+                        }
                     }
                 }
             }

@@ -55,7 +55,7 @@ pub(crate) struct PresentationSnapshotCacheKey {
     sidebar_spaces_enabled: bool,
     workspaces_enabled: bool,
     db_stamp: DbFileStamp,
-    event_hub_broadcasts: u64,
+    presentation_changes: u64,
 }
 
 pub(crate) struct CachedPresentationSnapshot {
@@ -156,9 +156,32 @@ struct SnapshotCacheEntry {
     entry: Arc<CachedPresentationSnapshot>,
 }
 
-fn snapshot_cache() -> &'static Mutex<VecDeque<SnapshotCacheEntry>> {
-    static CACHE: OnceLock<Mutex<VecDeque<SnapshotCacheEntry>>> = OnceLock::new();
+#[derive(Default)]
+struct SnapshotCache {
+    entries: VecDeque<SnapshotCacheEntry>,
+    expiry_scheduled: bool,
+}
+
+fn snapshot_cache() -> &'static Mutex<SnapshotCache> {
+    static CACHE: OnceLock<Mutex<SnapshotCache>> = OnceLock::new();
     CACHE.get_or_init(Mutex::default)
+}
+
+fn drain_expired_entries(
+    entries: &mut VecDeque<SnapshotCacheEntry>,
+    now: Instant,
+) -> Vec<SnapshotCacheEntry> {
+    let mut expired = Vec::new();
+    let mut kept = VecDeque::with_capacity(entries.len());
+    for item in entries.drain(..) {
+        if now.duration_since(item.cached_at) < PRESENTATION_SNAPSHOT_CACHE_TTL {
+            kept.push_back(item);
+        } else {
+            expired.push(item);
+        }
+    }
+    *entries = kept;
+    expired
 }
 
 pub(crate) fn presentation_snapshot_cache_key(
@@ -168,7 +191,7 @@ pub(crate) fn presentation_snapshot_cache_key(
     auto_settle_after_days: Option<f64>,
     sidebar_v2_selected: bool,
     sidebar_spaces_enabled: bool,
-    event_hub_broadcasts: u64,
+    presentation_changes: u64,
 ) -> Option<PresentationSnapshotCacheKey> {
     let db_path = db.path().filter(|path| !path.is_empty())?;
     if !db.is_autocommit() {
@@ -183,23 +206,28 @@ pub(crate) fn presentation_snapshot_cache_key(
         sidebar_spaces_enabled,
         workspaces_enabled: crate::workspaces::workspaces_feature_enabled(),
         db_stamp: DbFileStamp::read(db_path),
-        event_hub_broadcasts,
+        presentation_changes,
     })
 }
 
 pub(crate) fn get_cached_presentation_snapshot(
     key: &PresentationSnapshotCacheKey,
 ) -> Option<Arc<CachedPresentationSnapshot>> {
-    let cache = snapshot_cache().lock().ok()?;
-    let now = Instant::now();
-    cache.iter().find_map(|item| {
-        if item.key == *key && now.duration_since(item.cached_at) < PRESENTATION_SNAPSHOT_CACHE_TTL
-        {
-            Some(Arc::clone(&item.entry))
-        } else {
-            None
-        }
-    })
+    let (hit, expired) = {
+        let mut cache = snapshot_cache().lock().ok()?;
+        let now = Instant::now();
+        let expired = drain_expired_entries(&mut cache.entries, now);
+        let hit = cache.entries.iter().find_map(|item| {
+            if item.key == *key {
+                Some(Arc::clone(&item.entry))
+            } else {
+                None
+            }
+        });
+        (hit, expired)
+    };
+    drop(expired);
+    hit
 }
 
 pub(crate) fn put_cached_presentation_snapshot(
@@ -207,15 +235,70 @@ pub(crate) fn put_cached_presentation_snapshot(
     snapshot: Value,
 ) -> Arc<CachedPresentationSnapshot> {
     let entry = Arc::new(CachedPresentationSnapshot::new(snapshot));
-    if let Ok(mut cache) = snapshot_cache().lock() {
-        cache.retain(|item| item.key.db_path != key.db_path);
-        while cache.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
-            cache.pop_front();
+    let mut evicted = Vec::new();
+    let spawn_runtime = if let Ok(mut cache) = snapshot_cache().lock() {
+        let now = Instant::now();
+        evicted.extend(drain_expired_entries(&mut cache.entries, now));
+        let mut kept = VecDeque::with_capacity(cache.entries.len());
+        for item in cache.entries.drain(..) {
+            if item.key.db_path == key.db_path {
+                evicted.push(item);
+            } else {
+                kept.push_back(item);
+            }
         }
-        cache.push_back(SnapshotCacheEntry {
+        cache.entries = kept;
+        while cache.entries.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
+            if let Some(oldest) = cache.entries.pop_front() {
+                evicted.push(oldest);
+            }
+        }
+        cache.entries.push_back(SnapshotCacheEntry {
             key,
-            cached_at: Instant::now(),
+            cached_at: now,
             entry: Arc::clone(&entry),
+        });
+        if !cache.expiry_scheduled {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                cache.expiry_scheduled = true;
+                Some(runtime)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    drop(evicted);
+    // Reap expired cached snapshots automatically after PRESENTATION_SNAPSHOT_CACHE_TTL so an
+    // idle daemon does not keep 20-80 MB of full snapshot Values pinned forever.
+    if let Some(runtime) = spawn_runtime {
+        runtime.spawn(async move {
+            loop {
+                let (next_deadline, expired) = {
+                    let Ok(mut cache) = snapshot_cache().lock() else {
+                        return;
+                    };
+                    let now = Instant::now();
+                    let expired = drain_expired_entries(&mut cache.entries, now);
+                    let earliest = cache
+                        .entries
+                        .iter()
+                        .map(|item| item.cached_at + PRESENTATION_SNAPSHOT_CACHE_TTL)
+                        .min();
+                    if earliest.is_none() {
+                        cache.expiry_scheduled = false;
+                    }
+                    (earliest, expired)
+                };
+                drop(expired);
+                let Some(deadline) = next_deadline else {
+                    return;
+                };
+                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+            }
         });
     }
     entry
@@ -225,9 +308,19 @@ pub(crate) fn invalidate_presentation_snapshot_cache(db: &Connection) {
     let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
         return;
     };
+    let mut evicted = Vec::new();
     if let Ok(mut cache) = snapshot_cache().lock() {
-        cache.retain(|item| item.key.db_path != db_path);
+        let mut kept = VecDeque::with_capacity(cache.entries.len());
+        for item in cache.entries.drain(..) {
+            if item.key.db_path == db_path {
+                evicted.push(item);
+            } else {
+                kept.push_back(item);
+            }
+        }
+        cache.entries = kept;
     }
+    drop(evicted);
 }
 
 /*
@@ -306,6 +399,108 @@ pub fn read_presentation_snapshot(
     Ok(snapshot)
 }
 
+/// Narrow projection for `onlySessions` callers that opt into `sessionsOnly: true` (such as
+/// remote coordinator polling every 3s): projects only the named session rows and skips
+/// projecting hundreds of unrelated projects, folder mount checks, groups, spaces, collections,
+/// workspaces, and extension payloads. Every returned session row matches the full snapshot.
+pub fn read_sessions_only_presentation_snapshot(
+    db: &Connection,
+    server_id: &str,
+    sidebar_v2_selected: bool,
+    sessions: Vec<Value>,
+) -> Result<Value, DomainStateError> {
+    let repository = DomainRepository::new(db, server_id);
+    let revision = read_presentation_revision(db)?;
+    let generated_at = now_iso();
+    if sessions.is_empty() {
+        return Ok(json!({
+            "capabilities": presentation_capabilities(sidebar_v2_selected),
+            "generatedAt": generated_at,
+            "groups": [],
+            "projects": [],
+            "revision": revision,
+            "sessions": [],
+        }));
+    }
+    let families = read_session_fork_families(db, server_id)?;
+    let attention_event_ids = stored_attention_event_ids(&sessions);
+    let mut background_sessions = std::collections::HashSet::new();
+    let mut snapshot = repository.with_projects(|projects| {
+        let mut sessions_by_project: HashMap<Option<String>, Vec<Value>> = HashMap::new();
+        for session in sessions {
+            sessions_by_project
+                .entry(string_field(&session, "projectId"))
+                .or_default()
+                .push(session);
+        }
+        let mut needed_projects: Vec<(String, &Value)> = projects
+            .iter()
+            .filter(|project| should_include_presentation_project(project))
+            .filter(|project| {
+                project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| sessions_by_project.contains_key(&Some(id.to_string())))
+            })
+            .map(|project| (project_sort_key(project), project))
+            .collect();
+        needed_projects.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut presentation_sessions = Vec::new();
+        for (_, project) in needed_projects {
+            let project_id = string_field(project, "projectId").unwrap_or_default();
+            let group_id = default_group_id(&project_id);
+            let is_supervisor = crate::autopilot::is_supervisor_project(project);
+            let mut project_sessions = sessions_by_project
+                .remove(&Some(project_id.clone()))
+                .unwrap_or_default();
+            for session in &project_sessions {
+                if crate::worker_alerts::is_background_session_in_project(is_supervisor, session) {
+                    if let Some(session_id) = session.get("sessionId").and_then(Value::as_str) {
+                        background_sessions.insert((project_id.clone(), session_id.to_string()));
+                    }
+                }
+            }
+            project_sessions = select_presentation_sessions(project_sessions);
+            project_sessions.sort_by_cached_key(session_sort_key);
+            for session in project_sessions {
+                let mut presentation_session =
+                    project_presentation_session(project, &group_id, &session, &generated_at);
+                if let (Some(output), Some(session_id)) = (
+                    presentation_session.as_object_mut(),
+                    string_field(&session, "sessionId"),
+                ) {
+                    families.insert_fork_fields(&session_id, output);
+                }
+                presentation_sessions.push(presentation_session);
+            }
+        }
+        json!({
+            "capabilities": presentation_capabilities(sidebar_v2_selected),
+            "generatedAt": generated_at,
+            "groups": [],
+            "projects": [],
+            "revision": revision,
+            "sessions": presentation_sessions,
+        })
+    })?;
+    insert_attention_notification_ids_presentation_payload(
+        &mut snapshot,
+        db,
+        &attention_event_ids,
+    )?;
+    insert_delayed_send_presentation_payload(db, &mut snapshot)?;
+    crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
+    crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
+    crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
+    crate::chief::insert_chief_presentation_payload(&mut snapshot, db);
+    insert_attention_alerts_presentation_payload(&mut snapshot, &background_sessions);
+    insert_session_chat_queue_presentation_payload(&mut snapshot, db);
+    insert_session_chat_draft_presentation_payload(&mut snapshot, db);
+    insert_session_agent_note_presentation_payload(&mut snapshot, db);
+    insert_stashed_prompt_counts_presentation_payload(&mut snapshot, db);
+    Ok(snapshot)
+}
+
 pub fn list_previous_sessions(
     db: &Connection,
     server_id: &str,
@@ -327,7 +522,6 @@ pub fn list_previous_sessions_with_chat_matches(
     outside_chats: bool,
 ) -> Result<Value, DomainStateError> {
     let repository = DomainRepository::new(db, server_id);
-    let projects = repository.list_projects()?;
     let mut sessions = repository.list_session_search_rows()?;
     if !outside_chats {
         sessions.retain(|session| !crate::agent_data_access::is_imported_session(session));
@@ -371,33 +565,40 @@ pub fn list_previous_sessions_with_chat_matches(
         .cloned()
         .collect::<Vec<_>>();
     let chat_matches = chat_matches.as_slice();
-    let session_project_ids = sessions
-        .iter()
-        .filter(|session| !is_hidden_thread(session))
-        .filter_map(|session| session.get("projectId").and_then(Value::as_str))
-        .collect::<std::collections::HashSet<_>>();
-    let project_options = projects
-        .iter()
-        .filter(|project| project.get("visibility").and_then(Value::as_str) != Some("hidden"))
-        .filter(|project| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| session_project_ids.contains(id))
-        })
-        .map(|project| {
-            json!({
-                "projectId": project["projectId"], "name": project["name"], "path": project["path"]
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut result = search_previous_sessions_with_chat_matches(
-        projects,
-        sessions,
-        &previous_params,
-        chat_matches,
-        &is_hidden_thread,
-    )?;
+    let (project_options, mut result) = repository.try_with_projects(|projects| {
+        let project_options = {
+            let session_project_ids = sessions
+                .iter()
+                .filter(|session| !is_hidden_thread(session))
+                .filter_map(|session| session.get("projectId").and_then(Value::as_str))
+                .collect::<std::collections::HashSet<_>>();
+            projects
+                .iter()
+                .filter(|project| {
+                    project.get("visibility").and_then(Value::as_str) != Some("hidden")
+                })
+                .filter(|project| {
+                    project
+                        .get("projectId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| session_project_ids.contains(id))
+                })
+                .map(|project| {
+                    json!({
+                        "projectId": project["projectId"], "name": project["name"], "path": project["path"]
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let result = search_previous_sessions_with_chat_matches(
+            projects,
+            sessions,
+            &previous_params,
+            chat_matches,
+            &is_hidden_thread,
+        )?;
+        Ok((project_options, result))
+    })?;
     result["projects"] = json!(project_options);
     if !chat_matches.is_empty() {
         result["chatMatches"] = Value::Array(
@@ -640,6 +841,12 @@ pub(crate) fn project_snapshot_with_families(
     let mut presentation_projects = Vec::new();
     let mut groups = Vec::new();
     let mut presentation_sessions = Vec::new();
+    // Take one live kernel mount-table snapshot for this projection pass so projecting hundreds of
+    // projects does not re-read `getmntinfo`/`/proc/self/mounts` per project and never reuses a
+    // stale cross-pass table.
+    let mounts = (!projects_sorted.is_empty())
+        .then(crate::project_folder_mounts::mounts)
+        .flatten();
     /*
     CDXC:Projects 2026-06-24-12:27:
     Parked Recent Projects remain durable gxserver projects but are not
@@ -680,7 +887,10 @@ pub(crate) fn project_snapshot_with_families(
             "sortKey": format!("{project_sort}:active"),
             "title": "Active",
         }));
-        presentation_projects.push(project_presentation_project(project));
+        presentation_projects.push(project_presentation_project_with_mounts(
+            project,
+            mounts.as_deref(),
+        ));
         presentation_sessions.extend(project_presentation_sessions);
     }
     json!({

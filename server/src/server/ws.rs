@@ -233,6 +233,7 @@ pub(crate) async fn handle_terminal(
         ),
         paths: state.paths.clone(),
         server_id: state.metadata.server_id.clone(),
+        client_presence: state.client_presence.clone(),
     };
     ws.on_upgrade(move |socket| handle_terminal_socket(socket, uri, terminal_state))
 }
@@ -351,6 +352,12 @@ pub(crate) async fn handle_event_socket_scoped(
     });
     let thread_patches = super::chat_frame_dedupe::ThreadPatchOptIn::default();
     let sender_thread_patches = thread_patches.clone();
+    // Bounded pending control queue for `unsubscribeSessionChat` -> `ChatFrameMemory::prune`.
+    // Matches the bounded event queue so a stalled reader flooding unsubscribe commands cannot
+    // accumulate unbounded strings in RAM; overflow terminates via the existing overflow path.
+    const CHAT_FRAME_PRUNE_QUEUE_CAPACITY: usize = 256;
+    let (chat_frame_prune_tx, mut chat_frame_prune_rx) =
+        tokio::sync::mpsc::channel::<(String, String)>(CHAT_FRAME_PRUNE_QUEUE_CAPACITY);
     // A paired phone's socket is pinged and its end logged (phone_link_log.rs).
     let phone = device_socket.is_some();
     let opened_at = std::time::Instant::now();
@@ -365,13 +372,25 @@ pub(crate) async fn handle_event_socket_scoped(
             let every = super::phone_link_log::PHONE_PING_EVERY;
             tokio::time::interval_at(tokio::time::Instant::now() + every, every)
         });
+        let mut prune_open = true;
         loop {
             let event = tokio::select! {
+                biased;
                 event = outbound_rx.recv() => match event {
                     Some(event) => event,
                     None => {
                         let _ = socket_sender.send(Message::Close(None)).await;
                         break;
+                    }
+                },
+                pruned = chat_frame_prune_rx.recv(), if prune_open => match pruned {
+                    Some(chat) => {
+                        chat_frames.prune(&chat);
+                        continue;
+                    }
+                    None => {
+                        prune_open = false;
+                        continue;
                     }
                 },
                 _ = async {
@@ -500,6 +519,7 @@ pub(crate) async fn handle_event_socket_scoped(
             &mut renderer_client_id,
             &mut session_chat_subscriptions,
             chat_filter.as_deref(),
+            &chat_frame_prune_tx,
             icon_refs,
             message,
         )
@@ -535,6 +555,7 @@ pub(crate) async fn handle_event_socket_scoped(
         unsubscribe_session_chat_follower(&state, &project_id, &session_id);
     }
     drop(sessions_list);
+    drop(chat_frame_prune_tx);
     drop(outbound_tx);
     if shutting_down {
         // Let broadcast_task drain any queued serverStopping frame and sender_task write it plus a
@@ -578,6 +599,7 @@ pub(crate) async fn handle_event_client_message(
     renderer_client_id: &mut Option<String>,
     session_chat_subscriptions: &mut HashSet<(String, String)>,
     chat_filter: Option<&RwLock<HashSet<(String, String)>>>,
+    chat_frame_prune_tx: &tokio::sync::mpsc::Sender<(String, String)>,
     socket_icon_refs: bool,
     message: Message,
 ) -> bool {
@@ -695,6 +717,15 @@ pub(crate) async fn handle_event_client_message(
                 }
                 if session_chat_subscriptions.remove(&(project_id.clone(), session_id.clone())) {
                     unsubscribe_session_chat_follower(state, &project_id, &session_id);
+                }
+                match chat_frame_prune_tx.try_send((project_id, session_id)) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                        outbound_tx.signal_overflow();
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        return false;
+                    }
                 }
             }
             true
@@ -881,7 +912,7 @@ fn spawn_post_subscribe_repair(state: &AppState) {
         let Ok(sessions) = repository.list_presentation_sessions() else {
             return;
         };
-        let _ = run_due_repair_passes(
+        let _ = run_due_full_repair_passes(
             &state,
             &db,
             &repository,

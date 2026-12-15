@@ -16136,7 +16136,7 @@
     {
       "key": "syncAccounts",
       "title": "Accounts",
-      "subtitle": "Keep your Claude and Codex account list the same on your computers: names, numbers, Use this account and the sidebar pins. Logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login; an account that arrives shows Sign in on this computer. Off by default.",
+      "subtitle": "Keep your Claude and Codex account list the same on your computers: names, numbers, Automatically or Only when I pick it, and the sidebar pins. Turning an account off and logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login; an account that arrives shows Sign in on this computer. Off by default.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",

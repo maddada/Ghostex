@@ -3017,6 +3017,7 @@
  "My default browser": "既定のブラウザ",
  "NEVER SENT": "未送信",
  "NEW TAG": "新しいタグ",
+ "No computer has Remote screen on": "リモート画面がオンのコンピューターはありません",
  "NOT INSTALLED": "未インストール",
  "Name": "名前",
  "Name a session after the branch it works on, without your name and the ticket number (yahia/spx-1245-copy-link shows as copy-link), until you rename it yourself. Sessions on main keep their own title.": "セッションに、作業中のブランチ名からあなたの名前とチケット番号を除いた名前を付けます(yahia/spx-1245-copy-link は copy-link と表示)。自分で名前を変更するまで続きます。main 上のセッションは独自のタイトルを保持します。",

@@ -65,6 +65,8 @@ const PEER_NUDGE_INTERVAL: Duration = Duration::from_secs(20);
 const MAX_VIEWED_SESSIONS_PER_HOLDER: usize = 32;
 /// Cap on distinct holders tracked simultaneously.
 const MAX_VIEWED_HOLDERS: usize = 32;
+/// Cap on sessions whose last use is remembered for the tidy pass (the oldest is forgotten first).
+const MAX_USED_SESSIONS: usize = 1_024;
 
 /// Which computer's recent Ghostex interaction is currently holding phone pushes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +93,9 @@ struct PresenceState {
 #[derive(Default)]
 pub(crate) struct ClientPresence {
     state: Mutex<PresenceState>,
+    /// When each session was last on screen in a focused Ghostex window or typed into through a
+    /// gxserver terminal (wall-clock ms), for the tidy pass's idle clock (`session_used_at_ms`).
+    session_used: Mutex<HashMap<(String, String), i64>>,
 }
 
 impl ClientPresence {
@@ -244,6 +249,9 @@ impl ClientPresence {
             return 0;
         }
         let count = deduped.len();
+        for (project_id, session_id) in &deduped {
+            self.note_session_used(project_id, session_id);
+        }
         if !state.viewed_by_holder.contains_key(holder_id)
             && state.viewed_by_holder.len() >= MAX_VIEWED_HOLDERS
         {
@@ -284,6 +292,60 @@ impl ClientPresence {
                     .iter()
                     .any(|(pid, sid)| pid == project_id && sid == session_id)
         })
+    }
+}
+
+impl ClientPresence {
+    /// Records that the user is using a session right now: it is on screen in a focused Ghostex
+    /// window (every viewed-session report) or they typed into its terminal through gxserver (the
+    /// phone's and the web build's terminals, terminal_ws.rs).
+    ///
+    /// CDXC:Sessions 2026-12-15 WHY:
+    /// GitHub #1634: a chat open on screen with its terminal in use was parked by "Park idle
+    /// sessions after", because none of the tidy pass's clocks (the agent's turns, `lastActiveAt`)
+    /// moves while the user works in a terminal. Being on screen in a focused window or typed into
+    /// is use, so the pass reads this clock too (server/src/server/session_auto_park.rs).
+    pub(crate) fn note_session_used(&self, project_id: &str, session_id: &str) {
+        let (project_id, session_id) = (project_id.trim(), session_id.trim());
+        if project_id.is_empty() || session_id.is_empty() {
+            return;
+        }
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let mut used = self
+            .session_used
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = (project_id.to_string(), session_id.to_string());
+        if !used.contains_key(&key) && used.len() >= MAX_USED_SESSIONS {
+            if let Some(oldest) = used
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(key, _)| key.clone())
+            {
+                used.remove(&oldest);
+            }
+        }
+        used.insert(key, now_ms);
+    }
+
+    /// When the session was last used here since gxserver started (`note_session_used`).
+    pub(crate) fn session_used_at_ms(&self, project_id: &str, session_id: &str) -> Option<i64> {
+        self.session_used
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(project_id.trim().to_string(), session_id.trim().to_string()))
+            .copied()
+    }
+
+    /// Whether the user is using the session right now: on screen in a focused Ghostex window, or
+    /// typed into within the viewed-session lease.
+    pub(crate) fn is_session_in_use(&self, project_id: &str, session_id: &str) -> bool {
+        if self.is_session_viewed(project_id, session_id) {
+            return true;
+        }
+        let lease_ms = viewed_window().as_millis() as i64;
+        self.session_used_at_ms(project_id, session_id)
+            .is_some_and(|at| chrono::Utc::now().timestamp_millis().saturating_sub(at) < lease_ms)
     }
 }
 

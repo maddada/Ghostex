@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::connected_computers::ConnectedComputer;
 
 /// A computer read this long ago is read again.
-const READ_EVERY: Duration = Duration::from_secs(3);
+const READ_EVERY: Duration = Duration::from_secs(5);
 /// A computer that did not answer is asked again after this long.
 const RETRY_AFTER: Duration = Duration::from_secs(15);
 /// At most this many computers are listed.
@@ -103,7 +103,7 @@ fn read(computer: &ConnectedComputer) -> Read {
     let list = |key: &str, answer: Option<Value>| answer?.get(key)?.as_array().cloned();
     let projects = list(
         "projects",
-        crate::server::remote_rpc(computer, "/api/listProjects", json!({})),
+        crate::server::remote_rpc(computer, "/api/listProjects", json!({ "slim": true })),
     );
     let sessions = list(
         "sessions",
@@ -116,7 +116,8 @@ fn read(computer: &ConnectedComputer) -> Read {
     match (projects, sessions) {
         (Some(projects), Some(sessions)) => {
             let now = chrono::Utc::now().timestamp_millis();
-            let rows = crate::live_activity::runtime::rows_only_of(&projects, &sessions, now);
+            let rows =
+                crate::live_activity::runtime::rows_only_of_remote(&projects, &sessions, now);
             Read::Grouped(super::status::grouped(&rows))
         }
         _ => Read::Unavailable("Can't be reached right now"),

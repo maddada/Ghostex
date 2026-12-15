@@ -22,6 +22,8 @@
 //! - "Merged" is the chat's own linked PR as work mode shows it (work_mode/presentation.rs),
 //!   which is the PR the row's chip shows; outside work mode only the idle rule applies.
 //! - It sleeps the chat when "Sleep session when parking" is on, as the Park action does.
+//! - Never a chat the user is using: one on screen in a focused Ghostex window or typed into
+//!   counts as active (`ClientPresence::note_session_used`, GitHub #1634).
 //!
 //! SEE-ALSO: packages/settings-catalog/src/general/sidebar.rs (the two settings rows),
 //! server/src/server/background_tasks.rs (the minute pass this rides).
@@ -47,6 +49,9 @@ pub(crate) const DEFAULT_AUTO_PARK_ON_MERGE: bool = true;
 const MAX_PARKED_PER_PASS: usize = 50;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+/// How stale the saved `runtimeSettings.lastUsedAt` may get before the pass writes a newer use, so
+/// a chat on screen all day costs one row write an hour.
+const USED_AT_SAVE_INTERVAL_MS: i64 = 60 * 60 * 1_000;
 
 /// What the two settings say: the idle window (None is off) and the merge rule.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +100,7 @@ pub(crate) fn auto_park_reason(
     now_iso: &str,
     is_coordinator_or_thread: bool,
     merged_pull_request: Option<String>,
+    used_at_ms: Option<i64>,
 ) -> Option<AutoParkReason> {
     let flag = |key: &str| session.get(key).and_then(Value::as_bool) == Some(true);
     if !is_active(session) || flag("isParked") || flag("isPinned") || is_coordinator_or_thread {
@@ -109,7 +115,7 @@ pub(crate) fn auto_park_reason(
         return None;
     }
     let record = session.pointer("/runtimeSettings/autoPark");
-    let last_activity_ms = auto_park_activity_ms(session, now_iso);
+    let last_activity_ms = auto_park_activity_ms(session, now_iso, used_at_ms);
     if settings.on_merge {
         if let Some(key) = merged_pull_request {
             let parked_for = record
@@ -146,16 +152,55 @@ pub(crate) fn auto_park_reason(
 /// N days" means nothing happened there for N days, so the clock is the latest of that sort clock,
 /// `lastActiveAt` (the last time the agent worked or asked), and the agent activity's own last
 /// change (any turn, wake, terminal title activity or acknowledgement).
-fn auto_park_activity_ms(session: &Value, now_iso: &str) -> Option<i64> {
+/// CDXC:Sessions 2026-12-15 WHY:
+/// Issue #1634: a chat whose terminal was in use was still parked, because working in a terminal
+/// moves none of those clocks. The clock also takes the last time the chat was on screen in a
+/// focused Ghostex window or typed into (`used_at_ms`, held in memory by `ClientPresence`), and its
+/// saved copy `runtimeSettings.lastUsedAt`, so a gxserver restart does not forget it.
+fn auto_park_activity_ms(session: &Value, now_iso: &str, used_at_ms: Option<i64>) -> Option<i64> {
     let parse = |value: Option<&Value>| value.and_then(Value::as_str).and_then(parse_iso_ms);
     [
         session_last_activity_ms(session, now_iso),
         parse(session.get("lastActiveAt")),
         parse(session.pointer("/runtimeSettings/agentActivity/lastChangedAt")),
+        parse(session.pointer("/runtimeSettings/lastUsedAt")),
+        used_at_ms,
     ]
     .into_iter()
     .flatten()
     .max()
+}
+
+/// Saves the chat's last use (`runtimeSettings.lastUsedAt`) when the remembered one is newer than
+/// the saved one by more than `USED_AT_SAVE_INTERVAL_MS`.
+fn save_used_at(
+    db: &rusqlite::Connection,
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    used_at_ms: Option<i64>,
+) -> Result<(), DomainStateError> {
+    let Some(used_at_ms) = used_at_ms else {
+        return Ok(());
+    };
+    let saved_ms = session
+        .pointer("/runtimeSettings/lastUsedAt")
+        .and_then(Value::as_str)
+        .and_then(parse_iso_ms);
+    if saved_ms.is_some_and(|saved| used_at_ms.saturating_sub(saved) < USED_AT_SAVE_INTERVAL_MS) {
+        return Ok(());
+    }
+    db.execute(
+        "UPDATE sessions SET runtimeSettingsJson = json_set(COALESCE(runtimeSettingsJson, '{}'), '$.lastUsedAt', ?1) \
+         WHERE projectId = ?2 AND sessionId = ?3",
+        rusqlite::params![
+            crate::session_status::iso_from_ms(used_at_ms),
+            project_id,
+            session_id
+        ],
+    )
+    .map_err(db_error)?;
+    Ok(())
 }
 
 fn db_error(error: impl std::fmt::Display) -> DomainStateError {
@@ -209,21 +254,27 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
     let now = chrono::Utc::now();
     let now_ms = now.timestamp_millis();
     let now_iso = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let projects = repository.list_projects()?;
-    let mut parked = Vec::new();
-    for session in repository.list_sessions_excluding_stopped(None)? {
-        if parked.len() >= MAX_PARKED_PER_PASS {
-            break;
-        }
-        let (Some(project_id), Some(session_id)) = (
-            session.get("projectId").and_then(Value::as_str),
-            session.get("sessionId").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let project = projects
+    let parked = repository.try_with_projects(|projects| {
+        let projects_by_id: std::collections::HashMap<&str, &Value> = projects
             .iter()
-            .find(|project| project.get("projectId").and_then(Value::as_str) == Some(project_id));
+            .filter_map(|project| Some((project.get("projectId")?.as_str()?, project)))
+            .collect();
+        let mut parked = Vec::new();
+        for session in repository.list_sessions_excluding_stopped(None)? {
+            if parked.len() >= MAX_PARKED_PER_PASS {
+                break;
+            }
+            let (Some(project_id), Some(session_id)) = (
+                session.get("projectId").and_then(Value::as_str),
+                session.get("sessionId").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let project = projects_by_id.get(project_id).copied();
+            let used_at_ms = state
+                .client_presence
+                .session_used_at_ms(project_id, session_id);
+            save_used_at(&db, &session, project_id, session_id, used_at_ms)?;
         let merged = match rules.on_merge {
             true => merged_pull_request(project, &session),
             false => None,
@@ -235,6 +286,7 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
             &now_iso,
             is_coordinator_or_thread(&db, project_id, session_id),
             merged,
+            used_at_ms,
         ) else {
             continue;
         };
@@ -243,7 +295,7 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
         update.insert("sessionId".to_string(), json!(session_id));
         update.insert("isParked".to_string(), Value::Bool(true));
         repository.update_session(&update)?;
-        let activity_at = auto_park_activity_ms(&session, &now_iso)
+        let activity_at = auto_park_activity_ms(&session, &now_iso, used_at_ms)
             .map(crate::session_status::iso_from_ms)
             .unwrap_or_else(|| now_iso.clone());
         let previous_pull_request = session
@@ -270,6 +322,8 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
         let asleep = session.get("lifecycleState").and_then(Value::as_str) == Some("sleeping");
         parked.push((project_id.to_string(), session_id.to_string(), asleep));
     }
+    Ok(parked)
+    })?;
     drop(repository);
     drop(db);
     if sleep_when_parking {

@@ -245,19 +245,27 @@ fn store_record_cache(path: &Path, record: Arc<serde_json::Value>) {
     }
 }
 
+pub(super) enum RecordRead {
+    Found(Arc<serde_json::Value>),
+    Missing,
+    ReadFailed,
+}
+
 /// Cached read of `<id>.json`, validated against the file's length and modification time so
-/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON.
-pub(super) fn read_record_shared(
-    gxserver_state_dir: &Path,
-    id: &str,
-) -> Option<Arc<serde_json::Value>> {
+/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON,
+/// while distinguishing absent records from transient read/parse failures.
+pub(super) fn read_record_shared_checked(gxserver_state_dir: &Path, id: &str) -> RecordRead {
     if !is_page_id(id) {
-        return None;
+        return RecordRead::Missing;
     }
     let path = record_path(gxserver_state_dir, id);
-    let Ok(metadata) = fs::metadata(&path) else {
-        invalidate_record_cache(&path);
-        return None;
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            invalidate_record_cache(&path);
+            return RecordRead::Missing;
+        }
+        Err(_) => return RecordRead::ReadFailed,
     };
     let (len, modified) = (metadata.len(), metadata.modified().ok());
     if let Ok(mut cache) = record_cache().lock() {
@@ -266,12 +274,22 @@ pub(super) fn read_record_shared(
         if let Some(entry) = cache.entries.get_mut(&path) {
             if entry.len == len && entry.modified == modified {
                 entry.used = clock;
-                return Some(Arc::clone(&entry.record));
+                return RecordRead::Found(Arc::clone(&entry.record));
             }
         }
     }
-    let bytes = fs::read(&path).ok()?;
-    let record = Arc::new(serde_json::from_slice::<serde_json::Value>(&bytes).ok()?);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            invalidate_record_cache(&path);
+            return RecordRead::Missing;
+        }
+        Err(_) => return RecordRead::ReadFailed,
+    };
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return RecordRead::ReadFailed;
+    };
+    let record = Arc::new(parsed);
     if let Ok(mut cache) = record_cache().lock() {
         if cache.entries.len() >= RECORD_CACHE_LIMIT && !cache.entries.contains_key(&path) {
             if let Some(oldest) = cache
@@ -294,7 +312,19 @@ pub(super) fn read_record_shared(
             },
         );
     }
-    Some(record)
+    RecordRead::Found(record)
+}
+
+/// Cached read of `<id>.json`, validated against the file's length and modification time so
+/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON.
+pub(super) fn read_record_shared(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<Arc<serde_json::Value>> {
+    match read_record_shared_checked(gxserver_state_dir, id) {
+        RecordRead::Found(record) => Some(record),
+        RecordRead::Missing | RecordRead::ReadFailed => None,
+    }
 }
 
 pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {

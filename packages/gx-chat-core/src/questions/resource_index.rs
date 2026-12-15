@@ -521,6 +521,35 @@ pub fn append_unique(entries: &mut Vec<ResourceEntry>, more: Vec<ResourceEntry>)
     }
 }
 
+/// Decides one entry's status from the settled askers (`transcript::open_questions::settle_askers`,
+/// with the inherited ones marked): a form or question page is `waiting`, `answered` or
+/// `withdrawn`; a page that asks nothing and a chart are `other`. Returns `None` when the entry's
+/// asker was inherited from a parent session and should be dropped.
+pub fn settled_status(entry: &ResourceEntry, askers: &[Asker]) -> Option<&'static str> {
+    let asks = entry.kind == "form" || (entry.kind == "page" && !entry.tags.is_empty());
+    let asker = askers
+        .iter()
+        .find(|asker| asker.id == entry.id)
+        .filter(|asker| {
+            matches!(
+                (&asker.kind, entry.kind.as_str()),
+                (AskerKind::Form, "form") | (AskerKind::Page, "page")
+            )
+        });
+    match (asks, asker) {
+        (_, Some(asker)) if asker.inherited => None,
+        (_, Some(asker)) => Some(if asker.answered {
+            "answered"
+        } else if asker.obsolete {
+            "withdrawn"
+        } else {
+            "waiting"
+        }),
+        (true, None) => Some("answered"),
+        (false, None) => Some("other"),
+    }
+}
+
 /// Decides each entry's status from the settled askers (`transcript::open_questions::settle_askers`,
 /// with the inherited ones marked): a form or question page is `waiting`, `answered` or
 /// `withdrawn`; a page that asks nothing and a chart are `other`. An entry whose asker was
@@ -529,31 +558,7 @@ pub fn settle(entries: Vec<ResourceEntry>, askers: &[Asker]) -> Vec<ResourceEntr
     entries
         .into_iter()
         .filter_map(|mut entry| {
-            let asks = entry.kind == "form" || (entry.kind == "page" && !entry.tags.is_empty());
-            let asker = askers
-                .iter()
-                .find(|asker| asker.id == entry.id)
-                .filter(|asker| {
-                    matches!(
-                        (&asker.kind, entry.kind.as_str()),
-                        (AskerKind::Form, "form") | (AskerKind::Page, "page")
-                    )
-                });
-            match (asks, asker) {
-                (_, Some(asker)) if asker.inherited => return None,
-                (_, Some(asker)) => {
-                    entry.status = if asker.answered {
-                        "answered"
-                    } else if asker.obsolete {
-                        "withdrawn"
-                    } else {
-                        "waiting"
-                    }
-                    .to_string();
-                }
-                (true, None) => entry.status = "answered".to_string(),
-                (false, None) => entry.status = "other".to_string(),
-            }
+            entry.status = settled_status(&entry, askers)?.to_string();
             Some(entry)
         })
         .collect()

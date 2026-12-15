@@ -9,6 +9,15 @@ use crate::GhostexGpuiApp;
 use crate::app::claude_web::{TakeoverPage, WebPlace};
 use crate::app::native_sidebar::actions::NativeSidebarAction;
 
+/// Whether another computer is saved in Settings › Devices.
+fn remote_computer_saved() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("remoteMachines")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|machines| !machines.is_empty())
+}
+
 fn rail_web_place(key: &str) -> Option<WebPlace> {
     match key {
         "claude" => Some(WebPlace::Claude),
@@ -35,6 +44,9 @@ impl GhostexGpuiApp {
             // Devices opens Settings on its page (CDXC:RemoteMachines 2026-12-14 in
             // settings_modal/shell.rs `DevicesPage`), so like Settings it never shows as on.
             "search" | "commands" | "settings" | "theme" | "remote" => state.available = true,
+            // Drawn while another computer is saved (CDXC:RemoteScreen 2026-12-14 in gx-core
+            // sidebar_rail.rs); its menu says which ones have Remote screen on.
+            "remoteScreen" => state.available = remote_computer_saved(),
             // The Usage takeover (app/window/usage_window/): on while it is on screen.
             "usage" => {
                 state.available = true;
@@ -199,6 +211,45 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The Remote screen button's menu (CDXC:RemoteScreen 2026-12-14 in gx-core sidebar_rail.rs):
+    /// the computers whose screen opens now, then the ones that are off but can be turned on from
+    /// here, then Configure (Remote screen's settings).
+    fn remote_screen_rail_menu(&self) -> serde_json::Value {
+        let mut items = vec![json!({"label": "Remote screen", "heading": true})];
+        let open = self.remote_screen_open_machines();
+        for (id, name) in &open {
+            items.push(json!({"label": name, "icon": "device-desktop", "command": {"type": "openRemoteScreen", "machineId": id}}));
+        }
+        let mut off: Vec<(String, String)> = self
+            .remote_screen_turn_on_machines()
+            .into_iter()
+            .map(|id| {
+                let name = crate::app::helpers::gpui_remote_machine_name_from_settings(&id)
+                    .unwrap_or_else(|| id.clone());
+                (id, name)
+            })
+            .collect();
+        off.sort_by(|a, b| a.1.cmp(&b.1));
+        for (id, name) in &off {
+            let turning_on = self.remote_screen_turning_on(id);
+            items.push(json!({
+                "label": name,
+                "icon": "device-desktop",
+                // The shared menu draws a suffix as given, so it is translated here.
+                "suffix": ghostex_i18n::tr(if turning_on { "Turning on…" } else { "Turn on" }),
+                "disabled": turning_on,
+                "command": {"type": "turnOnRemoteScreen", "machineId": id},
+            }));
+        }
+        if open.is_empty() && off.is_empty() {
+            items.push(json!({"label": "No computer has Remote screen on", "disabled": true}));
+        }
+        items.push(json!({"separator": true}));
+        // CDXC:RemoteScreen 2026-12-15 DECISION: User: "instead of the "Remote screen settings" label, make it say "Configure" with a gear icon"; it opens Settings › Devices on its Remote screen tab.
+        items.push(json!({"label": "Configure", "icon": "settings", "command": {"type": "remoteScreenSettings"}}));
+        serde_json::Value::Array(items)
+    }
+
     /// A click on item `key`, on the rail or its ⋯ menu.
     pub(crate) fn run_sidebar_rail_item(
         &mut self,
@@ -225,6 +276,17 @@ impl GhostexGpuiApp {
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "remote" => self.toggle_remote_from_rail(window, cx),
+            "remoteScreen" => {
+                let anchor = self
+                    .sidebar_rail
+                    .item_bounds("remoteScreen")
+                    .get()
+                    .or(self.sidebar_rail.more_bounds.get());
+                if let Some(anchor) = anchor {
+                    let menu = self.remote_screen_rail_menu();
+                    Self::show_native_rail_menu(&menu, anchor, 1.0, window, cx);
+                }
+            }
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),

@@ -543,8 +543,8 @@ fn read_parent_records(
 
 type ParentSlot = Arc<Mutex<Option<ParentCacheEntry>>>;
 
-const PARENT_CACHE_CAPACITY: usize = 256;
-const SUBAGENTS_DIR_CACHE_CAPACITY: usize = 256;
+const PARENT_CACHE_CAPACITY: usize = 1024;
+const SUBAGENTS_DIR_CACHE_CAPACITY: usize = 1024;
 const SUBAGENT_META_CACHE_CAPACITY: usize = 1024;
 
 #[derive(Clone, PartialEq, Eq)]

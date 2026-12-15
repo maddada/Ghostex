@@ -398,14 +398,9 @@ impl ChangesView {
         let list = ListState::new(0, ListAlignment::Top, px(800.0));
         let scroll_view = cx.entity().downgrade();
         list.set_scroll_handler(move |_, _, cx| {
-            // A header that scrolls away never hears the pointer leave it; only repaint the view
-            // when hover state or the pinned header actually changed.
-            let _ = scroll_view.update(cx, |this, cx| {
-                let cleared_hover = this.hovered_header.take().is_some();
-                let next_pinned = this.pinned_file_header();
-                if cleared_hover || next_pinned != this.last_pinned_header {
-                    cx.notify();
-                }
+            let scroll_view = scroll_view.clone();
+            cx.defer(move |cx| {
+                let _ = scroll_view.update(cx, |this, cx| this.after_list_scrolled(cx));
             });
         });
         Self {
@@ -729,6 +724,21 @@ impl ChangesView {
             .collect();
         self.viewed
             .retain(|path, hash| hashes.get(path.as_str()) == Some(hash));
+    }
+
+    /// Runs after the diff list scrolled. A header that scrolls away never hears the pointer leave
+    /// it; only repaint the view when hover state or the pinned header actually changed.
+    ///
+    /// CDXC:Changes 2026-12-15 WHY: GPUI calls a list's scroll handler while it still holds the
+    /// list's state mutably, so reading the scroll position there (`pinned_file_header` reads
+    /// `logical_scroll_top`) panicked with "RefCell already mutably borrowed" (GitHub #1632). The
+    /// handler defers this to after the scroll; never read or change `self.list` inside it.
+    pub(crate) fn after_list_scrolled(&mut self, cx: &mut Context<Self>) {
+        let cleared_hover = self.hovered_header.take().is_some();
+        let next_pinned = self.pinned_file_header();
+        if cleared_hover || next_pinned != self.last_pinned_header {
+            cx.notify();
+        }
     }
 
     /// Lays the rows out again, keeping the scroll position on the same row where it can.
@@ -1809,6 +1819,62 @@ mod tests {
     #[test]
     fn a_header_taller_than_the_view_goes_to_the_top() {
         assert_eq!(center_scroll_delta(40.0, 700.0, 600.0, 400.0, None), 40.0);
+    }
+
+    /// GitHub #1632: a wheel scroll over the diff list crashed the app ("RefCell already mutably
+    /// borrowed") because the view's scroll handler read the list while GPUI still held it.
+    #[cfg(feature = "modal-demo-snapshot")]
+    mod scroll {
+        use super::super::ChangesView;
+        use gpui::{
+            AppContext as _, Context, IntoElement, ListState, ParentElement as _, Render,
+            ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TestAppContext, TouchPhase,
+            Window, div, list, point, px,
+        };
+        use std::rc::Rc;
+
+        /// Draws the view's own list state with plain rows, so the wheel reaches its handler.
+        struct ListHost {
+            list: ListState,
+        }
+
+        impl Render for ListHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    list(self.list.clone(), |index, _, _| {
+                        div()
+                            .h(px(30.0))
+                            .child(format!("row {index}"))
+                            .into_any_element()
+                    })
+                    .size_full(),
+                )
+            }
+        }
+
+        #[gpui::test]
+        fn a_wheel_scroll_over_the_diff_does_not_panic(cx: &mut TestAppContext) {
+            let view = cx.new(|cx| ChangesView::new(Rc::new(|_, _, _| {}), cx));
+            let list = view.read_with(cx, |view, _| view.list.clone());
+            list.reset(200);
+            let (_, cx) = cx.add_window_view({
+                let list = list.clone();
+                move |_, _| ListHost { list }
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            for _ in 0..3 {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(20.0), px(20.0)),
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                    modifiers: Default::default(),
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                });
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            assert!(list.logical_scroll_top().item_ix > 0, "the list scrolled");
+        }
     }
 }
 

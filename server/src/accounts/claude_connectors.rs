@@ -9,13 +9,9 @@
 //! account, an account whose local profile file does not exist yet (or has no
 //! `claudeAiMcpEverConnected` entry) reports `detected: false` rather than guessing.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
 
 use serde::Serialize;
-use serde_json::Value;
 
 use super::claude_resets::ClaudeSlot;
 
@@ -31,11 +27,6 @@ pub(crate) struct ClaudeAiConnectorsSummary {
     /// Whether Linear was detected among `apps`.
     pub(crate) linear: bool,
 }
-
-type FileStamp = (Option<SystemTime>, u64);
-type CachedFileEntry = (FileStamp, Option<String>, Option<Vec<String>>);
-
-static CONNECTOR_FILE_MEMO: OnceLock<Mutex<HashMap<PathBuf, CachedFileEntry>>> = OnceLock::new();
 
 /// Reads the `claude.ai` connector summary for one Claude account from its local `.claude.json`
 /// profile file(s): the slot's cswap session profile and, when the default login matches this
@@ -143,101 +134,11 @@ pub(crate) fn account_config_dir(home: &Path, slot: &str) -> Option<PathBuf> {
 }
 
 fn read_file_connectors_memoized(path: &Path) -> Option<(Option<String>, Option<Vec<String>>)> {
-    let meta = std::fs::metadata(path).ok()?;
-    let stamp = (meta.modified().ok(), meta.len());
-    let memo = CONNECTOR_FILE_MEMO.get_or_init(Default::default);
-    if let Ok(guard) = memo.lock() {
-        if let Some((known_stamp, identity, entries)) = guard.get(path) {
-            if *known_stamp == stamp {
-                return Some((identity.clone(), entries.clone()));
-            }
-        }
-    }
-    let parsed = parse_claude_json_connectors(path);
-    if let Some((ref identity, ref entries)) = parsed {
-        if let Ok(mut guard) = memo.lock() {
-            guard.insert(
-                path.to_path_buf(),
-                (stamp, identity.clone(), entries.clone()),
-            );
-        }
-    }
-    parsed
-}
-
-fn parse_claude_json_connectors(path: &Path) -> Option<(Option<String>, Option<Vec<String>>)> {
-    let raw = std::fs::read(path).ok()?;
-    let data: Value = serde_json::from_slice(&raw).ok()?;
-    let identity = data.get("oauthAccount").and_then(|account| {
-        let email = account.get("emailAddress")?.as_str()?.trim();
-        let org = account.get("organizationUuid")?.as_str()?.trim();
-        if email.is_empty() || org.is_empty() {
-            None
-        } else {
-            Some(format!("{}:{org}", email.to_ascii_lowercase()))
-        }
-    });
-    let entries = data
-        .get("claudeAiMcpEverConnected")
-        .and_then(extract_connector_names);
-    Some((identity, entries))
-}
-
-fn extract_connector_names(value: &Value) -> Option<Vec<String>> {
-    let mut names = Vec::new();
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                if let Some(raw) = item.as_str() {
-                    if let Some(label) = normalize_connector_label(raw) {
-                        if !names
-                            .iter()
-                            .any(|existing: &String| existing.eq_ignore_ascii_case(&label))
-                        {
-                            names.push(label);
-                        }
-                    }
-                }
-            }
-            Some(names)
-        }
-        Value::Object(map) => {
-            for (key, val) in map {
-                if matches!(val, Value::Bool(false) | Value::Null) {
-                    continue;
-                }
-                if let Some(label) = normalize_connector_label(key) {
-                    if !names
-                        .iter()
-                        .any(|existing: &String| existing.eq_ignore_ascii_case(&label))
-                    {
-                        names.push(label);
-                    }
-                }
-            }
-            Some(names)
-        }
-        _ => None,
-    }
-}
-
-fn normalize_connector_label(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    let stripped = if lower.starts_with("claude.ai ") {
-        &trimmed["claude.ai ".len()..]
-    } else if lower.starts_with("claude_ai_") {
-        &trimmed["claude_ai_".len()..]
-    } else if lower.starts_with("mcp__claude_ai_") {
-        &trimmed["mcp__claude_ai_".len()..]
-    } else {
-        trimmed
-    };
-    let cleaned = stripped.replace('_', " ").trim().to_string();
-    (!cleaned.is_empty()).then_some(cleaned)
+    let summary = super::claude_json_cache::read_claude_json_summary(path)?;
+    Some((
+        summary.trimmed_login_identity(),
+        summary.claude_ai_mcp_ever_connected,
+    ))
 }
 
 fn is_slack_connector(label: &str) -> bool {

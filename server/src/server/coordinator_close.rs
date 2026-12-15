@@ -109,7 +109,7 @@ fn close_remote_threads_with_coordinator(
             let Some(snapshot) = super::coordinator_remote_runtime::remote_rpc(
                 &computer,
                 "/api/readPresentationSnapshot",
-                json!({ "onlySessions": only_sessions }),
+                json!({ "onlySessions": only_sessions, "sessionsOnly": true }),
             ) else {
                 return;
             };

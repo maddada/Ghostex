@@ -16,6 +16,8 @@ use look::{Look, action, button, detail_card, fact, note};
 #[derive(Default)]
 pub(crate) struct Checks {
     controls: controls::Controls,
+    /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
+    search_flash: (Option<&'static str>, u64),
     removal: Option<removal::Remove>,
     notice: Option<String>,
     pub(crate) open: bool,

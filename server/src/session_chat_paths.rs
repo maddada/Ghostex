@@ -278,9 +278,12 @@ fn find_claude_chat_transcript(session_id: &str) -> Option<PathBuf> {
 
 const CLAUDE_EMBEDDED_ID_SCAN_FILE_LIMIT: usize = 50;
 pub(crate) const CLAUDE_EMBEDDED_ID_SCAN_HEAD_BYTES: u64 = 256 * 1024;
+/// When `roots_stamp` (directory mtimes of `~/.claude/projects` and all project subfolders) is
+/// unchanged, no new transcript file was created, so negative lookups stay valid much longer while
+/// invalidating immediately the moment a new file appears in any project directory.
 const CLAUDE_EMBEDDED_ID_NEGATIVE_CACHE_TTL: std::time::Duration =
-    std::time::Duration::from_secs(5);
-const CLAUDE_EMBEDDED_ID_CACHE_MAX_ENTRIES: usize = 512;
+    std::time::Duration::from_secs(120);
+const CLAUDE_EMBEDDED_ID_CACHE_MAX_ENTRIES: usize = 1024;
 
 struct CachedEmbeddedLookup {
     checked_at: std::time::Instant,
@@ -330,6 +333,17 @@ fn claude_project_roots_stamp(roots: &[PathBuf]) -> u64 {
 }
 
 fn find_claude_transcript_by_embedded_session_id(session_id: &str) -> Option<PathBuf> {
+    // Check positive hits before walking all project roots for `roots_stamp`: an existing file on
+    // disk costs one `stat()` instead of enumerating ~1,000 project subdirectories.
+    if !cfg!(test) {
+        if let Ok(cache) = claude_embedded_lookup_cache().lock() {
+            if let Some(entry) = cache.get(session_id) {
+                if let Some(path) = entry.path.as_ref().filter(|path| path.is_file()) {
+                    return Some(path.clone());
+                }
+            }
+        }
+    }
     let roots = crate::agent_transcripts::claude_project_roots();
     let roots_stamp = claude_project_roots_stamp(&roots);
     if !cfg!(test) {
