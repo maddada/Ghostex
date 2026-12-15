@@ -218,7 +218,7 @@ fn rows(state: &ChatState, document: &Document) -> Vec<Value> {
             .collect::<Vec<_>>()
             .join("\n\n");
         out.push(json!({
-            "key": "model-hold",
+            "key": crate::menus::picker::hold_card::model_hold_row_key(state),
             "kind": "modelHold",
             "status": "blocked",
             "title": text(card, "title"),
@@ -252,7 +252,7 @@ pub fn keys(state: &ChatState, context: &crate::state::ChatContext) -> Vec<Strin
     if state.pickers.model_menu_context.is_some()
         && crate::menus::picker::hold_card::model_change_failed(state)
     {
-        keys.push("model-hold".to_string());
+        keys.push(crate::menus::picker::hold_card::model_hold_row_key(state));
     }
     let collab = crate::extras::collab::project(state);
     keys.extend(

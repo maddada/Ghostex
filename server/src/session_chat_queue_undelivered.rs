@@ -59,6 +59,10 @@ pub(crate) struct SessionChatQueueComposerHolds {
     /// When the scheduler next re-reads the screen of a session whose startup send waits for its
     /// input box, so a long wait does not capture the screen every second.
     screen_reads: Arc<Mutex<HashMap<String, ComposerHold>>>,
+    /// When the scheduler next reads the screen for a late confirmation of a failed model pick.
+    /// Its own clock, so it and a waiting message's screen reads never restart each other's
+    /// backoff by replacing one entry.
+    failed_pick_reads: Arc<Mutex<HashMap<String, ComposerHold>>>,
     /// When the scheduler next checks that a session holding a startup send is awake.
     wake_checks: Arc<Mutex<HashMap<String, ComposerHold>>>,
 }
@@ -123,16 +127,18 @@ impl SessionChatQueueComposerHolds {
     /// Whether the scheduler should re-read the screen of a session whose startup send waits for
     /// its input box now; answering yes schedules the next read.
     pub(crate) fn screen_read_due(&self, key: &str, prompt_id: &str, now: DateTime<Utc>) -> bool {
-        let Ok(mut reads) = self.screen_reads.lock() else {
-            return true;
-        };
-        let due = reads
-            .get(key)
-            .is_none_or(|read| read.prompt_id != prompt_id || now >= read.retry_at);
-        if due {
-            backoff(&mut reads, key, prompt_id, true, now);
-        }
-        due
+        read_due(&self.screen_reads, key, prompt_id, now)
+    }
+
+    /// Whether the scheduler should read the screen now for a late confirmation of the failed
+    /// pick `selection_id`; answering yes schedules the next read.
+    pub(crate) fn failed_pick_read_due(
+        &self,
+        key: &str,
+        selection_id: &str,
+        now: DateTime<Utc>,
+    ) -> bool {
+        read_due(&self.failed_pick_reads, key, selection_id, now)
     }
 
     /// Whether the scheduler should check now that a session holding the startup send `prompt_id`
@@ -163,8 +169,10 @@ impl SessionChatQueueComposerHolds {
         if let Ok(mut holds) = self.holds.lock() {
             holds.remove(key);
         }
-        if let Ok(mut reads) = self.screen_reads.lock() {
-            reads.remove(key);
+        for reads in [&self.screen_reads, &self.failed_pick_reads] {
+            if let Ok(mut reads) = reads.lock() {
+                reads.remove(key);
+            }
         }
         if let Ok(mut checks) = self.wake_checks.lock() {
             checks.remove(key);
@@ -175,13 +183,34 @@ impl SessionChatQueueComposerHolds {
         if let Ok(mut holds) = self.holds.lock() {
             holds.retain(|key, _| live(key));
         }
-        if let Ok(mut reads) = self.screen_reads.lock() {
-            reads.retain(|key, _| live(key));
+        for reads in [&self.screen_reads, &self.failed_pick_reads] {
+            if let Ok(mut reads) = reads.lock() {
+                reads.retain(|key, _| live(key));
+            }
         }
         if let Ok(mut checks) = self.wake_checks.lock() {
             checks.retain(|key, _| live(key));
         }
     }
+}
+
+/// Whether `key`'s read for `prompt_id` is due in `clocks`; answering yes schedules the next one.
+fn read_due(
+    clocks: &Mutex<HashMap<String, ComposerHold>>,
+    key: &str,
+    prompt_id: &str,
+    now: DateTime<Utc>,
+) -> bool {
+    let Ok(mut reads) = clocks.lock() else {
+        return true;
+    };
+    let due = reads
+        .get(key)
+        .is_none_or(|read| read.prompt_id != prompt_id || now >= read.retry_at);
+    if due {
+        backoff(&mut reads, key, prompt_id, true, now);
+    }
+    due
 }
 
 /// Starts or extends `key`'s clock for `prompt_id` and sets its next retry.

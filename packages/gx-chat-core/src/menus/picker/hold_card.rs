@@ -56,6 +56,19 @@ pub fn model_change_failed(state: &ChatState) -> bool {
     hold_inputs(state).is_some()
 }
 
+/// The dock row's key for the failed change: one key per failed pick, so collapsing the dock over
+/// one failure does not keep a later failure's row hidden as already seen.
+pub fn model_hold_row_key(state: &ChatState) -> String {
+    let id = match &state.session.pending_model_selection {
+        Tri::Value(pending) => pending
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        _ => "",
+    };
+    format!("model-hold:{id}")
+}
+
 /// The last card built and what it was built from.
 ///
 /// CDXC:SessionChat 2026-10-30 WHY: Every event of a retained chat assembles the document once to test whether anything changed (an unchanged timer tick stops there), and again when it publishes, and building the card's sentence and object on each assembly cost about 25 allocations while nothing changed. The picker's settle keeps the card here and the document shares it while the inputs are the same, as it already does for the provider catalogs (`menus/picker/inputs.rs`); a state the settle has not seen yet still gets a freshly built card.

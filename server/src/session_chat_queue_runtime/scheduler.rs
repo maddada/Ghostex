@@ -663,7 +663,9 @@ impl SessionChatQueueRuntime {
                         &session,
                         generated_at,
                     )
-                    && self.composer_holds.screen_read_due(key, &selection.id, now)
+                    && self
+                        .composer_holds
+                        .failed_pick_read_due(key, &selection.id, now)
             };
         if let Some(selection) = snapshot
             .pending_model_selection
