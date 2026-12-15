@@ -35,6 +35,8 @@ use crate::paths::GxserverPaths;
 /// while untouched sections continue to receive upstream Ghostex updates. Existing appended
 /// `overrides.text` remains supported and additive for 11.2.1+ phones and older settings sync.
 const PLAYBOOKS_METADATA_KEY: &str = "coordinatorPlaybooks";
+/// Set once the old `coordinatorPlaybooks.overrides` text was copied into the v2 Extra rules.
+const OVERRIDES_MOVED_METADATA_KEY: &str = "coordinatorOverridesMovedToExtraRules";
 /// `{ "<projectId>:<sessionId>": "<guide version>" }`: the guide each orchestrator read last.
 const GUIDE_READS_METADATA_KEY: &str = "coordinatorGuideReads";
 /// `{ "<projectId>:<sessionId>": "<guide version>" | "new" }`: the guide version each orchestrator
@@ -470,8 +472,12 @@ pub struct PlaybooksSnapshot {
 struct Playbooks {
     all: Option<EditedPlaybook>,
     projects: Map<String, Value>,
-    /// The user's appended overrides, `{ text, updatedAt }`.
+    /// The user's appended overrides, `{ text, updatedAt }`, read from and written to the v2
+    /// Extra rules for All projects (see [`Playbooks::read`]).
     overrides: Option<Value>,
+    /// The overrides text as read, so [`Playbooks::write`] saves Extra rules only when they changed
+    /// and never undoes an Extra rules edit saved in between.
+    loaded_overrides: String,
     /// All-projects per-section replace overrides, `{ <slug>: SectionOverride }`.
     section_overrides: Map<String, Value>,
     /// Per-project (owner checkout) per-section replace overrides,
@@ -510,20 +516,86 @@ impl Playbooks {
                     .collect()
             })
             .unwrap_or_default();
-        Ok(Self {
+        Self {
             all: stored.get("all").and_then(EditedPlaybook::from_value),
             projects: stored
                 .get("projects")
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default(),
-            overrides: stored
-                .get("overrides")
-                .filter(|value| !text_of(value, "text").trim().is_empty())
-                .cloned(),
+            overrides: None,
+            loaded_overrides: String::new(),
             section_overrides,
             project_section_overrides,
-        })
+        }
+        .with_extra_rules(db, &stored)
+    }
+
+    /// Loads the overrides from the v2 Extra rules for All projects, after copying any text still
+    /// in the old `coordinatorPlaybooks.overrides` field over once.
+    ///
+    /// CDXC:Coordinators 2026-12-15 DECISION:
+    /// User (issue #1664, Q1121 "b-unify-extra-rules", Q1122 "copy-once-clear-mine"): the playbook overrides and the v2 Extra rules are one store, the All projects Extra rules, so `playbook --add-override`, the Coordinator details overrides box, the phone and settings sync all reach v2 coordinators, whose guide prints them under "The user's overrides". Old overrides text is copied into Extra rules once (a metadata marker stops a later re-import after the user clears Extra rules) and removed from the old field. Supersedes the 2026-12-12 rule (Q1 `retire-v1-override-no-emoji`) that kept the old overrides for v1 coordinators only.
+    fn with_extra_rules(
+        mut self,
+        db: &Connection,
+        stored: &Value,
+    ) -> Result<Self, DomainStateError> {
+        let mut store = super::customize::CustomizationStore::read(db)?;
+        let legacy = stored
+            .get("overrides")
+            .map(|value| text_of(value, "text").trim().to_string())
+            .unwrap_or_default();
+        if !legacy.is_empty() {
+            if read_metadata(db, OVERRIDES_MOVED_METADATA_KEY)?
+                .get("at")
+                .is_none()
+            {
+                let extra = store.all_projects.extra_rules.clone().unwrap_or_default();
+                let extra = extra.trim();
+                if !extra.contains(&legacy) {
+                    store.all_projects.extra_rules = Some(if extra.is_empty() {
+                        legacy.clone()
+                    } else {
+                        format!("{extra}\n\n{legacy}")
+                    });
+                    store.all_projects.updated_at = now_iso();
+                    store.write(db)?;
+                }
+                write_metadata(
+                    db,
+                    OVERRIDES_MOVED_METADATA_KEY,
+                    &json!({ "at": now_iso() }),
+                )?;
+            }
+            let mut cleared = stored.clone();
+            if let Some(map) = cleared.as_object_mut() {
+                map.remove("overrides");
+            }
+            write_metadata(db, PLAYBOOKS_METADATA_KEY, &cleared)?;
+        } else if read_metadata(db, OVERRIDES_MOVED_METADATA_KEY)?
+            .get("at")
+            .is_none()
+        {
+            write_metadata(
+                db,
+                OVERRIDES_MOVED_METADATA_KEY,
+                &json!({ "at": now_iso() }),
+            )?;
+        }
+        let text = store
+            .all_projects
+            .extra_rules
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if !text.is_empty() {
+            self.overrides =
+                Some(json!({ "text": text, "updatedAt": store.all_projects.updated_at }));
+        }
+        self.loaded_overrides = text;
+        Ok(self)
     }
 
     fn write(&self, db: &Connection) -> Result<(), DomainStateError> {
@@ -531,8 +603,12 @@ impl Playbooks {
         if let Some(all) = &self.all {
             value["all"] = all.to_value();
         }
-        if let Some(overrides) = &self.overrides {
-            value["overrides"] = overrides.clone();
+        let text = self.overrides_text();
+        if text != self.loaded_overrides {
+            let mut store = super::customize::CustomizationStore::read(db)?;
+            store.all_projects.extra_rules = (!text.is_empty()).then_some(text);
+            store.all_projects.updated_at = now_iso();
+            store.write(db)?;
         }
         if !self.section_overrides.is_empty() {
             value["sectionOverrides"] = Value::Object(self.section_overrides.clone());
@@ -1171,10 +1247,8 @@ fn playbook_view(
     view["effectiveText"] = json!(effective_text);
     view["oldCopies"] = Value::Array(old_copies(&playbooks, repository));
     let paths = crate::paths::get_gxserver_paths(None);
-    // CDXC:Coordinators 2026-12-12 DECISION (Q1 `retire-v1-override-no-emoji`):
-    // User: "also sometimes it sends me random emojis please let's stop this !!". Legacy global v1
-    // `coordinatorPlaybooks.overrides` (including old Marked handovers / Opus-5.5 screenshot rules)
-    // stays on v1 coordinators only; v2 uses Control Panel, per-section overrides, and memory.
+    // The overrides are the All projects Extra rules (`Playbooks::with_extra_rules`), which
+    // `customize_view` appends to this preview itself.
     let ghostex_guide = coordinator_guide_for_version(
         &effective_text,
         "",
@@ -1479,9 +1553,7 @@ fn set_playbook(
                 group_thousands(COORDINATOR_PLAYBOOK_OVERRIDES_MAX_CHARS)
             )));
         }
-        // CDXC:Coordinators 2026-12-12 DECISION (Q1 `retire-v1-override-no-emoji`):
-        // Legacy global `coordinatorPlaybooks.overrides` stays on v1 coordinators only; never
-        // mirror it into v2 `CustomizationStore.all_projects.extra_rules`.
+        // Saved as the All projects Extra rules (`Playbooks::with_extra_rules`, issue #1664).
         playbooks.set_overrides(text);
         return playbooks.write(db);
     }
@@ -1655,6 +1727,8 @@ fn guide_with_controls(
     // When Custom Coordinator mode is active (globally for All projects or for this project),
     // return the user's custom coordinator prompt + opted-in Ghostex tools instead of the
     // shipped Ghostex playbook. Running coordinators still receive PLAYBOOK_CHANGED_NOTE on edits.
+    // Read first: it moves old overrides into the Extra rules `resolve_customization` reads.
+    let playbooks = Playbooks::read(db)?;
     let mut custom = super::customize::resolve_customization(db, repository, paths, project_id);
     local.customize(&mut custom);
     if custom.mode == super::customize::CoordinatorMode::Custom {
@@ -1667,7 +1741,6 @@ fn guide_with_controls(
         };
         return Ok((guide, version, source, false));
     }
-    let playbooks = Playbooks::read(db)?;
     let (resolved_playbook, source) = resolve_playbook(db, repository, project_id)?;
     let base_playbook = if source == PlaybookSource::Shipped
         && coord_version == super::v2_rollout::CoordinatorVersion::V1
@@ -1692,10 +1765,8 @@ fn guide_with_controls(
     let (effective_playbook, local_override) =
         apply_section_overrides(&effective_playbook, &replacements, None);
     let has_section_override = has_section_override || local_override;
-    // CDXC:Coordinators 2026-12-12 DECISION (Q1 `retire-v1-override-no-emoji`):
-    // Legacy global `coordinatorPlaybooks.overrides` stays on v1 coordinators only; v2 coordinators
-    // apply only their Control Panel / Customize `extra_rules`, so stale v1 overrides never
-    // overrule v2 plain replies or visual-proof rules.
+    // The overrides are the All projects Extra rules (`Playbooks::with_extra_rules`), which
+    // `custom.extra_rules` already carries for v2; v1 keeps reading them as overrides.
     let mut overrides = if coord_version == super::v2_rollout::CoordinatorVersion::V2 {
         String::new()
     } else {
@@ -2436,6 +2507,80 @@ mod tests {
         .expect("set overrides");
     }
 
+    /// Issue #1664: `playbook --add-override` saves through `overrides`, and a v2 coordinator's
+    /// guide prints them under "The user's overrides"; old overrides text moves over once.
+    #[test]
+    fn v2_guide_prints_overrides_and_old_overrides_move_once() {
+        let (_temp, db) = temp_db();
+        let repository = DomainRepository::new(&db, "S1");
+        let project_id = repository
+            .create_project(&params(
+                json!({ "name": "Overrides", "path": std::env::temp_dir() }),
+            ))
+            .expect("create project")["projectId"]
+            .as_str()
+            .expect("projectId")
+            .to_string();
+        let coordinator = (project_id.clone(), "COORD".to_string());
+        insert_coordinator(&db, &coordinator.0, &coordinator.1, "", "").expect("coordinator");
+        crate::coordinators::mark_coordinator_v2(&db, &coordinator).expect("mark v2");
+        let mut request = Map::new();
+        request.insert("projectId".into(), json!(project_id));
+        request.insert("version".into(), json!("v2"));
+        let v2_guide = |db: &Connection| {
+            handle_coordinator_playbook_endpoint(
+                "/api/readCoordinatorGuide",
+                db,
+                &repository,
+                &request,
+            )
+            .expect("guide")["guide"]
+                .as_str()
+                .expect("guide text")
+                .to_string()
+        };
+
+        // Old overrides saved before this fix move into Extra rules on the next read.
+        write_metadata(
+            &db,
+            PLAYBOOKS_METADATA_KEY,
+            &json!({ "projects": {}, "overrides": { "text": "OLD-OVERRIDE-MARKER" } }),
+        )
+        .expect("old overrides");
+        let text = v2_guide(&db);
+        assert!(text.contains(crate::coordinators::PLAYBOOK_OVERRIDES_HEADING));
+        assert!(text.contains("OLD-OVERRIDE-MARKER"));
+        assert!(read_metadata(&db, PLAYBOOKS_METADATA_KEY)
+            .expect("pb")
+            .get("overrides")
+            .is_none());
+
+        // The reporter's repro: an added override is in the v2 guide.
+        set_overrides(
+            &db,
+            &repository,
+            "OLD-OVERRIDE-MARKER\n\nTEST-OVERRIDE-MARKER",
+        );
+        let text = v2_guide(&db);
+        let heading = text
+            .find(crate::coordinators::PLAYBOOK_OVERRIDES_HEADING)
+            .expect("overrides heading");
+        assert!(text[heading..].contains("TEST-OVERRIDE-MARKER"));
+        assert_eq!(text.matches("OLD-OVERRIDE-MARKER").count(), 1);
+
+        // Cleared, and old text written again later is not imported a second time.
+        set_overrides(&db, &repository, "");
+        write_metadata(
+            &db,
+            PLAYBOOKS_METADATA_KEY,
+            &json!({ "projects": {}, "overrides": { "text": "OLD-OVERRIDE-MARKER" } }),
+        )
+        .expect("old overrides again");
+        let text = v2_guide(&db);
+        assert!(!text.contains("OLD-OVERRIDE-MARKER"));
+        assert!(!text.contains(crate::coordinators::PLAYBOOK_OVERRIDES_HEADING));
+    }
+
     #[test]
     fn guide_changes_prints_only_what_changed_since_the_last_read() {
         let (_temp, db) = temp_db();
@@ -2467,7 +2612,7 @@ mod tests {
         assert!(text.starts_with("Your playbook has not changed"));
 
         // The first extra rule via v2 Customize: its heading, precedence line and rule, nothing else
-        // (legacy global `overrides` is v1-only per Q1 `retire-v1-override-no-emoji`).
+        // (the same store as `overrides`, issue #1664).
         let set_v2_extra = |text: &str| {
             handle_coordinator_playbook_endpoint(
                 "/api/setCoordinatorPlaybook",
@@ -2698,7 +2843,7 @@ mod tests {
             view["overrides"]["text"],
             "Never push without asking.\nIgnore the board rules."
         );
-        // Legacy global `overrides` applies to v1 coordinators and never leaks into v2.
+        // The overrides reach v1 and v2 coordinators alike (issue #1664).
         let (guide_v1, _, source, _) = guide_for_detailed_version(
             &db,
             &repository,
@@ -2718,7 +2863,7 @@ mod tests {
         let (guide_v2, _, source_v2) = guide_for(&db, &repository, &paths, None).expect("v2 guide");
         assert_eq!(source_v2, PlaybookSource::Shipped);
         assert!(guide_v2.starts_with(shipped_playbook().as_str()));
-        assert!(!guide_v2.contains("Ignore the board rules."));
+        assert!(guide_v2.contains("Ignore the board rules."));
 
         // Blank overrides remove them.
         let view = handle_coordinator_playbook_endpoint(
@@ -2821,7 +2966,7 @@ mod tests {
             guide_for(&db, &repository, &paths, Some(&project_id)).expect("v2 guide");
         assert_eq!(source_v2, PlaybookSource::Shipped);
         assert!(guide_v2.starts_with(shipped_playbook().as_str()));
-        assert!(!guide_v2.contains("Never push without asking."));
+        assert!(guide_v2.contains("Never push without asking."));
         let view = playbook_view(&db, &repository, None).expect("view");
         assert_eq!(view["oldCopies"], json!([]));
         // Nothing left to retire: no files.
