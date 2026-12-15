@@ -104,6 +104,10 @@ pub fn collapse_into_storage(state: &SidebarCollapseState, existing: Option<&str
         flag_map(&state.expanded_hover_actions),
     );
     object.insert(
+        "expandedProjectFoldersById".to_string(),
+        flag_map(&state.expanded_project_folders),
+    );
+    object.insert(
         "expandedCoordinatorOlderThreadsById".to_string(),
         flag_map(&state.expanded_coordinator_older_threads),
     );
@@ -216,6 +220,7 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
         collapsed_groups: flag_set(state.get("collapsedGroupsById")),
         collapsed_collections: flag_set(state.get("collapsedProjectCollectionsByKey")),
         expanded_hover_actions: flag_set(state.get("expandedSessionCardHoverActionsById")),
+        expanded_project_folders: flag_set(state.get("expandedProjectFoldersById")),
         // Coordinators start folded on every launch; nothing is read back.
         expanded_coordinators: Default::default(),
         expanded_coordinator_older_threads: flag_set(

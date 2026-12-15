@@ -15,7 +15,7 @@ use crate::domain::{
 use crate::ids::create_project_id;
 
 /// Every `projects` column `project_row_without_session_history_from_sql` reads.
-const PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY: &str = "projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, visibility, systemKind, defaultCommand, worktreeJson, customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson, deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson, createdAt, updatedAt";
+const PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY: &str = "projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, visibility, systemKind, defaultCommand, worktreeJson, customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson, deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson, createdAt, updatedAt, extraFoldersJson";
 
 pub(crate) const MAX_ID_GENERATION_ATTEMPTS: usize = 1024;
 
@@ -106,13 +106,13 @@ impl<'a> DomainRepository<'a> {
                   customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson,
                   deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson,
                   attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson,
-                  previousSessionHistoryJson, createdAt, updatedAt, visibility, systemKind
+                  previousSessionHistoryJson, createdAt, updatedAt, visibility, systemKind, extraFoldersJson
                 ) VALUES (
                   ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                   ?11, ?12, ?13, ?14,
                   ?15, ?16, ?17, ?18,
                   ?19, ?20, ?21, ?22,
-                  ?23, ?24, ?25, ?26, ?27
+                  ?23, ?24, ?25, ?26, ?27, ?28
                 )
                 "#,
                 project_insert_params(&project)?,
@@ -171,8 +171,9 @@ impl<'a> DomainRepository<'a> {
                   previousSessionHistoryJson = ?23,
                   updatedAt = ?25,
                   visibility = ?26,
-                  systemKind = ?27
-                WHERE projectId = ?1 AND launchSettingsJson IS ?28 AND worktreeJson IS ?29
+                  systemKind = ?27,
+                  extraFoldersJson = ?28
+                WHERE projectId = ?1 AND launchSettingsJson IS ?29 AND worktreeJson IS ?30
                 "#,
                     rusqlite::params_from_iter(values),
                 )

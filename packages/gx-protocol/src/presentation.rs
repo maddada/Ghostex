@@ -345,6 +345,21 @@ pub struct PresentationProject {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The project's extra folders beside its main folder `path`, in order
+    /// (server/src/domain/project_folders.rs). Absent when it has none and from an older daemon.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub extra_folders: Vec<String>,
+    /// The extra folders the folder watch found gone (server/src/project_folder_problem.rs).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub missing_extra_folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_state: Option<PathState>,
     /// Why the folder is missing (server/src/project_folder_problem.rs): what the header's mark

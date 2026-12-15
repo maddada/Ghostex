@@ -242,4 +242,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0101_gbots_face",
     "0102_session_chat_queue_paused",
     "0103_role_handoffs_and_cleanup",
+    "0104_project_extra_folders",
 ];

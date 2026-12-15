@@ -3,6 +3,7 @@ pub mod json;
 pub mod normalize;
 pub mod params;
 pub mod path;
+pub mod project_folders;
 pub mod repository;
 pub mod row;
 #[cfg(test)]

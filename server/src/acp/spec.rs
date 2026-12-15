@@ -327,6 +327,9 @@ pub struct AcpLaunchProfile {
     pub kiro_agent: Option<String>,
     /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
     pub claude_add_dirs: Vec<String>,
+    /// The project's extra folders (server/src/agents/extra_folders.rs): writable roots for every
+    /// agent, and Claude's own `--add-dir` as well.
+    pub project_extra_folders: Vec<String>,
     /// The `CLAUDE_CONFIG_DIR` in front of the owner's Claude command, as typed
     /// (claude_config_dir.rs).
     pub claude_config_dir: Option<String>,
@@ -413,12 +416,18 @@ fn build_acp_host_launch_command_for_platform(
         parts.push("--approval-level".to_string());
         parts.push(quote_acp_launch_arg(level.as_str(), windows));
     }
-    for root in writable_roots
+    let mut roots: Vec<&str> = writable_roots
         .iter()
         .map(String::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-    {
+        .collect();
+    for folder in profile.project_extra_folders.iter().map(|f| f.trim()) {
+        if !folder.is_empty() && !roots.contains(&folder) {
+            roots.push(folder);
+        }
+    }
+    for root in roots {
         parts.push("--writable-root".to_string());
         parts.push(quote_acp_launch_arg(root, windows));
     }
@@ -518,7 +527,13 @@ fn build_acp_host_launch_command_for_platform(
         parts.push(quote_acp_launch_arg(agent, windows));
     }
     if family == "claude" {
-        for folder in &profile.claude_add_dirs {
+        let mut add_dirs: Vec<&String> = profile.claude_add_dirs.iter().collect();
+        for folder in &profile.project_extra_folders {
+            if !add_dirs.contains(&folder) {
+                add_dirs.push(folder);
+            }
+        }
+        for folder in add_dirs {
             parts.push("--add-dir".to_string());
             parts.push(quote_acp_launch_arg(folder, windows));
         }

@@ -65,6 +65,7 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
             summary: GroupSummary::default(),
             collapsed: false,
             hover_actions_expanded: false,
+            folders_expanded: false,
             sections: Vec::new(),
             sessions: sessions.into_iter().map(view_of).collect(),
             remote_machine: None,

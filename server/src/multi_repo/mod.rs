@@ -2,17 +2,21 @@
 //! folders, or a repo with checked-out submodules, and the session folders a worktree session of
 //! such a project works in.
 //!
-//! CDXC:MultiRepo 2026-11-27 DECISION:
-//! User (Q5267 to Q5270, from the "Projects that span several repos" page): one project can cover
-//! a folder of repos, a `.code-workspace` file and a repo with submodules (not repos added by
-//! hand); a worktree session gets ONE session folder next to the project folder
-//! (`shop-ab12cd34`) with a worktree of each picked repo inside, all on one branch name; Changes
-//! lists one stream grouped by repo and one Commit makes a commit in each repo with changes; the
-//! phone does the same.
+//! CDXC:MultiRepo 2026-12-15 DECISION:
+//! User (Q5267 to Q5270, from the "Projects that span several repos" page, 2026-11-27): one
+//! project can cover a folder of repos, a `.code-workspace` file and a repo with submodules; a
+//! worktree session gets ONE session folder next to the project folder (`shop-ab12cd34`) with a
+//! worktree of each picked repo inside, all on one branch name; Changes lists one stream grouped
+//! by repo and one Commit makes a commit in each repo with changes; the phone does the same.
+//! Updated 2026-12-15 (user, "Projects with several folders", "Update it"): the repos of a
+//! project's extra folders (domain/project_folders.rs) join Changes and Commit like a workspace
+//! file's ([`extras`]); this supersedes "not repos added by hand". Worktree sessions still cover
+//! the main folder only.
 //!
 //! What a project covers is found on disk ([`discover`]), never stored: a project row keeps its
-//! one folder, and presentation publishes `repos` beside it only when the folder holds several
-//! repos, so a plain single-repo project, and every older phone and CLI, sees nothing new. A
+//! main folder and its extra folders, and presentation publishes `repos` beside it only when they
+//! hold several repos, so a plain single-repo project, and every older phone and CLI, sees nothing
+//! new. A
 //! session folder carries a small record ([`record`]) naming the repos it holds and the branch,
 //! which every later step (Changes, Commit, diff counts, Rename, Delete, Merge, the agent's
 //! note) reads instead of guessing.
@@ -27,6 +31,7 @@
 pub mod cache;
 pub mod changes;
 pub mod discover;
+pub mod extras;
 pub mod git;
 pub mod note;
 pub mod record;
@@ -48,6 +53,8 @@ pub enum RepoKind {
     Workspace,
     /// A checked-out submodule of the project's own repo.
     Submodule,
+    /// A repo in one of the project's extra folders (domain/project_folders.rs).
+    Extra,
 }
 
 impl RepoKind {
@@ -57,6 +64,7 @@ impl RepoKind {
             Self::Folder => "folder",
             Self::Workspace => "workspace",
             Self::Submodule => "submodule",
+            Self::Extra => "extra",
         }
     }
 }

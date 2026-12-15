@@ -90,6 +90,9 @@ impl GhostexGpuiApp {
             "toggleHoverActions" => Some(SidebarUiIntent::ToggleHoverActions {
                 storage_id: text("groupId")?,
             }),
+            "toggleProjectFolders" => Some(SidebarUiIntent::ToggleProjectFolders {
+                storage_id: text("groupId")?,
+            }),
             "toggleSection" => Some(SidebarUiIntent::ToggleSection {
                 storage_id: text("groupId")?,
                 section: section_id(command.get("section").and_then(Value::as_str)?)?,
@@ -148,6 +151,7 @@ impl GhostexGpuiApp {
             || self.gx_store_run_session_links(&command, cx)
             || self.gx_store_run_workspaces(&command, cx)
             || self.gx_store_run_autopilot(&command, cx)
+            || self.gx_store_run_project_folders(&command, cx)
             || self.gx_store_run_sidebar_action(&command, cx)
             || self.gx_store_run_sidebar_lifecycle(&command, cx)
             || self.gx_store_run_sidebar_close(&command, cx)

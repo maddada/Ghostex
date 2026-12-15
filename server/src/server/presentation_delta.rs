@@ -46,8 +46,8 @@ pub(crate) fn schedule_presentation_project_delta(
         project_icon::ensure_published_project_icon_probed(&project);
         // A new project reaches the sidebar with its repos already on it (multi_repo/cache.rs).
         if crate::presentation::should_include_presentation_project(&project) {
-            if let Some(path) = project.get("path").and_then(Value::as_str) {
-                crate::multi_repo::cache::ensure(path);
+            if let Some(key) = crate::multi_repo::extras::repo_key(&project) {
+                crate::multi_repo::cache::ensure(&key);
             }
         }
     }

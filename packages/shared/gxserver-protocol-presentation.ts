@@ -228,6 +228,10 @@ export interface GxserverPresentationProject {
   groupIds: readonly string[];
   isFavorite: boolean;
   isPinned: boolean;
+  /** The project's extra folders beside its main folder `path` (server/src/domain/project_folders.rs); absent when it has none and from an older gxserver. */
+  extraFolders?: readonly string[];
+  /** The extra folders the folder watch found gone (server/src/project_folder_problem.rs). */
+  missingExtraFolders?: readonly string[];
   path?: string;
   pathState?: 'available' | 'missing' | 'notDirectory' | 'unavailable';
   projectId: GxserverProjectId;

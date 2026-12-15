@@ -52,6 +52,7 @@ fn build(project: &str, sessions: usize, is_active: bool, tag_filtered_out: bool
             summary: GroupSummary::default(),
             collapsed: false,
             hover_actions_expanded: false,
+            folders_expanded: false,
             sections: Vec::new(),
             sessions: if tag_filtered_out {
                 Vec::new()

@@ -19,6 +19,10 @@ pub enum SidebarUiIntent {
     ToggleHoverActions {
         storage_id: String,
     },
+    /// Unfold or fold a project's folder rows (the folder count chip on its header).
+    ToggleProjectFolders {
+        storage_id: String,
+    },
     /// Collapse or expand one heading of a project's session list.
     ToggleSection {
         storage_id: String,

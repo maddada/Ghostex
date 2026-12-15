@@ -1464,4 +1464,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0103_role_handoffs_and_cleanup",
         sql: include_str!("migrations/0103_role_handoffs_and_cleanup.sql"),
     },
+    Migration {
+        id: "0104_project_extra_folders",
+        sql: include_str!("migrations/0104_project_extra_folders.sql"),
+    },
 ];

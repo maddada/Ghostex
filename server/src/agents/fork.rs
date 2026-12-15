@@ -335,6 +335,16 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
                     .collect()
             })
             .unwrap_or_default(),
+        project_extra_folders: plan
+            .get("acpProjectExtraFolders")
+            .and_then(Value::as_array)
+            .map(|folders| {
+                folders
+                    .iter()
+                    .filter_map(|folder| folder.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
         claude_config_dir: (fam == "claude")
             .then(|| plan.get("acpClaudeConfigDir").and_then(Value::as_str))
             .flatten()
@@ -511,6 +521,7 @@ pub(crate) fn build_agent_fork_plan(
             hermes_profile: None,
             kiro_agent: None,
             claude_add_dirs: super::resume_plan::session_claude_add_dirs(project, session, fam),
+            project_extra_folders: super::extra_folders::launch_extra_folders_opening_db(project),
             claude_config_dir: super::resume_plan::session_claude_config_dir(project, session, fam),
             custom_agent: read_text_value(session, "agentId").and_then(|agent_id| {
                 super::launch_plan::native_custom_agent(project, &agent_id, fam)
@@ -746,6 +757,12 @@ pub(crate) fn build_agent_fork_plan(
             plan.insert(
                 "acpClaudeAddDirs".to_string(),
                 json!(profile.claude_add_dirs),
+            );
+        }
+        if !profile.project_extra_folders.is_empty() {
+            plan.insert(
+                "acpProjectExtraFolders".to_string(),
+                json!(profile.project_extra_folders),
             );
         }
         insert_optional_string(&mut plan, "acpClaudeConfigDir", profile.claude_config_dir);

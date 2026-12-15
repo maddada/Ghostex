@@ -46,6 +46,10 @@ impl GhostexGpuiApp {
             }),
             // The two below carry the session-list storage id in `groupId`, which is what the
             // collapse state has always been keyed by below a project row.
+            // The project header's folder count chip (native_sidebar/project_folders.rs).
+            "toggleProjectFolders" => Some(SidebarUiIntent::ToggleProjectFolders {
+                storage_id: text("groupId")?,
+            }),
             "toggleHoverActions" => Some(SidebarUiIntent::ToggleHoverActions {
                 storage_id: text("groupId")?,
             }),

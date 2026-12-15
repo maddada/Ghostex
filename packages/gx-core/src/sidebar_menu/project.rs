@@ -250,6 +250,20 @@ impl ProjectPlaces<'_, '_> {
                 false,
                 command(message::copy_project_path(group_id)),
             )],
+            // A project's folders (project_folders.rs): not a worktree's (its chats use the main
+            // project's) and not a bot's.
+            "projectFolders"
+                if !bot
+                    && project.worktree.is_none()
+                    && !project.is_home
+                    && !project.is_no_project =>
+            {
+                vec![MenuItem::submenu(
+                    "Folders",
+                    "folders",
+                    super::project_folders::folder_rows(group_id, project, group.is_remote),
+                )]
+            }
             "copyRemoteUrl" => group
                 .git_remote_origin_url
                 .filter(|url| !url.is_empty())

@@ -216,6 +216,10 @@ impl GhostexGpuiApp {
             .when(!autopilot_list, |block| {
                 block.child(self.render_native_project_header(group, hud, appearance, false, cx))
             })
+            // The folder rows the header's folder count chip unfolds (project_folders.rs).
+            .when(!autopilot_list, |block| {
+                block.children(self.render_project_folder_rows(group, appearance, cx))
+            })
             .children(body);
         div()
             .relative()

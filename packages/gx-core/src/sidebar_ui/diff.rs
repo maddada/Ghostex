@@ -27,6 +27,7 @@ pub struct SidebarCollapseDiff {
     collapsed_groups: SetDiff,
     collapsed_collections: SetDiff,
     expanded_hover_actions: SetDiff,
+    expanded_project_folders: SetDiff,
     expanded_coordinator_older_threads: SetDiff,
     hidden_project_machines: SetDiff,
     section_collapse: BTreeMap<String, Option<SectionCollapse>>,
@@ -85,6 +86,10 @@ impl SidebarCollapseDiff {
                 &base.expanded_hover_actions,
                 &next.expanded_hover_actions,
             ),
+            expanded_project_folders: SetDiff::between(
+                &base.expanded_project_folders,
+                &next.expanded_project_folders,
+            ),
             expanded_coordinator_older_threads: SetDiff::between(
                 &base.expanded_coordinator_older_threads,
                 &next.expanded_coordinator_older_threads,
@@ -111,6 +116,7 @@ impl SidebarCollapseDiff {
         self.collapsed_groups.is_empty()
             && self.collapsed_collections.is_empty()
             && self.expanded_hover_actions.is_empty()
+            && self.expanded_project_folders.is_empty()
             && self.expanded_coordinator_older_threads.is_empty()
             && self.hidden_project_machines.is_empty()
             && self.section_collapse.is_empty()
@@ -152,6 +158,11 @@ impl SidebarCollapseDiff {
         );
         apply_set(
             &mut object,
+            "expandedProjectFoldersById",
+            &self.expanded_project_folders,
+        );
+        apply_set(
+            &mut object,
             "expandedCoordinatorOlderThreadsById",
             &self.expanded_coordinator_older_threads,
         );
@@ -170,10 +181,8 @@ impl SidebarCollapseDiff {
                     // Only the persisted headings; the rest go back to their defaults on
                     // the next read, which is what the sidebar has always done.
                     Some(state) => {
-                        sections.insert(
-                            storage_id.clone(),
-                            persisted_group_section_collapse(state),
-                        );
+                        sections
+                            .insert(storage_id.clone(), persisted_group_section_collapse(state));
                     }
                     None => {
                         sections.remove(storage_id);

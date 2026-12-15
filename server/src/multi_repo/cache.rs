@@ -5,7 +5,6 @@
 //! without a restart.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -23,6 +22,15 @@ fn cache() -> &'static Mutex<HashMap<String, Entry>> {
 
 fn key(path: &str) -> String {
     path.trim().trim_end_matches('/').to_string()
+}
+
+/// What `key` covers on disk: a folder's repos, or for a project with extra folders
+/// (extras.rs `repo_key`) its main folder's and theirs together.
+fn read(key: &str) -> Option<RepoSet> {
+    match super::extras::split_key(key) {
+        Some((main, extras)) => super::extras::combine(main, &extras),
+        None => super::discover::discover(std::path::Path::new(key)),
+    }
 }
 
 fn store(path: &str, set: Option<Arc<RepoSet>>) {
@@ -47,7 +55,7 @@ pub fn repo_set(path: &str) -> Option<Arc<RepoSet>> {
             }
         }
     }
-    let set = super::discover::discover(Path::new(&path)).map(Arc::new);
+    let set = read(&path).map(Arc::new);
     store(&path, set.clone());
     set
 }
@@ -78,7 +86,7 @@ pub fn refresh(paths: &[String]) -> Vec<String> {
     let mut changed = Vec::new();
     for path in paths {
         let before = cached_repo_set(path);
-        let after = super::discover::discover(Path::new(&key(path))).map(Arc::new);
+        let after = read(&key(path)).map(Arc::new);
         let publishes = |set: &Option<Arc<RepoSet>>| {
             set.as_ref()
                 .filter(|set| set.is_multi())

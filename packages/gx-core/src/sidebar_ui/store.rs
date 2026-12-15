@@ -191,6 +191,13 @@ impl SidebarUiStore {
                 toggle(&mut self.state.collapse.expanded_hover_actions, storage_id);
                 changed(SidebarPersistSet::collapse())
             }
+            SidebarUiIntent::ToggleProjectFolders { storage_id } => {
+                toggle(
+                    &mut self.state.collapse.expanded_project_folders,
+                    storage_id,
+                );
+                changed(SidebarPersistSet::collapse())
+            }
             SidebarUiIntent::ToggleSection {
                 storage_id,
                 section,
