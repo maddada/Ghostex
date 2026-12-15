@@ -647,42 +647,15 @@ pub(super) async fn send_session_chat_message_attempt(
             other => other,
         };
         if let Some(pending) = pending {
+            // A failed change holds nothing: the message goes on the model the agent runs now
+            // (CDXC:SessionChat 2026-12-15 in session_chat_model_selection_alert.rs). An
+            // options/mode-only failure has no red dot to keep, so it is cleared.
             if pending.state == "failed" {
                 if pending.model.is_empty() {
-                    // An options/mode-only failure should never block sending messages.
                     crate::session_chat_model_selection::clear_failed_selection(
                         state,
                         &target.project_id,
                         &target.session_id,
-                    );
-                } else if draft_version.is_none() {
-                    // Non-composer sends (such as `ghostex agents send`) must fail loudly instead
-                    // of returning ok/pending while held behind a failed model change.
-                    let reason = pending
-                        .error_message
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("The previous model change failed.");
-                    return domain_error_response(
-                        endpoint_path,
-                        request_id,
-                        DomainStateError {
-                            code: "modelChangeFailed",
-                            message: format!(
-                                "Message not sent: the queued model change before it failed ({reason}). Pick a model again to clear it and continue."
-                            ),
-                        },
-                    );
-                } else {
-                    return crate::session_chat_send_wake::queue_startup_send_with_reason(
-                        state,
-                        endpoint_path,
-                        request_id,
-                        &params,
-                        &target,
-                        &text,
-                        Some("modelChangeFailed"),
                     );
                 }
             } else {
