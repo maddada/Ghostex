@@ -1170,7 +1170,14 @@ pub(super) fn process_snapshot_unreadable() -> ZmxEndpointError {
 pub(super) fn read_unix_zmx_session_pids() -> ZmxEndpointResult<HashMap<String, i64>> {
     match super::unix_client::list_live_sessions() {
         Ok(sessions) => Ok(sessions),
-        Err(_) => run_unix_zmx_list_cli_pids(),
+        Err(
+            super::unix_client::UnixListError::ReadDir
+            | super::unix_client::UnixListError::ProtocolMismatch,
+        ) => run_unix_zmx_list_cli_pids(),
+        Err(
+            super::unix_client::UnixListError::TimedOut
+            | super::unix_client::UnixListError::Incomplete,
+        ) => Err(process_snapshot_unreadable()),
     }
 }
 
@@ -1466,6 +1473,25 @@ pub(super) fn parse_zmx_root_pids(
 }
 
 fn parse_zmx_list_name(line: &str) -> Option<String> {
+    // Full `zmx list` lines are tab-delimited (`  name=work space\tpid=123\t...`),
+    // so parse tab fields first to preserve spaces in session names while keeping
+    // the space-delimited fallback for Windows `windows_process_snapshot` lines.
+    if line.contains('\t') {
+        for part in line.split('\t') {
+            let trimmed = part.trim_start();
+            let without_arrow = trimmed
+                .strip_prefix('→')
+                .map(str::trim_start)
+                .unwrap_or(trimmed);
+            let Some(value) = without_arrow.strip_prefix("name=") else {
+                continue;
+            };
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+        return None;
+    }
     for part in line.split_whitespace() {
         let Some(value) = part
             .strip_prefix("name=")
@@ -1489,7 +1515,7 @@ fn parse_all_zmx_list_pids(zmx_list_output: &str) -> HashMap<String, i64> {
         };
         // Healthy `zmx list` lines always carry `pid=<n>`; error/unreachable lines carry `err=`
         // without `pid=`, matching `zmx list --short` which omits errored sessions.
-        let Some(pid) = parse_zmx_list_pid_any(line) else {
+        let Some(pid) = parse_zmx_list_pid_raw(line) else {
             continue;
         };
         sessions.insert(name, pid);
@@ -1497,8 +1523,16 @@ fn parse_all_zmx_list_pids(zmx_list_output: &str) -> HashMap<String, i64> {
     sessions
 }
 
-#[cfg(unix)]
-fn parse_zmx_list_pid_any(line: &str) -> Option<i64> {
+fn parse_zmx_list_pid_raw(line: &str) -> Option<i64> {
+    if line.contains('\t') {
+        for part in line.split('\t') {
+            let Some(value) = part.trim().strip_prefix("pid=") else {
+                continue;
+            };
+            return value.parse::<i64>().ok();
+        }
+        return None;
+    }
     for part in line.split_whitespace() {
         let Some(value) = part.strip_prefix("pid=") else {
             continue;
@@ -1509,14 +1543,5 @@ fn parse_zmx_list_pid_any(line: &str) -> Option<i64> {
 }
 
 fn parse_zmx_list_pid(line: &str) -> Option<i64> {
-    for part in line.split_whitespace() {
-        let Some(value) = part.strip_prefix("pid=") else {
-            continue;
-        };
-        let pid = value.parse::<i64>().ok()?;
-        if pid > 0 {
-            return Some(pid);
-        }
-    }
-    None
+    parse_zmx_list_pid_raw(line).filter(|&pid| pid > 0)
 }

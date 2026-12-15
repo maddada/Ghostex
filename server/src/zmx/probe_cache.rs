@@ -337,11 +337,17 @@ fn read_process_identities_within(
     let (identities, fetched_at) = match probed {
         Ok(probed) => probed,
         Err(error) => {
-            let mut guard = cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if guard.generation == generation {
-                guard.failed_at = Some(Instant::now());
+            // On Unix, `SHARED_UNIX_SESSION_PIDS` owns the failure retry window for list errors;
+            // re-stamping that error onto `PROCESS_IDENTITIES_CACHE` would keep identity readers
+            // failing even after the shared PID cache has expired and recovered.
+            #[cfg(not(unix))]
+            {
+                let mut guard = cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if guard.generation == generation {
+                    guard.failed_at = Some(Instant::now());
+                }
             }
             return Err(error);
         }
