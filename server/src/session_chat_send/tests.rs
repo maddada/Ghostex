@@ -507,3 +507,45 @@ fn an_unreadable_screen_holds_only_the_agents_that_need_a_readable_input_box() {
         );
     }
 }
+
+/// Only a person's Stop pauses Autopilot on a session (CDXC:Autopilot 2026-12-15, Q1631): a
+/// coordinator's `ghostex agents send --interrupt` names its send and comes with the agent's own
+/// token, and either leaves Autopilot on.
+#[tokio::test]
+async fn only_a_persons_interrupt_pauses_autopilot() {
+    use super::send_http::interrupt_is_a_persons_stop as persons_stop;
+    use crate::audit::{with_caller, Caller};
+    use crate::security::{Principal, SessionRole};
+    let params = |value: Value| value.as_object().cloned().unwrap();
+
+    // The chat's Stop from the desktop or the phone.
+    let owner = Caller::Principal(Principal::Owner {
+        device_id: "desk".to_string(),
+    });
+    assert!(with_caller(owner.clone(), async { persons_stop(&params(json!({}))) }).await);
+    // The same Stop, sent with a message's id: an interrupt before a send.
+    assert!(
+        !with_caller(owner, async {
+            persons_stop(&params(json!({ "sendRequestId": "send-1" })))
+        })
+        .await
+    );
+    // A coordinator interrupting its thread with its own token, even without a send id.
+    let coordinator = Caller::Principal(Principal::Session {
+        project_id: "P1".to_string(),
+        session_id: "G-coordinator".to_string(),
+        role: SessionRole::Coordinator,
+    });
+    assert!(!with_caller(coordinator, async { persons_stop(&params(json!({}))) }).await);
+    // Another computer's agents, relayed through a connected computer.
+    let peer = Caller::ConnectedComputer {
+        server_id: "S2".to_string(),
+        name: "laptop".to_string(),
+    };
+    assert!(!with_caller(peer, async { persons_stop(&params(json!({}))) }).await);
+    // `ghostex interrupt-session-chat` from the user's terminal (the shared token).
+    let terminal = Caller::SharedToken {
+        claimed_session: None,
+    };
+    assert!(with_caller(terminal, async { persons_stop(&params(json!({}))) }).await);
+}

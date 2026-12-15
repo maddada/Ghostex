@@ -6875,7 +6875,9 @@ worktrees included), or only **Sessions I pick**. Each session's chat shows an *
 Autopilot is on (on the phone too): tap it to leave that session out (it reads
 **Autopilot off**) or put it back. Right-click a project in the sidebar and use
 **More > Autopilot** to take the project and its worktrees out, or put them
-back. A session you stop yourself is left alone for 30 minutes. Each kind of
+back. A session you stop yourself (Stop or Escape in its chat) is left alone for 30 minutes; an
+agent interrupting it, such as a coordinator's `ghostex agents send --interrupt`, doesn't pause
+Autopilot. Each kind of
 action has an hourly limit per session, so nothing loops.
 
 **Offline**: Ghostex checks that this computer can reach the internet and each
