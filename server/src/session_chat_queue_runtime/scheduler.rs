@@ -801,6 +801,10 @@ impl SessionChatQueueRuntime {
                 } else {
                     WaitReason::StartFailed
                 }
+            } else if crate::acp::agent_updating::updating(project_id, session_id).is_some() {
+                // GitHub #1648: the host waits for the agent's own update to end and starts it
+                // again (acp/agent_updating.rs).
+                WaitReason::AgentUpdating
             } else {
                 WaitReason::Starting
             };

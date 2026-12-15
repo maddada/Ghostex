@@ -67,6 +67,9 @@ pub(super) enum WaitReason {
     AccountRecovery,
     MissingLogin,
     StartFailed,
+    /// A Native agent refused to start because it is updating itself; its host starts it again
+    /// once the update is done (acp/agent_updating.rs). Only Hermes says so today.
+    AgentUpdating,
     Starting,
     Compacting,
     Working,
@@ -94,6 +97,9 @@ impl WaitReason {
             // (session_chat_agent_sign_in.rs).
             Self::MissingLogin => "Sends once you're signed in.",
             Self::StartFailed => "Waiting: the agent couldn't start. Start it again to send this.",
+            Self::AgentUpdating => {
+                "Waiting for Hermes to finish updating. This sends on its own once the update is done."
+            }
             Self::Starting => "Waiting for the agent to start.",
             Self::Compacting => "Waiting for the agent to finish compacting the conversation.",
             Self::Working => "Delivers when the current reply ends.",
@@ -128,6 +134,7 @@ impl WaitReason {
             Self::AccountRecovery => "Account not ready",
             Self::MissingLogin => "Not signed in",
             Self::StartFailed => "Didn't start",
+            Self::AgentUpdating => "Hermes updating",
             Self::Starting => "Starting",
             Self::Compacting => "Compacting",
             Self::Working => "Agent working",
@@ -150,6 +157,7 @@ impl WaitReason {
             Self::AccountRecovery => "accountRecovery",
             Self::MissingLogin => "missingLogin",
             Self::StartFailed => "startFailed",
+            Self::AgentUpdating => "agentUpdating",
             Self::Starting => "starting",
             Self::Compacting => "compacting",
             Self::Working => "working",
@@ -163,9 +171,13 @@ impl WaitReason {
     /// CDXC:SessionChat 2026-12-15 WHY: GitHub #1629: a Claude chat lost its sign-in and the
     /// user's long message waited two days with nothing on screen saying so. A wait on a sign-in or
     /// on the account is never a turn ending normally, so the row says so as soon as it waits,
-    /// instead of after [`WAIT_REASON_SHOWN_AFTER_MS`].
+    /// instead of after [`WAIT_REASON_SHOWN_AFTER_MS`]. Neither is an agent updating itself
+    /// (GitHub #1648), a wait of several minutes the user would otherwise read as a stuck send.
     pub(super) fn shown_at_once(&self) -> bool {
-        matches!(self, Self::MissingLogin | Self::AccountRecovery)
+        matches!(
+            self,
+            Self::MissingLogin | Self::AccountRecovery | Self::AgentUpdating
+        )
     }
 
     /// Part of the input-box ladder, whose clock must survive the send path's retry spacing.
@@ -376,6 +388,25 @@ mod tests {
         assert_eq!(wait.as_ref().unwrap().kind_waited_ms(at(245)), 184_000);
         // The next head row starts its own minute.
         assert_eq!(HeadWait::observe(&mut wait, "Q2", &working, at(300)), None);
+    }
+
+    #[test]
+    fn an_agent_update_shows_at_once_and_never_escalates() {
+        let mut wait = None;
+        let updating = WaitReason::AgentUpdating;
+        assert_eq!(
+            HeadWait::observe(&mut wait, "Q1", &updating, at(0)),
+            Some(
+                "Waiting for Hermes to finish updating. This sends on its own once the update is done."
+            )
+        );
+        assert_eq!(updating.label(), "Hermes updating");
+        assert!(!updating.escalates());
+        assert!(!updating.is_input_box());
+        assert_eq!(
+            wait.as_ref().unwrap().stuck_minutes(&updating, at(1_200)),
+            None
+        );
     }
 
     #[test]
