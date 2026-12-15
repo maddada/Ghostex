@@ -4,7 +4,7 @@
 
 ## 13.5.0 - 2026-12-15
 
-**Ghostex 13.5.0 is out.** A faster and lighter Ghostex, your computers and phones in one Settings > Devices page, a Remote screen button on the rail, Manual accounts that keep their chats, and a Background model you pick yourself.
+**Ghostex 13.5.0 is out.** A faster and lighter Ghostex, projects with several folders, your computers and phones in one Settings > Devices page, Manual accounts that keep their chats, a Background model you pick yourself, and a Catch up that goes through your whole Inbox.
 
 ### ⚡ Faster and lighter
 
@@ -20,6 +20,7 @@
 - **A Remote screen button on the sidebar rail** lists the computers whose screen you can open, turns it on for the ones that are off, and has a Configure row. It shows while another computer is saved.
 - **Click the computer tile you're on in Remote screen** for its card, with Open screen first.
 - **Searching Settings for a Devices setting opens its tab and flashes the row.**
+- **A connection's details read as one sentence** with what to do, and Show the 4 checks lists each step only when you want it. Devices checks quietly and shows Check all and the evidence only when a connection fails.
 - **Boosts and the `*` picker work in chats on connected computers**, also when the chat opened before the computer answered.
 
 ### 👤 Accounts
@@ -27,6 +28,7 @@
 - **Manual (flexible) and Manual (rigid)** replace Only when I pick it in Settings > Accounts > Use this account. Flexible is never picked by itself and its chats move on at a limit. Rigid keeps its chats: they wait for the reset or show a card, and a coordinator on it starts its threads on it too.
 - **Turning an account off stays on that computer.** Settings sync no longer turns it off, or moves chats off it, on your other computers.
 - **The usage pop-up's computers area is one dropdown bar** that says where the account is signed out and lists each computer with Sign in and its settings.
+- **Claude limit resets that only cover Fable say so**, in Settings > Accounts, the usage pop-up, Usage > Limits and `ghostex accounts`.
 
 ### 💬 Chat
 
@@ -37,18 +39,33 @@
 - **No project chats start in a folder you pick.** Set it in Settings > Projects > Global settings > No project, or Settings > Chat on the phone; No project's menu has Configure to get there.
 - **Coordinator updates and internal notes stay out of the chat.**
 - **The Ghostex AI menu is shorter**, and its New Chat and Change Agent always ask first. New users get one-click setup chips in its first reply.
+- **The model picker shows effort and reasoning as one labelled row** that fits whether an agent has one control or two, on the computer and the phone.
+- **A Hermes chat waits while Hermes updates itself** and sends your message when it is back, instead of marking it Not sent.
+- **Long replies that arrive in one piece show up again** instead of drawing as an empty line.
+- **Stopping an agent no longer pauses Autopilot** on that chat.
 
 ### 🗂️ Projects and look
 
+- **A project can have several folders.** Add them from Folders in the project's menu or with `ghostex project-folder add`. Agents can work in all of them, Changes and Commit cover each folder's repository, Quick Access searches them, and the project header shows a folder count that unfolds the list.
 - **Make new worktrees on another disk** with Settings > Projects > Global Defaults > Worktrees folder. Worktrees you already have keep working.
 - **Orchid Dusk is the second theme**, right after Default, with its own artwork and dithered look.
 - **Work area panels and the Changes commit bar use the Settings window's backdrop.**
+- **The More (⋯) menu shows each Space's own logo.**
+
+### 🧭 Coordinators and Inbox
+
+- **Catch up goes through your whole Inbox**: every ping, question, to-do and Finished status, not only Live pages, with each card's own buttons. On the computer and the phone.
+- **An opened Inbox card matches its row**, with the same icon and colour. Its status chip sits by the title, Reply and Details are icons, and its link opens in Ghostex's browser (right-click for your default browser).
+- **Live pages look calmer**: smaller titles, outlined chips, Recommended inside its card and a clear Picked state.
+- **No more duplicate ping cards or raw page IDs in the Inbox**, and coordinator updates stay short.
+- **Your coordinator overrides reach the new coordinators**, from the playbook, the Coordinator details box, the phone and settings sync.
 
 ### 📱 On the phone
 
 - **The computers list is called Devices** and points at Settings > Devices.
 - **Tap the computer tab you're on for its menu**, with Open screen first.
 - **Settings > Background model and the No project folder** are on the phone too.
+- **Devices on the phone checks quietly** and shows Check all and the evidence only when a connection fails.
 
 ### 🩹 Fixes and polish
 
