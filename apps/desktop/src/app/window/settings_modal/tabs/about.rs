@@ -536,6 +536,10 @@ fn reset_all(page: &mut AboutTab, cx: &mut Context<AboutTab>) {
     store.update(cx, |store, cx| {
         store.post_message(json!({ "sourceId": "", "type": "setAppIcon" }), cx);
         let mut defaults = settings_catalog().defaults().clone();
+        let spaces = ghostex_settings_catalog::spaces::SWITCH_KEY;
+        if let Some(off) = settings_catalog().reset_value(spaces) {
+            defaults.insert(spaces.to_string(), off);
+        }
         defaults.insert("remoteMachines".to_string(), store.value("remoteMachines"));
         defaults.insert(
             "analyticsEnabled".to_string(),

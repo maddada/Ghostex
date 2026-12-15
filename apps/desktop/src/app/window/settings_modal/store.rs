@@ -283,13 +283,13 @@ impl SettingsValues {
     /// contents: the normalizers hand back the default's own array when a list is empty, and the
     /// rows that care about a list's order pass their own comparison.
     pub(crate) fn is_modified(&self, key: &str) -> bool {
-        let Some(default) = settings_catalog().default_value(key) else {
+        let Some(default) = settings_catalog().reset_value(key) else {
             return false;
         };
         let value = self.value(key);
-        match (&value, default) {
+        match (&value, &default) {
             (Value::Number(left), Value::Number(right)) => left.as_f64() != right.as_f64(),
-            _ => value != *default,
+            _ => value != default,
         }
     }
 }
@@ -765,7 +765,7 @@ impl SettingsStore {
 
     /// `resetSetting(key)`: back to `DEFAULT_ghostex_SETTINGS[key]`.
     pub(crate) fn reset_setting(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(default) = settings_catalog().default_value(key).cloned() else {
+        let Some(default) = settings_catalog().reset_value(key) else {
             return;
         };
         self.update_setting(key, default, cx);
@@ -1090,8 +1090,11 @@ impl SettingsStore {
                             |key| Some(self.bool(key)),
                         )
                 });
-            self.hidden_search_hits = super::search_hits::hidden_search_hits(self);
         }
+        // CDXC:Settings 2026-12-15 WHY: not cached with the searches above. Turn on in a search
+        // (Default Apps) flips a built-in extension that changes no hidden row key, so a cached
+        // list kept its "is off" row until the query changed (Q1592: it goes away at once).
+        self.hidden_search_hits = super::search_hits::hidden_search_hits(self);
     }
 
     /// Cached `hotkey_section_searches` for the current query and built-in extension flags, so

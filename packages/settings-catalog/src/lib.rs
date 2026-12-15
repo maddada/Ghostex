@@ -124,6 +124,15 @@ pub fn default_value(key: &str) -> Option<&'static J> {
         .map(|(_, value)| value)
 }
 
+/// What resetting `key` saves: its default, except the Spaces switch, which resets to what a new
+/// install saves (`spaces::NEW_PROFILE_ENABLED`) while its default stays on for older profiles.
+pub fn reset_value(key: &str) -> Option<J> {
+    if key == spaces::SWITCH_KEY {
+        return Some(J::Bool(spaces::NEW_PROFILE_ENABLED));
+    }
+    default_value(key).copied()
+}
+
 /// Fills in Default to Detailed view (`sessionChatDetailedView`) from the default keys it replaced,
 /// for a settings file that never saved it: a saved `sessionChatVerboseMode` true or
 /// `sessionChatSimpleMode` false opened new chats in more detail than Simple, which is Detailed now.

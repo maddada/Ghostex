@@ -1469,8 +1469,9 @@ Delete moves its projects and Spaces to Personal. From the command line:
 `ghostex workspace delete <workspace>` (a workspace or project can be named by
 its name or id; a project also by its folder).
 Spaces group projects or groups together; they are not saved filters, and a
-filter cannot be saved as a Space. Spaces starts off on new installs. Existing
-profiles keep their previous setting. Turn it on in Settings > Sidebar. The
+filter cannot be saved as a Space. Spaces starts off on new installs, and
+resetting the setting turns it off. Existing profiles keep their previous
+setting. Turn it on in Settings > Sidebar. The
 Active projects star and Space tint controls appear below it. Choose what
 switching Spaces does in Settings > Sessions > Spaces. While Spaces is off,
 the sidebar has no Space row or Space menus, the Space settings are

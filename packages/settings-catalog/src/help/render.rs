@@ -25,7 +25,10 @@ fn describe_type(entry: &CatalogEntry) -> String {
     let default = format_default(entry.default);
     match entry.value_type {
         ValueType::Boolean if entry.key == crate::spaces::SWITCH_KEY => {
-            format!("boolean, fallback {default} for older profiles")
+            format!(
+                "boolean, fallback {default} for older profiles; reset and new installs: {}",
+                crate::spaces::NEW_PROFILE_ENABLED
+            )
         }
         ValueType::Boolean => format!("boolean, default {default}"),
         ValueType::Enum => format!("one of {}; default {default}", option_values(entry)),

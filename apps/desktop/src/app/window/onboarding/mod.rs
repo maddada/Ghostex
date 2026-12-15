@@ -455,6 +455,8 @@ impl GpuiOnboardingWindow {
                 return;
             }
             Screen::SettingUp | Screen::SignIn => Screen::Pick,
+            // With every picked agent left out there was no Sign in; Back goes to Pick.
+            Screen::Integrations if self.sign_in_agents().is_empty() => Screen::Pick,
             Screen::Integrations => Screen::SignIn,
             Screen::Migrate => Screen::Integrations,
             Screen::Phone => Screen::Migrate,
@@ -744,7 +746,9 @@ impl GpuiOnboardingWindow {
             Screen::Look => self.go(Screen::Pick, cx),
             Screen::Pick => self.start_setup(cx),
             Screen::SettingUp => {
-                if self.setup.failed() || self.setup.phase == setting_up::Phase::Paused {
+                if self.setup.offline() {
+                    self.skip_remaining_setup(cx);
+                } else if self.setup.failed() || self.setup.phase == setting_up::Phase::Paused {
                     self.retry_setup(cx);
                 }
             }
@@ -949,6 +953,23 @@ impl GpuiOnboardingWindow {
 
     pub(crate) fn preview_next(&mut self, cx: &mut Context<Self>) {
         self.start_setup(cx);
+    }
+
+    /// Preview: a relaunch on Setting your agents up, waiting for Continue.
+    #[allow(dead_code)]
+    pub(crate) fn preview_setup_paused(&mut self, cx: &mut Context<Self>) {
+        self.setup.agent_id = self.picked.first().cloned().unwrap_or_default();
+        self.setup.waiting = self.picked.iter().skip(1).cloned().collect();
+        self.setup.phase = setting_up::Phase::Paused;
+        self.go(Screen::SettingUp, cx);
+    }
+
+    /// Preview: Set up agents later on the offline screen.
+    #[allow(dead_code)]
+    pub(crate) fn preview_set_up_later(&mut self, cx: &mut Context<Self>) {
+        if self.setup.offline() {
+            self.skip_remaining_setup(cx);
+        }
     }
 }
 

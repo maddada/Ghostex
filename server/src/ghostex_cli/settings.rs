@@ -753,7 +753,17 @@ fn reset_command(args: &[String]) -> CliResult<()> {
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
-    let default = effective_default(entry).ok_or_else(|| {
+    let default = ghostex_settings_catalog::availability::platform_default(
+        ghostex_settings_catalog::Platform::current(),
+        &entry.key,
+    )
+    .map(|value| ghostex_settings_catalog::ToJson::to_json(value).to_value())
+    .or_else(|| {
+        ghostex_settings_catalog::reset_value(&entry.key)
+            .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value())
+    })
+    .or_else(|| entry.default.clone())
+    .ok_or_else(|| {
         CliError::Other(format!(
             "\"{}\" has no catalog default to reset to.",
             entry.key
