@@ -151,7 +151,8 @@ impl GxserverLogger {
     /// switches say. Only for rare, metadata-only events: one line per session close
     /// (`session_close_log.rs`), the hooks Ghostex removes or puts back in an agent's config
     /// (hookless_activity/hook_free_fallback.rs), and each worktree gxserver cleans up by itself
-    /// (server/work_cleanup_threads.rs).
+    /// (server/work_cleanup_threads.rs), and each answer clicked on a coordinator's relayed card
+    /// (session_chat_send/answer_http.rs `log_relayed_answer`).
     pub fn log_record(&self, entry: GxserverLogInput) -> Result<()> {
         self.persist(entry)
     }

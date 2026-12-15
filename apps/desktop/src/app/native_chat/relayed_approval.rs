@@ -56,6 +56,19 @@ impl NativeChatView {
             .cloned()
     }
 
+    /// The line of the card the user answered here just before `card`, when the same thread asked
+    /// again (gx-chat-core relayed_approvals.rs `mark_answered_before`), so the answer stays drawn
+    /// above the new request instead of the new card taking its place.
+    pub(super) fn relayed_answered_before(&self, card: &Value) -> Option<Value> {
+        let before = card["answeredBefore"]
+            .as_str()
+            .filter(|key| !key.is_empty())?;
+        self.relayed_cards()
+            .iter()
+            .find(|other| other["key"].as_str() == Some(before) && other["open"] != true)
+            .cloned()
+    }
+
     /// The open card of the thread `session_id`, for its board row and its Needs you row, when it
     /// has buttons: a card with none (one from an older computer) leaves the row its Open. OMP's
     /// approval left to its terminal has one, Open terminal.

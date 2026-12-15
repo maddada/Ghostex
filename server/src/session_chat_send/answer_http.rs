@@ -384,6 +384,7 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     }
     if let Some(relayed) = relayed {
         let applied = response.response.status().is_success();
+        log_relayed_answer(&state, &relayed, &response.response);
         // A terminal key or Turn on leaves the card open (`non_final`): the thread still shows it.
         if applied && peer_relayed && !relayed.non_final {
             crate::coordinators::note_peer_answer_applied(&relayed.thread);
@@ -395,6 +396,43 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
         .await;
     }
     response
+}
+
+/// One line in gxserver.jsonl for every answer clicked on a relayed card, applied or refused.
+///
+/// CDXC:Coordinators 2026-12-15 WHY:
+/// An applied relayed answer left a line only in the relay's audit file, and a refused one only as a
+/// bare `apiRequest` error, so "I approved it from the coordinator ten times and nothing happened"
+/// could not be told apart from clicks that never left the app. Each answer that reaches gxserver now
+/// says which thread and card it was for, what was picked and what came of it.
+fn log_relayed_answer(
+    state: &crate::server::AppState,
+    relayed: &crate::coordinators::RelayedAnswer,
+    response: &axum::response::Response,
+) {
+    let status = response.status().as_u16();
+    let refusal = response
+        .extensions()
+        .get::<crate::session_chat_send_diagnostics::SendFailureReason>()
+        .map(|reason| format!("{}: {}", reason.code, reason.message));
+    let _ = state.logger.log_record(crate::logging::GxserverLogInput {
+        level: crate::logging::log_level_from_status(status),
+        event: "coordinatorRelayedAnswer".to_string(),
+        server_id: Some(state.metadata.server_id.clone()),
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: refusal,
+        details: Some(json!({
+            "thread": format!("{}:{}", relayed.thread.0, relayed.thread.1),
+            "threadServer": relayed.server_id,
+            "coordinator": format!("{}:{}", relayed.coordinator.0, relayed.coordinator.1),
+            "card": relayed.key,
+            "picked": relayed.label,
+            "applied": response.status().is_success(),
+            "statusCode": status,
+        })),
+    });
 }
 
 async fn answer_session_chat_prompt(

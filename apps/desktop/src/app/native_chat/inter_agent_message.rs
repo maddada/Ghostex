@@ -199,6 +199,10 @@ impl NativeChatView {
                 .min_w_0()
                 .gap(gpui::px(6.0 * p.scale))
                 .child(card)
+                .children(
+                    self.relayed_answered_before(&relayed)
+                        .map(|before| self.relayed_approval_card(&before, "before", p, cx)),
+                )
                 .child(self.relayed_approval_card(&relayed, "report", p, cx))
                 .children(held)
                 .into_any_element(),

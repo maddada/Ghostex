@@ -826,7 +826,8 @@ pub(crate) fn relayed_cards(state: &ChatState) -> Vec<Value> {
 
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
 /// title, source, code, codePreview, codeMore, codeLabel, reason, choices: [{ label, tone,
-/// tooltip }], note, busy, error, settledTone, settledLead, settledText, anchorId }]`.
+/// tooltip }], note, busy, error, settledTone, settledLead, settledText, anchorId,
+/// answeredBefore }]`.
 pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value {
     let view = CardView::of(state, context);
     let cards = relayed_cards(state);
@@ -971,7 +972,48 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
             })
         })
         .collect();
-    Value::Array(cards)
+    Value::Array(mark_answered_before(cards))
+}
+
+/// Names, on each open card, the card of the same thread the user answered here just before it
+/// (`answeredBefore`, its key), so its "Allowed here" line stays drawn above the new request.
+///
+/// CDXC:Coordinators 2026-12-15 WHY:
+/// Every card of a thread is drawn under the thread's newest report row, open ones first, so a
+/// thread that asked again a second after an answer from here put its next card exactly where the
+/// answered one's line had been, looking the same. The user read it as their click undone ("goes
+/// away for a bit then comes back") and went to the thread to approve. Only the thread's newest
+/// ended card counts, and only when it was answered here: an older answer is not what the user
+/// just did.
+fn mark_answered_before(mut cards: Vec<Value>) -> Vec<Value> {
+    // An answer applied before gxserver's frame says so has no `settledAt` yet: it is the newest.
+    let ended_at = |card: &Value| match text(card, "settledAt") {
+        "" => "\u{10FFFF}".to_string(),
+        at => at.to_string(),
+    };
+    let mut newest_ended: BTreeMap<String, (String, String, bool)> = BTreeMap::new();
+    for card in cards.iter().filter(|card| card["open"] != true) {
+        let at = ended_at(card);
+        let entry = newest_ended
+            .entry(text(card, "sessionId").to_string())
+            .or_insert_with(|| (String::new(), String::new(), false));
+        if entry.0.is_empty() || at > entry.0 {
+            *entry = (
+                at,
+                text(card, "key").to_string(),
+                text(card, "status") == "answeredHere",
+            );
+        }
+    }
+    for card in cards.iter_mut().filter(|card| card["open"] == true) {
+        let before = newest_ended
+            .get(text(card, "sessionId"))
+            .filter(|(_, _, here)| *here)
+            .map(|(_, key, _)| key.clone())
+            .unwrap_or_default();
+        card["answeredBefore"] = json!(before);
+    }
+    cards
 }
 
 /// Whether a card's choices are drawn as one pick list with a Continue button: a usage limit
@@ -1386,5 +1428,76 @@ mod tests {
         let card = &project(&state, &crate::state::ChatContext::default())[0];
         assert_eq!(card["status"], "open");
         assert!(card["error"].as_str().unwrap().contains("changed"));
+    }
+
+    /// The thread asks again right after an Allow from here: the new card names the answered one,
+    /// so its "Allowed here" line stays above the new request instead of the new card taking its
+    /// place looking the same (W495).
+    #[test]
+    fn a_thread_asking_again_after_an_answer_here_keeps_that_answer_above_the_new_card() {
+        let bash = |key: &str, status: &str, command: &str, tool_use: &str| {
+            json!({
+                "key": key, "kind": "permission", "status": status,
+                "projectId": "P1", "sessionId": "G-thread",
+                "askedAt": "2026-12-15T00:48:11.586Z",
+                "prompt": {"kind": "approval", "tool": "Bash", "summary": command, "toolUseId": tool_use},
+            })
+        };
+        let context = crate::state::ChatContext::default();
+        let mut state = state_with(json!([bash("a", "open", "ls server", "toolu_a")]));
+        assert!(answer(&mut state, &click("a", 0), &context, 7).is_some());
+        assert!(settle(&mut state, 7, Ok(&json!({}))));
+
+        // gxserver's next frame: the answered card ended here and the thread's next one is open.
+        let mut answered = bash("a", "answeredHere", "ls server", "toolu_a");
+        answered["answer"] = json!("Allow");
+        answered["settledAt"] = json!("2026-12-15T00:49:01.844Z");
+        let mut next = json!({
+            "key": "b", "kind": "permission", "status": "open",
+            "projectId": "P1", "sessionId": "G-thread",
+            "askedAt": "2026-12-15T00:49:05.632Z",
+            "prompt": {"kind": "approval", "tool": "Edit", "summary": "/repo/server/src/protocol.rs", "toolUseId": "toolu_b"},
+        });
+        *state.session.coordinator_threads =
+            Some(json!({ "approvals": [next.clone(), answered.clone()] }).into());
+        receive(&mut state);
+        let cards = project(&state, &context);
+        assert_eq!(cards[0]["key"], "b");
+        assert_eq!(cards[0]["answeredBefore"], "a");
+        assert_eq!(cards[1]["status"], "answeredHere");
+        assert_eq!(cards[1]["settledLead"], "Allow here.");
+
+        // The new card still answers the thread's new request.
+        let Some(Effect::SendRpc { params, .. }) = answer(&mut state, &click("b", 0), &context, 8)
+        else {
+            panic!("the new card sends");
+        };
+        assert_eq!(params["promptTool"], "Edit");
+        assert_eq!(params["toolUseId"], "toolu_b");
+        assert_eq!(params["relayedFrom"]["key"], "b");
+
+        // Before gxserver's frame catches up, the answer applied here counts as the newest.
+        let mut state = state_with(json!([
+            bash("a", "open", "ls server", "toolu_a"),
+            next.clone()
+        ]));
+        assert!(answer(&mut state, &click("a", 0), &context, 9).is_some());
+        assert!(settle(&mut state, 9, Ok(&json!({}))));
+        let cards = project(&state, &context);
+        let open = cards
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|card| card["key"] == "b")
+            .unwrap();
+        assert_eq!(open["answeredBefore"], "a");
+
+        // A card that ended anywhere else after it is the newest: nothing is named.
+        let mut moved = bash("c", "movedOn", "ls docs", "toolu_c");
+        moved["settledAt"] = json!("2026-12-15T00:49:03.000Z");
+        next["askedAt"] = json!("2026-12-15T00:49:05.632Z");
+        let state = state_with(json!([next, answered, moved]));
+        let cards = project(&state, &context);
+        assert_eq!(cards[0]["answeredBefore"], "");
     }
 }
