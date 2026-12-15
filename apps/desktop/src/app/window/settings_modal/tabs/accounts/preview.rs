@@ -71,7 +71,18 @@ impl AccountsTab {
             flow
         };
         match state {
-            "accounts-editor" => self.pane = Some(Pane::Account("claude-1".into())),
+            "accounts-editor" | "accounts-fable-reset" => {
+                self.pane = Some(Pane::Account("claude-1".into()))
+            }
+            // GitHub #1656: the Fable-only reset's "Use one Fable reset for Work?".
+            "accounts-fable-reset-confirm" => {
+                self.pane = Some(Pane::Account("claude-1".into()));
+                self.preview_draft(
+                    "claude-1",
+                    |draft| draft.confirm_reset = Some("grant_fable".into()),
+                    cx,
+                );
+            }
             "accounts-antigravity" | "accounts-antigravity-signed-out" => {
                 self.pane = Some(Pane::Account("antigravity-1".into()))
             }

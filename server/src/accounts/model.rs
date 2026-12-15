@@ -299,6 +299,11 @@ pub(crate) struct ResetCredit {
     /// `menus/limits_cards.rs`); an older computer leaves it out and the card says less.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clears: Option<Vec<String>>,
+    /// The model a reset is limited to ("Fable"), shown beside it in Settings > Accounts, the
+    /// usage pop-up, Usage > Limits (desktop and phone), `ghostex accounts` and its confirmation;
+    /// `None` for a reset that covers all usage, which shows no label (claude_resets.rs `scope`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 #[derive(Clone, Default)]
 pub(crate) struct Snapshot {

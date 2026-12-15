@@ -227,6 +227,7 @@ fn simulate(account: &mut DiscoveredAccount, simulation: &Simulation, now: DateT
         paused: false,
         requires_limit: simulation.requires_limit,
         clears: None,
+        scope: None,
     }]);
     account.reset_credits = Some(1);
     if let Some(used) = simulation.used_percent {
