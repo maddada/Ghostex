@@ -148,12 +148,6 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
-    if !text(row, "availability").is_empty() {
-        body_unscaled += 28.0;
-    }
-    if !text(row, "detailsBody").is_empty() {
-        body_unscaled += 24.0;
-    }
     for line in row["detail"]
         .as_array()
         .into_iter()
@@ -998,7 +992,7 @@ impl NativeChatView {
                 div()
                     .id("dock-ask-title")
                     .role(gpui::Role::Heading)
-                    .flex_1()
+                    .flex_shrink(1.0)
                     .min_w_0()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(self.text_view_look(
@@ -1017,6 +1011,23 @@ impl NativeChatView {
                         cx,
                     )),
             )
+            // CDXC:Coordinators 2026-12-15 DECISION:
+            // User (Q1636) picked "Posted by title, Details as icon" for the floating card: the
+            // availability chip follows the title, and Details is an icon button in the foot
+            // beside Seen and Reply that opens the details under the text.
+            .when(!text(&row, "availability").is_empty(), |head| {
+                head.child(
+                    div()
+                        .h(px(title_line * s))
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .child(Self::status_availability_badge(
+                            &text(&row, "availability"),
+                            p,
+                        )),
+                )
+            })
             .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu));
 
         // The text: the work it belongs to, the whole description, where it stands. It scrolls
@@ -1115,23 +1126,14 @@ impl NativeChatView {
                 cx,
             )));
         }
-        let availability = text(&row, "availability");
-        if !availability.is_empty() {
-            column = column.child(
-                div()
-                    .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(Self::status_availability_badge(&availability, p)),
-            );
-            first_body = false;
-        }
         let details_body = text(&row, "detailsBody");
-        if !details_body.is_empty() {
+        if !details_body.is_empty() && self.board.dock_modal_details_open {
             column = column.child(
                 div()
                     .w_full()
                     .min_w_0()
                     .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(self.status_details_fold(&key, &details_body, p, cx)),
+                    .child(self.status_details_box(&key, &details_body, p, cx)),
             );
             first_body = false;
         }
@@ -1267,6 +1269,25 @@ impl NativeChatView {
         // (suggestion_card.rs).
         if row["suggestion"].is_object() {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
+        }
+        if !text(&row, "detailsBody").is_empty() {
+            let open = self.board.dock_modal_details_open;
+            let details = self
+                .tone_square_icon_button(
+                    gpui::SharedString::from(format!("status-details-toggle:{key}")),
+                    if open { "Hide details" } else { "Details" },
+                    super::work_actions::DETAILS_ICON,
+                    false,
+                    p,
+                )
+                .aria_expanded(open)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.board.dock_modal_details_open = !this.board.dock_modal_details_open;
+                    cx.notify();
+                }))
+                .into_any_element();
+            buttons.insert(0, details);
         }
         let has_foot = !buttons.is_empty() || !lead.is_empty();
         // Seen, a divider and Reply, or a couple of answers: never wrapped.
@@ -1414,6 +1435,36 @@ impl NativeChatView {
                     )
                     .child(availability.to_string()),
             )
+            .into_any_element()
+    }
+
+    /// The opened Details of a Done status card (its foot's Details icon opens it).
+    pub(super) fn status_details_box(
+        &self,
+        key: &str,
+        details: &str,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        div()
+            .w_full()
+            .min_w_0()
+            .px(px(10.0 * s))
+            .py(px(8.0 * s))
+            .rounded(px(8.0 * s))
+            .bg(p.foreground.opacity(0.04))
+            .border_1()
+            .border_color(p.foreground.opacity(0.08))
+            .child(self.ask_markdown(
+                &format!("status-details:{key}"),
+                details,
+                p.muted,
+                12.5,
+                18.0,
+                p,
+                cx,
+            ))
             .into_any_element()
     }
 
