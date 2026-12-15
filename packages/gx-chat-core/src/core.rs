@@ -93,11 +93,25 @@ struct TickSnapshot {
     read_aloud_playing: bool,
     has_draft_handoff_model: bool,
     send_blocked_reason: Option<String>,
+    account_switch: crate::menus::account_switch::AccountSwitchState,
+    account_switch_visible: bool,
+    option_grace_wake: Option<i64>,
+}
+
+fn account_switch_visible(state: &ChatState, now_ms: i64) -> bool {
+    crate::menus::controls::switch_progress(state).is_some_and(|progress| {
+        state
+            .menus
+            .account_switch
+            .visible_id(&progress, now_ms)
+            .is_some()
+    })
 }
 
 impl TickSnapshot {
     fn capture(core: &ChatCore) -> Self {
         let state = &core.state;
+        let published_now_ms = core.published_context.now_millis();
         Self {
             hidden_rebuild_owed: core.hidden_rebuild.owed_at_ms.is_some(),
             compose_generation: state.messages.compose_generation,
@@ -111,6 +125,9 @@ impl TickSnapshot {
             read_aloud_playing: state.read_aloud.current.is_some(),
             has_draft_handoff_model: state.pickers.draft_handoff_model.is_some(),
             send_blocked_reason: state.composer.send_blocked_reason.clone(),
+            account_switch: state.menus.account_switch.clone(),
+            account_switch_visible: account_switch_visible(state, published_now_ms),
+            option_grace_wake: state.menus.options.next_wake_ms(),
         }
     }
 
@@ -118,6 +135,7 @@ impl TickSnapshot {
     /// requested neither publish nor render, and left every clock-driven state field untouched.
     fn is_noop(&self, core: &ChatCore, effects: &[Effect]) -> bool {
         let state = &core.state;
+        let published_now_ms = core.published_context.now_millis();
         !self.hidden_rebuild_owed
             && effects.is_empty()
             && state.read_aloud.outbox.is_empty()
@@ -141,6 +159,9 @@ impl TickSnapshot {
             && state.read_aloud.current.is_some() == self.read_aloud_playing
             && state.pickers.draft_handoff_model.is_some() == self.has_draft_handoff_model
             && state.composer.send_blocked_reason == self.send_blocked_reason
+            && state.menus.account_switch == self.account_switch
+            && account_switch_visible(state, published_now_ms) == self.account_switch_visible
+            && state.menus.options.next_wake_ms() == self.option_grace_wake
             && state.core.unreachable_run.is_none()
             && state.extras.panels.composer_cards.stop_sent_at_ms.is_none()
     }
