@@ -64,7 +64,6 @@ pub(super) enum WaitReason {
     Asleep,
     Closed,
     ModelChange,
-    ModelChangeFailed,
     AccountRecovery,
     MissingLogin,
     StartFailed,
@@ -90,7 +89,6 @@ impl WaitReason {
             Self::Asleep => "Waiting for the session to wake up.",
             Self::Closed => "Waiting for the session to be opened again.",
             Self::ModelChange => "Sends once the model change is done.",
-            Self::ModelChangeFailed => crate::session_chat_queue::MODEL_CHANGE_FAILED_WAIT_REASON,
             Self::AccountRecovery => "Waiting for the agent's account to be ready again.",
             // The mockup's words for a message held behind the chat's sign-in card
             // (session_chat_agent_sign_in.rs).
@@ -127,7 +125,6 @@ impl WaitReason {
             Self::Asleep => "Asleep",
             Self::Closed => "Closed",
             Self::ModelChange => "Changing model",
-            Self::ModelChangeFailed => crate::session_chat_queue::MODEL_CHANGE_FAILED_WAIT_LABEL,
             Self::AccountRecovery => "Account not ready",
             Self::MissingLogin => "Not signed in",
             Self::StartFailed => "Didn't start",
@@ -150,7 +147,6 @@ impl WaitReason {
             Self::Asleep => "asleep",
             Self::Closed => "closed",
             Self::ModelChange => "modelChange",
-            Self::ModelChangeFailed => "modelChangeFailed",
             Self::AccountRecovery => "accountRecovery",
             Self::MissingLogin => "missingLogin",
             Self::StartFailed => "startFailed",
@@ -430,7 +426,6 @@ mod tests {
             WaitReason::Closed,
             WaitReason::Starting,
             WaitReason::MissingLogin,
-            WaitReason::ModelChangeFailed,
         ] {
             assert!(!reason.escalates(), "{reason:?}");
         }

@@ -1,5 +1,6 @@
-//! The `modelHoldCard` document key: one card above the composer while a model change the agent
-//! refused for good holds messages behind it.
+//! The `modelHoldCard` document key: one card in the dock while a model change the agent refused
+//! for good is still the session's last pick. Messages are not held behind it (CDXC:SessionChat
+//! 2026-12-15 in server/src/session_chat_model_selection_alert.rs); the card says so.
 
 use std::sync::Arc;
 
@@ -9,8 +10,8 @@ use serde_json::{json, Value};
 use crate::menus::picker::projection::ModelMenuContext;
 use crate::state::ChatState;
 
-/// What releases the held messages, in the card's footer.
-pub const MODEL_HOLD_WAY_OUT: &str = "Pick a model again; held messages send once it applies.";
+/// What the card tells the user to do, in its footer.
+pub const MODEL_HOLD_WAY_OUT: &str = "Pick a model to try again.";
 
 /// The diagnostic a failed model change is explained with.
 ///
@@ -24,16 +25,14 @@ pub fn model_selection_failure_reason(model: &str, effort: &str, message: &str) 
     }
 }
 
-/// What the card is built from, read in place: the failed pick's model, effort and reason, and how
-/// many queued messages wait behind it.
+/// What the card is built from, read in place: the failed pick's model, effort and reason.
 struct HoldInputs<'a> {
     model: &'a str,
     effort: &'a str,
     message: &'a str,
-    held: usize,
 }
 
-/// The inputs while a failed pick holds at least one queued message, else `None`.
+/// The inputs while the session's last pick failed for good, else `None`.
 fn hold_inputs(state: &ChatState) -> Option<HoldInputs<'_>> {
     let Tri::Value(pending) = &state.session.pending_model_selection else {
         return None;
@@ -42,28 +41,18 @@ fn hold_inputs(state: &ChatState) -> Option<HoldInputs<'_>> {
     if text("state") != "failed" {
         return None;
     }
-    let held = state
-        .session
-        .queue_prompts
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .filter(|prompt| prompt.get("state").and_then(Value::as_str) == Some("queued"))
-        .count();
-    (held > 0).then(|| HoldInputs {
+    Some(HoldInputs {
         model: text("model"),
         effort: text("effort"),
         message: text("errorMessage"),
-        held,
     })
 }
 
-/// Whether a failed model change holds at least one queued message, the state the card is drawn
-/// for.
+/// Whether the session's last model change failed for good, the state the card is drawn for.
 ///
-/// CDXC:SessionChat 2026-11-03 WHY: The card's way out is "Pick a model again", and gxserver releases the held messages only once a new pick applies. The model the user means is usually the one the session still runs, because the failed change never applied, but for agents whose picker has no session-or-default scope (OMP among them) the chat dropped a pick of the running model as a change to nothing: a plain click in `select_option` (menus/actions.rs), and a pick carrying the level the agent already reports in `queue_model_selection` (menus/picker/settle.rs). The menu closed, nothing was queued, and the messages stayed held. While messages are held, such a pick is queued like any other, replaces the failed change, and gxserver applies it the way it applies every pick; once it applies, the hold ends. Outside a hold the earlier rules stay: a pick that changes neither the model, the level nor the scope sends nothing, and the default-scope picks of Claude, Codex and OpenCode are sent as before.
+/// CDXC:SessionChat 2026-11-03 WHY: The card's way out is "Pick a model again", and a pick that applies clears the failed change and the sidebar's red dot. The model the user means is usually the one the session still runs, because the failed change never applied, but for agents whose picker has no session-or-default scope (OMP among them) the chat dropped a pick of the running model as a change to nothing: a plain click in `select_option` (menus/actions.rs), and a pick carrying the level the agent already reports in `queue_model_selection` (menus/picker/settle.rs). The menu closed, nothing was queued, and the failure stayed. While a change has failed, such a pick is queued like any other, replaces the failed change, and gxserver applies it the way it applies every pick. Otherwise the earlier rules stay: a pick that changes neither the model, the level nor the scope sends nothing, and the default-scope picks of Claude, Codex and OpenCode are sent as before.
 /// SEE-ALSO: `note_model_selection_failure` in server/src/session_chat_model_selection_alert.rs (picking a model again clears the mark).
-pub fn messages_held(state: &ChatState) -> bool {
+pub fn model_change_failed(state: &ChatState) -> bool {
     hold_inputs(state).is_some()
 }
 
@@ -75,16 +64,12 @@ pub struct ModelHoldMemo {
     model: String,
     effort: String,
     message: String,
-    held: usize,
     card: Arc<Value>,
 }
 
 impl ModelHoldMemo {
     fn matches(&self, inputs: &HoldInputs<'_>) -> bool {
-        self.held == inputs.held
-            && self.model == inputs.model
-            && self.effort == inputs.effort
-            && self.message == inputs.message
+        self.model == inputs.model && self.effort == inputs.effort && self.message == inputs.message
     }
 
     fn build(inputs: &HoldInputs<'_>) -> Self {
@@ -92,27 +77,22 @@ impl ModelHoldMemo {
             model: inputs.model.to_string(),
             effort: inputs.effort.to_string(),
             message: inputs.message.to_string(),
-            held: inputs.held,
             card: Arc::new(card(inputs)),
         }
     }
 }
 
 fn card(inputs: &HoldInputs<'_>) -> Value {
-    let body = match (inputs.model.is_empty(), inputs.effort.is_empty()) {
-        (true, true) => "The chat setting change failed.",
-        (true, false) => "The thinking-level change failed.",
-        (false, _) => "The model change failed.",
+    let title = match (inputs.model.is_empty(), inputs.effort.is_empty()) {
+        (true, true) => "Chat setting change failed",
+        (true, false) => "Thinking-level change failed",
+        (false, _) => "Model change failed",
     };
+    let body = "Your messages go to the agent on the model it runs now.";
     let detail = if inputs.message.trim().is_empty() {
         String::new()
     } else {
         model_selection_failure_reason(inputs.model, inputs.effort, inputs.message)
-    };
-    let title = if inputs.held == 1 {
-        "1 message is held".to_string()
-    } else {
-        format!("{} messages are held", inputs.held)
     };
     json!({
         "tone": "warning",
@@ -121,7 +101,6 @@ fn card(inputs: &HoldInputs<'_>) -> Value {
         "detail": detail,
         "note": MODEL_HOLD_WAY_OUT,
         "action": { "id": "pickModel", "label": "Pick model" },
-        "heldCount": inputs.held,
     })
 }
 
@@ -137,9 +116,9 @@ pub fn remember_model_hold(state: &mut ChatState) {
     state.pickers.model_hold = next;
 }
 
-/// The card, or `None` while nothing is held behind a failed change.
+/// The card, or `None` while no change has failed for good.
 ///
-/// CDXC:SessionChat 2026-10-30 WHY: A model change picked in the chat can fail for good (the agent refused it, an OMP compaction was cancelled or failed, or three tries went unconfirmed), and the messages behind it then waited with only a spinner while the reason sat in the sidebar's tooltip and the model menu. One card counts the held messages (the queued rows of Ghostex's queue, which its scheduler delivers only after a pick applies; a message's own Send now still sends it on the current model), gives the reason and opens the model menu with Pick model, so it is drawn only where that menu exists: until the agent's model list is available, the sidebar's mark alone explains the hold. A change still retrying draws nothing, as in the model menu (the 2026-09-18 decision in menus/option_menus.rs). It has no Dismiss: hiding it would be a way to clear the hold the 2026-09-27 decision in server/src/session_chat_model_selection_alert.rs does not have, so it leaves only when a pick applies or the messages leave.
+/// CDXC:SessionChat 2026-12-15 WHY: A model change picked in the chat can fail for good (the agent refused it, an OMP compaction was cancelled or failed, or three tries went unconfirmed). Since the 2026-12-15 decision in server/src/session_chat_model_selection_alert.rs messages are no longer held behind it, so the card no longer counts held messages: it says the change failed, that messages go on the model the agent runs now, gives the reason and opens the model menu with Pick model. It is drawn only where that menu exists: until the agent's model list is available, the sidebar's mark alone explains the failure. A change still retrying draws nothing, as in the model menu (the 2026-09-18 decision in menus/option_menus.rs). Like the sidebar's red dot it leaves when a pick applies. Supersedes the 2026-10-30 card that counted the messages held behind the change.
 /// SEE-ALSO: extras/dock_stack.rs, which makes it a row of the dock that the desktop and the phone draw (apps/desktop/src/app/native_chat/work_cards.rs, apps/mobile/app/src/chat/native/cards/WorkCards.tsx).
 pub fn model_hold_card(state: &ChatState, menu: Option<&ModelMenuContext>) -> Option<Arc<Value>> {
     menu?;

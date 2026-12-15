@@ -651,29 +651,39 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Skip;
         }
+        // A failed selection holds nothing (CDXC:SessionChat 2026-12-15 in
+        // session_chat_model_selection_alert.rs): waiting prompts go through the message gates
+        // below on the model the agent runs now. While one waits, the screen-read backoff still
+        // checks for a late Codex confirmation without typing anything, which clears the red dot.
+        let observe_failed =
+            |selection: &crate::session_chat_model_selection::PendingModelSelection| {
+                snapshot.deliverable_head().is_some()
+                    && selection.can_confirm_from_codex(&session)
+                    && !crate::session_chat_model_selection::agent_turn_running(
+                        &session,
+                        generated_at,
+                    )
+                    && self.composer_holds.screen_read_due(key, &selection.id, now)
+            };
         if let Some(selection) = snapshot
             .pending_model_selection
             .as_ref()
             .filter(|_| !pick_waits_for_host)
+            .filter(|selection| selection.state != "failed" || observe_failed(selection))
         {
             let head = snapshot.deliverable_head();
-            // A failed selection still holds every waiting prompt. When one is waiting, use
-            // the existing screen-read backoff to check for a late confirmation without
-            // typing anything. The next tick applies all normal delivery gates.
+            let deliver_selection = || {
+                Assessment::Deliver(ReadyDelivery {
+                    project_id: project_id.to_string(),
+                    session_id: session_id.to_string(),
+                    prompt_id: String::new(),
+                    startup_send: false,
+                    model_selection: Some(selection.clone()),
+                    input_box_reload: false,
+                })
+            };
             if selection.state == "failed" {
-                self.reset_gate(key);
-                let Some(head) = head else {
-                    return Assessment::Skip;
-                };
-                if !selection.can_confirm_from_codex(&session)
-                    || crate::session_chat_model_selection::agent_turn_running(
-                        &session,
-                        generated_at,
-                    )
-                    || !self.composer_holds.screen_read_due(key, &selection.id, now)
-                {
-                    return hold(head, WaitReason::ModelChangeFailed);
-                }
+                return deliver_selection();
             }
             // CDXC:SessionChat 2026-11-18 WHY: GitHub #666 review of 0c9d9f2c9: Codex hides its
             // working row while its answer streams, so a pick retried then went in mid-turn and
@@ -713,14 +723,7 @@ impl SessionChatQueueRuntime {
             {
                 return head.map_or(Assessment::Skip, |head| hold(head, WaitReason::ModelChange));
             }
-            return Assessment::Deliver(ReadyDelivery {
-                project_id: project_id.to_string(),
-                session_id: session_id.to_string(),
-                prompt_id: String::new(),
-                startup_send: false,
-                model_selection: Some(selection.clone()),
-                input_box_reload: false,
-            });
+            return deliver_selection();
         }
         // CDXC:SessionChat 2026-09-09 SEE-ALSO:
         // sendSessionChatMessage accepts new-chat sends before the provider exists. Probe startup independently of activity and require positive input-box evidence before the first delivery.

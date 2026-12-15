@@ -1814,13 +1814,13 @@ where they are while you open, change and close views.
   `resumeSessionsAfterRestart`, `claudeIdleCompactAbove`.
 - A red dot on a session can also mean a model, effort or mode change you picked in the
   chat could not be applied: the agent refused it, or it kept failing for 30
-  seconds. Messages you send after picking it wait instead of reaching the agent
-  on the wrong model. Hover the session to read why, then pick a model again in
-  the chat's model menu (the same one, or another); once it applies, the dot
-  clears and the waiting messages are sent. Once Ghostex has stopped retrying the change,
-  the session's chat also shows a row in the list above the chat box with how many
-  messages wait; click it for which change failed and the agent's diagnostic,
-  including the model and thinking level you picked. Pick model opens the model menu.
+  seconds. Messages you send after it still go to the agent, on the model it runs
+  now. Hover the session to read why, then pick a model again in the chat's model
+  menu (the same one, or another) to try the change again; once it applies, the
+  dot clears. Once Ghostex has stopped retrying the change, the session's chat
+  also shows a "Model change failed" row in the list above the chat box; click it
+  for the agent's diagnostic, including the model and thinking level you picked.
+  Pick model opens the model menu.
 - A red dot on a working session can also mean it is not moving: it has shown
   no new output (no new chat row and no change on its screen) for 8 minutes, so
   it may be stuck on a hung command. Hovering it says "Not moving", Ghostex adds
