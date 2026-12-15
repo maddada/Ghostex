@@ -117,7 +117,7 @@ impl AccountsTab {
                 .map(str::to_owned)
                 .or(expires);
             let detail = match (scope, detail) {
-                (Some(scope), Some(detail)) => Some(format!("{scope} · {detail}")),
+                (Some(scope), Some(detail)) => Some(format!("{detail} · {scope}")),
                 (Some(scope), None) => Some(scope.to_string()),
                 (None, detail) => detail,
             };

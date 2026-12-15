@@ -201,7 +201,7 @@ fn reset_row(p: Palette, index: usize, credit: &Value) -> gpui::Div {
     let expires = timestamp(text(credit, "expiresAt"));
     let now = now();
     let note = text(credit, "note");
-    // "Fable · Expires in 2d 4h" for a reset that only covers Fable; nothing for an all-usage one
+    // "Expires in 2d 4h · Fable" for a reset that only covers Fable; nothing for an all-usage one
     // (CDXC:AgentProviders 2026-12-15 in server/src/accounts/claude_resets.rs `scope`).
     let scope = text(credit, "scope");
     let expires_words = expires
@@ -210,7 +210,7 @@ fn reset_row(p: Palette, index: usize, credit: &Value) -> gpui::Div {
     let expires_words = if scope.is_empty() {
         expires_words
     } else {
-        format!("{scope} · {expires_words}")
+        format!("{expires_words} · {scope}")
     };
     h_flex()
         .w_full()

@@ -367,11 +367,11 @@ fn small_button(
         .child(words)
 }
 
-/// "Fable · Expires in 2d 4h" for a reset that only covers Fable; an all-usage reset shows no
+/// "Expires in 2d 4h · Fable" for a reset that only covers Fable; an all-usage reset shows no
 /// label (CDXC:AgentProviders 2026-12-15 in server/src/accounts/claude_resets.rs `scope`).
 fn scoped(scope: Option<&str>, words: String) -> String {
     match scope {
-        Some(scope) => format!("{scope} · {words}"),
+        Some(scope) => format!("{words} · {scope}"),
         None => words,
     }
 }
