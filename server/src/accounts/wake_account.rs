@@ -150,6 +150,17 @@ pub(crate) fn rebind_target(
             d.status == "loginRequired"
                 && launch::home().is_ok_and(|home| super::restore::before_start(&home, &d.selector))
         });
+    // An account set to Only when I pick it keeps the session even when its login stopped
+    // working: the start shows its sign-in or refusal card instead of a silent move
+    // (`SavedAccount::keeps_its_sessions`; at a limit `effective_policy` waits).
+    if registry
+        .accounts
+        .iter()
+        .find(|a| a.id == current)
+        .is_some_and(SavedAccount::keeps_its_sessions)
+    {
+        return Ok(None);
+    }
     let unusable = !restored && account_unusable(&registry, reading, current);
     if !unusable && (!policy.enabled || policy.at_limit != LimitAction::Switch) {
         return Ok(None);

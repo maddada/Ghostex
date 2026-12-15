@@ -33,16 +33,31 @@ pub const MAX_SKILLS_BYTES: u64 = 8 * 1024 * 1024;
 
 // --- Accounts ---------------------------------------------------------------------------------
 
-/// The Use this account rule a saved account (`SavedAccount` as JSON) has: `automatic`, `manual`
-/// (Only when I pick it) or `paused`.
-fn account_use(saved: &Value) -> &'static str {
-    if saved.get("userDisabled").and_then(Value::as_bool) == Some(true) {
-        "paused"
-    } else if saved.get("eligible").and_then(Value::as_bool) == Some(true) {
-        "automatic"
-    } else {
-        "manual"
-    }
+/// The Use this account rule a saved account (`SavedAccount` as JSON) syncs: `automatic` or
+/// `manual` (Only when I pick it). Turned off (`userDisabled`) is this computer's own and never
+/// syncs. A rule a refusal set here gives way to the one the user had (`disabled.wasEligible`).
+///
+/// CDXC:SettingsSync 2026-12-15 DECISION:
+/// User (W477, Q1575 A): "turning off should be per computer". Turning an account off in Settings > Accounts stays on the computer it was done on: on 13 Dec turning SP off on m7-arch, where it has no sign-in, turned it off on the Mac16 too, and a session there moved off it. The rule syncs as `pick` (automatic or manual); `use` is no longer written, so an older Ghostex keeps its own rule, Off included, instead of reading every entry from this one as "on". An older computer's `use` still sets automatic or manual here, and its `paused` is ignored. Supersedes the 2026-11-07 sync of the Off switch.
+fn account_pick(saved: &Value) -> Option<&'static str> {
+    let eligible = saved
+        .pointer("/disabled/wasEligible")
+        .and_then(Value::as_bool)
+        .or_else(|| {
+            let refused_here = saved.get("disabled").is_some_and(|value| !value.is_null());
+            (!refused_here).then(|| saved.get("eligible").and_then(Value::as_bool) == Some(true))
+        })?;
+    Some(if eligible { "automatic" } else { "manual" })
+}
+
+/// The rule a synced entry asks for: its `pick`, else an older computer's `use` unless that is
+/// `paused` (turned off there).
+fn entry_pick(value: &Value) -> Option<&str> {
+    let pick = match text(value, "pick") {
+        "" => text(value, "use"),
+        pick => pick,
+    };
+    matches!(pick, "automatic" | "manual").then_some(pick)
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -51,8 +66,9 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// What syncs of a saved account. `email` is the login's email as this computer last read it
 /// (else what the entry already says, `prior`), so an account that arrives elsewhere can be signed
-/// in with it pre-filled. A login gxserver itself turned off after a refusal (`disabled`) keeps
-/// the rule the entry has: that refusal belongs to this computer.
+/// in with it pre-filled. A login gxserver itself turned off after a refusal (`disabled`), from
+/// before refusals kept the rule they replaced, keeps the rule the entry has: that refusal
+/// belongs to this computer.
 pub fn account_sync_value(saved: &Value, email: Option<&str>, prior: Option<&Value>) -> Value {
     let number = match text(saved, "selector") {
         "" => saved
@@ -66,11 +82,9 @@ pub fn account_sync_value(saved: &Value, email: Option<&str>, prior: Option<&Val
         .or_else(|| prior.and_then(|prior| prior.get("email")?.as_str()))
         .or_else(|| saved.pointer("/synced/email").and_then(Value::as_str))
         .unwrap_or_default();
-    let refused_here = saved.get("disabled").is_some_and(|value| !value.is_null());
-    let rule = match prior.and_then(|prior| prior.get("use")?.as_str()) {
-        Some(rule) if refused_here && account_use(saved) == "manual" => rule.to_string(),
-        _ => account_use(saved).to_string(),
-    };
+    let rule = account_pick(saved)
+        .or_else(|| prior.and_then(entry_pick))
+        .unwrap_or("manual");
     json!({
         "provider": text(saved, "provider"),
         "identity": text(saved, "identity"),
@@ -79,13 +93,14 @@ pub fn account_sync_value(saved: &Value, email: Option<&str>, prior: Option<&Val
         "color": text(saved, "color"),
         "indicator": text(saved, "indicator"),
         "number": number,
-        "use": rule,
+        "pick": rule,
         "pinned": saved.get("showInTitlebar").and_then(Value::as_bool) == Some(true),
     })
 }
 
 /// Makes this computer's saved accounts (`SavedAccount` JSON) say what the synced account `id`
-/// says: an account it has takes the name, colour, badge, rule and pin (never its slot or login);
+/// says: an account it has takes the name, colour, badge, rule and pin (never its slot, login or
+/// whether it is turned off here);
 /// one it lacks is added without a login, saying it came from `from`; `None` removes it. Returns
 /// whether anything changed. The caller has checked that `id` belongs to the value's identity.
 pub fn apply_synced_account(
@@ -108,7 +123,7 @@ pub fn apply_synced_account(
     if !matches!(provider, "claude" | "codex") || text(value, "identity").is_empty() {
         return false;
     }
-    let rule = text(value, "use");
+    let rule = entry_pick(value);
     let index = match index {
         Some(index) => index,
         None => {
@@ -154,11 +169,14 @@ pub fn apply_synced_account(
         "showInTitlebar",
         json!(value.get("pinned").and_then(Value::as_bool) == Some(true)),
     );
-    if matches!(rule, "automatic" | "manual" | "paused") {
-        set("userDisabled", json!(rule == "paused"));
-        // A login refused here stays out of automatic switching until it is reconnected here.
+    if let Some(rule) = rule {
+        let eligible = json!(rule == "automatic");
         if !refused_here {
-            set("eligible", json!(rule == "automatic"));
+            set("eligible", eligible);
+        } else if let Some(disabled) = account.get_mut("disabled").and_then(Value::as_object_mut) {
+            // A login refused here stays out of automatic switching until it is reconnected here,
+            // then takes the rule the user picked meanwhile.
+            disabled.insert("wasEligible".to_string(), eligible);
         }
     }
     let waiting = account
@@ -401,7 +419,11 @@ mod tests {
         let value = account_sync_value(&saved("3"), Some("me@example.com"), None);
         assert_eq!(value["name"], "Work");
         assert_eq!(value["number"], "3");
-        assert_eq!(value["use"], "manual");
+        assert_eq!(value["pick"], "manual");
+        assert!(
+            value.get("use").is_none(),
+            "an older computer keeps its own rule"
+        );
         assert_eq!(value["pinned"], true);
         assert_eq!(value["email"], "me@example.com");
         let keys: Vec<&String> = value.as_object().unwrap().keys().collect();
@@ -456,6 +478,8 @@ mod tests {
         let mut accounts = vec![saved("1")];
         let mut value = account_sync_value(&saved("4"), None, None);
         value["name"] = json!("Personal");
+        // An older computer's Off stays there.
+        value.as_object_mut().unwrap().remove("pick");
         value["use"] = json!("paused");
         assert!(apply_synced_account(
             &mut accounts,
@@ -465,7 +489,8 @@ mod tests {
         ));
         assert_eq!(accounts[0]["selector"], "1");
         assert_eq!(accounts[0]["name"], "Personal");
-        assert_eq!(accounts[0]["userDisabled"], true);
+        assert_eq!(accounts[0]["userDisabled"], false);
+        assert_eq!(accounts[0]["eligible"], false);
         assert!(accounts[0].get("synced").is_none());
         assert!(apply_synced_account(
             &mut accounts,
@@ -482,12 +507,18 @@ mod tests {
         refused["disabled"] = json!({ "reason": "No subscription", "at": "x" });
         let mut accounts = vec![refused.clone()];
         let mut value = account_sync_value(&saved("2"), None, None);
-        value["use"] = json!("automatic");
+        value["pick"] = json!("automatic");
         apply_synced_account(&mut accounts, "claude-abc", Some(&value), "Laptop");
         assert_eq!(accounts[0]["eligible"], false);
+        // Once the refusal clears it takes the rule picked meanwhile.
+        assert_eq!(accounts[0]["disabled"]["wasEligible"], true);
         // Nor does that refusal turn the account to Only when I pick it elsewhere.
         assert_eq!(
-            account_sync_value(&refused, None, Some(&value))["use"],
+            account_sync_value(&refused, None, Some(&value))["pick"],
+            "automatic"
+        );
+        assert_eq!(
+            account_sync_value(&accounts[0], None, None)["pick"],
             "automatic"
         );
     }

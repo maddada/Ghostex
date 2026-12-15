@@ -168,6 +168,22 @@ impl SavedAccount {
             })
     }
 
+    /// The user set this account to Only when I pick it (Manual), so Ghostex never moves a session
+    /// off it by itself: at a limit the session waits for the reset and says so, and a login that
+    /// stops working shows its card instead of switching. A Manual rule a refusal set
+    /// (`disabled.was_eligible`) is not the user's. Turned off (`user_disabled`) is not Manual.
+    ///
+    /// CDXC:AgentProviders 2026-12-15 DECISION:
+    /// User (W477, Q1575 A): an account kept for manual use must never have sessions moved onto or off it by Ghostex; "If #2 genuinely can't be used, the session must say so visibly instead of silently switching". Recovery, the wake, a refused login and an expired login all leave such a session on its account. Turning an account off still moves its sessions on their next start (the 2026-10-21 DECISION in wake_account.rs).
+    /// SEE-ALSO: launch.rs (`effective_policy` waits at a limit), wake_account.rs, disabled.rs, login_expired.rs.
+    pub(crate) fn keeps_its_sessions(&self) -> bool {
+        !self.user_disabled
+            && match &self.disabled {
+                Some(disabled) => disabled.was_eligible == Some(false),
+                None => !self.eligible,
+            }
+    }
+
     /// Automatic switching and the automatic new-session rules may pick this account.
     pub(crate) fn auto_switchable(&self) -> bool {
         self.eligible
@@ -189,6 +205,11 @@ pub(crate) struct SyncedAccount {
 pub(crate) struct DisabledAccount {
     pub reason: String,
     pub at: String,
+    /// Whether the account was set to Automatic before the refusal set it to Manual, so clearing
+    /// the refusal gives it back the rule the user chose (`disabled.rs` `clear_if_working`).
+    /// `None` in a record written before 2026-12-15, which goes back to Automatic as it did then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was_eligible: Option<bool>,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
