@@ -4,10 +4,9 @@
 //! `signed-out` (the default: m7-old is Not used, so the pop-up says nothing about it; click the
 //! Computers bar to open its menu), `signed-in` (every computer signed in: the bar is quiet), `hub`
 //! (new Claude sessions start on a CLIProxyAPI hub, so there is no Computers bar) or `codex` (a
-//! Codex account signed out on one other computer), `resets` (every computer signed in, the week
-//! used up and the reset list open: a Fable-only reset above an all-usage one, GitHub #1656) or
-//! `resets-confirm` (that list with the Fable reset asking "Use this Fable reset?"). Clicks print
-//! what the app would run.
+//! Codex account signed out on one other computer) or `resets` (every computer signed in, the
+//! week used up, and a Fable-only reset beside an all-usage one, GitHub #1656: click "2 available"
+//! for the list). Clicks print what the app would run.
 use gpui::{AppContext as _, Entity};
 use serde_json::{Value, json};
 
@@ -228,8 +227,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
             {"id": "grant_all", "expiresAt": at(5), "clears": ["five_hour", "seven_day", "seven_day_overage_included"]},
         ]);
     }
-    let confirm = state == "resets-confirm";
-    let height = account_usage::estimated_height(&account) + if resets { 260.0 } else { 0.0 };
+    let height = account_usage::estimated_height(&account);
     let (window, _) = super::open_modal_window(
         400.0,
         height,
@@ -238,18 +236,13 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
             // The pop-up holds the app weakly: keep it alive so its buttons reach the stub.
             std::mem::forget(app.clone());
             cx.new(|cx| {
-                let mut panel = account_usage::AccountUsagePanel::new(
+                account_usage::AccountUsagePanel::new(
                     app.downgrade(),
                     prelude::ExtensionId("account-sp"),
                     account,
                     std::time::Duration::ZERO,
                     cx,
-                );
-                panel.resets_open = resets;
-                if confirm {
-                    panel.confirming = Some("grant_fable#1".into());
-                }
-                panel
+                )
             })
         },
         cx,

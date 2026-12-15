@@ -6,8 +6,7 @@
 //! m7-arch too old), `stuck` (no computer could be counted), `all` (every computer counted) or
 //! `limits` (the Limits view with three made-up accounts, from the app's limits.rs) or
 //! `limits-mixed` (seven accounts of mixed heights) or `limits-moved` (those seven in an order the
-//! user dragged them into: the least used first) or `limits-confirm` (`limits` with Personal's
-//! Fable-only reset asking "Use this Fable reset now?"). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
+//! user dragged them into: the least used first). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
 //! opens the top bar's list of computers as if the pointer were over its reading status. Clicks
 //! print what the app would run.
 use std::collections::BTreeSet;
@@ -433,7 +432,7 @@ impl UsageWindowRoot {
             prices: None,
             hovered_bucket: None,
             accounts: match state {
-                "limits" | "limits-confirm" => limits_accounts_fixture(),
+                "limits" => limits_accounts_fixture(),
                 "limits-mixed" | "limits-moved" => mixed_limits_fixture(),
                 _ => Vec::new(),
             },
@@ -451,11 +450,7 @@ impl UsageWindowRoot {
                 Vec::new()
             }),
             retrying: BTreeSet::new(),
-            resets: if state == "limits-confirm" {
-                limits_resets::ResetState::asking("personal".into(), "grant_fable#1".into())
-            } else {
-                limits_resets::ResetState::default()
-            },
+            resets: limits_resets::ResetState::default(),
             limits_fit: Default::default(),
             reading_status_hovered: std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST").is_ok(),
             reading_list_hovered: false,

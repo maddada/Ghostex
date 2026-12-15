@@ -38,19 +38,6 @@ pub(crate) struct ResetState {
     result: BTreeMap<String, (String, String)>,
 }
 
-impl ResetState {
-    /// A card's list open and one of its resets asking "Use this reset now?", as two clicks
-    /// leave it: the native-modal-demo's `limits-confirm` state.
-    #[allow(dead_code)]
-    pub(crate) fn asking(card: String, reset: String) -> Self {
-        Self {
-            open: BTreeSet::from([card.clone()]),
-            confirming: Some((card, reset)),
-            ..Self::default()
-        }
-    }
-}
-
 impl UsageWindowRoot {
     /// The card's footer, when the account reports a count of resets.
     pub(super) fn resets_footer(
