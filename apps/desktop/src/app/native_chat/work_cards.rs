@@ -363,9 +363,13 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
     if row["page"] == true && status == "needs" {
         return ("titlebar/file.svg", color);
     }
-    // A to-do style status: the to-do's checkbox, gray as the Statuses section's marks are.
-    if row["note"] == true {
-        return (super::inbox_statuses::NOTE_ICON, p.card_muted);
+    // A status: the same mark and colour as its Inbox row (inbox_statuses.rs `status_row_mark`).
+    if kind == "status" {
+        return super::inbox_statuses::status_row_mark(
+            row,
+            super::inbox_statuses::status_row_in_finished(row),
+            p,
+        );
     }
     // A question form that needs him: the visuals list's checklist (questions_list.rs
     // `kind_icon`), in the same pink.
