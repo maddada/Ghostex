@@ -56,7 +56,7 @@ const MAX_CACHED_TEXT_VIEWS: usize = 320;
 /// `TextViewState::markdown` parses synchronously up to 4 KB (`MAX_SYNC_FULL_REPLACE_BYTES` in
 /// `gpui-component`); larger brand-new chunks fall back to `TextView::markdown().parse_synchronously(true)`
 /// so first-layout height stays exact.
-const MAX_SYNC_TEXT_VIEW_BYTES: usize = 4 * 1024;
+pub(super) const MAX_SYNC_TEXT_VIEW_BYTES: usize = 4 * 1024;
 
 #[derive(Default)]
 struct BoundedCache<K, V> {
@@ -1373,25 +1373,41 @@ impl NativeChatView {
         self.text_view_look(id, content, references, p, look, cx)
     }
 
+    /// Whether `TextViewCache` holds an entry for `id` whose parsed document has committed at
+    /// least one non-empty revision (O(1) check, without materializing `RenderedIndex`).
+    pub(super) fn text_view_has_parsed(&self, id: &str, cx: &gpui::App) -> bool {
+        self.text_view_cache
+            .borrow()
+            .entries
+            .get(id)
+            .is_some_and(|entry| !entry.state.read(cx).rendered_text().source().is_empty())
+    }
+
     /// Cached verbatim Markdown text view for tool call arguments and outputs (`tool_run.rs`),
     /// keeping the parsed `TextViewState` warm in `TextViewCache` across frames and scrolling.
-    /// Expanded tool outputs >4 KB parse asynchronously off the UI thread and remeasure only their
-    /// owning row when the background parse commits.
+    ///
+    /// Scroll-capped tool boxes (`!uncapped`) and actively streaming tail rows parse >4 KB outputs
+    /// asynchronously off the UI thread (with capped boxes reserving their fixed scroll-box height
+    /// while pending); uncapped historical tool outputs (`uncapped && !streaming_tail`) keep a
+    /// synchronous initial frame-1 parse so scrolling upward into them never jumps near their top
+    /// (CDXC:SessionChat 2026-10-08), while subsequent frames and updates stay asynchronous.
     pub(super) fn cached_tool_text_view(
         &self,
         id: String,
         content: SharedString,
         style: TextViewStyle,
         color: gpui::Hsla,
+        uncapped: bool,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
         let row = self.detail_rows.borrow().current_row();
+        let sync_initial = uncapped && !self.is_streaming_tail_row(&id, row);
         let chat = Some(cx.weak_entity());
         CachedTextView {
             cache: self.text_view_cache.clone(),
             id,
             content,
-            sync_initial: false,
+            sync_initial,
             row,
             chat,
             configure: Some(Box::new(move |base: TextView| {

@@ -1264,13 +1264,15 @@ impl NativeChatView {
             .text_size(px(12.6 * s))
             .line_height(px(20.5 * s))
             .text_color(color);
-        let text_view = self.cached_tool_text_view(
-            format!("{key}:text"),
-            SharedString::from(verbatim_fence(&content)),
-            style,
-            color,
-            cx,
-        );
+        let text_id = format!("{key}:text");
+        let fenced = SharedString::from(verbatim_fence(&content));
+        // A >4 KB scroll-capped tool output parses asynchronously off the UI thread; reserving the
+        // fixed scroll-box height until its first parse commits keeps leading-overdraw measurement
+        // stable so scrolling upward into it never shifts the scroll anchor.
+        let reserve_capped_height = !uncapped
+            && fenced.len() > super::rich_markdown::MAX_SYNC_TEXT_VIEW_BYTES
+            && !self.text_view_has_parsed(&text_id, cx);
+        let text_view = self.cached_tool_text_view(text_id, fenced, style, color, uncapped, cx);
         div()
             .flex()
             .flex_col()
@@ -1285,6 +1287,7 @@ impl NativeChatView {
                         // React capped the block at 16.25 of its own lines plus its padding; Tool
                         // call lines cut the output at 12 lines instead (`LINE_OUTPUT_LINES`).
                         .when(!uncapped, |this| this.max_h(px(220.75 * s)))
+                        .when(reserve_capped_height, |this| this.min_h(px(220.75 * s)))
                         .px(px(10.0 * s))
                         .py(px(8.0 * s))
                         .bg(p.input)

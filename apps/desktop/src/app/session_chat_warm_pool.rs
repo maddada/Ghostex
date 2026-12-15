@@ -244,7 +244,8 @@ impl GhostexGpuiApp {
         let view = view.read(cx);
         let evictable = view.draft.trim().is_empty()
             && state.pending_native_requests == 0
-            && !view.holds_unrecorded_send();
+            && !view.holds_unrecorded_send()
+            && !view.has_unfinished_composer_uploads();
         let oversize = view.items.len() > NATIVE_CHAT_OVERSIZE_ITEMS
             || view
                 .runtime
