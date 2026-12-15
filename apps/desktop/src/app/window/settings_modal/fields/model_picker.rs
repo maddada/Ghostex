@@ -947,11 +947,12 @@ impl ModelPickerField {
     /// Context Window.
     ///
     /// CDXC:ModelPicker 2026-12-15 DECISION:
-    /// User (Q1634, Q1635) picked Option A ("Adaptive labeled row") for the bottom reasoning/controls
-    /// tray: 1 control renders as a full-width labeled menu row (icon + label on the left, value +
-    /// chevron on the right), 2 controls render as two equal framed cells with short label + value,
-    /// and 3+ controls keep the compact centered icon + value bar. Tooltips never repeat a visible
-    /// label. Mirrors `native_chat/option_menu/model_menu/render.rs` and Phone `ModelMenuTray.tsx`.
+    /// User (Q1634, Q1635, Q1647) picked Option A ("Adaptive labeled row") for the bottom
+    /// reasoning/controls tray: 1 control renders as a full-width labeled menu row (icon + label on
+    /// the left, value + chevron on the right), 2 controls render as two flat labeled halves with a
+    /// short vertical separator line between them (no boxed frames), and 3+ controls keep the
+    /// compact centered icon + value bar. Tooltips never repeat a visible label. Mirrors
+    /// `native_chat/option_menu/model_menu/render.rs` and Phone `ModelMenuTray.tsx`.
     fn render_traits(&self, menu: &Value, tones: &Tones, cx: &mut Context<Self>) -> AnyElement {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
@@ -966,9 +967,19 @@ impl ModelPickerField {
             .border_color(tones.ink(0.08))
             .p(px(4.0))
             .flex()
+            .items_center()
             .gap(px(4.0));
         let row = rows(menu).get(picker.active);
         for (index, setting) in list.iter().enumerate() {
+            if is_dual && index == 1 {
+                tray = tray.child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .bg(tones.ink(0.12)),
+                );
+            }
             let effort = setting["id"] == "effort";
             // While the cursor rests on another row or Left and Right moved the level, Reasoning
             // shows that row's level, as the chat picker's does.
@@ -1009,9 +1020,7 @@ impl ModelPickerField {
             } else {
                 "titlebar/chart-bar.svg"
             };
-            let hover = tones.ink(if is_dual { 0.085 } else { 0.06 });
-            let dual_bg = tones.ink(0.045);
-            let dual_border = tones.ink(if lit { 0.14 } else { 0.09 });
+            let hover = tones.ink(0.06);
             let base = div()
                 .id(("model-picker-setting", index))
                 .role(gpui::Role::MenuItem)
@@ -1026,13 +1035,11 @@ impl ModelPickerField {
                     button
                         .flex_1()
                         .min_w_0()
-                        .px(px(7.0))
+                        .px(px(8.0))
                         .justify_between()
                         .gap(px(4.0))
                         .text_size(px(11.5))
-                        .border_1()
-                        .border_color(dual_border)
-                        .bg(if lit { tones.ink(0.11) } else { dual_bg })
+                        .when(lit, |button| button.bg(tones.ink(0.11)))
                 })
                 .when(is_single, |button| {
                     button

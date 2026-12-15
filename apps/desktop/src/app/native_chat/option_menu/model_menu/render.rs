@@ -451,10 +451,11 @@ impl ChatOptionMenuPanel {
         let per_line = button_lines(traits.len()).1.max(1);
         for (line, settings) in traits.chunks(per_line).enumerate() {
             // CDXC:ModelPicker 2026-12-15 DECISION:
-            // User (Q1634, Q1635) picked Option A ("Adaptive labeled row") for the bottom
+            // User (Q1634, Q1635, Q1647) picked Option A ("Adaptive labeled row") for the bottom
             // reasoning/controls tray: 1 control draws as a full-width labeled menu row, 2 controls
-            // draw as two equal framed cells with short label + value, and 3+ controls keep the
-            // compact centered icon + value bar. Tooltips never repeat a visible label.
+            // draw as two flat labeled halves separated by a short vertical divider line (no boxed
+            // frames), and 3+ controls keep the compact centered icon + value bar. Tooltips never
+            // repeat a visible label.
             let is_single = settings.len() == 1;
             let is_dual = settings.len() == 2;
             let labeled = is_single || is_dual;
@@ -463,8 +464,17 @@ impl ChatOptionMenuPanel {
             } else {
                 compact_buttons(settings, appearance, window)
             };
-            let mut buttons = div().flex().gap(px(BUTTON_GAP * scale));
+            let mut buttons = div().flex().items_center().gap(px(BUTTON_GAP * scale));
             for (offset, setting) in settings.iter().enumerate() {
+                if is_dual && offset == 1 {
+                    buttons = buttons.child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(1.0))
+                            .h(px(14.0 * scale))
+                            .bg(palette.ink(0.12)),
+                    );
+                }
                 let index = line * per_line + offset;
                 let icon_only = compact[offset];
                 let disabled = setting["disabled"] == true || view["disabled"] == true;
@@ -582,20 +592,6 @@ impl ChatOptionMenuPanel {
                             })
                     })
                 };
-                let dual_bg = if on {
-                    palette.on.opacity(0.14)
-                } else if lit {
-                    palette.ink(0.11)
-                } else {
-                    palette.ink(0.045)
-                };
-                let dual_border = if on {
-                    palette.on.opacity(0.28)
-                } else if lit {
-                    palette.ink(0.14)
-                } else {
-                    palette.ink(0.09)
-                };
                 let base = div()
                     .id(("model-menu-setting", index))
                     .on_prepaint(move |bounds, _, _| {
@@ -613,13 +609,12 @@ impl ChatOptionMenuPanel {
                         button
                             .flex_1()
                             .min_w_0()
-                            .px(px(7.0 * scale))
+                            .px(px(8.0 * scale))
                             .justify_between()
                             .gap(px(4.0 * scale))
                             .text_size(px(11.5 * scale))
-                            .border_1()
-                            .border_color(dual_border)
-                            .bg(dual_bg)
+                            .when(on, |button| button.bg(palette.on.opacity(0.14)))
+                            .when(lit, |button| button.bg(palette.ink(0.11)))
                     })
                     .when(is_single, |button| {
                         button
