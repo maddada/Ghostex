@@ -19,7 +19,7 @@ pub const SETTINGS_SCHEMA_VERSION_KEY: &str = "settingsSchemaVersion";
 
 /// Current startup settings migration schema version. Bump this whenever a new one-time startup
 /// migration is added in `main.rs`.
-pub const CURRENT_SETTINGS_SCHEMA_VERSION: u64 = 1;
+pub const CURRENT_SETTINGS_SCHEMA_VERSION: u64 = 2;
 
 /// Runs `run_migrations` only when the settings file is absent or its `settingsSchemaVersion` is
 /// older than [`CURRENT_SETTINGS_SCHEMA_VERSION`].

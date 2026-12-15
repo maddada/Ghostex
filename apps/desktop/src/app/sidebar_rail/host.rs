@@ -213,7 +213,7 @@ impl GhostexGpuiApp {
 
     /// The Remote screen button's menu (CDXC:RemoteScreen 2026-12-14 in gx-core sidebar_rail.rs):
     /// the computers whose screen opens now, then the ones that are off but can be turned on from
-    /// here, then a way to Remote screen's settings.
+    /// here, then Configure (Remote screen's settings).
     fn remote_screen_rail_menu(&self) -> serde_json::Value {
         let mut items = vec![json!({"label": "Remote screen", "heading": true})];
         let open = self.remote_screen_open_machines();
@@ -235,7 +235,8 @@ impl GhostexGpuiApp {
             items.push(json!({
                 "label": name,
                 "icon": "device-desktop",
-                "suffix": if turning_on { "Turning on…" } else { "Turn on" },
+                // The shared menu draws a suffix as given, so it is translated here.
+                "suffix": ghostex_i18n::tr(if turning_on { "Turning on…" } else { "Turn on" }),
                 "disabled": turning_on,
                 "command": {"type": "turnOnRemoteScreen", "machineId": id},
             }));
@@ -244,7 +245,8 @@ impl GhostexGpuiApp {
             items.push(json!({"label": "No computer has Remote screen on", "disabled": true}));
         }
         items.push(json!({"separator": true}));
-        items.push(json!({"label": "Remote screen settings", "icon": "settings", "command": {"type": "remoteScreenSettings"}}));
+        // CDXC:RemoteScreen 2026-12-15 DECISION: User: "instead of the "Remote screen settings" label, make it say "Configure" with a gear icon"; it opens Settings › Devices on its Remote screen tab.
+        items.push(json!({"label": "Configure", "icon": "settings", "command": {"type": "remoteScreenSettings"}}));
         serde_json::Value::Array(items)
     }
 
