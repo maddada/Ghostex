@@ -4432,7 +4432,9 @@ offers **Add another** and **Done**. Every task
 **Back to accounts** above it. **Manage** on an account opens its details: its
 usage bars and reset times, **Edit name & badge**, **Use this account** (Automatically: Ghostex may start sessions on
 it and move sessions to it at a limit; Only when I pick it: automatic switching
-skips it; Paused) and Show usage in the sidebar. **Edit name & badge** opens
+skips it, and a chat on it stays on it: at a limit it waits for the reset, and
+when its login stops working the chat says so instead of moving; Paused) and
+Show usage in the sidebar. **Edit name & badge** opens
 both fields under the header with the name selected. The session badge shows
 up to two letters or numbers on session icons. Choose **Done** to close the
 fields. To change the order, open **Advanced**, choose another login for the
@@ -4468,7 +4470,8 @@ in Settings > Accounts and press **Don't use there** on that computer under
 CLIProxyAPI hub, the pop-up shows no computers bar, since you sign in once in
 the hub for every computer.
 Choose **Paused** under **Use this account** to hide the account from the
-sidebar immediately. Ghostex keeps the login in Settings, stops checking usage
+sidebar immediately. Paused applies to this computer only; Settings sync never
+pauses it on your other computers. Ghostex keeps the login in Settings, stops checking usage
 and skips it for new chats and switches. Open chats keep running. If you pinned
 it for new chats, Ghostex uses Auto until you resume it.
 A sleeping or restored chat moves to another account when it wakes
