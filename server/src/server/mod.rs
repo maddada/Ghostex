@@ -277,8 +277,8 @@ pub(crate) use project_picker::{
     handle_project_picker_places_http, invalidate_places_cache, is_network_filesystem,
     note_recent_location, registered_project_paths,
 };
-pub(crate) use route_http::deduplicate_snapshot_icons;
 use route_http::*;
+pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
 pub(crate) use session_remove::remove_session_row;
 pub(crate) use session_repair_gate::{
     all_snapshot_sessions_fresh, has_fresh_full_repair, run_due_full_repair_passes,

@@ -25,13 +25,12 @@ fn remote_waits(
 /// Records what the thread `key` waits on (`None`: it waits on nothing).
 pub fn note_remote_thread_wait(key: &RemoteThreadKey, kind: Option<&'static str>) {
     if let Ok(mut waits) = remote_waits().lock() {
-        match kind {
-            Some(kind) => {
-                waits.insert(key.clone(), kind);
-            }
-            None => {
-                waits.remove(key);
-            }
+        let changed = match kind {
+            Some(kind) => waits.insert(key.clone(), kind) != Some(kind),
+            None => waits.remove(key).is_some(),
+        };
+        if changed {
+            super::live::note_live_changed();
         }
     }
 }

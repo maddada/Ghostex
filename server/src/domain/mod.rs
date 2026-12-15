@@ -15,5 +15,6 @@ pub(crate) use json::*;
 pub(crate) use normalize::*;
 pub(crate) use params::*;
 pub(crate) use path::*;
+pub(crate) use repository::session::{running_sessions_index_stamp, sessions_write_generation};
 pub(crate) use row::*;
 pub(crate) use types::*;

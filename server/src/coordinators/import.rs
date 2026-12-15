@@ -1400,6 +1400,7 @@ fn transfer_thread_owner(
         ));
     }
     if server.is_none() {
+        super::records::note_coordinator_threads_written();
         // Invalidate even an unactivated reservation. A remote thread can
         // share the same project and session IDs with a local one.
         crate::coordinators::task_wait::cancel(&thread.0, &thread.1);

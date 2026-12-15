@@ -55,6 +55,7 @@ mod restore;
 mod role;
 mod role_addresses;
 mod seen_threads;
+mod session_cache;
 mod session_work;
 mod settings;
 mod setup;
@@ -151,6 +152,7 @@ pub use role_addresses::{
     RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
 pub(crate) use seen_threads::*;
+pub use session_cache::*;
 pub use session_work::{
     carry_session_work, forget_remote_threads, insert_session_work, read_topic,
     session_work_summary, take_summary_changes, work_items_extension_on, write_topic,

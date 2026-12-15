@@ -992,6 +992,9 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
         return TickOutput::default();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let mut sessions = coordinators::TickSessionCache::new(&db, &repository);
+    let mut coordinator_keys =
+        coordinators::list_coordinator_keys_with_lifecycle(&db).unwrap_or_default();
     // CDXC:Coordinators 2026-11-10 WHY: supervision watches only open threads, so only those are
     // read (51 of 1,104 rows here, instead of 3.9 MB of text); the panels below read the resolved
     // ones from memory (coordinators/thread_reads.rs).
@@ -1010,7 +1013,7 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             screen_keys.push(key);
         }
     }
-    refresh_thread_screen_waits(state, &repository, &screen_keys);
+    refresh_thread_screen_waits(state, &mut sessions, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
     // The relayed account cards list the saved logins from the registry as last read
     // (accounts/store.rs `switchable`); a fresh gxserver reads it once before its first panels.
@@ -1021,7 +1024,15 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     let Ok(mut memory) = memory.lock() else {
         return TickOutput::default();
     };
-    let mut output = supervise(state, &db, &repository, &mut memory, threads);
+    let mut output = supervise(
+        state,
+        &db,
+        &repository,
+        &coordinator_keys,
+        &mut sessions,
+        &mut memory,
+        threads,
+    );
     drop(memory);
     // Execute any queued v1 -> v2 coordinator upgrades whose coordinator and active awake
     // helper threads have all gone idle, then deliver their stop-and-forward notes and peer syncs
@@ -1031,8 +1042,17 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             .into_iter()
             .map(|(_, followup)| followup)
             .collect();
+    if !output.conversion_followups.is_empty() {
+        sessions.invalidate_all();
+        coordinator_keys =
+            coordinators::list_coordinator_keys_with_lifecycle(&db).unwrap_or_default();
+    }
     // Coordinators on an older minor get its "What changed" note once idle (version_upgrades.rs).
-    output.version_notes = crate::coordinators::due_version_notes(&db, &repository);
+    output.version_notes = crate::coordinators::due_version_notes_with_sessions(
+        &db,
+        Some(&coordinator_keys),
+        &mut sessions,
+    );
     // Active coordinator pipeline sweep (W181, Q1119 `unowned-pipeline-wake`): wake idle v2
     // coordinators when an open Outcome Item sits unowned for >=2m or a `--until` date is due.
     output.active_sends.extend(take_pending_active_sends());
@@ -1041,7 +1061,8 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
         output.active_sends.extend(collect_active_pipeline_wakes(
             state,
             &db,
-            &repository,
+            &coordinator_keys,
+            &mut sessions,
             sweep_now,
         ));
     }
@@ -1049,7 +1070,12 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.
     for (project_id, session_id) in
-        crate::coordinators::refresh_coordinator_panels_tick(&db, &repository)
+        crate::coordinators::refresh_coordinator_panels_tick_with_sessions(
+            &db,
+            &repository,
+            Some(&coordinator_keys),
+            &mut sessions,
+        )
     {
         republish_session_chat(state, &project_id, &session_id);
         let _ =
@@ -1071,11 +1097,13 @@ fn supervise(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
+    coordinator_keys: &[coordinators::CoordinatorKeyLifecycle],
+    sessions: &mut coordinators::TickSessionCache<'_>,
     memory: &mut SupervisorMemory,
     threads: Vec<ThreadRecord>,
 ) -> TickOutput {
-    repair_empryo_coordinator_roles(state, db, repository, memory);
-    probe_antigravity_coordinators(state, db, repository);
+    repair_empryo_coordinator_roles(state, db, repository, coordinator_keys, sessions, memory);
+    probe_antigravity_coordinators(state, coordinator_keys, sessions);
     let unresolved_keys: HashSet<SessionKey> = threads
         .iter()
         .filter(|thread| !thread.is_resolved())
@@ -1138,6 +1166,8 @@ fn supervise(
         state,
         db,
         repository,
+        coordinator_keys,
+        sessions,
         &mut memory.coordinator_transcript_gates,
         &memory.in_flight,
         &memory.retry,
@@ -1172,7 +1202,7 @@ fn supervise(
         for coordinator in memory.compactions.coordinators_with_ready_notes() {
             pending.entry(coordinator).or_default();
         }
-        let deliveries = collect_deliveries(state, db, repository, memory, pending, now);
+        let deliveries = collect_deliveries(state, db, sessions, memory, pending, now);
         return TickOutput {
             deliveries,
             compactions,
@@ -1188,26 +1218,19 @@ fn supervise(
             .entry(coordinator_key.clone())
             .or_insert_with(|| {
                 !coordinators::is_session_retired_owner(db, &coordinator_key)
-                    && repository
-                        .get_session(&coordinator_key.0, &coordinator_key.1)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|session| {
-                            matches!(
-                                effective_lifecycle_state(&session).as_str(),
-                                "running" | "sleeping"
-                            )
-                        })
+                    && sessions.get(&coordinator_key).is_some_and(|session| {
+                        matches!(
+                            effective_lifecycle_state(&session).as_str(),
+                            "running" | "sleeping"
+                        )
+                    })
             });
         // A closed coordinator has nobody to report to; its threads wait until it is resumed.
         if !alive {
             continue;
         }
         let key = thread.key();
-        let session = repository
-            .get_session(&thread.project_id, &thread.session_id)
-            .ok()
-            .flatten();
+        let session = sessions.get(&key);
         let Some(session) = session else {
             memory.not_working_since.remove(&key);
             pending
@@ -1254,7 +1277,7 @@ fn supervise(
                     ),
                     thread,
                     kind: ReportKind::Closed,
-                    session: Some(session),
+                    session: Some((*session).clone()),
                 });
             continue;
         }
@@ -1267,6 +1290,7 @@ fn supervise(
         if coordinators::held_by_restart(&session) {
             if coordinators::worked_since_restart(&session) {
                 coordinators::release_thread(repository, &session);
+                sessions.invalidate(&key);
             } else {
                 memory.not_working_since.remove(&key);
                 memory.stalls.remove(&key);
@@ -1301,7 +1325,7 @@ fn supervise(
                         ),
                         thread,
                         kind: ReportKind::SelfHeal { report },
-                        session: Some(session),
+                        session: Some((*session).clone()),
                     });
             }
             continue;
@@ -1547,7 +1571,7 @@ fn supervise(
                     ),
                     thread,
                     kind,
-                    session: Some(session),
+                    session: Some((*session).clone()),
                 });
         }
     }
@@ -1606,7 +1630,7 @@ fn supervise(
     for coordinator in memory.compactions.coordinators_with_ready_notes() {
         pending.entry(coordinator).or_default();
     }
-    let deliveries = collect_deliveries(state, db, repository, memory, pending, now);
+    let deliveries = collect_deliveries(state, db, sessions, memory, pending, now);
     TickOutput {
         deliveries,
         compactions,
@@ -1663,7 +1687,7 @@ fn is_urgent_report(report: &PendingReport, turns: &HashMap<SessionKey, TurnRead
 fn collect_deliveries(
     state: &AppState,
     db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
+    sessions: &mut coordinators::TickSessionCache<'_>,
     memory: &mut SupervisorMemory,
     mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>>,
     now: i64,
@@ -1721,29 +1745,25 @@ fn collect_deliveries(
         // CDXC:Coordinators 2026-11-22 FIX (Q4470): also pause the 10-minute give-up clock here
         // and check the account-pool safety net so a CLI dialog change never fires a false
         // "Coordinator stopped getting reports" alarm.
-        if repository
-            .get_session(&coordinator.0, &coordinator.1)
-            .ok()
-            .flatten()
-            .is_some_and(|session| {
-                // Probe running Antigravity coordinators through the 5s detector cache so a quota
-                // wall is detected (and Grok Bot alerted) even when nobody has its chat open.
-                if effective_lifecycle_state(&session) == "running" {
-                    let agent =
-                        crate::session_chat_composer::session_chat_composer_agent_id(&session);
-                    if agent.as_deref() == Some("antigravity") {
-                        crate::session_chat_options::SessionChatOptionDetector::new(state)
-                            .detect_blocking(
-                                &coordinator.0,
-                                &coordinator.1,
-                                agent.as_deref(),
-                                false,
-                            );
+        if sessions.get(&coordinator).is_some_and(|session| {
+            // Probe running Antigravity coordinators through the 5s detector cache so a quota
+            // wall is detected (and Grok Bot alerted) even when nobody has its chat open.
+            if effective_lifecycle_state(&session) == "running" {
+                let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+                if agent.as_deref() == Some("antigravity") {
+                    let rev_before = crate::presentation::presentation_revision_write_generation();
+                    let write_before = crate::domain::sessions_write_generation();
+                    crate::session_chat_options::SessionChatOptionDetector::new(state)
+                        .detect_blocking(&coordinator.0, &coordinator.1, agent.as_deref(), false);
+                    if crate::presentation::presentation_revision_write_generation() != rev_before
+                        || crate::domain::sessions_write_generation() != write_before
+                    {
+                        sessions.invalidate(&coordinator);
                     }
                 }
-                crate::accounts::reset_used::waits_at_usage_limit(state, &session)
-            })
-        {
+            }
+            crate::accounts::reset_used::waits_at_usage_limit(state, &session)
+        }) {
             pause_for_usage_limit(&mut memory.retry, &coordinator, now);
             continue;
         }
@@ -1831,19 +1851,18 @@ const EMPRYO_ROLE_RETYPES: usize = 3;
 /// single Grok Bot alert even when idle with zero open threads.
 fn probe_antigravity_coordinators(
     state: &AppState,
-    db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
+    coordinators: &[coordinators::CoordinatorKeyLifecycle],
+    sessions: &mut coordinators::TickSessionCache<'_>,
 ) {
-    let Ok(coordinators) = coordinators::list_coordinators(db) else {
-        return;
-    };
     let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
     for coordinator in coordinators {
-        let Some(session) = repository
-            .get_session(&coordinator.project_id, &coordinator.session_id)
-            .ok()
-            .flatten()
-        else {
+        if matches!(
+            coordinator.lifecycle_state.as_deref(),
+            None | Some("stopped")
+        ) {
+            continue;
+        }
+        let Some(session) = sessions.get(&coordinator.key) else {
             continue;
         };
         if effective_lifecycle_state(&session) != "running" {
@@ -1851,12 +1870,19 @@ fn probe_antigravity_coordinators(
         }
         let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
         if agent.as_deref() == Some("antigravity") {
+            let rev_before = crate::presentation::presentation_revision_write_generation();
+            let write_before = crate::domain::sessions_write_generation();
             detector.detect_blocking(
-                &coordinator.project_id,
-                &coordinator.session_id,
+                &coordinator.key.0,
+                &coordinator.key.1,
                 agent.as_deref(),
                 false,
             );
+            if crate::presentation::presentation_revision_write_generation() != rev_before
+                || crate::domain::sessions_write_generation() != write_before
+            {
+                sessions.invalidate(&coordinator.key);
+            }
         }
     }
 }
@@ -1867,27 +1893,33 @@ fn repair_empryo_coordinator_roles(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
+    coordinators: &[coordinators::CoordinatorKeyLifecycle],
+    sessions: &mut coordinators::TickSessionCache<'_>,
     memory: &mut SupervisorMemory,
 ) {
-    let Ok(coordinators) = coordinators::list_coordinators(db) else {
-        return;
-    };
     let now = now_ms();
     let keys: HashSet<SessionKey> = coordinators
-        .into_iter()
-        .map(|coordinator| (coordinator.project_id, coordinator.session_id))
+        .iter()
+        .map(|coordinator| coordinator.key.clone())
         .collect();
     memory.empryo_roles.retain(|key, _| keys.contains(key));
     let Some(command) = coordinators::coordinator_role_queued_command("empryo") else {
         return;
     };
-    for key in keys {
+    for coordinator in coordinators {
+        if matches!(
+            coordinator.lifecycle_state.as_deref(),
+            None | Some("stopped")
+        ) {
+            continue;
+        }
+        let key = &coordinator.key;
         let check = memory.empryo_roles.entry(key.clone()).or_default();
         if now - check.checked_at < EMPRYO_ROLE_CHECK_EVERY_MS {
             continue;
         }
         check.checked_at = now;
-        let Some(session) = repository.get_session(&key.0, &key.1).ok().flatten() else {
+        let Some(session) = sessions.get(key) else {
             continue;
         };
         if !is_running_empryo(&session) {
@@ -4058,7 +4090,7 @@ pub(crate) fn republish_session_chat(state: &AppState, project_id: &str, session
 /// The screen reading is refreshed only while something follows the session (a viewer, a send, a chat read), so an Empryo thread nobody watched showed its approval panel for over a minute while its coordinator still saw it working (live check, card agent-bo-95422941). For a working thread whose agent asks only on its screen (Empryo, Cursor, Freebuff), the tick refreshes that reading through the detector's own cache lifetime, at most one capture per thread every few seconds; every other thread is read from the cache alone, as before.
 fn refresh_thread_screen_waits(
     state: &AppState,
-    repository: &DomainRepository<'_>,
+    sessions: &mut coordinators::TickSessionCache<'_>,
     threads: &[(String, String)],
 ) {
     let generated_at = crate::presentation::now_iso();
@@ -4071,10 +4103,9 @@ fn refresh_thread_screen_waits(
     let waits = threads
         .iter()
         .filter(|(project_id, session_id)| {
-            let Some(session) = repository
-                .get_session(project_id, session_id)
-                .ok()
-                .flatten()
+            let key = (project_id.clone(), session_id.clone());
+            let Some(session) = sessions
+                .get(&key)
                 .filter(|session| effective_lifecycle_state(session) == "running")
             else {
                 return false;
@@ -4087,9 +4118,16 @@ fn refresh_thread_screen_waits(
             ) && crate::presentation::presentation_activity(&session, &generated_at)
                 == "working")
                 || agent.as_deref() == Some("antigravity")
-                || watched.contains(&(project_id.clone(), session_id.clone()))
+                || watched.contains(&key)
             {
+                let rev_before = crate::presentation::presentation_revision_write_generation();
+                let write_before = crate::domain::sessions_write_generation();
                 detector.detect_blocking(project_id, session_id, agent.as_deref(), false);
+                if crate::presentation::presentation_revision_write_generation() != rev_before
+                    || crate::domain::sessions_write_generation() != write_before
+                {
+                    sessions.invalidate(&key);
+                }
             }
             true
         })
@@ -6343,24 +6381,29 @@ pub(super) fn reply_needs_coordinator_attention(
 fn collect_active_pipeline_wakes(
     state: &AppState,
     db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
+    coords: &[coordinators::CoordinatorKeyLifecycle],
+    sessions: &mut coordinators::TickSessionCache<'_>,
     now: i64,
 ) -> Vec<PendingActiveSend> {
-    let Ok(coords) = coordinators::list_coordinators(db) else {
+    let v2_keys = coordinators::v2_coordinator_keys(db);
+    if v2_keys.is_empty() {
         return Vec::new();
-    };
+    }
     let now_utc = chrono::Utc::now();
     let now_iso_str = crate::presentation::now_iso();
     let mut sends = Vec::new();
     for coord in coords {
-        let coord_key = (coord.project_id.clone(), coord.session_id.clone());
-        if !coordinators::is_coordinator_v2(db, &coord_key) {
+        if matches!(coord.lifecycle_state.as_deref(), None | Some("stopped")) {
             continue;
         }
-        if super::coordinator_compaction::is_holding_reports(&coord_key) {
+        let coord_key = &coord.key;
+        if !v2_keys.contains(coord_key) {
             continue;
         }
-        let Ok(Some(session)) = repository.get_session(&coord_key.0, &coord_key.1) else {
+        if super::coordinator_compaction::is_holding_reports(coord_key) {
+            continue;
+        }
+        let Some(session) = sessions.get(coord_key) else {
             continue;
         };
         if effective_lifecycle_state(&session) != "running" {
@@ -6377,7 +6420,7 @@ fn collect_active_pipeline_wakes(
         if activity == "working" {
             continue;
         }
-        let Ok(items) = coordinators::list_work_items(db, &coord_key) else {
+        let Ok(items) = coordinators::list_work_items(db, coord_key) else {
             continue;
         };
         if items.is_empty() {
@@ -6386,15 +6429,13 @@ fn collect_active_pipeline_wakes(
         let mut active_local: HashSet<SessionKey> = HashSet::new();
         if let Ok(threads) = coordinators::list_threads_for(db, &coord_key.0, &coord_key.1) {
             for th in threads {
-                if th.is_resolved() || th.key() == coord_key {
+                let th_key = th.key();
+                if th.is_resolved() || &th_key == coord_key {
                     continue;
                 }
-                let th_sess = repository
-                    .get_session(&th.project_id, &th.session_id)
-                    .ok()
-                    .flatten();
+                let th_sess = sessions.get(&th_key);
                 let st = coordinators::classify_thread_live(
-                    th_sess.as_ref(),
+                    th_sess.as_deref(),
                     coordinators::ThreadProgress::of(&th),
                     &now_iso_str,
                 );
@@ -6402,12 +6443,12 @@ fn collect_active_pipeline_wakes(
                     st,
                     coordinators::ThreadState::Working | coordinators::ThreadState::Waiting
                 ) {
-                    active_local.insert(th.key());
+                    active_local.insert(th_key);
                 }
             }
         }
         let mut active_remote: HashSet<(String, String, String)> = HashSet::new();
-        if let Ok(rthreads) = coordinators::list_remote_threads_for(db, &coord_key) {
+        if let Ok(rthreads) = coordinators::list_remote_threads_for(db, coord_key) {
             for rt in rthreads {
                 if rt.resolved_at.is_none()
                     && rt.last_state.as_deref().is_some_and(|s| {
@@ -6422,7 +6463,7 @@ fn collect_active_pipeline_wakes(
         let alerts = coordinators::find_unowned_pipeline_alerts(
             &state.paths.root_dir,
             db,
-            &coord_key,
+            coord_key,
             &items,
             &active_local,
             &active_remote,
@@ -6450,7 +6491,7 @@ fn collect_active_pipeline_wakes(
                 .join("|");
             let unowned_rules = coordinators::standing_rules::matching_wakeup_block(
                 db,
-                &coord_key,
+                coord_key,
                 coordinators::RuleTrigger::WhenUnowned,
                 None,
                 None,
@@ -6472,7 +6513,7 @@ fn collect_active_pipeline_wakes(
                 scope_sync: None,
             });
         }
-        let due = coordinators::find_due_date_wait_alerts(db, &coord_key, &items, now_utc);
+        let due = coordinators::find_due_date_wait_alerts(db, coord_key, &items, now_utc);
         if !due.is_empty() {
             let lines: Vec<String> = due
                 .iter()

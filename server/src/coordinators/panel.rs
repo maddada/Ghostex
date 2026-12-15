@@ -15,15 +15,18 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 use super::brief::report_headline;
 use super::endpoint::session_title_of;
 use super::live::{thread_live, ThreadLive};
-use super::records::{list_coordinators, SessionKey, ThreadRecord};
+use super::records::{
+    coordinator_threads_write_generation, list_coordinator_keys_with_lifecycle,
+    CoordinatorKeyLifecycle, SessionKey, ThreadRecord,
+};
 use super::remote_threads::{list_remote_threads, RemoteThreadRecord};
+use super::session_cache::{SessionLookup, TickSessionCache};
 use super::state::{
     classify_thread_session, thread_needs_user_approval, thread_wait_info, waiting_prompt,
     ThreadProgress, ThreadState,
@@ -465,81 +468,9 @@ fn row_generation(previous: Option<(u64, &Value)>, row: &Value) -> u64 {
     }
 }
 
-/// Each coordinator's session as last parsed, with the hash of the stored row it was parsed from
-/// (`read_session_row`); `None` when that row did not parse.
-type CoordinatorSessions = HashMap<SessionKey, (u64, Option<Value>)>;
-
-fn coordinator_sessions() -> &'static Mutex<CoordinatorSessions> {
-    static SESSIONS: OnceLock<Mutex<CoordinatorSessions>> = OnceLock::new();
-    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// CDXC:Coordinators 2026-11-26 WHY:
-/// Every tick read and parsed each coordinator's whole session row (82 coordinators on the
-/// profiled Mac, up to an eighth of gxserver's CPU) only to learn when its current turn started. The row
-/// is still read every tick, but hashed as stored and parsed again only when a column changed;
-/// what it says is worked out from the parsed session every tick, as before.
-fn coordinator_session<'a>(
-    statement: Option<&mut rusqlite::CachedStatement<'_>>,
-    repository: &DomainRepository<'_>,
-    key: &SessionKey,
-    previous: &mut CoordinatorSessions,
-    next: &'a mut CoordinatorSessions,
-) -> Option<std::borrow::Cow<'a, Value>> {
-    let Some(statement) = statement else {
-        return repository
-            .get_session(&key.0, &key.1)
-            .ok()
-            .flatten()
-            .map(std::borrow::Cow::Owned);
-    };
-    let known = previous.get(key).map(|(hash, _)| *hash);
-    let (hash, stored) = read_session_row(statement, key, |hash| known != Some(hash))
-        .ok()
-        .flatten()?;
-    let session = match stored {
-        Some(row) => crate::domain::session_from_row(&repository.server_id, row).ok(),
-        None => previous.remove(key).and_then(|(_, session)| session),
-    };
-    next.insert(key.clone(), (hash, session));
-    next.get(key)
-        .and_then(|(_, session)| session.as_ref())
-        .map(std::borrow::Cow::Borrowed)
-}
-
 fn rows() -> &'static Mutex<HashMap<SessionKey, CachedRow>> {
     static ROWS: OnceLock<Mutex<HashMap<SessionKey, CachedRow>>> = OnceLock::new();
     ROWS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// The thread's session row as stored: a hash of its columns, and the row itself when `needs_row`
-/// says the hash does not match what is cached.
-fn read_session_row(
-    statement: &mut rusqlite::CachedStatement<'_>,
-    key: &SessionKey,
-    needs_row: impl Fn(u64) -> bool,
-) -> rusqlite::Result<Option<(u64, Option<crate::domain::SessionRow>)>> {
-    statement
-        .query_row([&key.0, &key.1], |row| {
-            let mut hasher = DefaultHasher::new();
-            for index in 0..row.as_ref().column_count() {
-                match row.get_ref(index)? {
-                    ValueRef::Null => 0_u8.hash(&mut hasher),
-                    ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
-                    ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
-                    ValueRef::Text(bytes) => (3_u8, bytes).hash(&mut hasher),
-                    ValueRef::Blob(bytes) => (4_u8, bytes).hash(&mut hasher),
-                }
-            }
-            let hash = hasher.finish();
-            let stored = if needs_row(hash) {
-                Some(crate::domain::session_row_from_sql(row)?)
-            } else {
-                None
-            };
-            Ok((hash, stored))
-        })
-        .optional()
 }
 
 /// CDXC:Coordinators 2026-10-23 WHY:
@@ -1187,12 +1118,6 @@ fn coming_pages_of(
     (pages, reported)
 }
 
-fn session_exists(db: &Connection, key: &SessionKey) -> bool {
-    db.prepare_cached("SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
-        .and_then(|mut statement| statement.exists([&key.0, &key.1]))
-        .unwrap_or(false)
-}
-
 /// How many rebuilds' changed lists `RebuildLog` keeps for callers that waited on them.
 const REBUILD_LOG_LEN: usize = 32;
 
@@ -1203,11 +1128,15 @@ const PANEL_TICK_SKIP_MAX: std::time::Duration = std::time::Duration::from_secs(
 /// [`refresh_coordinator_panels_tick`] to skip redundant 2-second idle rebuilds.
 struct PanelTickSkipState {
     db_path: String,
+    db_stamp: crate::presentation::DbFileStamp,
     presentation_revision: i64,
     work_items_gen: u64,
     live_gen: u64,
     dirty_gen: u64,
-    thread_stamp: (i64, Option<String>),
+    threads_write_gen: u64,
+    sessions_write_gen: u64,
+    rollout_gen: u64,
+    remote_thread_stamp: (i64, Option<String>),
     next_expiry: std::time::Instant,
 }
 
@@ -1235,8 +1164,8 @@ fn rebuild_log() -> &'static Mutex<RebuildLog> {
     })
 }
 
-fn read_panel_thread_stamp(db: &Connection) -> (i64, Option<String>) {
-    db.prepare_cached("SELECT COUNT(*), MAX(updatedAt) FROM coordinator_threads")
+fn read_remote_thread_stamp(db: &Connection) -> (i64, Option<String>) {
+    db.prepare_cached("SELECT COUNT(*), MAX(updatedAt) FROM coordinator_remote_threads")
         .ok()
         .and_then(|mut stmt| {
             stmt.query_row([], |row| {
@@ -1254,19 +1183,43 @@ pub fn refresh_coordinator_panels_tick(
     db: &Connection,
     repository: &DomainRepository<'_>,
 ) -> Vec<SessionKey> {
+    let mut sessions = TickSessionCache::new(db, repository);
+    refresh_coordinator_panels_tick_with_sessions(db, repository, None, &mut sessions)
+}
+
+/// Supervisor-tick entry point sharing the tick's coordinator list and [`TickSessionCache`].
+pub fn refresh_coordinator_panels_tick_with_sessions(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    coordinators: Option<&[CoordinatorKeyLifecycle]>,
+    sessions: &mut TickSessionCache<'_>,
+) -> Vec<SessionKey> {
     if let Some(db_path) = db.path().filter(|path| !path.is_empty()) {
         let now_inst = std::time::Instant::now();
+        let db_stamp = crate::presentation::DbFileStamp::read(db_path);
+        let work_items_gen = super::work::work_items_write_generation();
+        let live_gen = super::live::live_generation();
+        let dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
+        let threads_write_gen = coordinator_threads_write_generation();
+        let sessions_write_gen = crate::domain::sessions_write_generation();
+        let rollout_gen = super::v2_rollout::rollout_write_generation();
         if let Ok(log) = rebuild_log().lock() {
             if let Some(skip) = log.skip_state.as_ref() {
                 if now_inst < skip.next_expiry
                     && skip.db_path == db_path
-                    && skip.work_items_gen == super::work::work_items_write_generation()
-                    && skip.live_gen == super::live::live_generation()
-                    && skip.dirty_gen == PANEL_DIRTY_GEN.load(Ordering::Acquire)
+                    && skip.work_items_gen == work_items_gen
+                    && skip.live_gen == live_gen
+                    && skip.dirty_gen == dirty_gen
+                    && skip.threads_write_gen == threads_write_gen
+                    && skip.sessions_write_gen == sessions_write_gen
+                    && skip.rollout_gen == rollout_gen
                 {
+                    if skip.db_stamp == db_stamp {
+                        return Vec::new();
+                    }
                     let rev = crate::presentation::read_presentation_revision(db).unwrap_or(-1);
                     if rev == skip.presentation_revision
-                        && read_panel_thread_stamp(db) == skip.thread_stamp
+                        && read_remote_thread_stamp(db) == skip.remote_thread_stamp
                     {
                         return Vec::new();
                     }
@@ -1274,7 +1227,7 @@ pub fn refresh_coordinator_panels_tick(
             }
         }
     }
-    refresh_coordinator_panels_inner(db, repository, false)
+    refresh_coordinator_panels_inner(db, repository, false, coordinators, sessions)
 }
 
 /// CDXC:Coordinators 2026-12-08 WHY:
@@ -1290,13 +1243,16 @@ pub fn refresh_coordinator_panels(
     db: &Connection,
     repository: &DomainRepository<'_>,
 ) -> Vec<SessionKey> {
-    refresh_coordinator_panels_inner(db, repository, true)
+    let mut sessions = TickSessionCache::new(db, repository);
+    refresh_coordinator_panels_inner(db, repository, true, None, &mut sessions)
 }
 
 fn refresh_coordinator_panels_inner(
     db: &Connection,
     repository: &DomainRepository<'_>,
     explicit_mutation: bool,
+    coordinators: Option<&[CoordinatorKeyLifecycle]>,
+    sessions: &mut TickSessionCache<'_>,
 ) -> Vec<SessionKey> {
     if explicit_mutation {
         PANEL_DIRTY_GEN.fetch_add(1, Ordering::AcqRel);
@@ -1326,21 +1282,36 @@ fn refresh_coordinator_panels_inner(
         return changed;
     }
     let started_after = REBUILD_REQUESTS.load(Ordering::SeqCst);
+    let pre_db_path = db
+        .path()
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    let pre_db_stamp = pre_db_path
+        .as_deref()
+        .map(crate::presentation::DbFileStamp::read);
     let pre_rev = crate::presentation::read_presentation_revision(db).unwrap_or(-1);
     let pre_work_gen = super::work::work_items_write_generation();
     let pre_live_gen = super::live::live_generation();
     let pre_dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
-    let pre_thread_stamp = read_panel_thread_stamp(db);
-    let (changed, next_expiry) = rebuild_coordinator_panels(db, repository);
+    let pre_threads_write_gen = coordinator_threads_write_generation();
+    let pre_sessions_write_gen = crate::domain::sessions_write_generation();
+    let pre_rollout_gen = super::v2_rollout::rollout_write_generation();
+    let pre_remote_stamp = read_remote_thread_stamp(db);
+    let (changed, next_expiry) = rebuild_coordinator_panels(db, repository, coordinators, sessions);
     log.skip_state = next_expiry.and_then(|expiry| {
-        let db_path = db.path().filter(|path| !path.is_empty())?.to_string();
+        let db_path = pre_db_path?;
+        let db_stamp = pre_db_stamp?;
         Some(PanelTickSkipState {
             db_path,
+            db_stamp,
             presentation_revision: pre_rev,
             work_items_gen: pre_work_gen,
             live_gen: pre_live_gen,
             dirty_gen: pre_dirty_gen,
-            thread_stamp: pre_thread_stamp,
+            threads_write_gen: pre_threads_write_gen,
+            sessions_write_gen: pre_sessions_write_gen,
+            rollout_gen: pre_rollout_gen,
+            remote_thread_stamp: pre_remote_stamp,
             next_expiry: expiry,
         })
     });
@@ -1354,16 +1325,26 @@ fn refresh_coordinator_panels_inner(
 fn rebuild_coordinator_panels(
     db: &Connection,
     repository: &DomainRepository<'_>,
+    coordinators: Option<&[CoordinatorKeyLifecycle]>,
+    sessions: &mut TickSessionCache<'_>,
 ) -> (Vec<SessionKey>, Option<std::time::Instant>) {
     // Thread brief's briefs become work items once (brief_import.rs).
     super::brief_import::import_briefs_once(db);
-    let Ok(coordinators) = list_coordinators(db) else {
-        return (Vec::new(), None);
+    let owned_coordinators;
+    let coordinators = match coordinators {
+        Some(slice) => slice,
+        None => {
+            let Ok(list) = list_coordinator_keys_with_lifecycle(db) else {
+                return (Vec::new(), None);
+            };
+            owned_coordinators = list;
+            &owned_coordinators
+        }
     };
     // Coordinators and their threads keep no work items of their own (session_work.rs).
     let mut not_ordinary: std::collections::HashSet<SessionKey> = coordinators
         .iter()
-        .map(|coordinator| coordinator.key())
+        .map(|coordinator| coordinator.key.clone())
         .collect();
     // The open threads read now, the resolved ones from memory unless one changed (thread_reads.rs).
     let all_threads = super::read_all_threads(db).ok();
@@ -1377,11 +1358,11 @@ fn rebuild_coordinator_panels(
     let topics = super::session_work::read_topics(db);
     // The Live pages each coordinator's user is waiting for (coming_pages.rs).
     let mut coming_pages = super::coming_pages::list_open_coming_pages(db);
+    let rollout_store = super::v2_rollout::read_store(db);
+    let chief = crate::chief::read_record(db).map(|record| record.key());
+    let v2_offered = super::v2_rollout::upgrade_to_v2_offered();
     let generated_at = now_iso();
     let now = chrono::Utc::now();
-    let mut session_rows = db
-        .prepare_cached("SELECT * FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
-        .ok();
     let mut previous_rows = rows()
         .lock()
         .map(|mut rows| std::mem::take(&mut *rows))
@@ -1411,31 +1392,31 @@ fn rebuild_coordinator_panels(
     }
     let mut built: Vec<(
         SessionKey,
+        Option<Arc<Value>>,
         Vec<(SessionKey, u64)>,
         Vec<Value>,
         chrono::DateTime<chrono::Utc>,
     )> = Vec::new();
     let mut turn_starts = super::turns::read_turn_starts(db);
-    let mut previous_sessions = coordinator_sessions()
-        .lock()
-        .map(|mut sessions| std::mem::take(&mut *sessions))
-        .unwrap_or_default();
-    let mut next_sessions = CoordinatorSessions::new();
     for coordinator in coordinators {
-        let key = coordinator.key();
-        if !session_exists(db, &key) {
+        if coordinator.lifecycle_state.is_none() {
             continue;
         }
+        let key = coordinator.key.clone();
+        // Stopped coordinators never start a new turn and are ineligible for v2 upgrade prompts
+        // (`effective_lifecycle_state == "stopped"`), so skip reading their `sessions` row.
+        let coord_session = if coordinator.lifecycle_state.as_deref() == Some("stopped") {
+            None
+        } else {
+            let session = sessions.get(&key);
+            if session.is_none() {
+                continue;
+            }
+            session
+        };
         // The coordinator's own turns, for which of its items it is on (turns.rs).
-        if let Some(started) = coordinator_session(
-            session_rows.as_mut(),
-            repository,
-            &key,
-            &mut previous_sessions,
-            &mut next_sessions,
-        )
-        .and_then(|session| {
-            crate::presentation::session_effective_working_started_at(&session, &generated_at)
+        if let Some(started) = coord_session.as_deref().and_then(|session| {
+            crate::presentation::session_effective_working_started_at(session, &generated_at)
         }) {
             super::turns::note_turn_start(db, &mut turn_starts, &key, &started);
         }
@@ -1460,17 +1441,11 @@ fn rebuild_coordinator_panels(
                 other => other,
             };
             // A read error leaves the row uncached and builds it from `None`, as before.
-            let stored = session_rows.as_mut().and_then(|statement| {
-                read_session_row(statement, &thread_key, |hash| {
-                    cached
-                        .as_ref()
-                        .is_none_or(|cached| cached.session != Some(hash))
-                })
-                .ok()
-            });
-            let fingerprint = stored
-                .as_ref()
-                .map(|row| row.as_ref().map(|(hash, _)| *hash));
+            let (fingerprint, session) = match sessions.get_with_hash(&thread_key) {
+                SessionLookup::Present { hash, session } => (Some(Some(hash)), session),
+                SessionLookup::Absent => (Some(None), None),
+                SessionLookup::Error => (None, None),
+            };
             let previous = match (fingerprint, cached) {
                 (Some(fingerprint), Some(cached)) if cached.session == fingerprint => {
                     row_ids.push((thread_key.clone(), cached.generation));
@@ -1487,14 +1462,10 @@ fn rebuild_coordinator_panels(
                 (_, cached) => cached.map(|cached| (cached.generation, cached.row)),
             };
             let previous = previous.or_else(|| previous_fresh.remove(&thread_key));
-            let session = stored
-                .flatten()
-                .and_then(|(_, row)| row)
-                .and_then(|row| crate::domain::session_from_row(&repository.server_id, row).ok());
             let row = build_row(
                 repository.server_id.as_str(),
                 thread,
-                session.as_ref(),
+                session.as_deref(),
                 live.as_ref(),
                 &generated_at,
                 now,
@@ -1507,7 +1478,7 @@ fn rebuild_coordinator_panels(
             );
             row_ids.push((thread_key.clone(), generation));
             match fingerprint {
-                Some(fingerprint) if row_is_stable(thread, session.as_ref()) => {
+                Some(fingerprint) if row_is_stable(thread, session.as_deref()) => {
                     next_rows.insert(
                         thread_key.clone(),
                         CachedRow {
@@ -1532,10 +1503,7 @@ fn rebuild_coordinator_panels(
             .flatten()
             .map(|thread| build_remote_row(thread, now))
             .collect::<Vec<_>>();
-        built.push((key, row_ids, remote_rows, idle_floor));
-    }
-    if let Ok(mut sessions) = coordinator_sessions().lock() {
-        *sessions = next_sessions;
+        built.push((key, coord_session, row_ids, remote_rows, idle_floor));
     }
     let Ok(mut panels) = panels().lock() else {
         return (Vec::new(), None);
@@ -1551,7 +1519,7 @@ fn rebuild_coordinator_panels(
     let mut next: HashMap<SessionKey, CachedPanel> = HashMap::new();
     // Panels built from the same inputs as last time: kept, and unchanged by definition.
     let mut kept: Vec<SessionKey> = Vec::new();
-    for (key, row_ids, remote_rows, idle_floor) in built {
+    for (key, coord_session, row_ids, remote_rows, idle_floor) in built {
         let items = board_items.remove(&key).unwrap_or_default();
         let topic = super::session_work::topic_in(&topics, &key);
         let open_coming = super::coming_pages::prune_finished_coming_pages(
@@ -1560,12 +1528,20 @@ fn rebuild_coordinator_panels(
             coming_pages.remove(&key).unwrap_or_default(),
             &items,
         );
-        let coming = coming_pages_of(
-            open_coming,
-            threads_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
-            remote_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
+        let local_threads = threads_of.get(&key).map(Vec::as_slice).unwrap_or_default();
+        let remote_slice = remote_of.get(&key).map(Vec::as_slice).unwrap_or_default();
+        let coming = coming_pages_of(open_coming, local_threads, remote_slice);
+        let v2_upgrade = super::v2_rollout::v2_upgrade_panel_value_cached(
+            &rollout_store,
+            chief.as_ref(),
+            v2_offered,
+            &key,
+            coord_session.as_deref(),
+            local_threads,
+            remote_slice,
+            sessions,
+            &generated_at,
         );
-        let v2_upgrade = super::v2_rollout::v2_upgrade_panel_value(db, repository, &key);
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
                 && last.topic == topic
@@ -1777,20 +1753,17 @@ fn rebuild_coordinator_panels(
         links_by_lead.entry(lead_key).or_default().push(link);
     }
     for (lead_key, links) in links_by_lead {
-        if !session_exists(db, &lead_key) {
+        if sessions.get(&lead_key).is_none() {
             continue;
         }
         let mut lead_rows = Vec::with_capacity(links.len());
         for link in links {
             let link_key = link.key();
-            let session = repository
-                .get_session(&link_key.0, &link_key.1)
-                .ok()
-                .flatten();
+            let session = sessions.get(&link_key);
             lead_rows.push(build_lead_row(
                 repository.server_id.as_str(),
                 link,
-                session.as_ref(),
+                session.as_deref(),
                 &generated_at,
                 now,
             ));
@@ -1842,7 +1815,9 @@ fn rebuild_coordinator_panels(
         .values()
         .any(|(_, row)| row["state"] == "working")
         || !lead_links.is_empty()
-        || !remote_threads.is_empty();
+        || remote_threads
+            .iter()
+            .any(|thread| thread.resolved_at.is_none());
     let next_expiry = if has_working {
         None
     } else {
@@ -1869,6 +1844,11 @@ fn rebuild_coordinator_panels(
             }
         }
         for input in next_inputs.values() {
+            for row in &input.remote_rows {
+                if let Some(until) = recent_until(row) {
+                    clamp_utc(&mut earliest, until);
+                }
+            }
             if let Some(expiry) = input.next_snooze_expiry {
                 clamp_utc(&mut earliest, expiry);
             }

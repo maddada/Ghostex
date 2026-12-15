@@ -639,6 +639,9 @@ pub(super) fn move_coordinator(
             params,
         )
         .map_err(sql)?;
+        if table == "coordinator_threads" {
+            crate::coordinators::note_coordinator_threads_written();
+        }
     }
     // The timer and composer must remain in the same chat.
     db.execute(

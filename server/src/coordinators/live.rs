@@ -41,6 +41,12 @@ pub fn live_generation() -> u64 {
     LIVE_GENERATION.load(Ordering::Acquire)
 }
 
+/// Bumps `live_generation` when another live in-memory reading (such as a remote thread's wait
+/// kind) changes.
+pub(crate) fn note_live_changed() {
+    LIVE_GENERATION.fetch_add(1, Ordering::Release);
+}
+
 /// Replaces every thread's entry with the supervisor's latest tick.
 pub fn replace_thread_live(next: HashMap<SessionKey, ThreadLive>) {
     if let Ok(mut current) = live().lock() {

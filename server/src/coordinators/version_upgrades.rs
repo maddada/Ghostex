@@ -36,10 +36,12 @@ use std::time::Duration;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::records::{list_coordinators, now_iso, SessionKey};
+use super::records::{
+    list_coordinator_keys_with_lifecycle, now_iso, CoordinatorKeyLifecycle, SessionKey,
+};
+use super::session_cache::TickSessionCache;
 use super::v2_rollout::{
-    coordinator_release, coordinator_session_is_working, coordinator_version, is_converted_backup,
-    is_regular_open_coordinator, set_coordinator_release,
+    coordinator_session_is_working, read_store, release_in, set_coordinator_release, version_in,
 };
 use super::versions::{changes_between, latest_release, report_upgraded, upgrade_message, Release};
 use crate::domain::DomainRepository;
@@ -70,33 +72,65 @@ fn in_flight() -> &'static Mutex<HashSet<SessionKey>> {
 /// converted v1 backup) on an older minor of its generation that is running, idle, has no pending
 /// queued prompt, and is started (its First message sent). BLOCKING (SQLite reads).
 pub fn due_version_notes(db: &Connection, repository: &DomainRepository<'_>) -> Vec<VersionNote> {
-    let Ok(records) = list_coordinators(db) else {
-        return Vec::new();
+    let mut sessions = TickSessionCache::new(db, repository);
+    due_version_notes_with_sessions(db, None, &mut sessions)
+}
+
+/// Supervisor-tick variant of [`due_version_notes`] reusing the tick's coordinator list and session
+/// cache while parsing `coordinatorV2Rollout` once instead of 3×N times.
+pub fn due_version_notes_with_sessions(
+    db: &Connection,
+    coordinators: Option<&[CoordinatorKeyLifecycle]>,
+    sessions: &mut TickSessionCache<'_>,
+) -> Vec<VersionNote> {
+    let owned_coordinators;
+    let records = match coordinators {
+        Some(slice) => slice,
+        None => {
+            let Ok(list) = list_coordinator_keys_with_lifecycle(db) else {
+                return Vec::new();
+            };
+            owned_coordinators = list;
+            &owned_coordinators
+        }
     };
+    if records.is_empty() {
+        return Vec::new();
+    }
+    let store = read_store(db);
     let chief = crate::chief::read_record(db).map(|record| record.key());
     let now = now_iso();
     let mut due = Vec::new();
     for record in records {
-        let key = record.key();
-        let generation = coordinator_version(db, &key);
-        let from = coordinator_release(db, &key);
+        // A stopped or deleted coordinator can never be running (`effective_lifecycle_state` never
+        // promotes `stopped`), so skip without touching `sessions`.
+        if matches!(record.lifecycle_state.as_deref(), None | Some("stopped")) {
+            continue;
+        }
+        let key = &record.key;
+        if chief.as_ref() == Some(key) {
+            continue;
+        }
+        let generation = version_in(&store, key);
+        let from = release_in(&store, key);
         let to = latest_release(generation);
-        if from >= to
-            || !is_regular_open_coordinator(db, repository, &key, chief.as_ref())
-            || is_converted_backup(db, &key)
-        {
+        let key_str = format!("{}:{}", key.0, key.1);
+        if from >= to || store.converted_to.contains_key(&key_str) {
             continue;
         }
         if in_flight()
             .lock()
-            .map(|sending| sending.contains(&key))
+            .map(|sending| sending.contains(key))
             .unwrap_or(true)
         {
             continue;
         }
-        let Ok(Some(session)) = repository.get_session(&key.0, &key.1) else {
+        let Some(session) = sessions.get(key) else {
             continue;
         };
+        if session.pointer("/runtimeSettings/gbot").is_some() {
+            continue;
+        }
         // One whose First message still waits for Start has not begun: a message would start it.
         // Wait for a clean idle turn boundary with no open approval/question and no pending queued
         // user prompt.
@@ -110,17 +144,17 @@ pub fn due_version_notes(db: &Connection, repository: &DomainRepository<'_>) -> 
             continue;
         }
         if changes_between(from, to).is_empty() {
-            if set_coordinator_release(db, &key, to).is_ok() {
+            if set_coordinator_release(db, key, to).is_ok() {
                 report_upgraded(&session, from, to);
             }
             continue;
         }
         due.push(VersionNote {
             message: upgrade_message(from, to),
-            key,
+            key: key.clone(),
             from,
             to,
-            session,
+            session: (*session).clone(),
         });
     }
     if let Ok(mut sending) = in_flight().lock() {

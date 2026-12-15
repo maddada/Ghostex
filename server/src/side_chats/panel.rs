@@ -21,6 +21,15 @@ type SessionKey = (String, String);
 struct Cache {
     lists: HashMap<SessionKey, Value>,
     parents: HashMap<SessionKey, Value>,
+    last_scan: Option<SideChatScanStamp>,
+}
+
+struct SideChatScanStamp {
+    db_path: String,
+    db_stamp: crate::presentation::DbFileStamp,
+    sessions_write_gen: u64,
+    presentation_rev_gen: u64,
+    has_working_side_chat: bool,
 }
 
 fn cache() -> &'static Mutex<Cache> {
@@ -117,10 +126,50 @@ pub(crate) fn refresh_side_chat_panels(
     db: &Connection,
     repository: &DomainRepository<'_>,
 ) -> Vec<SessionKey> {
+    let db_path = db
+        .path()
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    let sessions_write_gen = crate::domain::sessions_write_generation();
+    let presentation_rev_gen = crate::presentation::presentation_revision_write_generation();
+    let db_stamp = db_path
+        .as_deref()
+        .map(crate::presentation::DbFileStamp::read);
+    if let (Some(db_path), Some(db_stamp), true) =
+        (db_path.as_deref(), db_stamp.as_ref(), db.is_autocommit())
+    {
+        if let Ok(cache) = cache().lock() {
+            if let Some(last) = cache.last_scan.as_ref() {
+                if !last.has_working_side_chat
+                    && last.db_path == db_path
+                    && &last.db_stamp == db_stamp
+                    && last.sessions_write_gen == sessions_write_gen
+                    && last.presentation_rev_gen == presentation_rev_gen
+                {
+                    return Vec::new();
+                }
+            }
+        }
+    }
     let (built, parents) = side_chats_by_parent(db, repository);
+    let has_working_side_chat = built.values().any(|rows| {
+        rows.iter()
+            .any(|row| row.get("working").and_then(Value::as_bool) == Some(true))
+    });
     let Ok(mut cache) = cache().lock() else {
         return Vec::new();
     };
+    if let (Some(db_path), Some(db_stamp), true) = (db_path, db_stamp, db.is_autocommit()) {
+        cache.last_scan = Some(SideChatScanStamp {
+            db_path,
+            db_stamp,
+            sessions_write_gen,
+            presentation_rev_gen,
+            has_working_side_chat,
+        });
+    } else {
+        cache.last_scan = None;
+    }
     let mut changed = Vec::new();
     for (key, rows) in &built {
         let value = Value::Array(rows.clone());
