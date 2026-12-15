@@ -1191,44 +1191,51 @@ impl NativeChatView {
         let reply_answer = ((!answers.is_empty() || (action && row["open"].is_object()))
             && row["reply"].is_object())
         .then(|| Self::reply_answer(&row["reply"], &text(&row, "replied"), busy));
-        let mut buttons: Vec<AnyElement> = if action {
-            let opens = row["open"].is_object();
-            self.work_row_action(&key, &row, p, cx)
-                .into_iter()
-                .map(|button| {
-                    if opens {
-                        self.closes_panel(button, cx)
-                    } else {
-                        button
-                    }
-                })
-                .collect()
-        } else {
-            // A pick-several ask's Choices only opens its menu, so the panel stays; its Send
-            // closes the panel (work_actions.rs `send_ask_picks`).
-            let multiple = super::work_actions::answers_multiple(&answers);
-            self.work_answer_buttons(&format!("dock-ask:{key}"), &answers, busy, p, cx)
-                .into_iter()
-                .map(|button| {
-                    if multiple {
-                        button
-                    } else {
-                        self.closes_panel(button, cx)
-                    }
-                })
-                .collect()
-        };
+        let mut buttons: Vec<AnyElement> =
+            if action && !row["open"].is_object() && row["reply"].is_object() {
+                // A question with no preset answers: its Reply as the same icon button.
+                vec![self.dock_reply_icon(
+                    &format!("dock-ask:{key}"),
+                    &Self::reply_answer(&row["reply"], &text(&row, "replied"), busy),
+                    busy,
+                    p,
+                    cx,
+                )]
+            } else if action {
+                let opens = row["open"].is_object();
+                self.work_row_action(&key, &row, p, cx)
+                    .into_iter()
+                    .map(|button| {
+                        if opens {
+                            self.closes_panel(button, cx)
+                        } else {
+                            button
+                        }
+                    })
+                    .collect()
+            } else {
+                // A pick-several ask's Choices only opens its menu, so the panel stays; its Send
+                // closes the panel (work_actions.rs `send_ask_picks`).
+                let multiple = super::work_actions::answers_multiple(&answers);
+                self.work_answer_buttons(&format!("dock-ask:{key}"), &answers, busy, p, cx)
+                    .into_iter()
+                    .map(|button| {
+                        if multiple {
+                            button
+                        } else {
+                            self.closes_panel(button, cx)
+                        }
+                    })
+                    .collect()
+            };
         if let Some(answer) = &reply_answer {
             if !buttons.is_empty() {
                 buttons.push(answers_divider(p));
             }
-            buttons.extend(self.work_answer_buttons(
-                &format!("dock-ask:{key}:reply"),
-                std::slice::from_ref(answer),
-                busy,
-                p,
-                cx,
-            ));
+            // CDXC:Coordinators 2026-12-15 DECISION:
+            // User, of the floating card's foot: "let's make the reply button an icon button with
+            // tooltip instead of the word Reply to save space". Its row's Reply icon (`dock_reply_icon`).
+            buttons.push(self.dock_reply_icon(&format!("dock-ask:{key}"), answer, busy, p, cx));
         }
         let pills: Vec<Value> = row["itemPills"].as_array().cloned().unwrap_or_default();
         let mut lead: Vec<AnyElement> = self
@@ -1262,6 +1269,8 @@ impl NativeChatView {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
         }
         let has_foot = !buttons.is_empty() || !lead.is_empty();
+        // Seen, a divider and Reply, or a couple of answers: never wrapped.
+        let few_buttons = buttons.len() <= 4;
         let foot = has_foot.then(|| {
             div()
                 .flex()
@@ -1274,9 +1283,15 @@ impl NativeChatView {
                 .border_color(p.foreground.opacity(0.08))
                 .text_size(px(PROSE_SIZE * s))
                 .line_height(px(PROSE_LINE_HEIGHT * s))
+                // CDXC:Coordinators 2026-12-15 DECISION:
+                // User: "please make these 2 avoid each other in the floating card here so the right
+                // side ones don't get wrapped". The left side gives way (cut at its edge); a foot of
+                // only a few buttons keeps them on one line, and only a long list of answers wraps.
                 .child(
                     div()
-                        .flex_shrink_0()
+                        .flex_shrink()
+                        .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .items_center()
                         .gap(px(6.0 * s))
@@ -1285,9 +1300,9 @@ impl NativeChatView {
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .when(few_buttons, |side| side.flex_shrink_0())
+                        .when(!few_buttons, |side| side.min_w_0().flex_wrap())
                         .flex()
-                        .flex_wrap()
                         .justify_end()
                         .items_center()
                         .gap(px(6.0 * s))
