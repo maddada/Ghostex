@@ -2005,30 +2005,35 @@ Manual Generate Name and `/rename` in chat remain available for Claude and Codex
 In the Rename dialog, a name of up to 70 characters renames directly. Paste
 longer text, or leave the box empty, and Generate name turns that text (or,
 when empty, the session's recent prompts) into a short name in the box, which
-you can still edit before pressing Rename. It uses the Quick tasks model
+you can still edit before pressing Rename. It uses the Background model
 (`sessionTitleGenerationAgent`); the dialog's "Set it in settings" link opens it.
-Antigravity is not offered as the Quick tasks model (titles and Catch Me Up),
+Antigravity is not offered as the Background model,
 since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
-The Quick tasks model (once called Title Generation Agent) is the small
-model Ghostex uses for its quick background jobs. It sits in the Agent roles
-card at the top of Settings > Agents, and opens the same model picker as a new
-chat: pick any agent that can name sessions (Claude, Codex, Grok
-Build, Pi, Empryo), any of its models and any effort, Off, or Custom command
-while Power User Flags show. Titles, Generate Name, Catch Me Up and untitled
-board items then run on that model and effort; with no model picked each agent
-uses a quick default (Haiku 5.5 low, GPT 6 Luna low). Untitled board items get
-a task-style name ("Fix login timeout"), not a chat title. A saved Cursor pick uses Claude.
-Empryo always uses its own default model. Picking a big model (Opus,
-Fable, a Pro or Sol model) or a high effort shows a hint under the row, since
-Catch Me Up can read about 10,000 tokens a click. Off stops all of them:
-sessions keep the names their agents give them (Pi and unnamed Claude or Codex
-sessions keep their placeholder name), and Generate name, Catch Me Up and an
-untitled board item say quick tasks are off. If the agent picked is switched
-off in Settings > Agents, the row reads "Unavailable (<agent>)" with a hint;
-switch the agent back on or pick another one. Settings (`off` turns it off):
+The Background model (formerly Quick tasks model / Title Generation Agent) is the small,
+fast model Ghostex uses for automatic and on-demand background jobs. It has its own
+Settings > Background model page (under Agents, visible on every Experience level, and
+on the phone app) with a Mode switcher (Auto, Pick model, Off) and a separate model picker
+matching a new chat: pick any supported agent (Claude, Codex, Grok Build, Pi, Empryo), any
+of its models and any effort, or turn on Custom background command under Power User Flags. Session & coordinator naming,
+Generate Name, Git commit messages, Catch Me Up, untitled board items, GBot memory
+reflection and script extensions (`ctx.ai.quick`) run on that model and effort; with no
+model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Untitled
+board items get a task-style name ("Fix login timeout"), not a chat title. A saved Cursor
+pick uses Claude. Empryo always uses its own default model. Picking a big model (Opus,
+Fable, a Pro or Sol model) or a high effort shows a hint under the row, since Catch Me Up
+reads up to ~10,000 tokens a click and GBot memory reflection runs automatically.
+If the chosen agent is switched off or not installed on a computer, Ghostex automatically
+falls back to the next enabled and installed supported agent so background jobs keep
+working across machines. Use the Test button to verify the model right away, check the
+quiet daily activity line under the row for run count and any recent error, or toggle
+individual jobs (Auto-name sessions & coordinators, Name untitled board items, GBot
+memory reflection, Git commit messages) without turning off on-demand Generate name or
+Catch Me Up. Picking Off stops everything at once. Settings:
 `sessionTitleGenerationAgent`, `sessionTitleGenerationModel`,
-`sessionTitleGenerationEffort`.
+`sessionTitleGenerationEffort`, `customSessionTitleGenerationCommand`,
+`backgroundModelAutoNameSessions`, `backgroundModelNameBoardItems`,
+`backgroundModelGbotMemory`, `backgroundModelCommitMessages`.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
 A renamed agent session shows its new name right away, on the computer and the
 phone, while the agent saves it. If the agent has not taken the name within 8

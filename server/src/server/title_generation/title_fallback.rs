@@ -139,7 +139,9 @@ fn title_fallback_eligible(session: &Value) -> bool {
 async fn run_agent_title_fallback(state: &AppState, project_id: &str, session_id: &str) -> bool {
     // Off: name nothing now, and try again on a later prompt in case it is turned back on (see
     // CDXC:SessionTitles 2026-12-09 DECISION on `quick_tasks_off` in title_command.rs).
-    if quick_tasks_off_here(&state.paths) {
+    if quick_tasks_off_here(&state.paths)
+        || !background_job_enabled_here(&state.paths, BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY)
+    {
         return true;
     }
     let (session, project_path) = {

@@ -154,8 +154,7 @@ impl GhostexGpuiApp {
                 self.release_native_app_modal_window(kind, cx);
                 self.open_app_modal_from_bridge(
                     serde_json::json!({
-                        "initialSearchQuery": "Quick tasks model",
-                        "initialTab": "agents",
+                        "initialTab": "backgroundModel",
                         "modal": GpuiAppModalKind::Settings.modal_id(),
                         "type": "open",
                     }),

@@ -29,6 +29,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("voiceAgent", "A spoken conversation about your sessions: its provider, voice, speed and memory."),
     ("hotkeys", "Every keyboard shortcut in Ghostex, to look up or change."),
     ("agents", "The coding agents Ghostex runs: which are on, their defaults, approvals and resume hooks."),
+    ("backgroundModel", "Small, fast model for Ghostex's automatic and on-demand jobs."),
     ("accounts", "Your agent accounts, their usage, and moving on when one hits a limit."),
     ("boosts", "The pills that ask the agent for a Live page, a chart, a browser run and more: edit what each one tells the agent, or make your own."),
     ("coordinators", "Which agents your coordinators give work to, what they do when usage runs low, and the playbook they follow."),

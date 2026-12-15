@@ -56,6 +56,9 @@ pub(crate) enum SettingsTabId {
     Sync,
     Projects,
     Agents,
+    /// Background model (id `backgroundModel`): the small, fast model for automatic and on-demand
+    /// background jobs (tabs/background_model.rs).
+    BackgroundModel,
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
     Coordinators,
@@ -222,7 +225,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 47] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 48] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -250,6 +253,7 @@ impl SettingsTabId {
         SettingsTabId::Dictation,
         SettingsTabId::VoiceAgent,
         SettingsTabId::Agents,
+        SettingsTabId::BackgroundModel,
         // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts (since 2026-12-12 Accounts stands on the rail by itself below the Agents group, CDXC:Settings at `RailTier`, so Coordinators follows Agents).
         SettingsTabId::Coordinators,
         // CDXC:Permissions 2026-12-06 DECISION: the design page puts Permissions under Agents & accounts, between Agents and Autopilot (Coordinators keeps its place after Accounts). User: "I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for".
@@ -337,6 +341,7 @@ impl SettingsTabId {
             }
             SettingsTabId::Accounts => RailTier::Accounts,
             SettingsTabId::Agents
+            | SettingsTabId::BackgroundModel
             | SettingsTabId::Coordinators
             | SettingsTabId::Permissions
             | SettingsTabId::Autopilot
@@ -425,6 +430,7 @@ impl SettingsTabId {
             SettingsTabId::Sync => "sync",
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
+            SettingsTabId::BackgroundModel => "backgroundModel",
             SettingsTabId::Accounts => "accounts",
             SettingsTabId::Coordinators => "coordinators",
             SettingsTabId::Permissions => "permissions",
@@ -510,6 +516,7 @@ impl SettingsTabId {
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
+            SettingsTabId::BackgroundModel => "Background model",
             SettingsTabId::Accounts => "Accounts",
             SettingsTabId::Coordinators => "Coordinators",
             SettingsTabId::Permissions => "Permissions",
@@ -564,6 +571,7 @@ impl SettingsTabId {
             SettingsTabId::Sync => "modals/settings/refresh.svg",
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
+            SettingsTabId::BackgroundModel => "modals/settings/bolt.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
             SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
@@ -923,6 +931,7 @@ mod tests {
                     "Agents",
                     vec![
                         "Agents",
+                        "Background model",
                         "Coordinators",
                         "Permissions",
                         "Autopilot",
