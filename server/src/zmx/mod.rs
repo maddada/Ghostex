@@ -30,6 +30,8 @@ pub mod screen_capture;
 pub mod scripts;
 #[cfg(windows)]
 pub(crate) mod scripts_windows;
+#[cfg(unix)]
+pub(crate) mod unix_client;
 #[cfg(windows)]
 mod wmx_client;
 #[cfg(windows)]

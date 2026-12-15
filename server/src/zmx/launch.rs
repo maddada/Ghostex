@@ -304,6 +304,15 @@ const ZMX_START_POLL_BACKOFF_MAX_MS: u64 = 100;
 
 #[cfg(target_os = "macos")]
 fn macos_zmx_session_exists(session_name: &str, zmx_executable_path: &str) -> bool {
+    match super::unix_client::probe_session_info(session_name) {
+        super::unix_client::SocketProbeOutcome::Alive(_) => return true,
+        super::unix_client::SocketProbeOutcome::Missing
+        | super::unix_client::SocketProbeOutcome::TimedOut
+        | super::unix_client::SocketProbeOutcome::Unresponsive => return false,
+        super::unix_client::SocketProbeOutcome::ProtocolMismatch => {
+            // Already logged once in `unix_client`; fall back to `zmx list --short`.
+        }
+    }
     run_zmx_probe_script(
         build_zmx_exists_command(session_name, zmx_executable_path),
         ZmxCommandOptions {
