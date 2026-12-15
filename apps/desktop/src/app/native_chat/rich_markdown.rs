@@ -11,7 +11,7 @@ use gpui_component::text::{
     TextView, TextViewLayoutState, TextViewPrepaintState, TextViewState, TextViewStyle,
 };
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -56,7 +56,7 @@ const MAX_CACHED_TEXT_VIEWS: usize = 320;
 /// `TextViewState::markdown` parses synchronously up to 4 KB (`MAX_SYNC_FULL_REPLACE_BYTES` in
 /// `gpui-component`); larger brand-new chunks fall back to `TextView::markdown().parse_synchronously(true)`
 /// so first-layout height stays exact.
-const MAX_SYNC_TEXT_VIEW_BYTES: usize = 4 * 1024;
+pub(super) const MAX_SYNC_TEXT_VIEW_BYTES: usize = 4 * 1024;
 
 #[derive(Default)]
 struct BoundedCache<K, V> {
@@ -92,6 +92,47 @@ struct TextViewCacheEntry {
     state: Entity<TextViewState>,
     text: SharedString,
     last_used: u64,
+    /// Latest transcript row where this cached text view was drawn, so async parse completions
+    /// remeasure only that row (`list.remeasure_items(row..row+1)`).
+    row: Rc<Cell<Option<super::row_details::RowRef>>>,
+    /// Suppresses redundant deferred remeasures for synchronous parses occurring during layout.
+    in_layout: Rc<Cell<bool>>,
+    /// Set when the `TextViewState` was captured from a `Seeded` frame-1 synchronous parse; cleared
+    /// once `TextView::new(&state).parse_synchronously(false)` lays out once so a frame-2
+    /// non-prefix `Replace` over 4 KB still runs asynchronously instead of inheriting
+    /// `state.parse_synchronously == true`.
+    seeded_sync: bool,
+    /// Automatically unregisters when the entry is LRU-evicted, cleared on pause, or dropped.
+    _observer: Option<gpui::Subscription>,
+}
+
+struct CachedTextHandle {
+    state: Entity<TextViewState>,
+    in_layout: Rc<Cell<bool>>,
+    seeded_sync: bool,
+    update: Option<TextUpdate>,
+}
+
+enum TextUpdate {
+    /// Incremental prefix append (`TextViewState::push_str`, async `ParseMode::Compatible`).
+    Append(usize),
+    /// Non-prefix replacement (`TextViewState::set_text`).
+    Replace,
+}
+
+struct LayoutGuard(Rc<Cell<bool>>);
+
+impl LayoutGuard {
+    fn enter(flag: Rc<Cell<bool>>) -> Self {
+        flag.set(true);
+        Self(flag)
+    }
+}
+
+impl Drop for LayoutGuard {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
 }
 
 /// Bounded LRU of `TextViewState` entities on `NativeChatView` so rows that scroll out of
@@ -104,24 +145,47 @@ pub(super) struct TextViewCache {
 }
 
 impl TextViewCache {
-    fn get_and_update(
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn prepare_cached(
         &mut self,
         id: &str,
         content: &SharedString,
-        cx: &mut App,
-    ) -> Option<Entity<TextViewState>> {
+        row: Option<super::row_details::RowRef>,
+    ) -> Option<CachedTextHandle> {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
         let entry = self.entries.get_mut(id)?;
         entry.last_used = seq;
+        entry.row.set(row);
         let same_ptr = entry.text.as_ptr() == content.as_ptr() && entry.text.len() == content.len();
-        if !same_ptr && entry.text != *content {
+        let update = if !same_ptr && entry.text != *content {
+            let prev_len = entry.text.len();
+            let update = if !entry.text.is_empty() && content.starts_with(entry.text.as_str()) {
+                TextUpdate::Append(prev_len)
+            } else {
+                TextUpdate::Replace
+            };
             entry.text = content.clone();
-            entry
-                .state
-                .update(cx, |state, cx| state.set_text(content.as_str(), cx));
-        }
-        Some(entry.state.clone())
+            Some(update)
+        } else {
+            None
+        };
+        let seeded_sync = std::mem::replace(&mut entry.seeded_sync, false);
+        Some(CachedTextHandle {
+            state: entry.state.clone(),
+            in_layout: entry.in_layout.clone(),
+            seeded_sync,
+            update,
+        })
     }
 
     fn evict_if_full(&mut self) {
@@ -136,31 +200,87 @@ impl TextViewCache {
         }
     }
 
-    fn insert(&mut self, id: String, state: Entity<TextViewState>, content: SharedString) {
+    fn insert(
+        &mut self,
+        id: String,
+        state: Entity<TextViewState>,
+        content: SharedString,
+        row: Option<super::row_details::RowRef>,
+        chat: Option<gpui::WeakEntity<NativeChatView>>,
+        seeded_sync: bool,
+        cx: &mut App,
+    ) -> Rc<Cell<bool>> {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
         if !self.entries.contains_key(&id) {
             self.evict_if_full();
         }
+        let row_cell = Rc::new(Cell::new(row));
+        let in_layout = Rc::new(Cell::new(false));
+        let observer = chat.map(|chat| {
+            let row_cell = row_cell.clone();
+            let last_rendered = Rc::new(RefCell::new(state.read(cx).rendered_text()));
+            let in_layout = in_layout.clone();
+            let remeasure_pending = Rc::new(Cell::new(false));
+            cx.observe(&state, move |state, cx| {
+                let rendered = state.read(cx).rendered_text();
+                if in_layout.get() {
+                    *last_rendered.borrow_mut() = rendered;
+                    return;
+                }
+                if rendered == *last_rendered.borrow() {
+                    return;
+                }
+                *last_rendered.borrow_mut() = rendered;
+                if remeasure_pending.replace(true) {
+                    return;
+                }
+                let chat = chat.clone();
+                let row_cell = row_cell.clone();
+                let remeasure_pending = remeasure_pending.clone();
+                cx.defer(move |cx| {
+                    remeasure_pending.set(false);
+                    let row = row_cell.get();
+                    let _ = chat.update(cx, |chat, cx| {
+                        chat.remeasure_text_view_row(row, cx);
+                    });
+                });
+            })
+        });
         self.entries.insert(
             id,
             TextViewCacheEntry {
                 state,
                 text: content,
                 last_used: seq,
+                row: row_cell,
+                in_layout: in_layout.clone(),
+                seeded_sync,
+                _observer: observer,
             },
         );
+        in_layout
     }
 
-    fn create_small(
+    fn create_state(
         &mut self,
         id: &str,
         content: &SharedString,
+        row: Option<super::row_details::RowRef>,
+        chat: Option<gpui::WeakEntity<NativeChatView>>,
         cx: &mut App,
-    ) -> Entity<TextViewState> {
+    ) -> (Entity<TextViewState>, Rc<Cell<bool>>) {
         let state = cx.new(|cx| TextViewState::markdown(content.as_str(), cx));
-        self.insert(id.to_owned(), state.clone(), content.clone());
-        state
+        let in_layout = self.insert(
+            id.to_owned(),
+            state.clone(),
+            content.clone(),
+            row,
+            chat,
+            false,
+            cx,
+        );
+        (state, in_layout)
     }
 }
 
@@ -168,6 +288,13 @@ struct CachedTextView {
     cache: Rc<RefCell<TextViewCache>>,
     id: String,
     content: SharedString,
+    /// When true and `content.len() > MAX_SYNC_TEXT_VIEW_BYTES` on initial construction, seed via
+    /// `TextView::markdown().parse_synchronously(true)` so scrolling up into a non-tail reply
+    /// measures its real height on frame 1 (CDXC:SessionChat 2026-10-08). Cached updates, tool
+    /// outputs, and actively streaming tail rows always parse asynchronously.
+    sync_initial: bool,
+    row: Option<super::row_details::RowRef>,
+    chat: Option<gpui::WeakEntity<NativeChatView>>,
     configure: Option<Box<dyn FnOnce(TextView) -> TextView>>,
 }
 
@@ -211,37 +338,74 @@ impl Element for CachedTextView {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let configure = self.configure.take().expect("CachedTextView laid out once");
-        if let Some(state) = self
-            .cache
-            .borrow_mut()
-            .get_and_update(&self.id, &self.content, cx)
-        {
-            let mut el = configure(TextView::new(&state)).into_any_element();
-            let layout_id = el.request_layout(window, cx);
-            return (layout_id, CachedTextViewLayout::Cached(el));
-        }
-        if self.content.len() <= MAX_SYNC_TEXT_VIEW_BYTES {
-            let state = self
-                .cache
+        if let Some(handle) =
+            self.cache
                 .borrow_mut()
-                .create_small(&self.id, &self.content, cx);
-            let mut el = configure(TextView::new(&state)).into_any_element();
+                .prepare_cached(&self.id, &self.content, self.row)
+        {
+            let _guard = LayoutGuard::enter(handle.in_layout);
+            // If this state was just captured from a frame-1 synchronous `Seeded` parse,
+            // `state.parse_synchronously` is still `true` until `TextView::new(&state)
+            // .parse_synchronously(false)` runs `request_layout`. Defer a large non-prefix
+            // `Replace` until right after `el.request_layout` so it parses asynchronously
+            // without a blank flash.
+            let defer_large_replace = handle.seeded_sync
+                && matches!(handle.update, Some(TextUpdate::Replace))
+                && self.content.len() > MAX_SYNC_TEXT_VIEW_BYTES;
+            if !defer_large_replace && let Some(update) = handle.update {
+                handle.state.update(cx, |state, cx| match update {
+                    TextUpdate::Append(prev_len) => {
+                        state.push_str(&self.content[prev_len..], cx);
+                    }
+                    TextUpdate::Replace => {
+                        state.set_text(self.content.as_str(), cx);
+                    }
+                });
+            }
+            let mut el = configure(TextView::new(&handle.state).parse_synchronously(false))
+                .into_any_element();
+            let layout_id = el.request_layout(window, cx);
+            if defer_large_replace {
+                handle
+                    .state
+                    .update(cx, |state, cx| state.set_text(self.content.as_str(), cx));
+            }
+            return (layout_id, CachedTextViewLayout::Cached(el));
+        }
+        if self.content.len() <= MAX_SYNC_TEXT_VIEW_BYTES || !self.sync_initial {
+            let (state, in_layout) = self.cache.borrow_mut().create_state(
+                &self.id,
+                &self.content,
+                self.row,
+                self.chat.clone(),
+                cx,
+            );
+            let _guard = LayoutGuard::enter(in_layout);
+            let mut el =
+                configure(TextView::new(&state).parse_synchronously(false)).into_any_element();
             let layout_id = el.request_layout(window, cx);
             return (layout_id, CachedTextViewLayout::Cached(el));
         }
-        // Chunks larger than 4 KB need `parse_synchronously = true` on initial construction so
-        // frame-1 layout measures the real height (`TextViewState::markdown` defaults to async
-        // above 4 KB). Lay out via `TextView::markdown` once, then capture its keyed state into
-        // `TextViewCache` so subsequent frames and scroll-out/scroll-in keep the parsed AST warm.
-        let mut view = configure(TextView::markdown(
-            SharedString::from(self.id.clone()),
-            self.content.clone(),
-        ));
+        // Chunks larger than 4 KB on non-tail prose rows need `parse_synchronously = true` on
+        // initial construction so frame-1 layout measures the real height and scrolling up into a
+        // long reply never jumps (`TextViewState::markdown` defaults to async above 4 KB). Lay out
+        // via `TextView::markdown` once, then capture its keyed state into `TextViewCache` so
+        // subsequent frames use `.parse_synchronously(false)` and keep the parsed AST warm.
+        let mut view = configure(
+            TextView::markdown(SharedString::from(self.id.clone()), self.content.clone())
+                .parse_synchronously(true),
+        );
         let (layout_id, layout) = Element::request_layout(&mut view, None, None, window, cx);
         let state = seeded_text_view_state(&self.id, &self.content, window, cx);
-        self.cache
-            .borrow_mut()
-            .insert(self.id.clone(), state, self.content.clone());
+        self.cache.borrow_mut().insert(
+            self.id.clone(),
+            state,
+            self.content.clone(),
+            self.row,
+            self.chat.clone(),
+            true,
+            cx,
+        );
         (layout_id, CachedTextViewLayout::Seeded { view, layout })
     }
 
@@ -369,6 +533,11 @@ impl TextStyleCache {
         }
         self.entries.insert(key, style.clone());
         style
+    }
+
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
     }
 }
 
@@ -1004,6 +1173,108 @@ pub(super) struct TextLook {
 }
 
 impl NativeChatView {
+    /// Whether this view (or its retained chat core) holds an unrecorded send that must not be
+    /// dropped by warm-pool eviction (GitHub #1050).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn holds_unrecorded_send(&self) -> bool {
+        self.pending_send
+            || self.pending_target_move_in_flight
+            || self.send_watch.is_some()
+            || self.held_send.is_some()
+            || self
+                .runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.holds_unrecorded_send())
+    }
+
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn text_view_cache_empty(&self) -> bool {
+        self.text_view_cache.borrow().is_empty()
+    }
+
+    /// Releases view-only caches when the warm pool pauses a hidden chat view (after 20s off
+    /// screen): drops cached `TextViewState` entities (and their background parser tasks),
+    /// resolved issue-link strings, style/presentation caches, and non-essential image, Mermaid
+    /// and visual layout caches while keeping transcript rows, scroll position, and pinned
+    /// preview/composer images intact. Visible rows re-hydrate lazily when shown again.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn trim_caches_for_pause(&mut self, cx: &mut gpui::Context<Self>) {
+        // Spare a view painted moments ago (for example in the floating sessions panel while its
+        // main pane is hidden).
+        if self
+            .last_render
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(10))
+        {
+            return;
+        }
+        self.text_view_cache.borrow_mut().clear();
+        self.text_style_cache.borrow_mut().clear();
+        self.link_presentations_cache.borrow_mut().clear();
+        self.issue_link_memo.borrow_mut().1.clear();
+        *self.final_ids.borrow_mut() = None;
+        *self.work_cards_by_anchor.borrow_mut() = None;
+        *self.quiet_lines_cache.borrow_mut() = None;
+        self.visual.clear_pause_caches();
+        let page_pictures = self.visual.page_thumbnails.take_pictures();
+        self.release_page_pictures(page_pictures, cx);
+        self.trim_images_for_pause(cx);
+    }
+
+    /// Remeasures only the transcript row whose cached `TextViewState` committed a new async parse
+    /// revision, falling back to a list remeasure only if a concurrent splice changed row count.
+    fn remeasure_text_view_row(
+        &mut self,
+        row: Option<super::row_details::RowRef>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(row) = row {
+            if row.main {
+                let count = self.list.item_count();
+                if row.count == count && row.index < count {
+                    self.list.remeasure_items(row.index..row.index + 1);
+                } else if count > 0 {
+                    self.list.remeasure();
+                }
+            } else if self.snapshot["subagent"].is_object() {
+                let count = self.subagent_list.item_count();
+                if row.count == count && row.index < count {
+                    self.subagent_list.remeasure_items(row.index..row.index + 1);
+                } else if count > 0 {
+                    self.subagent_list.remeasure();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether the transcript row currently being drawn is an actively streaming tail row.
+    ///
+    /// Non-tail prose rows over 4 KB keep synchronous initial construction so scrolling up into a
+    /// long reply never jumps to its top (CDXC:SessionChat 2026-10-08); an actively streaming tail
+    /// row parses asynchronously and remeasures only its own row when the parse commits.
+    fn is_streaming_tail_row(&self, id: &str, row: Option<super::row_details::RowRef>) -> bool {
+        let Some(row) = row else {
+            return false;
+        };
+        if row.index + 1 != row.count {
+            return false;
+        }
+        let streaming_id = ghostex_gx_chat_core::session::constants::STREAMING_ID;
+        if let Some(rest) = id.strip_prefix("body:")
+            && (rest == streaming_id
+                || rest
+                    .strip_prefix(streaming_id)
+                    .is_some_and(|tail| tail.starts_with(':')))
+        {
+            return true;
+        }
+        if row.main {
+            self.snapshot["working"] == true || self.snapshot["workingCard"]["working"] == true
+        } else {
+            self.snapshot["subagent"]["working"] == true
+        }
+    }
+
     /// The reader turned wrapping on or off for one fenced block.
     ///
     /// Only that block reflows, so the blocks already on screen keep the reader's place; the choice
@@ -1102,22 +1373,45 @@ impl NativeChatView {
         self.text_view_look(id, content, references, p, look, cx)
     }
 
+    /// Whether `TextViewCache` holds an entry for `id` whose parsed document has committed at
+    /// least one non-empty revision (O(1) check, without materializing `RenderedIndex`).
+    pub(super) fn text_view_has_parsed(&self, id: &str, cx: &gpui::App) -> bool {
+        self.text_view_cache
+            .borrow()
+            .entries
+            .get(id)
+            .is_some_and(|entry| !entry.state.read(cx).rendered_text().source().is_empty())
+    }
+
     /// Cached verbatim Markdown text view for tool call arguments and outputs (`tool_run.rs`),
     /// keeping the parsed `TextViewState` warm in `TextViewCache` across frames and scrolling.
+    ///
+    /// Scroll-capped tool boxes (`!uncapped`) and actively streaming tail rows parse >4 KB outputs
+    /// asynchronously off the UI thread (with capped boxes reserving their fixed scroll-box height
+    /// while pending); uncapped historical tool outputs (`uncapped && !streaming_tail`) keep a
+    /// synchronous initial frame-1 parse so scrolling upward into them never jumps near their top
+    /// (CDXC:SessionChat 2026-10-08), while subsequent frames and updates stay asynchronous.
     pub(super) fn cached_tool_text_view(
         &self,
         id: String,
         content: SharedString,
         style: TextViewStyle,
         color: gpui::Hsla,
+        uncapped: bool,
+        cx: &gpui::Context<Self>,
     ) -> AnyElement {
+        let row = self.detail_rows.borrow().current_row();
+        let sync_initial = uncapped && !self.is_streaming_tail_row(&id, row);
+        let chat = Some(cx.weak_entity());
         CachedTextView {
             cache: self.text_view_cache.clone(),
             id,
             content,
+            sync_initial,
+            row,
+            chat,
             configure: Some(Box::new(move |base: TextView| {
-                base.parse_synchronously(true)
-                    .selectable(true)
+                base.selectable(true)
                     .style(style)
                     .min_w_0()
                     .text_color(color)
@@ -1219,12 +1513,14 @@ impl NativeChatView {
             references,
             p,
         );
+        let row = self.detail_rows.borrow().current_row();
+        let sync_initial = !self.is_streaming_tail_row(&id, row);
+        let chat = Some(cx.weak_entity());
         let link_chat = cx.weak_entity();
         let link_appearance = p.clone();
         let configure = move |base: TextView| {
             let view = Self::attach_chat_links(
-                base.parse_synchronously(true)
-                    .when_some(row_find, |view, find| view.find(find))
+                base.when_some(row_find, |view, find| view.find(find))
                     .min_w_0()
                     .max_w(gpui::relative(1.0)),
                 link_presentations,
@@ -1271,6 +1567,9 @@ impl NativeChatView {
             cache: self.text_view_cache.clone(),
             id,
             content,
+            sync_initial,
+            row,
+            chat,
             configure: Some(Box::new(configure)),
         }
         .into_any_element()
@@ -1730,9 +2029,10 @@ mod tests {
                             cache: self.cache.clone(),
                             id: "row-1/text".into(),
                             content: self.content.clone(),
-                            configure: Some(Box::new(|view: TextView| {
-                                view.parse_synchronously(true).selectable(true)
-                            })),
+                            sync_initial: true,
+                            row: None,
+                            chat: None,
+                            configure: Some(Box::new(|view: TextView| view.selectable(true))),
                         }),
                 )
         }

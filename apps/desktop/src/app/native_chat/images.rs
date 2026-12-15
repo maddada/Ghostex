@@ -984,6 +984,25 @@ impl NativeChatView {
         self.images.hidden_trim = None;
     }
 
+    /// Releases non-essential decoded images and Mermaid diagrams when the warm pool pauses a
+    /// hidden view (20s off screen), sparing pinned preview/composer images and anything drawn
+    /// within `HIDDEN_TRIM_DELAY` (such as a view painted in the floating sessions panel).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn trim_images_for_pause(&mut self, cx: &mut Context<Self>) {
+        let pinned = self.pinned_pictures();
+        let mut released = self.images.trim(
+            LONG_HIDDEN_CHAT_IMAGE_BUDGET_BYTES,
+            false,
+            HIDDEN_TRIM_DELAY,
+            &pinned,
+            &self.mermaid,
+        );
+        released
+            .rendered
+            .extend(self.mermaid.prune_stale(HIDDEN_TRIM_DELAY));
+        release_chat_pictures(released, cx);
+    }
+
     /// Lets GPUI drop its full-size decoded copy of each picture a closed preview showed, unless
     /// the transcript still paints that picture from its own bytes.
     pub(super) fn release_viewed_pictures(&self, images: &[Value], cx: &mut Context<Self>) {

@@ -102,6 +102,16 @@ pub(crate) struct ChatVisualCache {
     pub(super) tag_pages: super::page_card::TagPages,
 }
 
+impl ChatVisualCache {
+    /// Clears pure layout and hover caches when a hidden view pauses, keeping measured card
+    /// widths, user `showing_source` toggles, and `tag_pages` intact.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn clear_pause_caches(&self) {
+        self.laid_out.borrow_mut().clear();
+        self.hovered.borrow_mut().clear();
+    }
+}
+
 /// The region under the pointer and the pointer's place in scene units.
 #[derive(Clone, Copy, PartialEq)]
 struct Hover {

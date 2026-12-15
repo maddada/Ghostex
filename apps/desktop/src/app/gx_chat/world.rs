@@ -5,6 +5,7 @@
 //! (`apps/gpui-web/src/app/gx_chat/worker.rs`). Everything here is the same code in both.
 
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -83,6 +84,12 @@ pub(super) struct Sink {
     pub(super) paused: bool,
     /// The view is the focused chat pane in an active window (`session_chat_focus.rs`).
     pub(super) focused: bool,
+    /// Whether the retained core holds an unrecorded sent message (`Retained::holds_unrecorded_send`,
+    /// GitHub #1050), mirrored lock-free for warm-pool eviction guards.
+    pub(super) holds_unrecorded_send: Arc<AtomicBool>,
+    /// Whether the retained core's composed transcript passes `MAX_RETAINED_MESSAGES`, mirrored
+    /// lock-free for warm-pool oversize eviction.
+    pub(super) oversized: Arc<AtomicBool>,
 }
 
 /// Everything a runner hands the host.
@@ -429,11 +436,6 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 }
                 return;
             }
-            {
-                let retained = world.store.entry(&identity);
-                retained.listeners = 1;
-                retained.touched_at = Instant::now();
-            }
             // CDXC:SessionChat 2026-09-23 WHY:
             // A new view starts with no rows, and a RETAINED core remembers what the previous
             // view was sent: its next frame was a splice against rows the new view never had,
@@ -446,6 +448,13 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 sink,
                 sent: Default::default(),
             });
+            let listeners = views.len();
+            {
+                let retained = world.store.entry(&identity);
+                retained.listeners = listeners;
+                retained.touched_at = Instant::now();
+            }
+            sync_view_pool_flags(world, &key);
             // `replayDraftSaves`: a save a previous run could not deliver is still in the
             // outbox, and opening its chat is what registers the writer that drains it.
             world.draft_workers.entry(key.clone()).or_default();
@@ -464,11 +473,14 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 return;
             };
             views.retain(|view| view.sink.id != sink);
-            if views.is_empty() {
+            let remaining = views.len();
+            if remaining == 0 {
                 flush_pending_writes_for(world, Some(&key), now_millis());
                 world.views.remove(&key);
-                if let Some(retained) = world.store.get_mut(&key) {
-                    retained.listeners = 0;
+            }
+            if let Some(retained) = world.store.get_mut(&key) {
+                retained.listeners = remaining;
+                if remaining == 0 {
                     retained.touched_at = Instant::now();
                 }
             }
@@ -799,9 +811,30 @@ fn settings_pass(world: &mut World) {
     let settings = boot::chat_settings();
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
+        sync_view_pool_flags(world, &key);
         if let Some(event) = settings_moved(world, &key, &settings) {
             drive(world, &key, vec![event]);
         }
+    }
+}
+
+/// Mirrors the chat's unrecorded-send and oversize-transcript flags onto its attached sinks so the
+/// desktop warm pool can evaluate eviction guards lock-free on the UI thread.
+fn sync_view_pool_flags(world: &World, key: &str) {
+    let Some(views) = world.views.get(key) else {
+        return;
+    };
+    let (holds, oversized) = world.store.get(key).map_or((false, false), |retained| {
+        (
+            retained.holds_unrecorded_send(),
+            retained.exceeds_message_limit(),
+        )
+    });
+    for view in views {
+        view.sink
+            .holds_unrecorded_send
+            .store(holds, Ordering::Release);
+        view.sink.oversized.store(oversized, Ordering::Release);
     }
 }
 
@@ -1113,6 +1146,7 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
         world.counters.settle_rounds_exhausted += 1;
     }
     saves::record_deliveries(world, key);
+    sync_view_pool_flags(world, key);
     publish(world, key, requests);
     world.driving = None;
 }

@@ -377,6 +377,13 @@ impl PasteTiles {
         self.saving.len()
     }
 
+    /// Whether any composer paste or upload is still saving, claimed by an optimistic send
+    /// awaiting `attachmentsFinished`, or waiting for its references to land in the chat box.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn has_pending(&self) -> bool {
+        !self.saving.is_empty() || !self.claimed.is_empty() || self.inserting > 0
+    }
+
     /// How many uploading tiles to show, given what the host counts.
     pub(super) fn shown(&self, host_pending: u64) -> u64 {
         host_pending.max(self.saving.len() as u64 + self.inserting)

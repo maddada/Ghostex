@@ -43,6 +43,8 @@ pub(crate) struct ChatHostHandle {
     id: u64,
     outputs: mpsc::Receiver<ChatHostOutput>,
     idle: Arc<AtomicBool>,
+    holds_unrecorded_send: Arc<AtomicBool>,
+    oversized: Arc<AtomicBool>,
 }
 
 static COMMANDS: OnceLock<Arc<Lanes>> = OnceLock::new();
@@ -202,6 +204,8 @@ impl ChatHostHandle {
         }
         let id = NEXT_SINK.fetch_add(1, Ordering::Relaxed);
         let (outputs, receiver) = mpsc::channel();
+        let holds_unrecorded_send = Arc::new(AtomicBool::new(false));
+        let oversized = Arc::new(AtomicBool::new(false));
         commands.push(
             Lane::App,
             HostCommand::Attach {
@@ -214,6 +218,8 @@ impl ChatHostHandle {
                     last_revision: 0,
                     paused: false,
                     focused: false,
+                    holds_unrecorded_send: holds_unrecorded_send.clone(),
+                    oversized: oversized.clone(),
                 },
             },
         );
@@ -235,7 +241,20 @@ impl ChatHostHandle {
             idle: IDLE
                 .get_or_init(|| Arc::new(AtomicBool::new(false)))
                 .clone(),
+            holds_unrecorded_send,
+            oversized,
         }
+    }
+
+    /// Whether the retained chat core currently holds a sent message the agent has not recorded
+    /// yet (`Retained::holds_unrecorded_send`, GitHub #1050).
+    pub(crate) fn holds_unrecorded_send(&self) -> bool {
+        self.holds_unrecorded_send.load(Ordering::Acquire)
+    }
+
+    /// Whether the retained chat core's composed transcript passes `MAX_RETAINED_MESSAGES`.
+    pub(crate) fn is_oversized(&self) -> bool {
+        self.oversized.load(Ordering::Acquire)
     }
 
     /// The chat's retention key, which names it as the chat on screen (`read_aloud.rs`).

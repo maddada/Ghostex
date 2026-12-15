@@ -370,6 +370,25 @@ impl NativeChatView {
             || self.snapshot["pendingAttachments"].as_u64().unwrap_or(0) > 0
     }
 
+    /// Whether this view owns unfinished composer uploads (`paste_tiles`, including tokenless long
+    /// pastes, image-markup uploads, uploads whose stand-in token was removed while in flight, and
+    /// optimistic-send-claimed uploads), live failed upload tiles awaiting retry or dismissal, an
+    /// active clipboard read, or cross-computer attachment copies in flight.
+    ///
+    /// Warm-pool eviction checks this alongside `draft.trim().is_empty()` so an in-flight paste or
+    /// upload cannot vanish when switching sessions before `finish_composer_attach` settles.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn has_unfinished_composer_uploads(&self) -> bool {
+        let has_live_failed_upload = self
+            .failed_uploads
+            .iter()
+            .any(|failed| failed.token.is_none_or(|token| self.has_stand_in(token)));
+        self.paste_tiles.has_pending()
+            || has_live_failed_upload
+            || self.paste_reading()
+            || self.carry.in_flight()
+    }
+
     /// The answers an exported page gave, as a `.json` file dropped, pasted or picked into the chat
     /// box: each goes to the chat core's import (packages/gx-chat-core/src/questions/page_import.rs)
     /// instead of being attached; the other paths are handed back. Files are read where the app
