@@ -4722,7 +4722,9 @@ left and when the soonest expires (`resetCredits` and `resetCreditDetails` in
 `--json`), the default for new sessions and the sessions on it; `ghostex accounts status`
 prints one line per account with its room, window reset times, available limit
 resets with each expiry, and whether an agent may move a thread to it (`windows`
-and `limitResets` in `--json`), and `ghostex coordinator status usage` prints the
+and `limitResets` in `--json`; a reset that only clears Fable's weekly limit is
+marked Fable there, in Settings > Accounts and in Usage, `scope` in `--json`, and
+a reset with no mark covers all usage), and `ghostex coordinator status usage` prints the
 same per-account room, window reset times and limit resets under each agent
 (`accountDetails` in `--json`); agents must never spend a limit reset on their own,
 and when you ask for one, `ghostex accounts use-reset <number or email> [--agent
