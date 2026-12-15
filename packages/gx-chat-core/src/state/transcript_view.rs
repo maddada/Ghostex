@@ -195,7 +195,7 @@ pub struct TranscriptViewState {
     /// a whole build could settle them.
     pub settled: Option<crate::transcript::settled::SettledPrefix>,
     /// The host's session list, which names the other session on a message between agents.
-    pub session_directory: Vec<crate::event::KnownSession>,
+    pub session_directory: Arc<Vec<crate::event::KnownSession>>,
     /// Bumped whenever [`Self::session_directory`] changes, so the projection rebuilds.
     pub session_directory_revision: u64,
     /// Settings > Chat > Tool call cards (`chatToolCallCards`): each message's tool calls project
@@ -361,7 +361,7 @@ impl Default for TranscriptViewState {
             projection_rebuilt: false,
             projection_revision: 0,
             settled: None,
-            session_directory: Vec::new(),
+            session_directory: Arc::new(Vec::new()),
             session_directory_revision: 0,
             tool_cards: false,
             detailed_default: false,

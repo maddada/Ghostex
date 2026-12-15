@@ -29,12 +29,12 @@ use crate::app::helpers::{
     gpui_visible_open_targets_from_current_settings, titlebar_open_target_icon_for_id,
 };
 
-/// How long the in-memory menu host facts are reused between installs.
-const HOST_STATE_MAX_AGE: Duration = Duration::from_millis(1000);
+/// How long the in-memory menu host facts are reused between installs; settings edits, tunnel
+/// transitions, window focus and menu opens force an immediate refresh.
+const HOST_STATE_MAX_AGE: Duration = Duration::from_secs(10);
 /// How often idle client-storage polling hits SQLite for out-of-band Keep Awake / launcher writes;
-/// in-app writes clear `storage_read_at` in `gx_store_note_menu_host_write` so they refresh on the
-/// next 1s tick.
-const HOST_STORAGE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// in-app writes and forced refreshes clear `storage_read_at`.
+const HOST_STORAGE_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The client-storage half of the menu host, kept between installs.
 #[derive(Default)]
@@ -212,18 +212,21 @@ impl GhostexGpuiApp {
     }
 
     /// Re-reads the two client-storage values (on the background executor) and the in-memory
-    /// menu facts on the sidebar's own one-second tick, and installs the list when one of them
-    /// moved.
+    /// menu facts, and installs the list when one of them moved. `force` bypasses the 10s reuse
+    /// caches on settings edits, tunnel transitions, window focus and menu opens.
     ///
     /// CDXC:Sidebar 2026-09-20 WHY:
     /// Both are written by surfaces outside the sidebar (the titlebar's Keep Awake control and the
     /// agent launcher), so neither the store nor a publish reports the change, and without this
     /// the more menu's Keep Awake tick and the project header's agent name would stay wrong until
-    /// something unrelated redrew the list. The read is two indexed rows on an open connection and
-    /// happens at most once a second, only while the store's list is the one on screen.
-    pub(crate) fn gx_store_poll_menu_host(&mut self, cx: &mut gpui::Context<Self>) {
+    /// something unrelated redrew the list.
+    pub(crate) fn gx_store_poll_menu_host(&mut self, force: bool, cx: &mut gpui::Context<Self>) {
         if !self.gx_store_sidebar_list_ready() {
             return;
+        }
+        if force {
+            self.gx_store.menu_host.read_at = None;
+            self.gx_store.menu_host.storage_read_at = None;
         }
         self.gx_store_poll_agentbox_locations(cx);
         self.gx_store_refresh_menu_host_storage(cx);
@@ -300,6 +303,14 @@ impl GhostexGpuiApp {
         };
         let owner_id = command["ownerId"].as_str().unwrap_or_default().to_string();
         let action = command["action"].as_str().and_then(HoverAction::from_id);
+        if self
+            .gx_store
+            .menu_host
+            .read_at
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            self.gx_store_poll_menu_host(true, cx);
+        }
         let host = self.gx_store_menu_host();
         let now_ms = super::host::now_ms();
         let unified = self.gx_store.unified_sidebar.row_menu(

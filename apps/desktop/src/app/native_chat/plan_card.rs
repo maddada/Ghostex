@@ -104,9 +104,12 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .text_color(p.muted),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
+                })
+            })
             .when(!menu_text.is_empty(), |row| {
                 row.on_mouse_down(
                     gpui::MouseButton::Right,

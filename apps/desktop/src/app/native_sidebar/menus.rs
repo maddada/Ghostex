@@ -542,6 +542,8 @@ impl GhostexGpuiApp {
                     if rail {
                         app.hold_sidebar_rail_reveal_for_menu(cx);
                     }
+                    #[cfg(not(ghostex_web))]
+                    app.gx_store_poll_menu_host(true, cx);
                     if let Some(command) = on_open {
                         app.dispatch_native_sidebar_ui(command, cx);
                     }

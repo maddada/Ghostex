@@ -73,7 +73,8 @@ pub use active_projects::{
     project_list_merges_machines, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL,
 };
 pub use armed_actions::{
-    armed_actions_by_session, ArmedAction, ARMED_ACTION_CLOSE_AFTER_DONE, ARMED_ACTION_DELAYED_SEND,
+    armed_actions_by_session, has_armed_actions, ArmedAction, ARMED_ACTION_CLOSE_AFTER_DONE,
+    ARMED_ACTION_DELAYED_SEND,
 };
 pub use assemble::{collection_groups, owner_project_group_id, toggle_all_project_ids};
 pub use chief::{ChiefRowView, HomeHeaderView};

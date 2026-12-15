@@ -84,11 +84,12 @@ impl NativeChatView {
         let url = text(item, "url");
         let snippet = text(item, "snippet");
         let toggle = key.to_string();
+        let disclosure_row = self.current_disclosure_row();
         let header = row_shell(format!("row:{key}"), p)
             .aria_label(format!("{title}, {site}"))
             .aria_expanded(open)
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_disclosure(&toggle, cx);
+                view.toggle_disclosure(&toggle, disclosure_row, cx);
             }))
             .child(tile("titlebar/world.svg", p))
             .child(

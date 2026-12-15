@@ -398,6 +398,10 @@ pub(crate) fn open_workspace_window(
                     crate::app::scrollbar_system::refresh_system_scrollbars(cx);
                     // Text replacements added in System Settings apply once the user is back.
                     crate::app::text_replacements::refresh_text_replacements(cx);
+                    // Refresh remote machine tabs and menu host facts immediately on window focus
+                    // instead of waiting for the idle sidebar housekeeping cadence.
+                    app.gx_store_sync_remote_clients(true, cx);
+                    app.gx_store_poll_menu_host(true, cx);
                 }
                 if !window.is_window_active() {
                     app.voice_agent_window_deactivated(cx);

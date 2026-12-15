@@ -260,11 +260,12 @@ impl NativeChatView {
             .child(work.label.clone())
             .child(chevron)
             .when(work.expandable, |button| {
+                let row = self.current_disclosure_row();
                 button
                     .chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.05)).text_color(p.muted))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_quiet_line(&key, expanded, None, &actions, cx);
+                        this.toggle_quiet_line(&key, expanded, None, &actions, row, cx);
                     }))
             })
             .into_any_element()

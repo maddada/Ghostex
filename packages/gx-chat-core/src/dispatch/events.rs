@@ -149,8 +149,8 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if !crate::event::KnownSession::same_names(&view.session_directory, sessions) {
                 view.session_directory_revision += 1;
             }
-            if view.session_directory != *sessions {
-                view.session_directory = sessions.clone();
+            if view.session_directory.as_slice() != sessions.as_slice() {
+                view.session_directory = std::sync::Arc::new(sessions.clone());
             }
             Vec::new()
         }

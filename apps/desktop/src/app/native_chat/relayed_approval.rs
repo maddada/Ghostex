@@ -545,10 +545,13 @@ impl NativeChatView {
                     gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
                 })
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_marker_disclosure(toggle_key.clone(), open, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+                })
+            })
             .child(tile)
             .child(
                 shape

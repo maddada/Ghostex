@@ -120,10 +120,11 @@ impl NativeChatView {
             })
             .when(expandable, |this| {
                 let key = key.clone();
+                let row = self.current_disclosure_row();
                 this.chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.03)))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(key.clone(), expanded, cx)
+                        view.toggle_marker_disclosure(key.clone(), expanded, row, cx)
                     }))
             });
 
@@ -166,6 +167,7 @@ impl NativeChatView {
                     4.0,
                     key.clone(),
                     "Collapse thinking",
+                    self.current_disclosure_row(),
                     [thought],
                     cx,
                 ))
@@ -183,6 +185,7 @@ impl NativeChatView {
                         8.0,
                         calls_key.clone(),
                         "Collapse tool calls",
+                        self.current_disclosure_row(),
                         rows,
                         cx,
                     );
@@ -307,9 +310,12 @@ impl NativeChatView {
         .when_some(calls.clone(), |this, label| {
             this.child(shape.pill(None, Some(label), p.muted, p))
         })
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
-        }))
+        .on_click({
+            let disclosure_row = self.current_disclosure_row();
+            cx.listener(move |view, _, _, cx| {
+                view.toggle_marker_disclosure(toggle_key.clone(), expanded, disclosure_row, cx)
+            })
+        })
         .into_any_element();
 
         let mut parts = vec![header];
@@ -423,10 +429,13 @@ impl NativeChatView {
                     .size(px(13.0 * s))
                     .text_color(p.muted),
             )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(key.clone(), open, cx);
-                cx.stop_propagation();
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(key.clone(), open, row, cx);
+                    cx.stop_propagation();
+                })
+            })
             .into_any_element()
     }
 }

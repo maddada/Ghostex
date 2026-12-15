@@ -501,6 +501,7 @@ impl NativeChatView {
         }
         let key = key.to_string();
         let hover = card_hover_fill(p);
+        let disclosure_row = self.current_disclosure_row();
         row.role(gpui::Role::Button)
             .aria_label(text(card, "title"))
             .aria_expanded(expanded)
@@ -508,7 +509,7 @@ impl NativeChatView {
             .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(key.clone(), expanded, cx)
+                this.toggle_marker_disclosure(key.clone(), expanded, disclosure_row, cx)
             }))
             .into_any_element()
     }

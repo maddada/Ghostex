@@ -289,6 +289,7 @@ impl NativeChatView {
                         ROW_GAP,
                         key.clone(),
                         "Collapse tool calls",
+                        self.current_disclosure_row(),
                         body,
                         cx,
                     )
@@ -377,6 +378,7 @@ impl NativeChatView {
                 ROW_GAP,
                 run_key.clone(),
                 "Show fewer tool calls",
+                self.current_disclosure_row(),
                 body,
                 cx,
             );
@@ -393,6 +395,7 @@ impl NativeChatView {
                 ROW_GAP,
                 run_key.clone(),
                 "Show fewer tool calls",
+                self.current_disclosure_row(),
                 body,
                 cx,
             );
@@ -478,10 +481,11 @@ impl NativeChatView {
                 gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
             })
             .when(has_body, |this| {
+                let row = self.current_disclosure_row();
                 this.chat_cursor_pointer()
                     .hover(|style| style.bg(p.border.opacity(0.4)))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(toggle_key.clone(), open, cx)
+                        view.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
                     }))
             })
             .child(
@@ -766,9 +770,12 @@ impl NativeChatView {
                 .title(div().flex_1().min_w_0().truncate(), p)
                 .child(self.find_label(&key, label)),
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
-        }))
+        .on_click({
+            let row = self.current_disclosure_row();
+            cx.listener(move |this, _, _, cx| {
+                this.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
+            })
+        })
         .into_any_element()
     }
 
@@ -849,7 +856,10 @@ impl NativeChatView {
                     ),
             )
             .child(label)
-            .on_click(cx.listener(move |view, _, _, cx| view.toggle_disclosure(&key, cx)))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| view.toggle_disclosure(&key, row, cx))
+            })
             .into_any_element()
     }
 
@@ -951,10 +961,11 @@ impl NativeChatView {
                 } else {
                     p.foreground.opacity(0.03)
                 };
+                let row = self.current_disclosure_row();
                 this.chat_cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
+                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
                     }))
             })
             .child(
@@ -1213,6 +1224,7 @@ impl NativeChatView {
                 8.0,
                 key.to_string(),
                 format!("Collapse {}", tool["name"].as_str().unwrap_or_default()),
+                self.current_disclosure_row(),
                 detail,
                 cx,
             );

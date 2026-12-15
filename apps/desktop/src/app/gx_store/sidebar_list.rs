@@ -144,8 +144,16 @@ pub(crate) struct SidebarList {
     /// client-storage values its menus read. A change to either is installed; an update that moved
     /// neither and did not move the list itself is not.
     installed_carry: Option<(SidebarCarryKey, u64)>,
-    /// Whether the once-a-second tick is running (started once, at the store's bootstrap).
+    /// Whether the adaptive sidebar clock is running (started once, at the store's bootstrap).
     pub(super) clock_started: bool,
+    /// Generation token of the currently armed sidebar clock timer, bumped to reschedule early
+    /// when transitioning from idle housekeeping to the 1s armed-countdown cadence.
+    pub(super) clock_generation: u64,
+    /// Whether the currently armed sidebar clock timer is on the 1s fast cadence (vs idle).
+    pub(super) clock_fast_mode: bool,
+    /// Whether any session across any machine currently has an armed Delayed Send or Close After
+    /// Done timer, updated on store snapshots/deltas and delayed-send mutations.
+    pub(super) has_armed_actions: bool,
     /// Which of the two legs the list waits for were given up on, and when the wait started
     /// (gx_store/sidebar_ready.rs).
     ready_recovery: super::sidebar_ready::SidebarReadyRecovery,
@@ -184,6 +192,9 @@ impl Default for SidebarList {
             deadline_kind: "none",
             installed_carry: None,
             clock_started: false,
+            clock_generation: 0,
+            clock_fast_mode: false,
+            has_armed_actions: false,
             ready_recovery: super::sidebar_ready::SidebarReadyRecovery::default(),
             loading_installed: false,
             snapshot_cache: SnapshotCache::default(),
@@ -558,6 +569,9 @@ impl GhostexGpuiApp {
             list.last_built_at_ms = now_ms;
             list.built = true;
         }
+        // Keep the adaptive sidebar clock in sync with armed Delayed Send / Close After Done
+        // timers across snapshots, deltas and local delayed-send mutations.
+        self.gx_store_sync_armed_actions_clock(cx);
         // The Unified sidebar reads the same changes, and nothing at all while it is not selected
         // (gx_store/unified_sidebar.rs).
         self.gx_store_unified_sidebar_changed(&changes, cx);

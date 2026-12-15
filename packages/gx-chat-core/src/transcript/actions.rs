@@ -758,7 +758,7 @@ mod tests {
         state.identity.project_id = "P3lv0".to_string();
         state.identity.session_id = "Gme".to_string();
         state.transcript_view.session_directory =
-            vec![session("S90:P3lv0:G1"), session("S8g:P5zq6:G4snt")];
+            std::sync::Arc::new(vec![session("S90:P3lv0:G1"), session("S8g:P5zq6:G4snt")]);
         let open = |state: &mut ChatState, href: &str| {
             let mut action = UserAction::new(ActionKind::OpenMarkdownLink);
             action.params.insert("href".to_string(), json!(href));

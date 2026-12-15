@@ -581,9 +581,12 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(toggle.clone(), expanded, cx)
-            }));
+            .on_click({
+                let disclosure_row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(toggle.clone(), expanded, disclosure_row, cx)
+                })
+            });
         let opened = (expanded || motion.is_some()).then(|| {
             let notes = div()
                 .px(px(12.0 * s))
@@ -688,9 +691,12 @@ impl NativeChatView {
                     .size(px(14.0 * s))
                     .text_color(p.muted),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(key.clone(), expanded, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(key.clone(), expanded, row, cx)
+                })
+            })
             .into_any_element()
     }
 }
