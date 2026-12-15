@@ -234,6 +234,12 @@ impl GhostexPaths {
         self.state_dir.join("sidebar-rail-devices-unpinned")
     }
 
+    /// Written once Remote screen has been pinned on the rail's saved pins
+    /// (`migrate_sidebar_rail_remote_screen_once` in the desktop app).
+    pub fn sidebar_rail_remote_screen_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-remote-screen-pinned")
+    }
+
     pub fn hub_secret_folders_marker_file(&self) -> PathBuf {
         self.state_dir.join("hub-secret-folders-added")
     }

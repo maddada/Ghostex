@@ -217,6 +217,17 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // The rail's Remote screen menu: Settings › Devices on its Remote screen tab.
+        if command["type"] == "remoteScreenSettings" {
+            self.route_remote(
+                crate::app::window::settings_modal::SettingsOpenRequest {
+                    initial_remote_section: Some("remoteScreen".into()),
+                    ..Default::default()
+                },
+                cx,
+            );
+            return;
+        }
         if command["type"] == "turnOnRemoteScreen" {
             if let Some(machine_id) = command["machineId"].as_str() {
                 self.remote_screen_turn_on(machine_id.to_string(), cx);

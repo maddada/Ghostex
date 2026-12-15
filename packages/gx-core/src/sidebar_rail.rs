@@ -79,6 +79,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:RemoteMachines 2026-12-14 DECISION:
     // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
     item("remote", "Devices", "Go to"),
+    // CDXC:RemoteScreen 2026-12-14 DECISION:
+    // User (Q1567): "i want to have a "Remote screen" button in the rail when i click on it you show me a dropdown that lists the machines that have remote screen control availabe". Pinned by default and on saved pins once (`pin_remote_screen_on_saved_rail_pins` in packages/settings-catalog); drawn while another computer is saved. Its click opens a menu beside it: each connected computer with Remote screen on opens its screen; one that is off but can be switched from here offers Turn on.
+    item("remoteScreen", "Remote screen", "Go to"),
     item("usage", "Usage", "Go to"),
     item("settings", "Settings", "Go to"),
     // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
@@ -106,6 +109,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "gbots",
     "agentsHub",
     "allAutomations",
+    "remoteScreen",
     "hermes",
     "autopilot",
     "claude",

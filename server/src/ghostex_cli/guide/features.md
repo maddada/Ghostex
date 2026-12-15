@@ -865,7 +865,8 @@ Settings > Extensions.
 The rail is a narrow column of icons at the window's left edge, left of the
 sidebar. It stays when you hide the sidebar. By default it holds Search,
 Ghostex AI, Agents Hub, All Automations, Hermes, Autopilot, Claude and Grok Bot
-(each only while its feature is on), then ⋯. **Autopilot** (the plane) shows
+(each only while its feature is on), Remote screen (while another computer is
+saved), then ⋯. **Autopilot** (the plane) shows
 while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
@@ -8871,7 +8872,11 @@ stays off until you turn it on there. Both computers need a Ghostex new enough
 to have Turn on.
 
 To open another computer's screen, that computer must be connected and have
-Remote screen on. With Settings > Sidebar > Computers set to A tab each, click
+Remote screen on. Click the Remote screen button on the rail (the monitor
+icon; pinned by default and shown while another computer is saved; ⋯ on the
+rail pins it again): it lists the computers whose screen you can open, the
+ones that are off there with Turn on, and Configure for Remote screen's
+settings. With Settings > Sidebar > Computers set to A tab each, click
 its tile in the sidebar while you are on it: its card
 opens with Open screen on top (Turn on Remote screen while it is off there, and
 the tile's tooltip says "screen available" while it is on). Open screen is also
