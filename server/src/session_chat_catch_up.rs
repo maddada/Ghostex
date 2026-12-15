@@ -203,9 +203,7 @@ async fn catch_up(state: &AppState, body: &Value) -> Result<Value, DomainStateEr
 
     let settings = read_settings(&state.paths);
     let resolved = crate::server::title_generation::resolve_background_model_for_state(
-        state,
-        &settings,
-        &session,
+        state, &settings, &session,
     )
     .map_err(|message| {
         if crate::server::title_generation::quick_tasks_off(&settings) {

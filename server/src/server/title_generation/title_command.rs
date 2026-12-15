@@ -114,10 +114,7 @@ pub(crate) const BACKGROUND_MODEL_FALLBACK_ORDER: [&str; 5] =
 
 /// Whether a per-job Background model switch is on (defaults to `true` when absent).
 pub(crate) fn background_job_enabled(settings: &Value, key: &str) -> bool {
-    settings
-        .get(key)
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
+    settings.get(key).and_then(Value::as_bool).unwrap_or(true)
 }
 
 /// [`background_job_enabled`] for this computer's settings file.
@@ -244,9 +241,8 @@ pub(crate) fn resolve_background_model_for_state(
         });
     }
 
-    let desired = normalize_title_generation_agent(
-        configured_raw.as_deref().or(session_agent.as_deref()),
-    );
+    let desired =
+        normalize_title_generation_agent(configured_raw.as_deref().or(session_agent.as_deref()));
 
     if desired == "custom" {
         let custom = settings
@@ -327,7 +323,11 @@ fn title_generation_error_detail(
 ) -> String {
     let pick_line = |text: &str| {
         text.lines()
-            .map(|line| crate::session_chat_options::strip_ansi_sgr(line).trim().to_string())
+            .map(|line| {
+                crate::session_chat_options::strip_ansi_sgr(line)
+                    .trim()
+                    .to_string()
+            })
             .filter(|line| !line.is_empty())
             .next_back()
             .map(|line| line.chars().take(180).collect::<String>())

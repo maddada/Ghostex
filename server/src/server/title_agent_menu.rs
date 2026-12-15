@@ -305,12 +305,21 @@ async fn run_test_background_model(
     if let Some(map) = settings.as_object_mut() {
         let passed_agent = text(params, "agent");
         if !passed_agent.is_empty() {
-            map.insert("sessionTitleGenerationAgent".to_string(), json!(passed_agent));
+            map.insert(
+                "sessionTitleGenerationAgent".to_string(),
+                json!(passed_agent),
+            );
             if let Some(model) = params.get("model").and_then(Value::as_str) {
-                map.insert("sessionTitleGenerationModel".to_string(), json!(model.trim()));
+                map.insert(
+                    "sessionTitleGenerationModel".to_string(),
+                    json!(model.trim()),
+                );
             }
             if let Some(effort) = params.get("effort").and_then(Value::as_str) {
-                map.insert("sessionTitleGenerationEffort".to_string(), json!(effort.trim()));
+                map.insert(
+                    "sessionTitleGenerationEffort".to_string(),
+                    json!(effort.trim()),
+                );
             }
             if let Some(custom) = params.get("customCommand").and_then(Value::as_str) {
                 map.insert(
@@ -341,7 +350,8 @@ async fn run_test_background_model(
         crate::accounts::launch::one_shot_command(state, &agent, &resolved.command, None);
     let test_prompt = "Reply with the single word OK and nothing else.".to_string();
     let (shell_command, stdin) =
-        match title_generation_shell_command(&agent, &account_command, &resolved.pick, test_prompt) {
+        match title_generation_shell_command(&agent, &account_command, &resolved.pick, test_prompt)
+        {
             Ok(parts) => parts,
             Err(error) => {
                 return Ok(json!({
@@ -360,7 +370,9 @@ async fn run_test_background_model(
     crate::platform::process::NoConsoleWindow::no_console_window(&mut child);
     child.args(shell_args);
     child.current_dir(&state.paths.home_dir);
-    child.envs(internal_prompt_generation_environment(&state.paths.home_dir));
+    child.envs(internal_prompt_generation_environment(
+        &state.paths.home_dir,
+    ));
     child.stdin(if stdin.is_some() {
         std::process::Stdio::piped()
     } else {
@@ -429,7 +441,11 @@ async fn run_test_background_model(
         let stderr = String::from_utf8_lossy(&output.stderr);
         let pick_line = |text: &str| {
             text.lines()
-                .map(|line| crate::session_chat_options::strip_ansi_sgr(line).trim().to_string())
+                .map(|line| {
+                    crate::session_chat_options::strip_ansi_sgr(line)
+                        .trim()
+                        .to_string()
+                })
                 .filter(|line| !line.is_empty())
                 .next_back()
                 .map(|line| line.chars().take(200).collect::<String>())
@@ -546,7 +562,9 @@ pub(crate) fn handle_title_agent_menu(
                     "effort": pick.effort,
                 }),
                 None if off => json!({ "agent": QUICK_TASKS_OFF, "model": "", "effort": "" }),
-                None if auto => json!({ "agent": BACKGROUND_MODEL_AUTO, "model": "", "effort": "" }),
+                None if auto => {
+                    json!({ "agent": BACKGROUND_MODEL_AUTO, "model": "", "effort": "" })
+                }
                 None => json!({ "agent": "custom", "model": "", "effort": "" }),
             };
             let agent = if off {

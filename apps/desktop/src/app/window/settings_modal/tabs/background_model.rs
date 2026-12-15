@@ -142,7 +142,9 @@ fn format_activity_line(activity: &Value) -> String {
     }
     let run_word = if runs == 1 { "run" } else { "runs" };
     match (last_error, last_error_job) {
-        (Some(error), Some(job)) => format!("{runs} {run_word} today · Last error ({job}): {error}"),
+        (Some(error), Some(job)) => {
+            format!("{runs} {run_word} today · Last error ({job}): {error}")
+        }
         (Some(error), None) => format!("{runs} {run_word} today · Last error: {error}"),
         (None, _) => format!("{runs} {run_word} today · No errors"),
     }
@@ -184,7 +186,10 @@ fn mode_options() -> [SettingOption; 3] {
 }
 
 fn is_manual_agent(agent: &str) -> bool {
-    !agent.is_empty() && agent != BACKGROUND_MODEL_AUTO && agent != QUICK_TASKS_OFF && agent != "custom"
+    !agent.is_empty()
+        && agent != BACKGROUND_MODEL_AUTO
+        && agent != QUICK_TASKS_OFF
+        && agent != "custom"
 }
 
 fn resolved_agent_badge(p: &SettingsPalette, icon_id: Option<&str>, label: &str) -> AnyElement {
@@ -248,8 +253,7 @@ impl BackgroundModelTab {
                     ModelPickerEvent::Picked(answer) => {
                         let pick = &answer["pick"];
                         let text = |key: &str| pick[key].as_str().unwrap_or_default().to_string();
-                        let (agent, model, effort) =
-                            (text("agent"), text("model"), text("effort"));
+                        let (agent, model, effort) = (text("agent"), text("model"), text("effort"));
                         if agent.is_empty() {
                             return;
                         }
@@ -401,10 +405,8 @@ impl BackgroundModelTab {
                         let model = answer["model"].as_str().unwrap_or_default();
                         let effort = answer["effort"].as_str().unwrap_or_default();
                         if !agent.is_empty() && answer["label"].is_object() {
-                            page.label = Some((
-                                pick_key(agent, model, effort),
-                                answer["label"].clone(),
-                            ));
+                            page.label =
+                                Some((pick_key(agent, model, effort), answer["label"].clone()));
                         }
                         cx.notify();
                     }
@@ -416,10 +418,7 @@ impl BackgroundModelTab {
 
     fn ask_label(&mut self, agent: &str, model: &str, effort: &str, cx: &mut Context<Self>) {
         let key = pick_key(agent, model, effort);
-        if self
-            .label
-            .as_ref()
-            .is_some_and(|(known, _)| *known == key)
+        if self.label.as_ref().is_some_and(|(known, _)| *known == key)
             || self.asking_label.as_deref() == Some(key.as_str())
             || self.label_tried.as_deref() == Some(key.as_str())
         {
@@ -491,10 +490,8 @@ impl BackgroundModelTab {
                     match result {
                         Ok(answer) if answer["ok"] == true => {
                             let duration_ms = answer["durationMs"].as_u64().unwrap_or(0);
-                            let agent_label = answer["agentLabel"]
-                                .as_str()
-                                .unwrap_or("Model")
-                                .to_string();
+                            let agent_label =
+                                answer["agentLabel"].as_str().unwrap_or("Model").to_string();
                             let fallback_used = answer["fallbackUsed"] == true;
                             if answer["activity"].is_object() {
                                 page.activity = Some(answer["activity"].clone());
@@ -583,11 +580,9 @@ impl BackgroundModelTab {
                 summary.to_string()
             };
 
-            let mut mode_spec = RowSpec::new("Mode")
-                .description(mode_description)
-                .modified(
-                    agent != default_text(TITLE_AGENT) || !model.is_empty() || !effort.is_empty(),
-                );
+            let mut mode_spec = RowSpec::new("Mode").description(mode_description).modified(
+                agent != default_text(TITLE_AGENT) || !model.is_empty() || !effort.is_empty(),
+            );
             if let Some(activity) = self.activity.as_ref() {
                 mode_spec = mode_spec.hint(format_activity_line(activity));
             }
@@ -655,8 +650,7 @@ impl BackgroundModelTab {
                 );
 
                 let command = resolve_title_generation_command(&agent, &agents, &custom);
-                let preview =
-                    title_generation_preview(&agent, command.as_deref(), &model, &effort);
+                let preview = title_generation_preview(&agent, command.as_deref(), &model, &effort);
                 let model_description = format!("Command Ghostex sends:\n{preview}");
 
                 let fallback_message = known
@@ -686,7 +680,9 @@ impl BackgroundModelTab {
 
                 let params = json!({ "agent": agent, "model": model, "effort": effort });
                 let picker = self.picker.clone();
-                picker.update(cx, |field, _| field.sync(p, button_label, icon, params, false));
+                picker.update(cx, |field, _| {
+                    field.sync(p, button_label, icon, params, false)
+                });
 
                 let control = h_flex()
                     .items_center()

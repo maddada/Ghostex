@@ -16,8 +16,11 @@ pub(crate) async fn ask(state: &AppState, prompt: &str, title: &str) -> Result<S
     }
     let settings = crate::session_chat_catch_up::read_settings(&state.paths);
     // Off answers QUICK_TASKS_OFF_MESSAGE (title_generation/title_command.rs).
-    let resolved =
-        crate::server::title_generation::resolve_background_model_for_state(state, &settings, &json!({}))?;
+    let resolved = crate::server::title_generation::resolve_background_model_for_state(
+        state,
+        &settings,
+        &json!({}),
+    )?;
     let agent = resolved.agent;
     let command = resolved.command;
     let account_command = crate::accounts::launch::one_shot_command(state, &agent, &command, None);

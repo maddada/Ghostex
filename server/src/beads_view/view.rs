@@ -136,9 +136,12 @@ pub(crate) async fn generate_bead_title(
             "Naming untitled board items is off. Turn it on in Settings > Background model.",
         ));
     }
-    let resolved =
-        crate::server::title_generation::resolve_background_model_for_state(state, &settings, &json!({}))
-            .map_err(TypedOperationError::bad_request)?;
+    let resolved = crate::server::title_generation::resolve_background_model_for_state(
+        state,
+        &settings,
+        &json!({}),
+    )
+    .map_err(TypedOperationError::bad_request)?;
     let generator = json!({
         "runtimeSettings": {
             "firstPromptTitleGenerationAgent": resolved.agent,
