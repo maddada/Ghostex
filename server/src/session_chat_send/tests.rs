@@ -537,6 +537,12 @@ async fn only_a_persons_interrupt_pauses_autopilot() {
         role: SessionRole::Coordinator,
     });
     assert!(!with_caller(coordinator, async { persons_stop(&params(json!({}))) }).await);
+    // Another computer's agents, relayed through a connected computer.
+    let peer = Caller::ConnectedComputer {
+        server_id: "S2".to_string(),
+        name: "laptop".to_string(),
+    };
+    assert!(!with_caller(peer, async { persons_stop(&params(json!({}))) }).await);
     // `ghostex interrupt-session-chat` from the user's terminal (the shared token).
     let terminal = Caller::SharedToken {
         claimed_session: None,

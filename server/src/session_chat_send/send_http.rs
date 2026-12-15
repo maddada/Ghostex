@@ -1054,7 +1054,7 @@ async fn settle_dead_acp_host_on_abort(
 /// phone, or `ghostex interrupt-session-chat` from a terminal), which pauses Autopilot on it.
 ///
 /// CDXC:Autopilot 2026-12-15 DECISION:
-/// User (Q1631, "Only a person's Stop pauses it"), after a coordinator's `ghostex agents send --interrupt` to its thread paused Autopilot on that thread for 30 minutes without a word, so every approval after it waited for the user. An interrupt that comes with a message (it names the send, `sendRequestId`) or from an agent's own token (a session, another computer's agents, an extension) is an agent steering the session, not a person taking it back, and leaves Autopilot on. Supersedes the 2026-11-07 rule that every interrupt through here pauses it.
+/// User (Q1631, "Only a person's Stop pauses it"), after a coordinator's `ghostex agents send --interrupt` to its thread paused Autopilot on that thread for 30 minutes without a word, so every approval after it waited for the user. An interrupt that comes with a message (it names the send, `sendRequestId`) or from an agent's own token (a session, another computer's agents through a connected computer or a peer grant, an extension) is an agent steering the session, not a person taking it back, and leaves Autopilot on. Supersedes the 2026-11-07 rule that every interrupt through here pauses it.
 pub(super) fn interrupt_is_a_persons_stop(params: &serde_json::Map<String, Value>) -> bool {
     if params
         .get("sendRequestId")
@@ -1065,11 +1065,14 @@ pub(super) fn interrupt_is_a_persons_stop(params: &serde_json::Map<String, Value
     }
     !matches!(
         crate::audit::current_caller().map(|(caller, _)| caller),
-        Some(crate::audit::Caller::Principal(
-            crate::security::Principal::Session { .. }
-                | crate::security::Principal::Peer { .. }
-                | crate::security::Principal::Extension { .. }
-        ))
+        Some(
+            crate::audit::Caller::ConnectedComputer { .. }
+                | crate::audit::Caller::Principal(
+                    crate::security::Principal::Session { .. }
+                        | crate::security::Principal::Peer { .. }
+                        | crate::security::Principal::Extension { .. }
+                )
+        )
     )
 }
 
