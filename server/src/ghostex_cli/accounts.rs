@@ -24,9 +24,11 @@ of using a reading up to two minutes old. Antigravity is read about once an hour
 an agent's session doesn't read it sooner (only the user's own Refresh does).
 
 `accounts status` prints one line per account with its 5h/7d window reset times, any available
-limit resets and when each expires (local time), and whether an agent may switch a thread to it.
+limit resets and when each expires (local time; a reset that only covers one model, such as
+Fable, names it), and whether an agent may switch a thread to it.
 With --json, each account includes structured `windows` (with `resetsAt`) and `limitResets`
-(`count` and `resets` with `id` and `expiresAt`).
+(`count` and `resets` with `id`, `expiresAt`, `clears` and, for a reset that only covers one
+model, `scope` such as Fable; a reset without `scope` covers all usage).
 
 `accounts use-reset` spends one available limit reset (the soonest expiring by default, or
 `--reset <n>` in `accounts status` order) and prints the outcome and updated usage reading.
@@ -322,21 +324,50 @@ fn resets_line(row: &Value) -> Option<String> {
     if count == 0 {
         return Some("Limit resets: none left".into());
     }
-    let soonest = row["resetCreditDetails"]
+    let details = row["resetCreditDetails"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let soonest = details
+        .iter()
         .filter_map(|credit| credit["expiresAt"].as_str())
         .filter_map(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .min();
-    let mut line = format!("Limit resets: {count} left");
+    let mut scopes = std::collections::BTreeMap::<String, usize>::new();
+    for scope in details.iter().filter_map(reset_scope) {
+        *scopes.entry(scope).or_default() += 1;
+    }
+    let mut notes: Vec<String> = scopes
+        .into_iter()
+        .map(|(scope, n)| {
+            if n as u64 == count {
+                scope
+            } else {
+                format!("{n} {scope}")
+            }
+        })
+        .collect();
     if let Some(at) = soonest {
-        line.push_str(&format!(
-            " (soonest expires {})",
+        notes.push(format!(
+            "soonest expires {}",
             at.with_timezone(&chrono::Local).format("%b %-d %H:%M")
         ));
     }
+    let mut line = format!("Limit resets: {count} left");
+    if !notes.is_empty() {
+        line.push_str(&format!(" ({})", notes.join("; ")));
+    }
     Some(line)
+}
+
+/// The model a reset is limited to ("Fable"), as gxserver labels it (accounts/claude_resets.rs
+/// `scope`); `None` for a reset that covers all usage.
+fn reset_scope(credit: &Value) -> Option<String> {
+    credit["scope"]
+        .as_str()
+        .map(str::trim)
+        .filter(|scope| !scope.is_empty())
+        .map(str::to_string)
 }
 
 /// CDXC:Coordinators 2026-11-22 DECISION:
@@ -596,6 +627,10 @@ pub(crate) struct LimitResetItem {
     pub(crate) id: Option<String>,
     pub(crate) expires_at: Option<String>,
     pub(crate) note: Option<String>,
+    /// "Fable" for a reset that only covers Fable; `None` for one that covers all usage.
+    pub(crate) scope: Option<String>,
+    /// The limits it clears, in Anthropic's names, when the computer says.
+    pub(crate) clears: Option<Vec<String>>,
 }
 
 impl LimitResetItem {
@@ -625,6 +660,12 @@ impl LimitResetSummary {
                 }
                 if let Some(note) = &item.note {
                     entry["note"] = json!(note);
+                }
+                if let Some(scope) = &item.scope {
+                    entry["scope"] = json!(scope);
+                }
+                if let Some(clears) = &item.clears {
+                    entry["clears"] = json!(clears);
                 }
                 entry
             })
@@ -672,12 +713,22 @@ pub(crate) fn limit_resets(row: &Value, now: chrono::DateTime<chrono::Utc>) -> L
                 .as_str()
                 .filter(|note| !note.is_empty())
                 .map(str::to_string);
+            let scope = reset_scope(credit);
+            let clears = credit["clears"].as_array().map(|names| {
+                names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            });
             items.push((
                 parsed,
                 LimitResetItem {
                     id,
                     expires_at,
                     note,
+                    scope,
+                    clears,
                 },
             ));
         }
@@ -720,12 +771,14 @@ pub(crate) fn format_limit_resets_json(value: &Value) -> Option<String> {
     }
     let mut any_expiry = false;
     let mut any_paused = false;
+    let mut any_scoped = false;
     let mut parts = Vec::with_capacity(resets.len());
     for reset in resets {
         let paused = reset["note"]
             .as_str()
             .is_some_and(|note| note.to_ascii_lowercase().contains("paused"));
         any_paused |= paused;
+        let scope = reset["scope"].as_str().filter(|scope| !scope.is_empty());
         let local = reset["expiresAt"]
             .as_str()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
@@ -734,25 +787,18 @@ pub(crate) fn format_limit_resets_json(value: &Value) -> Option<String> {
                     .format("%b %-d %H:%M")
                     .to_string()
             });
-        match local {
-            Some(at) => {
-                any_expiry = true;
-                if paused {
-                    parts.push(format!("{at}, paused"));
-                } else {
-                    parts.push(at);
-                }
-            }
-            None => {
-                if paused {
-                    parts.push("no expiry, paused".to_string());
-                } else {
-                    parts.push("no expiry".to_string());
-                }
-            }
+        any_expiry |= local.is_some();
+        let mut part = local.unwrap_or_else(|| "no expiry".to_string());
+        if let Some(scope) = scope {
+            part.push_str(&format!(", {scope}"));
         }
+        if paused {
+            part.push_str(", paused");
+        }
+        any_scoped |= scope.is_some();
+        parts.push(part);
     }
-    if !any_expiry && !any_paused {
+    if !any_expiry && !any_paused && !any_scoped {
         return Some(format!("{noun} (no expiry)"));
     }
     Some(format!("{noun} ({verb} {})", parts.join(", ")))
@@ -992,11 +1038,14 @@ fn run_use_reset(args: &[String]) -> CliResult<()> {
         )));
     }
 
-    let chosen_meta = json!({
+    let mut chosen_meta = json!({
         "index": chosen_number,
         "id": credit_id,
         "expiresAt": chosen_reset.expires_at,
     });
+    if let Some(scope) = &chosen_reset.scope {
+        chosen_meta["scope"] = json!(scope);
+    }
     let request_id = format!("cli-{}", uuid::Uuid::new_v4());
     // Claiming may wait up to 40s for a post-claim Claude usage screen read plus provider network
     // latency, so give the RPC 120 seconds.
@@ -1195,6 +1244,11 @@ fn finish_use_reset(
         print_json(&payload);
     } else {
         let account_name = format_account_name(row);
+        // A reset limited to one model says so ("Used Fable reset"); an all-usage one adds nothing.
+        let plain_label = match reset.as_ref().and_then(|reset| reset["scope"].as_str()) {
+            Some(scope) if ok && !scope.is_empty() => format!("Used {scope} reset"),
+            _ => plain_label.to_string(),
+        };
         println!("{plain_label} ({account_name}): {message}");
         if usage.is_empty() {
             println!("Usage: no usage reading");

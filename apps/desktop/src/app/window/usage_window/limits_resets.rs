@@ -38,6 +38,19 @@ pub(crate) struct ResetState {
     result: BTreeMap<String, (String, String)>,
 }
 
+impl ResetState {
+    /// A card's list open and one of its resets asking "Use this reset now?", as two clicks
+    /// leave it: the native-modal-demo's `limits-confirm` state.
+    #[allow(dead_code)]
+    pub(crate) fn asking(card: String, reset: String) -> Self {
+        Self {
+            open: BTreeSet::from([card.clone()]),
+            confirming: Some((card, reset)),
+            ..Self::default()
+        }
+    }
+}
+
 impl UsageWindowRoot {
     /// The card's footer, when the account reports a count of resets.
     pub(super) fn resets_footer(
@@ -159,9 +172,12 @@ impl UsageWindowRoot {
                     .flex_1()
                     .child(
                         label(
-                            reset.expires_in.as_ref().map_or_else(
-                                || "No expiry reported".to_string(),
-                                |expires_in| format!("Expires in {expires_in}"),
+                            scoped(
+                                reset.scope.as_deref(),
+                                reset.expires_in.as_ref().map_or_else(
+                                    || "No expiry reported".to_string(),
+                                    |expires_in| format!("Expires in {expires_in}"),
+                                ),
                             ),
                             12.5,
                             p.ink,
@@ -213,7 +229,15 @@ impl UsageWindowRoot {
                     .border_color(p.line)
                     .bg(p.raised)
                     .child(
-                        label("Use this reset now?", 12.5, p.ink).font_weight(FontWeight::SEMIBOLD),
+                        label(
+                            match reset.scope.as_deref() {
+                                Some(scope) => format!("Use this {scope} reset now?"),
+                                None => "Use this reset now?".to_string(),
+                            },
+                            12.5,
+                            p.ink,
+                        )
+                        .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(label(reset.confirm.clone(), 11.5, p.muted).line_height(px(16.0)))
                     .child(
@@ -354,4 +378,13 @@ fn small_button(
         .text_size(px(12.0))
         .text_color(p.ink)
         .child(words)
+}
+
+/// "Fable · Expires in 2d 4h" for a reset that only covers Fable; an all-usage reset shows no
+/// label (CDXC:AgentProviders 2026-12-15 in server/src/accounts/claude_resets.rs `scope`).
+fn scoped(scope: Option<&str>, words: String) -> String {
+    match scope {
+        Some(scope) => format!("{scope} · {words}"),
+        None => words,
+    }
 }

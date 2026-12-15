@@ -21,11 +21,12 @@ pub(crate) struct AccountUsagePanel {
     pub(super) account: Value,
     pub(super) palette: Palette,
     pub(super) models_open: bool,
-    pub(super) resets_open: bool,
+    /// `pub(crate)` with `confirming` so the native-modal-demo can open a reset's confirmation.
+    pub(crate) resets_open: bool,
     /// The Computers dropdown's menu is open (`computers.rs`).
     pub(super) computers_open: bool,
     /// The reset awaiting the inline "Use this reset?" confirmation, by `credit_keys` key.
-    pub(super) confirming: Option<String>,
+    pub(crate) confirming: Option<String>,
     pub(super) claiming: Option<String>,
     /// Resets claimed from this panel, hidden until the post-claim account refresh arrives.
     pub(super) claimed: HashSet<String>,

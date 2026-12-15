@@ -6,7 +6,8 @@
 //! m7-arch too old), `stuck` (no computer could be counted), `all` (every computer counted) or
 //! `limits` (the Limits view with three made-up accounts, from the app's limits.rs) or
 //! `limits-mixed` (seven accounts of mixed heights) or `limits-moved` (those seven in an order the
-//! user dragged them into: the least used first). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
+//! user dragged them into: the least used first) or `limits-confirm` (`limits` with Personal's
+//! Fable-only reset asking "Use this Fable reset now?"). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
 //! opens the top bar's list of computers as if the pointer were over its reading status. Clicks
 //! print what the app would run.
 use std::collections::BTreeSet;
@@ -221,15 +222,18 @@ fn limits_accounts_fixture() -> Vec<Value> {
             "claude",
             "Personal",
             "Max",
-            json!([grant(
-                "grant_autumn",
-                2,
-                &["five_hour", "seven_day", "seven_day_overage_included"]
-            )]),
+            // GitHub #1656: the week used up, Fable not, and a reset that only covers Fable
+            // (gxserver labels it `scope: "Fable"`) beside one that covers all usage.
             json!([
-                window("sevenDay", 99.0, 604_800, 1_049),
-                fable(100.0, 1_049)
+                json!({"id": "grant_fable", "expiresAt": at(2 * 1_440 + 250),
+                       "clears": ["seven_day_overage_included"], "scope": "Fable"}),
+                grant(
+                    "grant_autumn",
+                    5,
+                    &["five_hour", "seven_day", "seven_day_overage_included"]
+                )
             ]),
+            json!([window("sevenDay", 100.0, 604_800, 1_049), fable(0.0, 1_049)]),
         ),
     ]
 }
@@ -429,7 +433,7 @@ impl UsageWindowRoot {
             prices: None,
             hovered_bucket: None,
             accounts: match state {
-                "limits" => limits_accounts_fixture(),
+                "limits" | "limits-confirm" => limits_accounts_fixture(),
                 "limits-mixed" | "limits-moved" => mixed_limits_fixture(),
                 _ => Vec::new(),
             },
@@ -447,7 +451,11 @@ impl UsageWindowRoot {
                 Vec::new()
             }),
             retrying: BTreeSet::new(),
-            resets: limits_resets::ResetState::default(),
+            resets: if state == "limits-confirm" {
+                limits_resets::ResetState::asking("personal".into(), "grant_fable#1".into())
+            } else {
+                limits_resets::ResetState::default()
+            },
             limits_fit: Default::default(),
             reading_status_hovered: std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST").is_ok(),
             reading_list_hovered: false,

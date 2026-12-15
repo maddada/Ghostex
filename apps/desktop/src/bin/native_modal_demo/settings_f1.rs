@@ -20,6 +20,7 @@
 //! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons);
 //! `accounts`,
 //! `accounts-editor` (an account's pane), `accounts-advanced` (its Advanced open),
+//! `accounts-fable-reset` (an account's pane with a Fable-only reset; `-confirm` asks to use it),
 //! `accounts-editor-actions` (scrolled to its buttons), `accounts-remove` (the Remove
 //! confirmation), `accounts-needs-sign-in` (an account whose login stopped working),
 //! `accounts-antigravity` (the Antigravity entry's pane), `accounts-antigravity-signed-out` (the
@@ -316,6 +317,20 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     let mut data = accounts();
     if state == "accounts-empty" || state == "theme-no-codex" {
         data["accounts"] = json!([]);
+    }
+    // GitHub #1656: Work has a reset that only covers Fable (gxserver's `scope`) and, expiring
+    // later, one that covers all usage.
+    if state.starts_with("accounts-fable-reset")
+        && let Some(work) = data["accounts"]
+            .as_array_mut()
+            .and_then(|accounts| accounts.iter_mut().find(|a| a["id"] == "claude-1"))
+    {
+        let at = |hours: i64| (chrono::Utc::now() + chrono::Duration::hours(hours)).to_rfc3339();
+        work["resetCredits"] = json!(2);
+        work["resetCreditDetails"] = json!([
+            {"id": "grant_fable", "expiresAt": at(52), "clears": ["seven_day_overage_included"], "scope": "Fable"},
+            {"id": "grant_all", "expiresAt": at(124), "clears": ["five_hour", "seven_day", "seven_day_overage_included"]},
+        ]);
     }
     if state == "accounts-swap-missing" {
         data["helperTools"] = json!([
