@@ -104,6 +104,6 @@ pub mod worktree_ready;
 pub mod settle;
 
 pub use crate::transcript::actions::handle;
-pub use crate::transcript::document::document;
+pub use crate::transcript::document::{document, document_with};
 pub use crate::transcript::rows::{advance, refresh, row_details, rows};
 pub use crate::transcript::settle::settle;

@@ -70,7 +70,81 @@ pub struct ChatCore {
 }
 
 /// How long a hidden chat may hold its document back after its last rebuild.
-const HIDDEN_REBUILD_MS: f64 = 1_000.0;
+///
+/// Backed off to 5 s (matching `STALL_CHECK_INTERVAL_MS`) so active off-screen chats whose paused
+/// views do not drain frames avoid once-a-second full document rebuilds while `refresh_state()`
+/// (composition, projection, read-aloud, announcements) still runs on every event and
+/// `Event::Visibility { shown: true }` still flushes immediately.
+const HIDDEN_REBUILD_MS: f64 = 5_000.0;
+
+/// Cheap fields a standalone [`Event::Tick`] can mutate without emitting effects or calling
+/// `request_publish`, used to recognize pure no-op ticks (such as idle 5 s `TIMER_STALL` checks)
+/// and skip the full probe assembly in [`ChatCore::publish_if_moved`].
+struct TickSnapshot {
+    hidden_rebuild_owed: bool,
+    compose_generation: u64,
+    auto_reconnects: u32,
+    last_watchdog_resync_at_ms: f64,
+    working_started_at_ms: Option<f64>,
+    has_settled_approval: bool,
+    relayed_line_until: Option<f64>,
+    announcement_seq: Option<u64>,
+    read_aloud_utterance: u64,
+    read_aloud_playing: bool,
+    has_draft_handoff_model: bool,
+    send_blocked_reason: Option<String>,
+}
+
+impl TickSnapshot {
+    fn capture(core: &ChatCore) -> Self {
+        let state = &core.state;
+        Self {
+            hidden_rebuild_owed: core.hidden_rebuild.owed_at_ms.is_some(),
+            compose_generation: state.messages.compose_generation,
+            auto_reconnects: state.messages.auto_reconnects,
+            last_watchdog_resync_at_ms: state.messages.last_watchdog_resync_at_ms,
+            working_started_at_ms: state.session.working_started_at_ms,
+            has_settled_approval: state.questions.settled_approval.is_some(),
+            relayed_line_until: state.extras.relayed_approvals.line_until,
+            announcement_seq: state.announcements.current.as_ref().map(|a| a.seq),
+            read_aloud_utterance: state.read_aloud.next_utterance,
+            read_aloud_playing: state.read_aloud.current.is_some(),
+            has_draft_handoff_model: state.pickers.draft_handoff_model.is_some(),
+            send_blocked_reason: state.composer.send_blocked_reason.clone(),
+        }
+    }
+
+    /// True only when this tick fired at most an idle `TIMER_STALL`, emitted zero effects,
+    /// requested neither publish nor render, and left every clock-driven state field untouched.
+    fn is_noop(&self, core: &ChatCore, effects: &[Effect]) -> bool {
+        let state = &core.state;
+        !self.hidden_rebuild_owed
+            && effects.is_empty()
+            && state.read_aloud.outbox.is_empty()
+            && !state.core.publish_requested
+            && !state.core.render_requested
+            && state
+                .core
+                .fired_timers
+                .iter()
+                .all(|key| key == crate::session::constants::TIMER_STALL)
+            && state.messages.compose_generation == self.compose_generation
+            && !state.transcript_view.projection_rebuilt
+            && state.messages.auto_reconnects == self.auto_reconnects
+            && state.messages.last_watchdog_resync_at_ms == self.last_watchdog_resync_at_ms
+            && state.session.working_started_at_ms == self.working_started_at_ms
+            && state.extras.loading_started_at_ms.is_none()
+            && state.questions.settled_approval.is_some() == self.has_settled_approval
+            && state.extras.relayed_approvals.line_until == self.relayed_line_until
+            && state.announcements.current.as_ref().map(|a| a.seq) == self.announcement_seq
+            && state.read_aloud.next_utterance == self.read_aloud_utterance
+            && state.read_aloud.current.is_some() == self.read_aloud_playing
+            && state.pickers.draft_handoff_model.is_some() == self.has_draft_handoff_model
+            && state.composer.send_blocked_reason == self.send_blocked_reason
+            && state.core.unreachable_run.is_none()
+            && state.extras.panels.composer_cards.stop_sent_at_ms.is_none()
+    }
+}
 
 /// What a hidden chat owes its document.
 ///
@@ -157,9 +231,12 @@ impl ChatCore {
         self.state.core.skip_probe_if_unrequested = false;
         // A tick is the host's timer firing, so the host holds no timer now: the wake it was told
         // is spent, and the next one must reach it even when it is the same delay.
-        if matches!(event, Event::Tick) {
+        let tick_pre = if matches!(event, Event::Tick) {
             self.armed_wake_at_ms = None;
-        }
+            Some(TickSnapshot::capture(self))
+        } else {
+            None
+        };
         // `dispatch` routes the event to its owner and then runs the six per-family settle hooks
         // in a fixed order, which is where every `useMemo` and `useEffect` of the TypeScript lives.
         //
@@ -185,11 +262,16 @@ impl ChatCore {
         // Any call that hands the agent a message ends the new chat's worktree tray, whichever
         // family made it (a form answer, Send now), before this turn's document is built.
         crate::menus::draft_worktree::note_first_message(&mut self.state, false, &effects);
+        effects.extend(self.refresh_state());
+        if tick_pre
+            .as_ref()
+            .is_some_and(|pre| pre.is_noop(self, &effects))
+        {
+            self.state.core.skip_probe_if_unrequested = true;
+        }
         if self.holds_rebuild() {
-            effects.extend(self.refresh_state());
             self.hold_rebuild();
         } else {
-            effects.extend(self.refresh_state());
             self.publish_if_moved();
         }
         // Read aloud's speech rides after the publish that shows it (`read_aloud/playback.rs`).
@@ -250,8 +332,15 @@ impl ChatCore {
         let core = &mut self.state.core;
         let requested = std::mem::take(&mut core.publish_requested);
         let rendered = std::mem::take(&mut core.render_requested);
+        let skip_probe = std::mem::take(&mut core.skip_probe_if_unrequested);
+        let chain_continued = std::mem::take(&mut core.chain_continued);
+        // A pure no-op turn (e.g. an idle stall tick) changes nothing and must not schedule a
+        // deferred hidden rebuild wake on its own.
+        if skip_probe && !requested && !rendered && !self.state.transcript_view.projection_rebuilt {
+            return;
+        }
         // A turn whose chain continued without asking publishes nothing, as in `republish`.
-        if !(std::mem::take(&mut core.chain_continued) && !requested) {
+        if !(chain_continued && !requested) {
             self.hidden_rebuild.publish |= requested;
             self.hidden_rebuild.render |= rendered;
         }
@@ -499,7 +588,13 @@ impl ChatCore {
                 .eq_slice(&self.parts.subagent_items)
             || crate::transcript::row_details(&self.state, &self.published_context)
                 != self.parts.row_details;
-        if skip_probe && !requested && !parts_moved && self.published_once {
+        if skip_probe
+            && !requested
+            && !parts_moved
+            && self.published_once
+            && held.owed_at_ms.is_none()
+        {
+            self.hidden_rebuild.rebuilt_at_ms = held.rebuilt_at_ms;
             return;
         }
         // CDXC:SessionChat 2026-11-10 WHY: the probe (the whole document assembled again at the published clock) only answers whether the state moved, and that answer is read twice below: by the gate, which a requested publish or moved parts pass anyway, and by the panel clock, which a render, a quiet action or a first publish decide on their own. When both are decided it is not built, which left one assembly instead of two on most events of a working chat (a frame asks for a render).

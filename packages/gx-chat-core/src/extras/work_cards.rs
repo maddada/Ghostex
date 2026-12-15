@@ -43,6 +43,7 @@ pub(crate) fn at_ms(at: &str) -> Option<i64> {
 }
 
 /// One turn of the chat: from a message of the user's (or a thread's report) to the next.
+#[derive(Clone, Debug)]
 pub struct Turn {
     start_ms: i64,
     /// The message starting it.
@@ -110,6 +111,65 @@ pub fn turns_for_work(state: &ChatState) -> Vec<Turn> {
     } else {
         Vec::new()
     }
+}
+
+/// Cached [`turns_for_work`] output, reused while `state.messages.composed` has not moved.
+#[derive(Clone, Debug)]
+pub struct KeptTurns {
+    compose_generation: u64,
+    composed_len: usize,
+    first_id: Option<String>,
+    last_id: Option<String>,
+    last_blocks: Option<usize>,
+    last_timestamp: Option<i64>,
+    last_has_prose: bool,
+    turns: std::sync::Arc<Vec<Turn>>,
+}
+
+/// [`turns_for_work`], reusing `kept` while `state.messages.composed` holds.
+pub fn turns_for_work_kept(
+    state: &ChatState,
+    kept: &mut Option<KeptTurns>,
+) -> Option<std::sync::Arc<Vec<Turn>>> {
+    if crate::extras::work_source::work_of(state).is_none() {
+        *kept = None;
+        return None;
+    }
+    let composed = &state.messages.composed;
+    let compose_generation = state.messages.compose_generation;
+    let composed_len = composed.len();
+    let first_id = composed.first().map(|message| message.id.as_str());
+    let last = composed.last();
+    let last_id = last.map(|message| message.id.as_str());
+    let last_blocks = last.map(|message| message.blocks.len());
+    let last_timestamp = last.and_then(|message| message.timestamp);
+    let last_has_prose = last.is_some_and(|message| {
+        message.role == ChatRole::Assistant && crate::transcript::prose::has_prose(&message.blocks)
+    });
+    if let Some(entry) = kept.as_ref() {
+        if entry.compose_generation == compose_generation
+            && entry.composed_len == composed_len
+            && entry.first_id.as_deref() == first_id
+            && entry.last_id.as_deref() == last_id
+            && entry.last_blocks == last_blocks
+            && entry.last_timestamp == last_timestamp
+            && entry.last_has_prose == last_has_prose
+        {
+            return Some(std::sync::Arc::clone(&entry.turns));
+        }
+    }
+    let built = std::sync::Arc::new(turns(state));
+    *kept = Some(KeptTurns {
+        compose_generation,
+        composed_len,
+        first_id: first_id.map(str::to_string),
+        last_id: last_id.map(str::to_string),
+        last_blocks,
+        last_timestamp,
+        last_has_prose,
+        turns: std::sync::Arc::clone(&built),
+    });
+    Some(built)
 }
 
 /// The turn a change at `at` happened in: the last one that started at or before it.
