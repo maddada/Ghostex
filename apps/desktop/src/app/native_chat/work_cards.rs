@@ -439,8 +439,6 @@ const DOCK_LIST_PAD: f32 = 4.0;
 pub(super) const DOCK_ROW_PAD_X: f32 = 8.0;
 pub(super) const DOCK_GAP: f32 = 10.0;
 const DOCK_LEAD: f32 = 23.0;
-/// A dock row's age slot is at least the ⋯ that takes its place under the pointer (`row_age_menu`).
-const AGE_SLOT_MIN: f32 = 26.0;
 /// The chevron that ends an Inbox group header (Pings, Suggestions, Finished, In progress,
 /// Snoozed, Recent): the Inbox bar's own chevron, a 14px glyph in a 24px box, with the header's
 /// buttons 2px apart before it as the bar's are, and the box ending where the bar's does.
@@ -454,15 +452,19 @@ pub(super) const DOCK_CHEVRON_BOX: f32 = 24.0;
 /// chevron box's own inset) less the list's inset.
 pub(super) const DOCK_HEADER_PAD_R: f32 =
     super::pills_strip::STRIP_PAD_X - (DOCK_CHEVRON_BOX - DOCK_CHEVRON) / 2.0 - DOCK_LIST_PAD;
-/// A row's trailing button (a ping's ⋯, a status's Seen check): the age slot's width, pulled past
-/// the row's padding so its centre sits on the header chevrons' centre line.
+/// A row's trailing button (a ping's ⋯, a status's Seen check), which takes the age's place under
+/// the pointer: a square the size of the row's other buttons (`tone_square_icon_button`), its
+/// right edge on the row's padding where the age ends. The age's slot is never narrower.
 ///
-/// CDXC:Coordinators 2026-12-07 DECISION: User, of a status row's Seen check: "make this check
-/// mark align with the chevrons please". Every row's trailing icon in the Inbox lines up with the
-/// group chevrons above and below it.
-pub(super) const DOCK_TRAIL_BUTTON: f32 = AGE_SLOT_MIN;
-pub(super) const DOCK_TRAIL_BUTTON_RIGHT: f32 =
-    DOCK_HEADER_PAD_R + DOCK_CHEVRON_BOX / 2.0 - DOCK_ROW_PAD_X - DOCK_TRAIL_BUTTON / 2.0;
+/// CDXC:Coordinators 2026-12-15 DECISION: User, of a ping's ⋯: "please make the 3 dots button
+/// here look like the other buttons there in terms of size when i hover on it and make it have
+/// gap from the right side so it appears in the right spot. right now it sticks to the right edge
+/// of the row which is wrong". Supersedes the 2026-12-07 rule that pulled the trailing icons past
+/// the row's padding onto the group chevrons' centre line ("make this check mark align with the
+/// chevrons please"); the Seen check keeps the ⋯'s spot so the two still line up.
+pub(super) fn dock_trail_button() -> f32 {
+    NativeChatView::tone_button_height()
+}
 /// The rows' width before the dock has painted once (the chat box's own width).
 const DOCK_ROW_WIDTH_GUESS: f32 = 736.0;
 /// The Inbox bar's gap between its items, and the padding inside each count (and the Inbox
@@ -2329,7 +2331,8 @@ impl NativeChatView {
         } - 2.0 * DOCK_ROW_PAD_X;
         // The age's slot, which the ⋯ takes under the pointer (`row_age_menu`): never narrower
         // than the ⋯, so the two swap without anything moving.
-        let age_width = dock_text_width(&age, PROSE_SIZE, p, cx).max(AGE_SLOT_MIN) + DOCK_GAP;
+        let age_width =
+            dock_text_width(&age, PROSE_SIZE, p, cx).max(dock_trail_button()) + DOCK_GAP;
         // Wrapped, the answers have their own line under the title.
         let beside_room = if wrap {
             row_width - DOCK_LEAD
@@ -4198,7 +4201,7 @@ impl NativeChatView {
         div()
             .relative()
             .flex_shrink_0()
-            .min_w(px(AGE_SLOT_MIN * s))
+            .min_w(px(dock_trail_button() * s))
             .h(px(PROSE_LINE_HEIGHT * s))
             .flex()
             .items_center()
@@ -4216,10 +4219,9 @@ impl NativeChatView {
                     .role(gpui::Role::Button)
                     .aria_label(label)
                     .absolute()
-                    .right(px(DOCK_TRAIL_BUTTON_RIGHT * s))
-                    .top(px((PROSE_LINE_HEIGHT - 22.0) / 2.0 * s))
-                    .w(px(DOCK_TRAIL_BUTTON * s))
-                    .h(px(22.0 * s))
+                    .right_0()
+                    .top(px((PROSE_LINE_HEIGHT - dock_trail_button()) / 2.0 * s))
+                    .size(px(dock_trail_button() * s))
                     .flex()
                     .items_center()
                     .justify_center()
