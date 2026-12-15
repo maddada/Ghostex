@@ -415,6 +415,10 @@ pub fn usage() -> String {
             "Change a project's name in Ghostex; its id, folder, sessions, history, groups, board and settings stay. The folder on disk keeps its name. A worktree is renamed with Rename Worktree in the sidebar instead",
         ),
         format_help_command(
+            "project-folder <add|remove|main> <folder> (--project-id id|--path path|--name name) [--json]",
+            "A project's extra folders beside its main folder: add one (this computer only), remove one (nothing on disk changes) or make one the main folder, where chats start. Claude and Codex get extra folders as --add-dir, Gemini as --include-directories, other agents are told the paths; Changes and Files cover every folder. Running chats keep their folders until they restart",
+        ),
+        format_help_command(
             "move-project-folder (--project-id id|--path path|--name name) <new folder path> [--dry-run] [--force-open-files] [--json]",
             "Move a project's folder on disk (same drive) and point Ghostex at it: the project, its sessions (Claude and Codex resume in the new folder), worktrees, board and automations. Refuses, changing nothing, while one of its sessions runs, another program works inside the folder or has files there open, or Files has unsaved changes there; --dry-run lists what would change; --resume or --abandon a move that stopped part-way. This computer only; agents run it only when the user asked for the move",
         ),

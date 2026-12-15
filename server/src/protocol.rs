@@ -446,6 +446,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/control/stop" | "/api/control/stopAll" => remote_blocked(path),
         // CDXC:Projects 2026-11-19 WHY: moving a project's folder renames a folder on disk, so only this computer's own CLI may ask for it until the move has been proven (docs/2026-11-19/project-move-folder/PLAN.md, risk 14); it is not on the peer allowlist either.
         "/api/moveProjectFolder" => remote_blocked(path),
+        // CDXC:Projects 2026-12-15 WHY: adding an extra folder names a new folder every agent of the project may then read and write, so only this computer's own app and CLI may ask for it (the phone and other computers have no folder picker for it either).
+        "/api/addProjectFolder" => remote_blocked(path),
         // The GPUI web build's settings (server/shared_settings_watch.rs): this computer's own clients.
         "/api/readSharedSettings" => full_local(path),
         // The "How Ghostex works" Live page this computer's app opens after onboarding
@@ -859,6 +861,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeProject"
         // Like updateProject: a sidebar showing another computer's projects renames one there, and `ghostex rename-project --computer` relays it. Display name only; the caller names a project, never a folder.
         | "/api/renameProject"
+        // A project's extra folders from a sidebar or phone showing that computer: take one out or
+        // make one the main folder. Both only reorder the project's own list; adding a folder
+        // names a new path for agents, so it stays with the computer's own clients.
+        | "/api/removeProjectFolder"
+        | "/api/setProjectMainFolder"
         | "/api/deleteWorktreeProject"
         /*
         CDXC:Worktrees 2026-08-09-18:40:

@@ -237,6 +237,8 @@ pub struct SidebarCollapseState {
     /// Keyed by `<section key>:<collection id>`.
     pub collapsed_collections: BTreeSet<String>,
     pub expanded_hover_actions: BTreeSet<String>,
+    /// Projects whose folder rows the user unfolded with the folder count chip, by storage id.
+    pub expanded_project_folders: BTreeSet<String>,
     /// Coordinators whose threads the user unfolded during this run, by the coordinator's sidebar
     /// row id. Every other coordinator is folded.
     ///

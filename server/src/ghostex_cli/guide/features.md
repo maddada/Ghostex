@@ -1273,6 +1273,23 @@ history, groups, board and settings stay. Each computer keeps its own name for
 a project, and the Unified sidebar shows the repository's name instead. A
 worktree is renamed with Rename Worktree, which also renames its folder and
 branch.
+A project can cover several folders: its main folder, where its chats start,
+and extra folders beside it (another repo the work also touches, a shared
+library). Open the project's right-click menu and choose Folders › Add Folder…
+to add one; Folders › lists every folder, where each extra folder has Make Main
+Folder, Open Folder, Copy Path and Remove from Project (the folder on disk
+stays). A project with extra folders shows a folder count chip after its name;
+click it to show the folder rows under the header (right-click a row for its
+menu) and click it again to hide them. Claude and Codex get each extra folder
+as `--add-dir` (Gemini as `--include-directories`) and other agents can reach
+them by their paths; chats that are running keep the folders they started with
+until they restart. Changes and Commit cover the repos in every folder, and
+Quick Access's Files search finds files in them. A worktree chat works in the
+main folder only and still gets the extra folders as they are. Extra folders
+are per computer, and the phone shows them and can make one the main folder or
+remove it. From the command line: `ghostex project-folder add|remove|main
+<folder> --project-id <id>` (`add` on this computer only), and `ghostex
+projects` lists each project's extra folders.
 To move or rename a project's folder on disk, run `ghostex move-project-folder`
 with `--project-id`, `--path` or `--name` and the new full path (on the same
 drive). Ghostex moves the folder and everything it keeps about it: the project,

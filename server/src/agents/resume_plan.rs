@@ -534,6 +534,9 @@ fn resume_input_for(
                 workspace_name,
             })
     };
+    // The project's extra folders (extra_folders.rs), read again at every resume so a chat picks
+    // up folders added or removed since it started.
+    let extra_folders = super::extra_folders::launch_extra_folders_opening_db(project);
     let launch_level = super::permission_level::launch_level(settings, project);
     let full_gbot = matches!(target, ResumeTarget::SameSession)
         && crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
@@ -572,6 +575,7 @@ fn resume_input_for(
                     full_gbot,
                     session_is_coordinator(&runtime_settings),
                     workspace_note.as_ref(),
+                    &extra_folders,
                 )
             })
         })
@@ -840,6 +844,7 @@ fn resume_input_for(
                         &launch_settings,
                         &runtime_settings,
                     ),
+                    project_extra_folders: extra_folders.clone(),
                     claude_config_dir: claude_add_dirs::owner_claude_config_dir(
                         fam,
                         &agent_config,

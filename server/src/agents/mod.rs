@@ -13,6 +13,7 @@ mod draft_run_location;
 mod draft_switch;
 pub mod drafts;
 pub mod endpoint;
+pub(crate) mod extra_folders;
 pub mod fork;
 pub(crate) mod fork_claude_at;
 pub(crate) mod fork_copilot;

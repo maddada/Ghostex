@@ -276,6 +276,10 @@ impl GhostexGpuiApp {
             return;
         }
         // A project's Advanced > Autopilot row (gx_store/autopilot.rs).
+        // A project's Folders › rows and folder rows (gx_store/project_folders.rs).
+        if self.gx_store_run_project_folders(&command, cx) {
+            return;
+        }
         if self.gx_store_run_autopilot(&command, cx) {
             return;
         }

@@ -58,6 +58,7 @@ mod menu_host_lifted {
     }
 }
 mod autopilot;
+mod project_folders;
 mod session_hotkeys;
 mod session_links;
 mod session_mentions;

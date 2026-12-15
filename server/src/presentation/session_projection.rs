@@ -83,9 +83,8 @@ pub(crate) fn project_presentation_project_with_mounts(
     insert_present_value(
         &mut output,
         "repos",
-        project
-            .get("path")
-            .and_then(Value::as_str)
+        crate::multi_repo::extras::repo_key(project)
+            .as_deref()
             .and_then(crate::multi_repo::published_repos),
     );
     /*
@@ -127,6 +126,17 @@ pub(crate) fn project_presentation_project_with_mounts(
         output.insert("isNoProject".to_string(), Value::Bool(true));
     }
     insert_optional_value(&mut output, "path", project.get("path").cloned());
+    // The extra folders beside the main folder (domain/project_folders.rs); absent when none, so
+    // older clients see nothing new.
+    let extra_folders = crate::domain::project_folders::extra_folders(project);
+    if !extra_folders.is_empty() {
+        output.insert("extraFolders".to_string(), json!(extra_folders));
+        // The ones the folder watch found gone (project_folder_problem.rs): their rows say so.
+        let missing = crate::project_folder_problem::published_missing_extra_folders(project);
+        if !missing.is_empty() {
+            output.insert("missingExtraFolders".to_string(), json!(missing));
+        }
+    }
     // Whether the folder is there and why not, for the header's mark and its popover, read without
     // waking a sleeping disk or waiting on a dead share (project_folder_problem.rs).
     let (path_state, path_problem) =

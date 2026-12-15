@@ -51,6 +51,7 @@ pub(crate) mod pending_actions;
 pub(crate) mod phone_card;
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
 mod pointer;
+pub(crate) mod project_folders;
 mod project_header;
 pub(crate) mod project_hover;
 pub(crate) mod project_status;

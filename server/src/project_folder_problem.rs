@@ -168,6 +168,66 @@ pub(crate) fn published_path_state(
     (state, problem)
 }
 
+/// The project's extra folders (domain/project_folders.rs) that are gone, under the same rules as
+/// its main folder: one on the startup disk is read every pass, one on another local disk only
+/// while it is marked missing, one on a network share never (it keeps what was last published).
+/// A missing extra folder never blocks the project; its row shows it and offers Remove from
+/// Project.
+fn missing_extra_folders(
+    project: &Value,
+    mounts: Option<&[crate::project_folder_mounts::Mount]>,
+    was: Option<&Value>,
+) -> Vec<String> {
+    let was_missing: Vec<&str> = was
+        .and_then(|was| was.get("missingExtras"))
+        .and_then(Value::as_array)
+        .map(|missing| missing.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    crate::domain::project_folders::extra_folders(project)
+        .into_iter()
+        .filter(|folder| {
+            let missing_before = was_missing.contains(&folder.as_str());
+            let read = match crate::project_folder_mounts::watch_read(folder, mounts).0 {
+                WatchRead::Read => true,
+                WatchRead::WhileMissing => missing_before,
+                WatchRead::Never => false,
+            };
+            if read {
+                !std::path::Path::new(folder).is_dir()
+            } else {
+                missing_before
+            }
+        })
+        .collect()
+}
+
+/// The extra folders the folder watch last found missing, for presentation (no disk read).
+pub(crate) fn published_missing_extra_folders(project: &Value) -> Vec<String> {
+    let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let extras = crate::domain::project_folders::extra_folders(project);
+    let Some(missing) = published()
+        .lock()
+        .ok()
+        .and_then(|published| published.get(project_id).cloned())
+    else {
+        return Vec::new();
+    };
+    missing
+        .get("missingExtras")
+        .and_then(Value::as_array)
+        .map(|missing| {
+            missing
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|folder| extras.iter().any(|extra| extra == folder))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Whether the folder now sits on another mount than when it was last read: a share or a disk
 /// was mounted (or unmounted) under it since, so one read now tells whether it is back.
 fn moved_mount(last: Option<&Value>, mount: Option<&str>) -> bool {
@@ -272,10 +332,13 @@ fn check(state: &AppState) {
                     // sits on another mount: the share was mounted since (GitHub #1130).
                     WatchRead::Never => was_missing && moved_mount(was, mount.as_deref()),
                 };
+            let missing_extras = missing_extra_folders(project, mounts.as_deref(), was);
             if !read {
                 // Left as last published; a client reading the project reads its folder itself.
                 if let Some(was) = was {
-                    seen.insert(project_id.to_string(), was.clone());
+                    let mut was = was.clone();
+                    was["missingExtras"] = json!(missing_extras);
+                    seen.insert(project_id.to_string(), was);
                     if was_missing {
                         missing.insert(project_id.to_string(), title);
                     }
@@ -297,7 +360,12 @@ fn check(state: &AppState) {
             }
             seen.insert(
                 project_id.to_string(),
-                json!({ "state": path_state.as_str(), "problem": problem, "mount": mount }),
+                json!({
+                    "state": path_state.as_str(),
+                    "problem": problem,
+                    "mount": mount,
+                    "missingExtras": missing_extras,
+                }),
             );
         }
     }) else {
@@ -312,10 +380,18 @@ fn check(state: &AppState) {
         let changed = seen
             .iter()
             .filter(|(project_id, now)| {
-                last.get(*project_id)
-                    .map_or(!first && now["state"] != json!("available"), |was| {
-                        was["state"] != now["state"] || was["problem"] != now["problem"]
-                    })
+                last.get(*project_id).map_or(
+                    (!first && now["state"] != json!("available"))
+                        || now["missingExtras"]
+                            .as_array()
+                            .is_some_and(|m| !m.is_empty()),
+                    |was| {
+                        was["state"] != now["state"]
+                            || was["problem"] != now["problem"]
+                            || was.get("missingExtras").unwrap_or(&json!([]))
+                                != now.get("missingExtras").unwrap_or(&json!([]))
+                    },
+                )
             })
             .map(|(project_id, _)| project_id.clone())
             .collect();

@@ -98,6 +98,7 @@ mod presentation_ready;
 mod primary_launcher;
 mod project_activation;
 mod project_docs;
+mod project_folders;
 mod quick_access_data;
 mod quick_access_files;
 mod records_storage;

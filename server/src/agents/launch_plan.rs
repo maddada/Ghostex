@@ -549,6 +549,7 @@ pub(crate) fn create_agent_session_params_for_project(
                         launch_level,
                     ),
                     icon: agent_icon.clone(),
+                    extra_folders: super::extra_folders::launch_extra_folders(db, project),
                 },
                 coordinator,
                 workspace_note.as_ref(),
@@ -1014,6 +1015,9 @@ pub(crate) fn create_agent_session_params_for_project(
                             claude_add_dirs: crate::acp::claude_add_dirs::from_owner_command(
                                 fam,
                                 owner_notice_command.as_deref(),
+                            ),
+                            project_extra_folders: super::extra_folders::launch_extra_folders(
+                                db, project,
                             ),
                             claude_config_dir: crate::acp::claude_config_dir::from_owner_command(
                                 fam,
@@ -1736,6 +1740,8 @@ pub(crate) struct AgentLaunchInput {
     pub(crate) first_user_message: Option<String>,
     pub(crate) global_accept_all_enabled: bool,
     pub(crate) icon: Option<String>,
+    /// The project's extra folders (extra_folders.rs), behind the agent's own flag.
+    pub(crate) extra_folders: Vec<String>,
 }
 
 /// Attach the workspace instructions to the launch command when available.
@@ -1757,6 +1763,7 @@ pub(crate) fn build_session_launch_plan_for_workspace(
         input.full_gbot,
         coordinator,
         workspace,
+        &input.extra_folders,
     );
     let mut plan = Map::new();
     plan.insert("agentCommand".to_string(), Value::String(base_command));
@@ -2002,6 +2009,7 @@ pub(crate) fn resolve_session_launch_command(
         false,
         coordinator,
         None,
+        &[],
     )
 }
 
@@ -2015,6 +2023,7 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     full_gbot: bool,
     coordinator: bool,
     workspace: Option<&WorkspaceNoteContext>,
+    extra_folders: &[String],
 ) -> String {
     let is_auto = accept_all_mode == Some("auto");
     let gbot_asks = accept_all_mode == Some(GBOT_ASKS_MODE);
@@ -2037,6 +2046,7 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
         command
     };
     let command = with_codex_no_daemon(agent_id, icon, &command);
+    let command = super::extra_folders::with_extra_folders(agent_id, icon, &command, extra_folders);
     let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);
     // A coordinator starts without its agent's own question tool or native subagent tools where
     // the agent can turn them off (CDXC:Coordinators 2026-12-03 & 2026-12-09 in

@@ -687,7 +687,9 @@ pub(crate) async fn changes_diff(
     // them (multi_repo/changes.rs); `singleRepo` is that per-repo read.
     let single_repo = params.get("singleRepo").and_then(Value::as_bool) == Some(true);
     if !single_repo {
-        if let Some(set) = crate::multi_repo::multi_repo_set(&context.cwd) {
+        // With the project's extra folders' repos (multi_repo/extras.rs).
+        let key = crate::multi_repo::extras::key_for_cwd(&context.projects, &context.cwd);
+        if let Some(set) = crate::multi_repo::multi_repo_set(&key) {
             return crate::multi_repo::changes::multi_repo_diff(params, context, &set).await;
         }
     }
@@ -939,7 +941,9 @@ pub(crate) async fn changes_revert(
     context: &TypedOperationContext,
 ) -> Result<Value, TypedOperationError> {
     if params.get("singleRepo").and_then(Value::as_bool) != Some(true) {
-        if let Some(set) = crate::multi_repo::multi_repo_set(&context.cwd) {
+        // With the project's extra folders' repos (multi_repo/extras.rs).
+        let key = crate::multi_repo::extras::key_for_cwd(&context.projects, &context.cwd);
+        if let Some(set) = crate::multi_repo::multi_repo_set(&key) {
             return crate::multi_repo::changes::multi_repo_revert(params, context, &set).await;
         }
     }

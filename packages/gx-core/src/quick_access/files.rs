@@ -39,6 +39,8 @@ pub(crate) struct SearchProject {
 pub(crate) struct ProjectFiles {
     pub(crate) project_id: String,
     pub(crate) root_path: String,
+    /// One of the project's extra folders, not its main folder.
+    pub(crate) extra_folder: bool,
     pub(crate) files: Vec<String>,
 }
 
@@ -121,13 +123,23 @@ fn file_icon(path: &str) -> &'static str {
     }
 }
 
-fn row_key(project: &SearchProject, path: &str) -> String {
-    format!("file:{}\u{1f}{path}", project.workspace_id)
+/// `root` is which of the project's folders the file is in: 0 for its main folder, then its extra
+/// folders in order (server/src/project_file_search.rs).
+fn row_key(project: &SearchProject, root: usize, path: &str) -> String {
+    format!("file:{}\u{1f}{root}\u{1f}{path}", project.workspace_id)
 }
 
-/// The project and file behind a row key.
-fn split_key(key: &str) -> Option<(&str, &str)> {
-    key.strip_prefix("file:")?.split_once('\u{1f}')
+/// The project, the folder and the file behind a row key.
+fn split_key(key: &str) -> Option<(&str, usize, &str)> {
+    let (workspace_id, rest) = key.strip_prefix("file:")?.split_once('\u{1f}')?;
+    let (root, path) = rest.split_once('\u{1f}')?;
+    Some((workspace_id, root.parse().ok()?, path))
+}
+
+/// The last part of a folder's path, either separator.
+fn folder_name(root: &str) -> &str {
+    let root = root.trim_end_matches(['/', '\\']);
+    root.rsplit(['/', '\\']).next().unwrap_or(root)
 }
 
 impl QuickAccessController {
@@ -192,6 +204,7 @@ impl QuickAccessController {
                     .unwrap_or_default()
                     .to_string(),
                 root_path: project["rootPath"].as_str().unwrap_or_default().to_string(),
+                extra_folder: project["extraFolder"].as_bool() == Some(true),
                 files: project["files"]
                     .as_array()
                     .into_iter()
@@ -209,41 +222,62 @@ impl QuickAccessController {
         self.files.answers.is_empty() && !self.files.pending.is_empty()
     }
 
-    fn project_answer(&self, project: &SearchProject) -> Option<&ProjectFiles> {
+    /// The project's answers: its main folder's, then each extra folder's.
+    fn project_answers(&self, project: &SearchProject) -> Vec<&ProjectFiles> {
         self.files
             .answers
-            .get(&machine_key(project.machine_id.as_deref()))?
-            .iter()
-            .find(|answer| answer.project_id == project.project_id)
+            .get(&machine_key(project.machine_id.as_deref()))
+            .into_iter()
+            .flatten()
+            .filter(|answer| answer.project_id == project.project_id)
+            .collect()
     }
 
     /// One group per project with matches, headed by the project's name, the current project first.
     pub(crate) fn file_groups(&self, data: &QuickAccessData) -> Vec<QuickAccessGroup> {
         let mut groups = Vec::new();
         for (index, project) in search_projects(data).iter().enumerate() {
-            let Some(answer) = self.project_answer(project) else {
+            let answers = self.project_answers(project);
+            if answers.is_empty() {
                 continue;
-            };
+            }
             let limit = if index == 0 {
                 usize::MAX
             } else {
                 OTHER_PROJECT_ROWS
             };
-            let rows: Vec<QuickAccessRow> = answer
-                .files
+            // A file in an extra folder shows that folder's name in front of its own folder.
+            let rows: Vec<QuickAccessRow> = answers
                 .iter()
+                .enumerate()
+                .flat_map(|(root, answer)| {
+                    let prefix = answer
+                        .extra_folder
+                        .then(|| folder_name(&answer.root_path).to_string());
+                    answer
+                        .files
+                        .iter()
+                        .map(move |path| (root, prefix.clone(), path))
+                })
                 .take(limit)
-                .map(|path| {
+                .map(|(root, prefix, path)| {
                     let (folder, name) = match path.rsplit_once('/') {
                         Some((folder, name)) => (folder, name),
                         None => ("", path.as_str()),
                     };
+                    let (folder, tooltip) = match prefix {
+                        Some(prefix) if folder.is_empty() => {
+                            (prefix.clone(), format!("{prefix}/{path}"))
+                        }
+                        Some(prefix) => (format!("{prefix}/{folder}"), format!("{prefix}/{path}")),
+                        None => (folder.to_string(), path.clone()),
+                    };
                     QuickAccessRow::File {
-                        key: row_key(project, path),
+                        key: row_key(project, root, path),
                         title: name.to_string(),
-                        folder: folder.to_string(),
+                        folder,
                         icon: QuickAccessIcon::asset(file_icon(path), None),
-                        tooltip: path.clone(),
+                        tooltip,
                     }
                 })
                 .collect();
@@ -276,11 +310,11 @@ impl QuickAccessController {
         key: &str,
         data: &QuickAccessData,
     ) -> Option<(SearchProject, String, String)> {
-        let (workspace_id, path) = split_key(key)?;
+        let (workspace_id, root, path) = split_key(key)?;
         let project = search_projects(data)
             .into_iter()
             .find(|project| project.workspace_id == workspace_id)?;
-        let answer = self.project_answer(&project)?;
+        let answer = *self.project_answers(&project).get(root)?;
         answer.files.iter().find(|file| file.as_str() == path)?;
         let root = answer.root_path.clone();
         Some((project, root, path.to_string()))

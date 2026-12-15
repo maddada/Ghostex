@@ -75,6 +75,7 @@ pub mod picker;
 mod port_web_metadata;
 pub mod ports;
 mod previous_sessions;
+mod project_folders;
 mod project_status;
 mod projects;
 mod question;
@@ -496,6 +497,7 @@ fn is_known_command(name: &str) -> bool {
         "remove-project",
         "relocate-project",
         "rename-project",
+        "project-folder",
         "move-project-folder",
         "restore-recent-project",
         "read-sidebar-project-collections",
@@ -838,6 +840,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             run_bridge_action("relocateProject", Parser::Project, fail_on_not_ok, args)
         }
         "rename-project" => actions::run_rename_project(args),
+        "project-folder" => project_folders::run(args),
         "move-project-folder" => move_project_folder::run(args),
         "restore-recent-project" => run_bridge_action(
             "restoreRecentProject",

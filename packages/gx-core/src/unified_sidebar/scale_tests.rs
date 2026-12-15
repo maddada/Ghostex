@@ -54,6 +54,7 @@ fn group(project: &str, origin: &str, sessions: Vec<SessionRow>) -> GroupView {
             summary: GroupSummary::default(),
             collapsed: false,
             hover_actions_expanded: false,
+            folders_expanded: false,
             sections: Vec::new(),
             sessions: sessions
                 .into_iter()

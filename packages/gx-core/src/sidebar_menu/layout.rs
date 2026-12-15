@@ -258,6 +258,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("addWorktree", "Add Worktree", "git-branch"),
     row("copyPath", "Copy Path", "copy"),
     row("copyRemoteUrl", "Copy Remote URL", "link"),
+    row("projectFolders", "Folders", "folders"),
     row("organise", "Organise", "folders"),
     row("projectGroup", "Project Group", "folder"),
     row("spaces", "Spaces", "stack"),
@@ -557,6 +558,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
         ProjectMenuSpot::Sidebar => vec![
             Tiles(vec!["renameProject", "addWorktree", "newTerminal"]),
             Submenu("copy", nodes(&["copyPath", "copyRemoteUrl"])),
+            Row("projectFolders"),
             Submenu(
                 "organise",
                 nodes(&["projectGroup", "spaces", "moveToWorkspace"]),
@@ -582,6 +584,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
         ProjectMenuSpot::Phone => vec![
             Row("projectActions"),
             Submenu("copy", nodes(&["copyPath"])),
+            Row("projectFolders"),
             Submenu("organise", nodes(&["projectGroup"])),
             Row("files"),
             More(nodes(&[
@@ -848,6 +851,7 @@ mod project_layout_tests {
             [
                 "[Rename Project, Add Worktree, New Terminal]",
                 "Copy › (Copy Path, Copy Remote URL)",
+                "Folders",
                 "Organise › (Project Group, Spaces, Move to Workspace)",
                 "Hide",
                 "More › (History, Open Folder, Open in, , , Clone on…, -, Sleep Inactive, Full Reload, Autopilot)",
@@ -894,6 +898,7 @@ mod project_layout_tests {
             [
                 "Actions…",
                 "Copy Path",
+                "Folders",
                 "Project Group",
                 "Files",
                 "More › (Details, Move Project Up, Move Project Down, Refresh Sessions, -, Sleep Inactive, Full Reload)",

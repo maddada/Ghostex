@@ -293,6 +293,13 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                         let mut project_map = Map::new();
                         insert_present(&mut project_map, "name", project.get("name"));
                         insert_present(&mut project_map, "path", project.get("path"));
+                        // Extra folders beside the main folder (domain/project_folders.rs): additive,
+                        // older phones ignore the key.
+                        insert_present(
+                            &mut project_map,
+                            "extraFolders",
+                            project.get("extraFolders"),
+                        );
                         insert_present(&mut project_map, "projectId", project.get("projectId"));
                         // The project whose header is Main Hub's row (server/src/chief/home.rs `presents_as_home`).
                         if crate::chief::presents_as_home(project) {

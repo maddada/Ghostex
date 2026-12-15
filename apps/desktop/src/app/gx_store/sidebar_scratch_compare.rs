@@ -121,6 +121,10 @@ pub(super) fn compare_views(
             "hoverActionsExpanded",
             kept.hover_actions_expanded == built.hover_actions_expanded,
         );
+        note(
+            "foldersExpanded",
+            kept.folders_expanded == built.folders_expanded,
+        );
         note("summary", kept.summary == built.summary);
         note("sections", kept.sections == built.sections);
         note(
