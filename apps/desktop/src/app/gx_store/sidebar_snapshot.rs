@@ -600,6 +600,13 @@ fn native_group(
             .project_context
             .as_ref()
             .and_then(|project| project.folder_problem.clone()),
+        folders: core.project_context.as_ref().and_then(|project| {
+            crate::app::native_sidebar::project_folders::NativeProjectFolders::from_project(
+                &core.group_id,
+                project,
+            )
+        }),
+        folders_expanded: core.folders_expanded,
         project_context: project_context(group),
         remote_machine_context: core.remote_machine.as_ref().map(|remote| {
             let mut context = json!({

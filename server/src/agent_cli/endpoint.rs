@@ -378,6 +378,23 @@ async fn start(
         .as_str()
         .is_some_and(|path| Path::new(path).starts_with(crate::managed_tools::paths::node_dir()));
     let id = uuid::Uuid::new_v4().to_string();
+    /*
+    CDXC:Onboarding 2026-12-15 DECISION:
+    User (Q1590, "Explain it and let them continue" and "do b also"): check for a connection before downloading. An install asked for while the computer is offline fails at once with a plain reason and `offline: true`, without queueing or running its script, so setup can offer "Set up agents later". Older clients ignore the extra field.
+    */
+    if installing_offline(operation) {
+        let progress = json!({"id":id,"operation":operation,"command":script,"status":"failed",
+            "output":"","offline":true,"error":offline_reason(definition)});
+        JOBS.lock().map_err(error)?.insert(
+            key.clone(),
+            Job {
+                state: state.clone(),
+                progress: progress.clone(),
+            },
+        );
+        state["job"] = progress;
+        return Ok(state);
+    }
     let progress =
         json!({"id":id,"operation":operation,"command":script,"status":"queued","output":""});
     {
@@ -484,7 +501,13 @@ async fn start(
                     job.progress["notice"] = json!(notice);
                 }
                 if let Err(error) = result {
-                    job.progress["error"] = json!(error);
+                    let output = job.progress["output"].as_str().unwrap_or_default();
+                    if installing && failed_offline(&error, output) {
+                        job.progress["offline"] = json!(true);
+                        job.progress["error"] = json!(offline_reason(definition));
+                    } else {
+                        job.progress["error"] = json!(error);
+                    }
                 }
             }
         }
@@ -492,6 +515,37 @@ async fn start(
         crate::updates::items::agent_job_ended(&definition.agent_id);
     });
     Ok(state)
+}
+
+fn installing_offline(operation: &str) -> bool {
+    operation == "install" && crate::network_status::is_offline()
+}
+
+/// The plain sentence a download that can't reach the internet shows instead of curl's exit code.
+fn offline_reason(definition: &Definition) -> String {
+    let name = crate::sidebar_hud::default_agent_name(&definition.agent_id)
+        .unwrap_or(definition.binary.as_str());
+    format!("Can't download {name}: this computer seems to be offline.")
+}
+
+/// A failed install that could not reach the internet: the computer is offline now, curl gave up
+/// on the host (exit 6 or 7), or the output says so. The raw output stays in the job's `output`.
+fn failed_offline(error: &str, output: &str) -> bool {
+    if crate::network_status::is_offline() {
+        return true;
+    }
+    let exit_code = ["exit status: 6.", "exit status: 7."]
+        .iter()
+        .any(|code| error.contains(code));
+    exit_code
+        || [
+            "curl: (6)",
+            "curl: (7)",
+            "Could not resolve host",
+            "Failed to connect",
+        ]
+        .iter()
+        .any(|text| output.contains(text) || error.contains(text))
 }
 
 /// Installs what the chosen method needs first and returns the folders to put first on its PATH.

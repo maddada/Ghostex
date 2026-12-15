@@ -4,7 +4,9 @@
 //! `signed-out` (the default: m7-old is Not used, so the pop-up says nothing about it; click the
 //! Computers bar to open its menu), `signed-in` (every computer signed in: the bar is quiet), `hub`
 //! (new Claude sessions start on a CLIProxyAPI hub, so there is no Computers bar) or `codex` (a
-//! Codex account signed out on one other computer). Clicks print what the app would run.
+//! Codex account signed out on one other computer) or `resets` (every computer signed in, the
+//! week used up, and a Fable-only reset beside an all-usage one, GitHub #1656: click "2 available"
+//! for the list). Clicks print what the app would run.
 use gpui::{AppContext as _, Entity};
 use serde_json::{Value, json};
 
@@ -171,7 +173,7 @@ fn account(state: &str) -> Value {
             computer(
                 "remote-1",
                 "M7-Desktop",
-                if state == "signed-in" {
+                if state == "signed-in" || state.starts_with("resets") {
                     "signedIn"
                 } else {
                     "signedOut"
@@ -180,7 +182,7 @@ fn account(state: &str) -> Value {
             computer(
                 "remote-2",
                 "macbook 14",
-                if state == "signed-in" {
+                if state == "signed-in" || state.starts_with("resets") {
                     "signedIn"
                 } else {
                     "signedOut"
@@ -214,7 +216,17 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
     } else {
         demo.state.clone()
     };
-    let account = account(&state);
+    let mut account = account(&state);
+    let resets = state.starts_with("resets");
+    if resets {
+        let at =
+            |days: i64| (chrono::Utc::now() + chrono::Duration::hours(days * 24 + 4)).to_rfc3339();
+        account["usage"][1]["usedPercent"] = json!(100);
+        account["resetCreditDetails"] = json!([
+            {"id": "grant_fable", "expiresAt": at(2), "clears": ["seven_day_overage_included"], "scope": "Fable"},
+            {"id": "grant_all", "expiresAt": at(5), "clears": ["five_hour", "seven_day", "seven_day_overage_included"]},
+        ]);
+    }
     let height = account_usage::estimated_height(&account);
     let (window, _) = super::open_modal_window(
         400.0,

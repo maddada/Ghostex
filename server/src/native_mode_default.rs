@@ -102,7 +102,7 @@ pub(crate) fn seed_fresh_install_native_mode_once(paths: &GxserverPaths, new_dat
                 if first_setup {
                     patch.insert(
                         ghostex_settings_catalog::spaces::SWITCH_KEY.into(),
-                        Value::Bool(false),
+                        Value::Bool(ghostex_settings_catalog::spaces::NEW_PROFILE_ENABLED),
                     );
                 }
                 if let Some(modes) = settings.get("agentSessionMode").cloned() {

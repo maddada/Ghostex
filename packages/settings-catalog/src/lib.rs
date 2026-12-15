@@ -124,6 +124,15 @@ pub fn default_value(key: &str) -> Option<&'static J> {
         .map(|(_, value)| value)
 }
 
+/// What resetting `key` saves: its default, except the Spaces switch, which resets to what a new
+/// install saves (`spaces::NEW_PROFILE_ENABLED`) while its default stays on for older profiles.
+pub fn reset_value(key: &str) -> Option<J> {
+    if key == spaces::SWITCH_KEY {
+        return Some(J::Bool(spaces::NEW_PROFILE_ENABLED));
+    }
+    default_value(key).copied()
+}
+
 /// Fills in Default to Detailed view (`sessionChatDetailedView`) from the default keys it replaced,
 /// for a settings file that never saved it: a saved `sessionChatVerboseMode` true or
 /// `sessionChatSimpleMode` false opened new chats in more detail than Simple, which is Detailed now.
@@ -615,6 +624,29 @@ pub fn pin_gbots_on_saved_rail_pins(
         .or_else(|| after("slot:bottom"))
         .unwrap_or(pins.len());
     pins.insert(at, serde_json::Value::String("gbots".to_string()));
+    true
+}
+
+/// Pins Remote screen on the rail's saved pins (`sidebarRailPins`), once: right after All
+/// Automations, else after Ask Ghostex AI, else at the end of the top group. Returns whether it
+/// changed anything. The button is CDXC:RemoteScreen 2026-12-14 in gx-core `sidebar_rail.rs`;
+/// unpinning it afterwards sticks.
+pub fn pin_remote_screen_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("remoteScreen")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("allAutomations")
+        .or_else(|| after("mainHub"))
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("remoteScreen".to_string()));
     true
 }
 

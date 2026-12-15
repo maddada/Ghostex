@@ -51,6 +51,8 @@ pub(crate) fn record(
     if trimmed.is_empty() {
         return;
     }
+    // A failed start ends any wait for an update (agent_updating.rs).
+    super::agent_updating::clear(project_id, session_id);
     if let Ok(mut map) = STARTUP_ERRORS.lock() {
         if map.len() >= 512 {
             map.clear();
@@ -91,6 +93,13 @@ pub(crate) fn set_codex_update(project_id: &str, session_id: &str, update: Codex
 /// Forgets the failed start and the launch being watched (`note_host_launch`): the host came up,
 /// the session slept or closed, or a new start is on its way.
 pub(crate) fn clear(project_id: &str, session_id: &str) {
+    clear_failed_start(project_id, session_id);
+    super::agent_updating::clear(project_id, session_id);
+}
+
+/// Forgets the failed start and the launch being watched, but not a wait for an update: the host
+/// that reported one is up and waiting (agent_updating.rs).
+pub(crate) fn clear_failed_start(project_id: &str, session_id: &str) {
     let key = (project_id.to_string(), session_id.to_string());
     if let Ok(mut map) = STARTUP_ERRORS.lock() {
         map.remove(&key);
@@ -198,6 +207,9 @@ pub(crate) fn first_line_for_log(message: &str) -> String {
 /// line of its error.
 pub(crate) fn failed_start_reason(err: &AcpStartupError) -> String {
     let label = agent_label(&err.family);
+    if super::agent_updating::timed_out(&err.message) {
+        return super::agent_updating::timed_out_detail(label);
+    }
     let first = first_line_for_log(&err.message);
     let first = first.trim_end_matches('.');
     if first.is_empty() {
@@ -503,6 +515,21 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
             format!("{label} didn't start"),
         )
         .with_detail(err.message.clone())
+        .with_actions(vec![
+            retry_action,
+            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
+        ])
+        .with_input_blocking(true);
+    }
+    if super::agent_updating::timed_out(&err.message) {
+        return SessionChatTerminalNotice::new(
+            SESSION_CHAT_NOTICE_AGENT_EXITED,
+            SessionChatTerminalNoticeSeverity::Error,
+            SessionChatTerminalNoticeSource::Watchdog,
+            format!("{label} is still updating"),
+        )
+        .with_detail(super::agent_updating::timed_out_detail(label))
+        .with_details(Some(err.message.clone()))
         .with_actions(vec![
             retry_action,
             SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),

@@ -430,7 +430,7 @@ impl GpuiGbotSettingsModalWindow {
             )
             .child(row(&p, label, modal_switch(&kit, on, busy)));
         let note = if on {
-            "A few minutes after it finishes some work, it reads the conversation and keeps up to three notes worth remembering, marked (auto) under Changes. When work reaches it, it's told which older notes may matter. Uses your Quick tasks model (Settings > Agents)."
+            "A few minutes after it finishes some work, it reads the conversation and keeps up to three notes worth remembering, marked (auto) under Changes. When work reaches it, it's told which older notes may matter. Uses your Background model (Settings > Background model)."
         } else {
             "It keeps only the notes it, you or Ghostex AI save."
         };

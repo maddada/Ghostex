@@ -159,6 +159,7 @@ pub(crate) fn merge_project_update(
     update_object_array_field(&mut next, input, "customCommands");
     update_optional_text_field(&mut next, input, "defaultCommand");
     update_string_array_field(&mut next, input, "deletedDefaultCommandIds");
+    update_string_array_field(&mut next, input, "extraFolders");
     update_object_field(&mut next, input, "gitConfig");
     update_optional_object_field(&mut next, input, "identityIcon");
     if let Some(value) = input.get("isFavorite") {

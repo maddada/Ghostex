@@ -29,7 +29,7 @@ export const GHOSTEX_EXTENSION_PERMISSIONS = [
   'composer.read',
   /** Script extensions: replace or insert the draft. */
   'composer.write',
-  /** Script extensions: one answer from the user's Quick tasks model. */
+  /** Script extensions: one answer from the user's Background model. */
   'ai.quick',
   /** Script extensions: a session's title and last reply, and the `reply.done` / `message.sent` events. */
   'chat.read',

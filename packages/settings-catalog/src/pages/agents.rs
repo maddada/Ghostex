@@ -26,9 +26,6 @@ pub(crate) fn agent_roles() -> Section {
         "Agent roles",
         vec![
             row("defaultPromptAgent", "Default Prompt Agent", "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection."),
-            // CDXC:SessionTitles 2026-12-09 DECISION: User (Q973, "Quick tasks model"): the setting once called Title Generation Agent reads "Quick tasks model" everywhere a person reads it; its keys (`titleGenerationAgent`, `sessionTitleGeneration*`) stay so older apps keep working.
-            row("titleGenerationAgent", "Quick tasks model", "The agent, model and effort Ghostex uses for small background jobs: naming sessions, Generate name, Catch me up and untitled board items. Opens the same model picker as a new chat, with Off to stop them. Hover the info icon to see the exact command Ghostex sends.").options(SESSION_TITLE_GENERATION_AGENT_OPTIONS),
-            row("customTitleCommand", "Custom Title Command", "Run this command with the prompt on stdin. It should print only the answer."),
             row("newSessionAgentScope", "Remember the agent you pick", "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last.").options(NEW_SESSION_AGENT_SCOPE_OPTIONS),
         ],
     )

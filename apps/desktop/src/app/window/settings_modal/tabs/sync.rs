@@ -591,7 +591,7 @@ fn describe(prefix: &str) -> &'static str {
             "Theme, colours, fonts, the chat's look and the glass. The glass picture or video, the interface scale and zoom stay on each computer."
         }
         "agents" => {
-            "The default agent, how new sessions open, the title agent, Accept all, and each agent's default model and effort."
+            "The default agent, how new sessions open, the background model, Accept all, and each agent's default model and effort."
         }
         "agentRoster" => {
             "Which agents are on in Settings > Agents, their names, commands and flags, and their order. An agent this computer doesn't have shows Not installed here, with Install."
@@ -600,7 +600,7 @@ fn describe(prefix: &str) -> &'static str {
             "Your own skills in ~/.agents/skills and the Ghostex skills you installed. Skills over 512 KB stay on each computer."
         }
         "accounts" => {
-            "Your Claude and Codex account list: names, numbers, Use this account and the sidebar pins. Logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login."
+            "Your Claude and Codex account list: names, numbers, Automatically or Manual, and the sidebar pins. Turning an account off and logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login."
         }
         "sounds" => {
             "Completion and copy sounds, attention notifications and the finished-work border."

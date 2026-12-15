@@ -359,6 +359,13 @@ mentions `ghostex-answer:`; older versions show plain links.
 
 ### Build the page from a spec (options and reports)
 
+When the decision is about how something behaves, put it inside a task the
+reader can finish: a working example (an `example` in the spec, or
+`<gx-example>` in your own HTML; see "A working example" below) that does what
+the picked option says, shows the result, and has a way back (Cancel, Undo,
+the kit's Restart). Side-by-side cards with pictures are for how something
+looks. The example `ghostex visual build --example` prints has one of each.
+
 For options compared side by side and for reports, don't write the HTML:
 give Ghostex a short JSON spec and let it build the page. It writes the cards
 with their Pick buttons, the Recommended ribbon, each question right under
@@ -377,7 +384,13 @@ The spec: `title` (the page's name, see Title below), `area` (the eyebrow),
 button's label) and `sections`, in reading order (a status page has no
 sections; see "A status page is short"). Each section can have a `heading`,
 `text` (a string, or a list of paragraphs), a `picture` with a `caption`,
-`bullets` (Markdown links work) and `cards` (`label`, `title`, `text`; a report's status cards).
+`bullets` (Markdown links work), `cards` (`label`, `title`, `text`; a report's status cards)
+and `example`: a working example, with `html` (its markup), `screens` (the
+named states behind its buttons, such as `["Working", "Asked first"]`) and
+`script` (JavaScript as a string, a list of lines, or a `.js` file next to the
+spec), which goes at the end of the page and can use `ghostex.picks` and
+`ghostex.example`. Put the example's question in the same section, so its
+cards sit right under the example.
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -396,6 +409,34 @@ A page with no question is a report (`<gx-page>`, Mark as read). Letters
 (A., B., C.) are added for you. Write the HTML yourself only for what the
 spec can't hold (an interactive tool, a full-window mockup), from the
 skeleton below.
+
+### A working example: picks, screens and Restart
+
+Wrap a working example in `<gx-example screens="Working, Asked first,
+Archived">` (or give a spec section an `example`). The kit draws it on a
+card with a bar under it: the named screens, which open that state when
+pressed, and Restart. The example stays mounted while the reader picks;
+only Restart starts it over. In the page's script:
+
+```js
+ghostex.picks.get("archive");                  // the pick now: a value, a list for `multiple`, or null
+ghostex.picks.on("archive", (value) => draw()); // now and on every change, also when a saved draft comes back
+ghostex.example.onScreen((name) => open(name)); // a Screens button, or `ghostex visual check --screens`
+ghostex.example.onRestart(() => reset());       // the Restart button
+ghostex.example.at("Asked first");             // tell the bar which screen the example is on
+```
+
+A question is named by its `name`, title or tag. Never read the kit's buttons
+(`aria-pressed`) to learn the picks: use `ghostex.picks`. Keep every named
+screen reachable from `onScreen`, and check them all before publishing:
+
+```bash
+ghostex visual check page.html --screens   # every size, then every size again on each named screen
+```
+
+It fails when a screen overflows, or when nothing answered `onScreen` for it.
+Older Ghostex versions have no `ghostex.picks` or `ghostex.example`; check
+they exist before using them if the page may open there.
 
 ### A status page is short
 
@@ -541,6 +582,7 @@ some mistakes it can't fix. Check every page before you publish it:
 
 ```bash
 ghostex visual check page.html   # 360, 600, 900 and 1280px, then 360 and 900px with 130% text
+                                 # (add --screens for a working example's named screens)
 ```
 
 It saves a screenshot of each size and lists, by CSS selector, every box
@@ -581,11 +623,15 @@ Ghostex injects the page's look, so a page that styles itself fights it:
   - Options compared side by side: `<div class="gx-options">` holding one tied
     `<section data-question data-choice>` per option, each also listed as a
     `<gx-choice>` in the question under the row (see Live pages with questions), a
-    `<span class="gx-ribbon">Recommended</span>` on the recommended one,
+    `<span class="gx-ribbon">Recommended</span>` first in the recommended one,
     `<div class="gx-chips"><span class="gx-chip"><b>38</b> files</span></div>`
-    for small facts and
+    for small facts,
+    `<ul class="gx-pc"><li class="gx-pro">One click</li><li class="gx-con">Needs Undo</li></ul>`
+    for an option's trade-offs and
     `<div class="gx-stats"><div class="gx-stat"><small>Time</small><b>28m</b></div></div>`
-    for the numbers each option is judged by.
+    for the numbers each option is judged by (one quiet line in an option).
+  - `<gx-example screens="A, B">` around a working example (see "A working
+    example" above).
   - `<figure class="gx-figure">` with an `<img>` or a `.gx-frame`, and a
     `<figcaption>`.
   - `<gx-tabs>` with one child per tab: `<section data-tab="Before">…`. The
@@ -713,7 +759,10 @@ works.
    older versions use absolute paths. `ghostex show` refuses a page whose
    local images are missing or not images and names them; fix those paths.
    The finished page, images included, can be up to 8 MiB (older versions
-   also cap the HTML file itself at 512 KiB). Every other request must be
+   also cap the HTML file itself at 512 KiB). `ghostex visual check` ends
+   with the page's size, the space left and its largest parts first (each
+   image by its path, inline scripts and styles, what Ghostex adds), so you
+   know what to shrink before `ghostex show` refuses it. Every other request must be
    https. Video and audio never play on their own (on Ghostex newer than
    12.8.0 `autoplay` and a `play()` the reader didn't start are refused), so
    give every `<video>` and `<audio>` `controls`.

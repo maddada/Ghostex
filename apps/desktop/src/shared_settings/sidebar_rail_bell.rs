@@ -122,6 +122,21 @@ pub fn migrate_sidebar_rail_devices_once() {
     );
 }
 
+/// Pins Remote screen on `sidebarRailPins` in an existing settings file, once, when the button
+/// arrived (CDXC:RemoteScreen 2026-12-14 in gx-core `sidebar_rail.rs`). Its own marker,
+/// `sidebar-rail-remote-screen-pinned`.
+pub fn migrate_sidebar_rail_remote_screen_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths().sidebar_rail_remote_screen_marker_file(),
+        ghostex_settings_catalog::pin_remote_screen_on_saved_rail_pins,
+        (
+            "saved rail pins, remote screen pinned",
+            "no saved rail pins without remote screen",
+        ),
+        "pin Remote screen on the rail",
+    );
+}
+
 /// Runs `edit` over the settings file once, behind `marker`, writing the file when it changed
 /// something; `notes` are the marker's text when it did and when it did not, `what` the error's.
 fn edit_rail_pins_once(

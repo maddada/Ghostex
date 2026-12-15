@@ -6,6 +6,7 @@ pub(crate) mod actions;
 pub(crate) mod agents;
 pub(crate) mod autopilot;
 mod autopilot_log;
+pub(crate) mod background_model;
 pub(crate) mod beads;
 mod boosts;
 pub(crate) mod browser_profiles;
@@ -73,6 +74,9 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Sync => sync::sync_tab_view(store, cx),
         SettingsTabId::Projects => projects::projects_tab_view(store, window, cx),
         SettingsTabId::Agents => agents::agents_tab_view(store, window, cx),
+        SettingsTabId::BackgroundModel => {
+            background_model::background_model_tab_view(store, window, cx)
+        }
         SettingsTabId::Actions => actions::actions_tab_view(store, window, cx),
         SettingsTabId::About => about::about_tab_view(store, cx),
         SettingsTabId::Debugging => debugging::debugging_tab_view(store, cx),

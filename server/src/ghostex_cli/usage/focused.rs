@@ -688,7 +688,7 @@ pub fn visuals_usage() -> String {
 Usage:
   gx visual --help
   gx visual check <file.json|-> [--width N] [--light] [--out file.png]
-  gx visual check <page.html> [--width N] [--text-scale P] [--light] [--out file.png]
+  gx visual check <page.html> [--width N] [--text-scale P] [--light] [--screens] [--out file.png]
   gx visual build <spec.json> [--out page.html]
   gx visual build --example
   gx visual export <file.html|page id|page URL> [--out file.html] [--json]

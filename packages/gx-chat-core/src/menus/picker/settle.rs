@@ -282,8 +282,8 @@ fn settle_fork_bring_back(
 }
 
 /// Puts a model and effort choice into the durable outbox, unless it would change nothing: the
-/// model menu's pick when it carries a reasoning level. While a failed change holds messages, every
-/// pick goes in ([`crate::menus::picker::hold_card::messages_held`]).
+/// model menu's pick when it carries a reasoning level. While a change has failed, every
+/// pick goes in ([`crate::menus::picker::hold_card::model_change_failed`]).
 pub(crate) fn queue_model_selection(
     state: &mut ChatState,
     selection: ModelPickerSelection,
@@ -311,7 +311,7 @@ pub(crate) fn queue_model_selection(
                 .find(|model| model.value == selection.model)
         })
         .is_some_and(|model| model.efforts.is_empty());
-    if !crate::menus::picker::hold_card::messages_held(state)
+    if !crate::menus::picker::hold_card::model_change_failed(state)
         && model_selection_unchanged(
             &selection,
             state.pickers.desired_selection(),

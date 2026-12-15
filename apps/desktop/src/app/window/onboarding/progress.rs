@@ -59,7 +59,10 @@ impl SetupProgress {
             .position(|id| Some(id) == signing_in.as_ref());
         self.sign_in_index = current.unwrap_or(0);
         if !matches!(self.screen, Screen::Welcome | Screen::Look | Screen::Pick)
-            && (self.picked.iter().all(|id| self.skipped.contains(id))
+            // Set up agents later can leave every picked agent out; past Setting your agents
+            // up that is a real place to resume.
+            && ((self.screen == Screen::SettingUp
+                && self.picked.iter().all(|id| self.skipped.contains(id)))
                 || self.picked.first() != default.as_ref()
                 || (self.screen == Screen::SettingUp
                     && (!seen.contains(&self.setup_agent)

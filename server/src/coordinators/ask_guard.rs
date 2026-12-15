@@ -19,6 +19,14 @@ use super::work::{parse_answers, WorkAsk, WorkItem};
 /// user has enough detail to decide without opening the chat or hunting for context.
 pub const MIN_DETAIL_CHARS: usize = 120;
 
+/// Maximum visible prose length (outside fenced code blocks) for an Inbox ping card before it
+/// belongs on a Live page instead (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1583).
+pub const MAX_ASK_PROSE_CHARS: usize = 700;
+
+/// Maximum visible characters in a single unbroken non-fenced paragraph without line breaks before
+/// the agent must split into short paragraphs/bullets or publish a Live page.
+pub const MAX_UNBROKEN_PARAGRAPH_CHARS: usize = 360;
+
 /// Exact normalized-word phrases (outside quotes/backticks) that point the user at a Live page or
 /// Ghostex form instead of asking directly.
 const DIRECT_POINTER_PHRASES: &[&str] = &[
@@ -183,6 +191,130 @@ fn pointer_phrase(text: &str) -> Option<String> {
     find_lead_target(&words, EXPLICIT_SURFACE_LEADS, EXPLICIT_SURFACE_TARGETS)
 }
 
+/// Explicit Ghostex Live page or Ghostex form pointer phrases (`"on the live page"`,
+/// `"the live page above"`, `"in the ghostex form"`, `"pick on the ... live page"`), excluding
+/// generic `"on the page"` / `"fill out the form"` so standalone `needs-you add` to-dos pointing at
+/// external websites are never falsely refused.
+const EXPLICIT_DIRECT_POINTER_PHRASES: &[&str] = &[
+    "on the live page",
+    "in the live page",
+    "see the live page",
+    "open the live page",
+    "check the live page",
+    "answer the live page",
+    "review the live page",
+    "use the live page",
+    "on the ghostex form",
+    "in the ghostex form",
+    "see the ghostex form",
+    "open the ghostex form",
+    "answer the ghostex form",
+    "fill out the ghostex form",
+    "fill in the ghostex form",
+    "on the question form",
+    "in the question form",
+    "on the questions form",
+    "in the questions form",
+    "see the question form",
+    "see the questions form",
+    "the live page above",
+    "the live page in chat",
+];
+
+fn explicit_live_page_pointer_phrase(text: &str) -> Option<String> {
+    let words = normalized_words(text);
+    if words.is_empty() {
+        return None;
+    }
+    let joined = format!(" {} ", words.join(" "));
+    if let Some(phrase) = EXPLICIT_DIRECT_POINTER_PHRASES
+        .iter()
+        .find(|phrase| joined.contains(&format!(" {phrase} ")))
+    {
+        return Some((*phrase).to_string());
+    }
+    if let Some(matched) = find_lead_target(&words, POINTER_VERB_LEADS, EXPLICIT_SURFACE_TARGETS) {
+        return Some(matched);
+    }
+    find_lead_target(&words, EXPLICIT_SURFACE_LEADS, EXPLICIT_SURFACE_TARGETS)
+}
+
+/// First `/visual/<16..64 hex>` Live page link found outside fenced code blocks in `text`,
+/// returning the full URL when an `http://` or `https://` scheme precedes it, else `/visual/<id>`.
+fn visual_page_url_in(text: &str) -> Option<String> {
+    let mut fenced = false;
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let lower = raw_line.to_ascii_lowercase();
+        let mut search = 0;
+        while let Some(rel) = lower[search..].find("/visual/") {
+            let at = search + rel;
+            let id_start = at + "/visual/".len();
+            let id_len = raw_line.as_bytes()[id_start..]
+                .iter()
+                .take_while(|b| b.is_ascii_hexdigit())
+                .count();
+            let id_end = id_start + id_len;
+            let right_ok = raw_line
+                .as_bytes()
+                .get(id_end)
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-'));
+            if (16..=64).contains(&id_len) && right_ok {
+                // Walk backward to include any `http://` or `https://` scheme + host prefix.
+                let prefix = &raw_line[..at];
+                let url_start = prefix
+                    .rfind(|c: char| {
+                        c.is_whitespace() || matches!(c, '(' | '[' | '<' | '"' | '\'' | '`')
+                    })
+                    .map_or(0, |idx| idx + 1);
+                let candidate = &raw_line[url_start..id_end];
+                let candidate_lower = candidate.to_ascii_lowercase();
+                if candidate_lower.starts_with("http://") || candidate_lower.starts_with("https://")
+                {
+                    return Some(candidate.to_string());
+                }
+                return Some(raw_line[at..id_end].to_string());
+            }
+            search = id_start;
+        }
+    }
+    None
+}
+
+/// Refuses a `needs-you add` ping (including worker threads) that points at a Ghostex Live page
+/// or embeds a `/visual/<id>` Live page URL instead of collecting the user's answer inside the
+/// Live page itself.
+///
+/// CDXC:Coordinators 2026-12-15 DECISION:
+/// User, on G6vgz.Q1609 (worker G0tz2 published Live page 06defb12... with a question and also ran
+/// `needs-you add --holds` linking the raw `/visual/` URL and asking what to do outside the page):
+/// "it's linking me the live page as a link then asaking me what to do about it outside the live
+/// page.. and not even using the live page link button that it can have in the flaoting card...".
+/// Put questions and choices inside the Live page's `<gx-questions>` block; never add a separate
+/// Inbox ping pointing at or linking a Live page.
+pub fn live_page_pointer_refusal(title: &str, detail: &str) -> Option<String> {
+    if let Some(phrase) = explicit_live_page_pointer_phrase(title)
+        .or_else(|| explicit_live_page_pointer_phrase(detail))
+    {
+        return Some(format!(
+            "Do not ask a question that points at a Live page or form (matched \"{phrase}\"). Put the question and its clickable choices inside the Live page itself (`<gx-questions>`); a Live page or form already goes to the user's Inbox and collects the answer directly, so remove this separate ask."
+        ));
+    }
+    if let Some(url) = visual_page_url_in(title).or_else(|| visual_page_url_in(detail)) {
+        return Some(format!(
+            "Do not ask a separate Inbox question that links to a Live page (found \"{url}\"). Put the question and its clickable choices inside that Live page (`<gx-questions>`); the Live page already lands in the user's Inbox and routes the user's answer back directly, so never ask about it outside the page."
+        ));
+    }
+    None
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct InternalRef {
     token: String,
@@ -343,6 +475,135 @@ fn collapsed_char_count(text: &str) -> usize {
         .count()
 }
 
+/// Visible prose length of one non-fenced line: replaces `[label](url)` Markdown links with
+/// `label` and caps bare URLs (`http://`, `https://`, `file://`) at 24 characters so long URLs
+/// never trigger false length refusals.
+fn visible_prose_chars(line: &str) -> usize {
+    let mut plain = String::with_capacity(line.len());
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            if let Some(close_bracket) = line[i + 1..].find(']') {
+                let label_end = i + 1 + close_bracket;
+                if bytes.get(label_end + 1) == Some(&b'(') {
+                    if let Some(close_paren) = line[label_end + 2..].find(')') {
+                        plain.push_str(&line[i + 1..label_end]);
+                        i = label_end + 2 + close_paren + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        plain.push(ch);
+        i += ch.len_utf8();
+    }
+    let mut total = 0usize;
+    let mut first = true;
+    for token in plain.split_whitespace() {
+        if !first {
+            total += 1;
+        }
+        first = false;
+        let trimmed = token.trim_matches(|c: char| "<>\"'()[].,;:!?".contains(c));
+        if trimmed.starts_with("https://")
+            || trimmed.starts_with("http://")
+            || trimmed.starts_with("file://")
+        {
+            total += token.chars().count().min(24);
+        } else {
+            total += token.chars().count();
+        }
+    }
+    total
+}
+
+fn is_structured_line(trimmed: &str) -> bool {
+    if trimmed.starts_with('#')
+        || trimmed.starts_with('>')
+        || trimmed.starts_with('|')
+        || trimmed.starts_with("- ")
+        || trimmed.starts_with("* ")
+        || trimmed.starts_with("+ ")
+        || trimmed == "---"
+        || trimmed == "***"
+    {
+        return true;
+    }
+    let digits = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+    digits > 0
+        && trimmed
+            .as_bytes()
+            .get(digits)
+            .is_some_and(|b| matches!(b, b'.' | b')'))
+        && trimmed.as_bytes().get(digits + 1) == Some(&b' ')
+}
+
+/// Refuses dense walls of text with no line breaks or long prose explanations on an Inbox ping
+/// card, directing the agent to format short bullets/paragraphs or publish a Live page instead.
+/// Fenced code blocks (` ``` ` / `~~~`) are excluded so paste-ready snippets still pass.
+///
+/// CDXC:Coordinators 2026-12-15 DECISION:
+/// User, on G6vgz.Q1583 (a 1,476-character single-line explanation stuffed into a ping card):
+/// "1 issue i noticed is i'm getting very long text with no new lines!! this isn't nice man just
+/// make it give me live page instead of this when it's this long of an explanatino".
+/// Enforced uniformly for `item ask`, `needs-you add` (including worker threads), and ```questions
+/// forms.
+pub fn detail_readability_refusal(detail: &str, detail_field: &str) -> Option<String> {
+    let mut fenced = false;
+    let mut total_prose = 0usize;
+    let mut max_block = 0usize;
+    let mut current_para = 0usize;
+
+    for raw_line in detail.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            current_para = 0;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if trimmed.is_empty() {
+            current_para = 0;
+            continue;
+        }
+        let line_len = visible_prose_chars(trimmed);
+        if total_prose > 0 && line_len > 0 {
+            total_prose += 1;
+        }
+        total_prose += line_len;
+        if line_len > max_block {
+            max_block = line_len;
+        }
+        if is_structured_line(trimmed) {
+            current_para = 0;
+        } else {
+            if current_para > 0 {
+                current_para += 1;
+            }
+            current_para += line_len;
+            if current_para > max_block {
+                max_block = current_para;
+            }
+        }
+    }
+
+    if total_prose > MAX_ASK_PROSE_CHARS {
+        return Some(format!(
+            "Description is too long for an Inbox ping card ({total_prose} characters of prose; max is {MAX_ASK_PROSE_CHARS}). Long explanations, plans, or multi-part trade-offs belong on a Live page (`ghostex visual guide` + `ghostex show`) with structured sections and clickable choices instead of a dense ping card, or trim {detail_field} to a brief scannable summary."
+        ));
+    }
+    if max_block > MAX_UNBROKEN_PARAGRAPH_CHARS {
+        return Some(format!(
+            "Description has a {max_block}-character unbroken block with no line breaks (max {MAX_UNBROKEN_PARAGRAPH_CHARS} per paragraph). Break {detail_field} into short paragraphs separated by blank lines or bullet points (`- ...`), or publish a Live page (`ghostex visual guide` + `ghostex show`) when the explanation is long."
+        ));
+    }
+    None
+}
+
 fn check_question(
     title: &str,
     detail: &str,
@@ -352,7 +613,11 @@ fn check_question(
     let mut problems = Vec::new();
     if let Some(phrase) = pointer_phrase(title).or_else(|| pointer_phrase(detail)) {
         problems.push(format!(
-            "Do not ask a question that points at a Live page or form (matched \"{phrase}\"). A Live page or form asks its own questions; remove this ask and let the page or form collect the answer directly."
+            "Do not ask a question that points at a Live page or form (matched \"{phrase}\"). Put the question and its clickable choices inside the Live page itself (`<gx-questions>`); a Live page or form already goes to the user's Inbox and collects the answer directly, so remove this separate ask."
+        ));
+    } else if let Some(url) = visual_page_url_in(title).or_else(|| visual_page_url_in(detail)) {
+        problems.push(format!(
+            "Do not ask a separate Inbox question that links to a Live page (found \"{url}\"). Put the question and its clickable choices inside that Live page (`<gx-questions>`); the Live page already lands in the user's Inbox and routes the user's answer back directly, so never ask about it outside the page."
         ));
     }
     let refs = internal_refs_in_title(title, items);
@@ -384,6 +649,8 @@ fn check_question(
         problems.push(format!(
             "Description is too short ({detail_len} characters; minimum is {MIN_DETAIL_CHARS}) for the user to decide without extra context. Expand {detail_field} to cover what it is in plain words, what each answer does, what you recommend and why, any risks, and links."
         ));
+    } else if let Some(refusal) = detail_readability_refusal(detail, detail_field) {
+        problems.push(refusal);
     }
     match problems.len() {
         0 => None,

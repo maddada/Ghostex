@@ -66,6 +66,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionTitleGenerationModel", J::Str("")),
     ("sessionTitleGenerationEffort", J::Str("")),
     ("customSessionTitleGenerationCommand", J::Str("")),
+    ("backgroundModelAutoNameSessions", J::Bool(true)),
+    ("backgroundModelNameBoardItems", J::Bool(true)),
+    ("backgroundModelGbotMemory", J::Bool(true)),
+    ("backgroundModelCommitMessages", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in
@@ -333,6 +337,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("globalDocsDirectory", J::Str("")),
     // Empty keeps Add Project opening at the home folder, as before the setting existed.
     ("defaultProjectsFolder", J::Str("")),
+    // Empty keeps No project chats starting in the home folder, as before the setting existed.
+    ("noProjectChatsFolder", J::Str("")),
     // CDXC:Git 2026-05-15-14:33:
     // Project-header git stats should hide the changed-file count by default and
     // show only added/removed line counts. Users can opt back into the file

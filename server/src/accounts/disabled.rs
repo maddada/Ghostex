@@ -35,6 +35,15 @@ impl Refusal {
         }
     }
 
+    /// The card shown on a session whose account is set to Manual (rigid): it stays on the
+    /// account (`SavedAccount::keeps_its_sessions`).
+    fn stays_put(self) -> &'static str {
+        match self {
+            Self::Organization => "This account's organization disabled Claude subscription access. It is set to Manual (rigid), so this chat stays on it. Switch this chat's account to continue.",
+            Self::Plan => "This account's Claude plan can't be used (a payment is past due or the plan ended). It is set to Manual (rigid), so this chat stays on it. Renew the plan or switch this chat's account.",
+        }
+    }
+
     /// The card shown when no other account can take the session over.
     fn no_replacement(self) -> &'static str {
         match self {
@@ -222,10 +231,10 @@ fn clear_if_working(
     let Some(account) = fresh.accounts.iter_mut().find(|a| a.id == id) else {
         return Ok(());
     };
-    if account.disabled.take().is_none() {
+    let Some(disabled) = account.disabled.take() else {
         return Ok(());
-    }
-    account.eligible = true;
+    };
+    account.eligible = disabled.was_eligible.unwrap_or(true);
     let name = account.name.clone();
     store::write(db, &fresh)?;
     log(
@@ -279,10 +288,12 @@ fn mark(
     if account.disabled.is_some() {
         return Ok(false);
     }
+    let was_eligible = account.eligible;
     account.eligible = false;
     account.disabled = Some(DisabledAccount {
         reason: refusal.reason().into(),
         at: Utc::now().to_rfc3339(),
+        was_eligible: Some(was_eligible),
     });
     let name = account.name.clone();
     store::write(db, registry)?;
@@ -306,6 +317,13 @@ fn log(state: &AppState, level: LogLevel, event: &str, details: Value) {
         error: None,
         details: Some(details),
     });
+}
+
+/// The session's account `current` is set to Manual (rigid), so it is never replaced.
+fn keeps_its_sessions(registry: &Registry, current: Option<&str>) -> bool {
+    current
+        .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
+        .is_some_and(SavedAccount::keeps_its_sessions)
 }
 
 /// The account a session on a disabled login moves to: the same ranking a usage-limit switch uses, over accounts set to Automatic with usage left.
@@ -392,6 +410,10 @@ pub(crate) fn recover(
             "reason": reason, "updatedAt": Utc::now().to_rfc3339()
         })
     };
+    if keeps_its_sessions(&registry, current.as_deref()) {
+        super::recovery::save(state, repo, &session, attention(refusal.stays_put()))?;
+        return Ok(true);
+    }
     let workspace_pool = super::workspace_pool::session_pool(db, project, &session, provider);
     let Some(target) = replacement(
         &registry,
@@ -492,6 +514,12 @@ fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, Do
     let mut registry = store::read(&db)?;
     if let Some(id) = current.as_deref() {
         mark(state, &db, &mut registry, id, refusal)?;
+    }
+    if keeps_its_sessions(&registry, current.as_deref()) {
+        return Err(DomainStateError::bad_request(format!(
+            "{} The message was not sent.",
+            refusal.stays_put()
+        )));
     }
     let workspace_pool =
         super::workspace_pool::session_pool(&db, &project, &session, Provider::Claude);

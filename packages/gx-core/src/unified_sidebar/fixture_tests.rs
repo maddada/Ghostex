@@ -142,6 +142,7 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             summary: GroupSummary::default(),
             collapsed: false,
             hover_actions_expanded: false,
+            folders_expanded: false,
             sections: Vec::new(),
             sessions: sessions
                 .iter()

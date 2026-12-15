@@ -202,11 +202,25 @@ async fn catch_up(state: &AppState, body: &Value) -> Result<Value, DomainStateEr
     })?;
 
     let settings = read_settings(&state.paths);
-    let (agent, command) = summary_agent(&settings, &session)?;
+    let resolved = crate::server::title_generation::resolve_background_model_for_state(
+        state, &settings, &session,
+    )
+    .map_err(|message| {
+        if crate::server::title_generation::quick_tasks_off(&settings) {
+            failure("quickTasksOff", message)
+        } else {
+            failure(
+                "agentUnavailable",
+                format!("{message} Set it under Settings > Background model."),
+            )
+        }
+    })?;
+    let agent = resolved.agent;
+    let command = resolved.command;
     // The job names its own account (the session's, else the default); see `one_shot_command` in accounts/launch.rs.
     let account_command =
         crate::accounts::launch::one_shot_command(state, &agent, &command, Some(&session));
-    let pick = crate::server::title_generation::title_model_pick_from_settings(&settings, &agent);
+    let pick = resolved.pick;
     let stdin_command = stdin_title_generation_command(&agent, &account_command, &pick);
     let budget = if stdin_command.is_some() {
         STDIN_BUDGET_CHARS
@@ -315,7 +329,7 @@ pub(crate) fn summary_agent(
     let command = read_title_generation_command(&runtime, &agent).map_err(|message| {
         failure(
             "agentUnavailable",
-            format!("{message} Set it under Settings > Agents > Quick tasks model."),
+            format!("{message} Set it under Settings > Background model."),
         )
     })?;
     Ok(crate::server::title_generation::without_agy_title_command(
@@ -330,7 +344,7 @@ pub(crate) fn agent_label(agent: &str) -> String {
         "grok" => "Grok Build",
         "pi" => "Pi Agent",
         "empryo" => "Empryo",
-        "custom" => "Your custom summary command",
+        "custom" => "Custom background command",
         other => other,
     }
     .to_string()
@@ -504,10 +518,19 @@ pub(crate) async fn run_agent(
     let missing = || {
         failure(
             "agentUnavailable",
-            format!("{feature} uses {label} (`{binary}`), which isn't installed on this computer. Install it, or pick another Quick tasks model in Settings > Agents."),
+            format!("{feature} uses {label} (`{binary}`), which isn't installed on this computer. Install it, or pick another Background model in Settings > Background model."),
         )
     };
-    let mut process = child.spawn().map_err(|_| missing())?;
+    let mut process = child.spawn().map_err(|_| {
+        let err = missing();
+        crate::server::title_generation::record_background_model_error(
+            &state.paths,
+            feature,
+            label,
+            &err.message,
+        );
+        err
+    })?;
     if let (Some(prompt), Some(mut pipe)) = (stdin, process.stdin.take()) {
         // A CLI that exits before reading its prompt closes the pipe; its exit status says why.
         let _ = pipe.write_all(prompt.as_bytes()).await;
@@ -516,16 +539,37 @@ pub(crate) async fn run_agent(
     let output = tokio::time::timeout(GENERATION_TIMEOUT, process.wait_with_output())
         .await
         .map_err(|_| {
-            failure(
+            let err = failure(
                 "timeout",
                 format!(
                     "{label} took longer than {} seconds. Try again.",
                     GENERATION_TIMEOUT.as_secs()
                 ),
-            )
+            );
+            crate::server::title_generation::record_background_model_error(
+                &state.paths,
+                feature,
+                label,
+                &err.message,
+            );
+            err
         })?
-        .map_err(|error| failure("failed", format!("{label} could not run: {error}")))?;
+        .map_err(|error| {
+            let err = failure("failed", format!("{label} could not run: {error}"));
+            crate::server::title_generation::record_background_model_error(
+                &state.paths,
+                feature,
+                label,
+                &err.message,
+            );
+            err
+        })?;
     if output.status.success() {
+        crate::server::title_generation::record_background_model_success(
+            &state.paths,
+            feature,
+            label,
+        );
         // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
         return Ok(crate::platform::shell::extract_interactive_command_stdout(
             &String::from_utf8_lossy(&output.stdout),
@@ -544,7 +588,14 @@ pub(crate) async fn run_agent(
     .any(|needle| lowered.contains(needle))
         && lowered.contains(&binary.to_lowercase())
     {
-        return Err(missing());
+        let err = missing();
+        crate::server::title_generation::record_background_model_error(
+            &state.paths,
+            feature,
+            label,
+            &err.message,
+        );
+        return Err(err);
     }
     let reason = stderr
         .lines()
@@ -553,10 +604,17 @@ pub(crate) async fn run_agent(
         .next_back()
         .map(|line| line.chars().take(200).collect::<String>())
         .unwrap_or_else(|| format!("exit code {:?}", output.status.code()));
-    Err(failure(
+    let err = failure(
         "agentUnavailable",
-        format!("{label} couldn't write the summary: {reason}"),
-    ))
+        format!("{label} couldn't finish {feature}: {reason}"),
+    );
+    crate::server::title_generation::record_background_model_error(
+        &state.paths,
+        feature,
+        label,
+        &err.message,
+    );
+    Err(err)
 }
 
 /// The agent's answer without a wrapping code fence or stray whitespace.

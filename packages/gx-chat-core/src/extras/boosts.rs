@@ -786,6 +786,16 @@ fn apply_answer(state: &mut ChatState, result: &Value) {
     boosts.hint_seen = Some(result.get("hintSeen") == Some(&Value::Bool(true)));
 }
 
+/// Whether a refused Boosts read means the gxserver has no Boosts at all: it does not know
+/// `/api/boosts` (`notFound`) or does not offer it to another computer (`forbidden`). Anything
+/// else (the link not up yet, a timeout, a restart, an expired sign-in) is worth asking again.
+///
+/// CDXC:Boosts 2026-12-15 WHY:
+/// User: "I'm trying to do * then write live page ... but nothing happens" in a chat whose session runs on another computer. Every failed first read used to mark the chat as talking to a gxserver without Boosts, for as long as the chat stayed open; a chat on a connected computer often starts before its link answers, so its Boost pill and `*` picker never came. Only a refusal that names the endpoint as missing ends the reads now; after any other failure typing `*` (or opening the Boost menu) asks again.
+fn gxserver_has_no_boosts(code: Option<&str>) -> bool {
+    matches!(code, Some("notFound" | "forbidden"))
+}
+
 /// An answer to a Boosts call, or `None` when it was not one.
 pub fn settle_rpc(
     state: &mut ChatState,
@@ -810,9 +820,9 @@ pub fn settle_rpc(
                 }]);
             }
         }
-        // Save as Boost says why it could not; a read that fails (an older gxserver has no
-        // `/api/boosts`) leaves the chat without Boosts, quietly.
-        RpcOutcome::Err { message, .. } => {
+        // Save as Boost says why it could not; a read the gxserver refuses as unknown (an older
+        // one has no `/api/boosts`) leaves the chat without Boosts, quietly.
+        RpcOutcome::Err { code, message, .. } => {
             if state.extras.boosts.saving.take().is_some() {
                 return Some(vec![Effect::Toast {
                     level: "error".to_string(),
@@ -822,7 +832,7 @@ pub fn settle_rpc(
                     ),
                 }]);
             }
-            if state.extras.boosts.hint_seen.is_none() {
+            if state.extras.boosts.hint_seen.is_none() && gxserver_has_no_boosts(code.as_deref()) {
                 state.extras.boosts.unsupported = true;
             }
         }

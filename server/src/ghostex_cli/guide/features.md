@@ -865,7 +865,8 @@ Settings > Extensions.
 The rail is a narrow column of icons at the window's left edge, left of the
 sidebar. It stays when you hide the sidebar. By default it holds Search,
 Ghostex AI, Agents Hub, All Automations, Hermes, Autopilot, Claude and Grok Bot
-(each only while its feature is on), then ⋯. **Autopilot** (the plane) shows
+(each only while its feature is on), Remote screen (while another computer is
+saved), then ⋯. **Autopilot** (the plane) shows
 while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
@@ -1272,6 +1273,23 @@ history, groups, board and settings stay. Each computer keeps its own name for
 a project, and the Unified sidebar shows the repository's name instead. A
 worktree is renamed with Rename Worktree, which also renames its folder and
 branch.
+A project can cover several folders: its main folder, where its chats start,
+and extra folders beside it (another repo the work also touches, a shared
+library). Open the project's right-click menu and choose Folders › Add Folder…
+to add one; Folders › lists every folder, where each extra folder has Make Main
+Folder, Open Folder, Copy Path and Remove from Project (the folder on disk
+stays). A project with extra folders shows a folder count chip after its name;
+click it to show the folder rows under the header (right-click a row for its
+menu) and click it again to hide them. Claude and Codex get each extra folder
+as `--add-dir` (Gemini as `--include-directories`) and other agents can reach
+them by their paths; chats that are running keep the folders they started with
+until they restart. Changes and Commit cover the repos in every folder, and
+Quick Access's Files search finds files in them. A worktree chat works in the
+main folder only and still gets the extra folders as they are. Extra folders
+are per computer, and the phone shows them and can make one the main folder or
+remove it. From the command line: `ghostex project-folder add|remove|main
+<folder> --project-id <id>` (`add` on this computer only), and `ghostex
+projects` lists each project's extra folders.
 To move or rename a project's folder on disk, run `ghostex move-project-folder`
 with `--project-id`, `--path` or `--name` and the new full path (on the same
 drive). Ghostex moves the folder and everything it keeps about it: the project,
@@ -1468,8 +1486,9 @@ Delete moves its projects and Spaces to Personal. From the command line:
 `ghostex workspace delete <workspace>` (a workspace or project can be named by
 its name or id; a project also by its folder).
 Spaces group projects or groups together; they are not saved filters, and a
-filter cannot be saved as a Space. Spaces starts off on new installs. Existing
-profiles keep their previous setting. Turn it on in Settings > Sidebar. The
+filter cannot be saved as a Space. Spaces starts off on new installs, and
+resetting the setting turns it off. Existing profiles keep their previous
+setting. Turn it on in Settings > Sidebar. The
 Active projects star and Space tint controls appear below it. Choose what
 switching Spaces does in Settings > Sessions > Spaces. While Spaces is off,
 the sidebar has no Space row or Space menus, the Space settings are
@@ -1814,13 +1833,13 @@ where they are while you open, change and close views.
   `resumeSessionsAfterRestart`, `claudeIdleCompactAbove`.
 - A red dot on a session can also mean a model, effort or mode change you picked in the
   chat could not be applied: the agent refused it, or it kept failing for 30
-  seconds. Messages you send after picking it wait instead of reaching the agent
-  on the wrong model. Hover the session to read why, then pick a model again in
-  the chat's model menu (the same one, or another); once it applies, the dot
-  clears and the waiting messages are sent. Once Ghostex has stopped retrying the change,
-  the session's chat also shows a row in the list above the chat box with how many
-  messages wait; click it for which change failed and the agent's diagnostic,
-  including the model and thinking level you picked. Pick model opens the model menu.
+  seconds. Messages you send after it still go to the agent, on the model it runs
+  now. Hover the session to read why, then pick a model again in the chat's model
+  menu (the same one, or another) to try the change again; once it applies, the
+  dot clears. Once Ghostex has stopped retrying the change, the session's chat
+  also shows a "Model change failed" row in the list above the chat box; click it
+  for the agent's diagnostic, including the model and thinking level you picked.
+  Pick model opens the model menu.
 - A red dot on a working session can also mean it is not moving: it has shown
   no new output (no new chat row and no change on its screen) for 8 minutes, so
   it may be stuck on a hung command. Hovering it says "Not moving", Ghostex adds
@@ -2003,30 +2022,35 @@ Manual Generate Name and `/rename` in chat remain available for Claude and Codex
 In the Rename dialog, a name of up to 70 characters renames directly. Paste
 longer text, or leave the box empty, and Generate name turns that text (or,
 when empty, the session's recent prompts) into a short name in the box, which
-you can still edit before pressing Rename. It uses the Quick tasks model
+you can still edit before pressing Rename. It uses the Background model
 (`sessionTitleGenerationAgent`); the dialog's "Set it in settings" link opens it.
-Antigravity is not offered as the Quick tasks model (titles and Catch Me Up),
+Antigravity is not offered as the Background model,
 since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
-The Quick tasks model (once called Title Generation Agent) is the small
-model Ghostex uses for its quick background jobs. It sits in the Agent roles
-card at the top of Settings > Agents, and opens the same model picker as a new
-chat: pick any agent that can name sessions (Claude, Codex, Grok
-Build, Pi, Empryo), any of its models and any effort, Off, or Custom command
-while Power User Flags show. Titles, Generate Name, Catch Me Up and untitled
-board items then run on that model and effort; with no model picked each agent
-uses a quick default (Haiku 5.5 low, GPT 6 Luna low). Untitled board items get
-a task-style name ("Fix login timeout"), not a chat title. A saved Cursor pick uses Claude.
-Empryo always uses its own default model. Picking a big model (Opus,
-Fable, a Pro or Sol model) or a high effort shows a hint under the row, since
-Catch Me Up can read about 10,000 tokens a click. Off stops all of them:
-sessions keep the names their agents give them (Pi and unnamed Claude or Codex
-sessions keep their placeholder name), and Generate name, Catch Me Up and an
-untitled board item say quick tasks are off. If the agent picked is switched
-off in Settings > Agents, the row reads "Unavailable (<agent>)" with a hint;
-switch the agent back on or pick another one. Settings (`off` turns it off):
+The Background model (formerly Quick tasks model / Title Generation Agent) is the small,
+fast model Ghostex uses for automatic and on-demand background jobs. It has its own
+Settings > Background model page (under Agents, visible on every Experience level, and
+on the phone app) with a Mode switcher (Auto, Pick model, Off) and a separate model picker
+matching a new chat: pick any supported agent (Claude, Codex, Grok Build, Pi, Empryo), any
+of its models and any effort, or turn on Custom background command under Power User Flags. Session & coordinator naming,
+Generate Name, Git commit messages, Catch Me Up, untitled board items, GBot memory
+reflection and script extensions (`ctx.ai.quick`) run on that model and effort; with no
+model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Untitled
+board items get a task-style name ("Fix login timeout"), not a chat title. A saved Cursor
+pick uses Claude. Empryo always uses its own default model. Picking a big model (Opus,
+Fable, a Pro or Sol model) or a high effort shows a hint under the row, since Catch Me Up
+reads up to ~10,000 tokens a click and GBot memory reflection runs automatically.
+If the chosen agent is switched off or not installed on a computer, Ghostex automatically
+falls back to the next enabled and installed supported agent so background jobs keep
+working across machines. Use the Test button to verify the model right away, check the
+quiet daily activity line under the row for run count and any recent error, or toggle
+individual jobs (Auto-name sessions & coordinators, Name untitled board items, GBot
+memory reflection, Git commit messages) without turning off on-demand Generate name or
+Catch Me Up. Picking Off stops everything at once. Settings:
 `sessionTitleGenerationAgent`, `sessionTitleGenerationModel`,
-`sessionTitleGenerationEffort`.
+`sessionTitleGenerationEffort`, `customSessionTitleGenerationCommand`,
+`backgroundModelAutoNameSessions`, `backgroundModelNameBoardItems`,
+`backgroundModelGbotMemory`, `backgroundModelCommitMessages`.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
 A renamed agent session shows its new name right away, on the computer and the
 phone, while the agent saves it. If the agent has not taken the name within 8
@@ -4431,8 +4455,14 @@ offers **Add another** and **Done**. Every task
 (adding an account, a sign-in, an account's details) takes the whole page, with
 **Back to accounts** above it. **Manage** on an account opens its details: its
 usage bars and reset times, **Edit name & badge**, **Use this account** (Automatically: Ghostex may start sessions on
-it and move sessions to it at a limit; Only when I pick it: automatic switching
-skips it; Paused) and Show usage in the sidebar. **Edit name & badge** opens
+it and move sessions to it at a limit; Manual (flexible): Ghostex never picks it
+by itself, but a chat on it moves to an Automatically account at a limit or when
+its login stops working; Manual (rigid): Ghostex never picks it by itself either,
+and a chat on it stays on it: at a limit it waits for the reset and says so, and
+when its login stops working the chat shows a card instead of moving. A
+coordinator on a Manual (rigid) account starts its workers of the same agent on
+that account, unless it names another account; workers on a different agent pick
+as usual. Paused) and Show usage in the sidebar. **Edit name & badge** opens
 both fields under the header with the name selected. The session badge shows
 up to two letters or numbers on session icons. Choose **Done** to close the
 fields. To change the order, open **Advanced**, choose another login for the
@@ -4468,14 +4498,15 @@ in Settings > Accounts and press **Don't use there** on that computer under
 CLIProxyAPI hub, the pop-up shows no computers bar, since you sign in once in
 the hub for every computer.
 Choose **Paused** under **Use this account** to hide the account from the
-sidebar immediately. Ghostex keeps the login in Settings, stops checking usage
+sidebar immediately. Paused applies to this computer only; Settings sync never
+pauses it on your other computers. Ghostex keeps the login in Settings, stops checking usage
 and skips it for new chats and switches. Open chats keep running. If you pinned
 it for new chats, Ghostex uses Auto until you resume it.
 A sleeping or restored chat moves to another account when it wakes
 (your account for new sessions when it works, otherwise an account set to
 Automatically with the most room) and carries on the same conversation; with no
 account to move to, the wake says the account is turned off. Set it back to
-Automatically or Only when I pick it to resume with its previous sidebar setting. This is separate from
+Automatically or Manual to resume with its previous sidebar setting. This is separate from
 "Subscription access disabled", which Ghostex sets on its own when Claude
 refuses an account.
 Reconnect is one click: your browser opens on the provider's sign-in page with
@@ -4708,7 +4739,9 @@ left and when the soonest expires (`resetCredits` and `resetCreditDetails` in
 `--json`), the default for new sessions and the sessions on it; `ghostex accounts status`
 prints one line per account with its room, window reset times, available limit
 resets with each expiry, and whether an agent may move a thread to it (`windows`
-and `limitResets` in `--json`), and `ghostex coordinator status usage` prints the
+and `limitResets` in `--json`; a reset that only clears Fable's weekly limit is
+marked Fable there, in Settings > Accounts and in Usage, `scope` in `--json`, and
+a reset with no mark covers all usage), and `ghostex coordinator status usage` prints the
 same per-account room, window reset times and limit resets under each agent
 (`accountDetails` in `--json`); agents must never spend a limit reset on their own,
 and when you ask for one, `ghostex accounts use-reset <number or email> [--agent
@@ -4835,15 +4868,16 @@ it the next time it is used) is not a login problem: the account stays usable,
 its row says so without a Reconnect button, and a usage reading from the last
 ten minutes still counts for automatic switching.
 A newly added account starts set to Use this account Automatically; set it to
-Only when I pick it in Settings > Accounts to keep that account out of automatic
-switching.
+Manual (flexible) or Manual (rigid) in Settings > Accounts to keep that account
+out of automatic switching.
 When Claude says "Your organization has disabled Claude subscription access",
 or "Claude Code can't use your Claude subscription" (a payment past due or a plan
 that ended), that account cannot be used right now: Ghostex never retries on it
-but sets it to Only when I pick it (the account shows "Subscription access
+but takes it out of automatic switching (the account shows "Subscription access
 disabled" with the reason), and the next message you send to a session on it
 first moves the session to the best account set to Automatically, resuming the
-same conversation. When the rules say Switch accounts or Wait for reset, Ghostex
+same conversation; a chat on a Manual (rigid) account stays on it and its card
+says why. When the rules say Switch accounts or Wait for reset, Ghostex
 moves the session by itself and continues the message that failed. With no other
 account to move to, the chat shows one card asking you to renew the plan or add
 another account. Set it back to Automatically, reconnect the account, or pick it
@@ -4872,6 +4906,15 @@ fails, or the browser stays open for 15 minutes, the card says **Sign-in didn't
 finish** with **Try again**. A Terminal-based chat showing Antigravity's own
 sign-in menu gets **Sign in** too, which picks the browser sign-in in that
 menu; Codex's sign-in menu is answered in Terminal view.
+A message you send while the chat is signed out is kept, not lost: it shows in
+the chat with **Not signed in** ("Sends once you're signed in") and goes out
+by itself once the agent is signed in again (on a saved account, once the
+account is ready). Typing `/login` in a Terminal-based Claude chat goes
+straight to Claude and starts its sign-in; in a Native chat, use the card's
+sign-in button instead. To find a message you sent earlier in a chat, click
+the empty chat box and press the Up arrow (on the computer you sent it from;
+it brings back messages that never reached the agent too), or open the
+History pill above the chat box for the messages the agent received.
 Reconnecting a Codex account works while that account's sessions keep running.
 When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
@@ -6537,10 +6580,15 @@ drawn with its computer icon, this computer first.
 **No project** is one more project in your list, sorted, moved and hidden like
 the others, that holds every chat that doesn't belong to a project. Its chats
 work in your home folder (`~`), with your secret folders kept out of reach as
-for every agent Ghostex starts there (Settings > Agents > Home folder). It is
+for every agent Ghostex starts there (Settings > Agents > Home folder). To keep
+the files these chats make together, set **No project chats start in** under
+Settings > Projects > Global settings (on the phone, Settings > Chat, for each
+computer): new No project chats then start in that folder (made if it's
+missing), and chats you already started keep theirs. Blank means the home
+folder. It is
 made by Ghostex in its own empty folder, so it has no Git, branches or
 worktrees. It is always in the list, even with no chats; its header's menu is
-New Chat and Hide (on the phone, New Chat). Terminals and coordinators started in your home folder go there too.
+New Chat, Configure and Hide (on the phone, New Chat and Configure); Configure opens No project chats start in. Terminals and coordinators started in your home folder go there too.
 When you update, the chats, terminals and coordinators that were under Main Hub
 move into it once, with their history (a session that is running then moves at
 a later start, once it is idle; a coordinator is never moved during a turn).
@@ -6566,7 +6614,9 @@ chat in No project, `ghostex create-session --no-project` a terminal there,
 `ghostex agents create <agent> --no-project` and `ghostex coordinator
 start-thread --no-project` an agent or a coordinator's thread there, and
 `ghostex move-session-to-project <session> --to <project id, name or folder>`
-moves a chat out of No project.
+moves a chat out of No project. `ghostex settings set noProjectChatsFolder
+~/Scratch` sets the folder new No project chats start in (`""` puts back the
+home folder).
 
 ## Permissions (how agents ask before acting)
 
@@ -6844,7 +6894,9 @@ worktrees included), or only **Sessions I pick**. Each session's chat shows an *
 Autopilot is on (on the phone too): tap it to leave that session out (it reads
 **Autopilot off**) or put it back. Right-click a project in the sidebar and use
 **More > Autopilot** to take the project and its worktrees out, or put them
-back. A session you stop yourself is left alone for 30 minutes. Each kind of
+back. A session you stop yourself (Stop or Escape in its chat) is left alone for 30 minutes; an
+agent interrupting it, such as a coordinator's `ghostex agents send --interrupt`, doesn't pause
+Autopilot. Each kind of
 action has an hourly limit per session, so nothing loops.
 
 **Offline**: Ghostex checks that this computer can reach the internet and each
@@ -8258,8 +8310,11 @@ agents, a connection from either side is enough.
   Devices brings connection checks and controls together. Overview shows the
   graph, and the tabs beside it (Pairing & access, Saved computers, This
   computer, Tailscale, Remote screen, Advanced) hold the settings. Add
-  computer and Check all are at the top. Choose a computer to open its
-  screen, edit it or remove it. Remove asks first.
+  computer is at the top. Devices checks your computers quietly each time it
+  opens: while everything works it shows no checks at all, and when a
+  connection fails it names it under the title and shows Recheck all and the
+  connection's details. Choose a computer to open its screen, edit it or
+  remove it. Remove asks first.
   It forgets the outgoing connection here, even if the computer is offline.
   It leaves the other direction, files and sessions alone. To revoke incoming
   access separately, use Pairing & access on the receiving computer.
@@ -8270,7 +8325,7 @@ agents, a connection from either side is enough.
   menu. Devices is also in the left rail's ⋯ menu, where you can pin it to the
   rail; it opens the same Settings page. On a phone, choose Settings >
   Connection.
-  Check all asks directly connected computers for reports. Select an arrow
+  The check asks directly connected computers for reports. Select an arrow
   for its direction or drag between computers to review a pair.
   One-way means only the named source has a confirmed saved connection.
   To add the reverse, choose One-way, then Connect both ways on the
@@ -8290,11 +8345,12 @@ agents, a connection from either side is enough.
   answer a Ghostex health request without verifying identity or agent access.
   Disabled or unapproved paths are skipped. No fresh SSH login is made.
   Channel live verifies session-list access and a temporary diagnostic
-  message and readback. Check all never starts a model or sends chat messages.
+  message and readback. The check never starts a model or sends chat messages.
   For a separate real test on a directly connected computer, choose Test
   Codex and confirm Run once. This requests a fixed reply in a temporary
   read-only Codex session there. It may use account quota and leave logs.
-  Older computers may need updating. Recheck after five minutes.
+  Older computers may need updating. While nothing fails, Devices checks
+  again by itself every five minutes.
   From one computer use `ghostex computers check [--json]` for the checks
   without a model. A phone's last contact is historical evidence only.
   Server links link two computers' Ghostex servers directly, with no app
@@ -8868,7 +8924,11 @@ stays off until you turn it on there. Both computers need a Ghostex new enough
 to have Turn on.
 
 To open another computer's screen, that computer must be connected and have
-Remote screen on. With Settings > Sidebar > Computers set to A tab each, click
+Remote screen on. Click the Remote screen button on the rail (the monitor
+icon; pinned by default and shown while another computer is saved; ⋯ on the
+rail pins it again): it lists the computers whose screen you can open, the
+ones that are off there with Turn on, and Configure for Remote screen's
+settings. With Settings > Sidebar > Computers set to A tab each, click
 its tile in the sidebar while you are on it: its card
 opens with Open screen on top (Turn on Remote screen while it is off there, and
 the tile's tooltip says "screen available" while it is on). Open screen is also

@@ -38,6 +38,8 @@ pub(crate) struct TerminalWsState {
     pub base_url: String,
     pub paths: GxserverPaths,
     pub server_id: String,
+    /// Typing into a terminal here counts as using its session (`ClientPresence::note_session_used`).
+    pub client_presence: std::sync::Arc<crate::client_presence::ClientPresence>,
 }
 
 struct AttachMetadata {
@@ -106,6 +108,9 @@ pub(crate) async fn handle_terminal_socket(
         .await;
         return;
     };
+    let client_presence = state.client_presence.clone();
+    let (used_project_id, used_session_id) = (project_id.clone(), session_id.clone());
+    let note_use = move || client_presence.note_session_used(&used_project_id, &used_session_id);
     let cols = query_dimension(&query, "cols", DEFAULT_COLS);
     let rows = query_dimension(&query, "rows", DEFAULT_ROWS);
     let metadata_state = state.clone();
@@ -172,6 +177,7 @@ pub(crate) async fn handle_terminal_socket(
         cols,
         rows,
         device_socket,
+        note_use,
     )
     .await;
 }
@@ -347,6 +353,7 @@ async fn run_terminal_socket(
     cols: u16,
     rows: u16,
     device_socket: Option<DeviceSocket>,
+    note_use: impl Fn(),
 ) {
     let SpawnedTerminal {
         child,
@@ -411,6 +418,7 @@ async fn run_terminal_socket(
                 message = socket_receiver.next() => {
                     match message {
                         Some(Ok(Message::Binary(bytes))) => {
+                            note_use();
                             if input_tx.send(bytes.to_vec()).await.is_err() {
                                 break;
                             }

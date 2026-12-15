@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+## 13.5.0 - 2026-12-15
+
+**Ghostex 13.5.0 is out.** A faster and lighter Ghostex, your computers and phones in one Settings > Devices page, a Remote screen button on the rail, Manual accounts that keep their chats, and a Background model you pick yourself.
+
+### ⚡ Faster and lighter
+
+- **Ghostex uses less CPU and memory**, starts sooner and does less in the background while idle, most of all with many projects and chats.
+- **Chats on connected computers open faster.** They show what you saw last straight away, and links to other computers send less data and answer sooner.
+- **Windows: Ghostex starts faster**, and the prompt editor starts only when you use it and stops when idle.
+- **Linux: Ghostex uses less memory.**
+- **Several Ghostex windows no longer trip over each other's remote connections.**
+
+### 🌐 Devices and remote computers
+
+- **Your computers and phones live in Settings > Devices.** It opens on the map of every connection, with pairing, saved computers, Tailscale and screen sharing in tabs beside it. The rail item is now called Devices and sits in the rail's ⋯ list.
+- **A Remote screen button on the sidebar rail** lists the computers whose screen you can open, turns it on for the ones that are off, and has a Configure row. It shows while another computer is saved.
+- **Click the computer tile you're on in Remote screen** for its card, with Open screen first.
+- **Searching Settings for a Devices setting opens its tab and flashes the row.**
+- **Boosts and the `*` picker work in chats on connected computers**, also when the chat opened before the computer answered.
+
+### 👤 Accounts
+
+- **Manual (flexible) and Manual (rigid)** replace Only when I pick it in Settings > Accounts > Use this account. Flexible is never picked by itself and its chats move on at a limit. Rigid keeps its chats: they wait for the reset or show a card, and a coordinator on it starts its threads on it too.
+- **Turning an account off stays on that computer.** Settings sync no longer turns it off, or moves chats off it, on your other computers.
+- **The usage pop-up's computers area is one dropdown bar** that says where the account is signed out and lists each computer with Sign in and its settings.
+
+### 💬 Chat
+
+- **Pick the Background model on its own page**, Settings > Background model, on the computer and the phone. Choose Automatic, Off, or any agent, model and effort. It names chats and writes commit messages, Catch Me Up and the other small background jobs.
+- **A signed-out Claude chat says why your messages wait** ("Not signed in. Sends once you're signed in.") and sends them after you sign in.
+- **A failed Codex model change no longer holds your next messages.** They go to the model the agent runs now, and the red dot stays until you pick a model again.
+- **A chat you are using is never parked**, and typing to an agent without prompt hooks (like Antigravity) unparks it.
+- **No project chats start in a folder you pick.** Set it in Settings > Projects > Global settings > No project, or Settings > Chat on the phone; No project's menu has Configure to get there.
+- **Coordinator updates and internal notes stay out of the chat.**
+- **The Ghostex AI menu is shorter**, and its New Chat and Change Agent always ask first. New users get one-click setup chips in its first reply.
+
+### 🗂️ Projects and look
+
+- **Make new worktrees on another disk** with Settings > Projects > Global Defaults > Worktrees folder. Worktrees you already have keep working.
+- **Orchid Dusk is the second theme**, right after Default, with its own artwork and dithered look.
+- **Work area panels and the Changes commit bar use the Settings window's backdrop.**
+
+### 📱 On the phone
+
+- **The computers list is called Devices** and points at Settings > Devices.
+- **Tap the computer tab you're on for its menu**, with Open screen first.
+- **Settings > Background model and the No project folder** are on the phone too.
+
+### 🩹 Fixes and polish
+
+- **Scrolling a diff in Changes no longer crashes the app.**
+- **Send on a Live page works again** on pages with pick rows, and finished Live page rows keep Open on the right edge with ⋯ after the title.
+- **Setting up a fresh install says when you're offline** and lets you set up agents later. A failed setup always offers Continue without it, and the permissions tip names only what is still missing.
+- **Updating an agent that needs your password** shows a notice with Go to terminal, and the terminal says the password stays hidden while you type.
+
 ## 13.4.0 - 2026-12-14
 
 **Ghostex 13.4.0 is out.** Set up an account hub in a few steps, see every connection in the new Remote view, read a reply preview in notifications and send Live page answers with one press.

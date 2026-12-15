@@ -242,12 +242,13 @@ pub(crate) async fn run_manual_session_title_generation_job(
     } else {
         (text, GXSERVER_FIRST_PROMPT_TITLE_SOURCE_MAX_LENGTH)
     };
-    let title = generate_first_prompt_session_title(
+    let title = generate_first_prompt_session_title_for_job(
         &state,
         Some(&project_path),
         &source_text,
         source_max_length,
         &session,
+        "Generate name",
     )
     .await
     .map_err(|_| ())?;

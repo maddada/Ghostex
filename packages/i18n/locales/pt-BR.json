@@ -2960,6 +2960,7 @@
  "My default browser": "Meu navegador padrão",
  "NEVER SENT": "NUNCA ENVIADO",
  "NEW TAG": "NOVA TAG",
+ "No computer has Remote screen on": "Nenhum computador está com a tela remota ativada",
  "NOT INSTALLED": "NÃO INSTALADO",
  "Name": "Nome",
  "Name a session after the branch it works on, without your name and the ticket number (yahia/spx-1245-copy-link shows as copy-link), until you rename it yourself. Sessions on main keep their own title.": "Dá a uma sessão o nome da branch em que ela trabalha, sem o seu nome e o número do ticket (yahia/spx-1245-copy-link aparece como copy-link), até você renomeá-la. As sessões na main mantêm o próprio título.",
@@ -6059,5 +6060,10 @@
  "Zoom In": "Aumentar zoom",
  "Zoom Out": "Diminuir zoom",
  "Zoom in": "Aumentar zoom",
- "Zoom out": "Diminuir zoom"
+ "Zoom out": "Diminuir zoom",
+ "Manual (flexible)": "Manual (flexível)",
+ "Only used when you choose it. At a limit, its chats move to an Automatically account.": "Usada só quando você a escolhe. No limite, as conversas dela vão para uma conta Automática.",
+ "Only used when you choose it. Its chats never move to another account, and a coordinator's workers use it too.": "Usada só quando você a escolhe. As conversas dela nunca vão para outra conta, e os agentes de um coordenador também a usam.",
+ "Only used when you pick it, and its chats stay on it.": "Usada só quando você a escolhe, e as conversas dela ficam nela.",
+ "Manual (rigid)": "Manual (fixo)"
 }

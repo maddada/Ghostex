@@ -4,6 +4,7 @@ mod accounts;
 mod actions;
 mod agents;
 mod autopilot;
+mod background_model;
 mod beads;
 mod browser_profiles;
 mod browser_use;
@@ -45,6 +46,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         autopilot::page(),
         collab::page(),
         agents::page(),
+        background_model::page(),
         integrations::page(),
         browser_use::page(),
         computer_use::page(),

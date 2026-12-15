@@ -689,12 +689,13 @@ pub(crate) fn run_project_repos_refresh_once(
             if !crate::presentation::should_include_presentation_project(project) {
                 continue;
             }
-            if let Some(path) = project.get("path").and_then(Value::as_str) {
-                if !paths.iter().any(|existing| existing == path) {
-                    paths.push(path.to_string());
+            // A project's folder, with its extra folders when it has some (multi_repo/extras.rs).
+            if let Some(path) = crate::multi_repo::extras::repo_key(project) {
+                if !paths.iter().any(|existing| *existing == path) {
+                    paths.push(path.clone());
                 }
                 if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
-                    entries.push((project_id.to_string(), path.to_string()));
+                    entries.push((project_id.to_string(), path));
                 }
             }
         }

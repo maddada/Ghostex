@@ -206,6 +206,15 @@ impl GhostexGpuiApp {
                         cx,
                     ))
                 })
+                // The folder count chip of a project with extra folders (project_folders.rs).
+                .when(home.is_none(), |title| {
+                    title.children(self.render_project_folders_chip(
+                        group,
+                        tooltip_span,
+                        appearance,
+                        cx,
+                    ))
+                })
                 .when_some(tooltip.filter(|_| home.is_none()), |title, tooltip| {
                     title.when(
                         self.native_sidebar.pointer_inside

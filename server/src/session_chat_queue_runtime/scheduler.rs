@@ -651,29 +651,41 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Skip;
         }
+        // A failed selection holds nothing (CDXC:SessionChat 2026-12-15 in
+        // session_chat_model_selection_alert.rs): waiting prompts go through the message gates
+        // below on the model the agent runs now. While one waits, the screen-read backoff still
+        // checks for a late Codex confirmation without typing anything, which clears the red dot.
+        let observe_failed =
+            |selection: &crate::session_chat_model_selection::PendingModelSelection| {
+                snapshot.deliverable_head().is_some()
+                    && selection.can_confirm_from_codex(&session)
+                    && !crate::session_chat_model_selection::agent_turn_running(
+                        &session,
+                        generated_at,
+                    )
+                    && self
+                        .composer_holds
+                        .failed_pick_read_due(key, &selection.id, now)
+            };
         if let Some(selection) = snapshot
             .pending_model_selection
             .as_ref()
             .filter(|_| !pick_waits_for_host)
+            .filter(|selection| selection.state != "failed" || observe_failed(selection))
         {
             let head = snapshot.deliverable_head();
-            // A failed selection still holds every waiting prompt. When one is waiting, use
-            // the existing screen-read backoff to check for a late confirmation without
-            // typing anything. The next tick applies all normal delivery gates.
+            let deliver_selection = || {
+                Assessment::Deliver(ReadyDelivery {
+                    project_id: project_id.to_string(),
+                    session_id: session_id.to_string(),
+                    prompt_id: String::new(),
+                    startup_send: false,
+                    model_selection: Some(selection.clone()),
+                    input_box_reload: false,
+                })
+            };
             if selection.state == "failed" {
-                self.reset_gate(key);
-                let Some(head) = head else {
-                    return Assessment::Skip;
-                };
-                if !selection.can_confirm_from_codex(&session)
-                    || crate::session_chat_model_selection::agent_turn_running(
-                        &session,
-                        generated_at,
-                    )
-                    || !self.composer_holds.screen_read_due(key, &selection.id, now)
-                {
-                    return hold(head, WaitReason::ModelChangeFailed);
-                }
+                return deliver_selection();
             }
             // CDXC:SessionChat 2026-11-18 WHY: GitHub #666 review of 0c9d9f2c9: Codex hides its
             // working row while its answer streams, so a pick retried then went in mid-turn and
@@ -713,14 +725,7 @@ impl SessionChatQueueRuntime {
             {
                 return head.map_or(Assessment::Skip, |head| hold(head, WaitReason::ModelChange));
             }
-            return Assessment::Deliver(ReadyDelivery {
-                project_id: project_id.to_string(),
-                session_id: session_id.to_string(),
-                prompt_id: String::new(),
-                startup_send: false,
-                model_selection: Some(selection.clone()),
-                input_box_reload: false,
-            });
+            return deliver_selection();
         }
         // CDXC:SessionChat 2026-09-09 SEE-ALSO:
         // sendSessionChatMessage accepts new-chat sends before the provider exists. Probe startup independently of activity and require positive input-box evidence before the first delivery.
@@ -796,6 +801,10 @@ impl SessionChatQueueRuntime {
                 } else {
                     WaitReason::StartFailed
                 }
+            } else if crate::acp::agent_updating::updating(project_id, session_id).is_some() {
+                // GitHub #1648: the host waits for the agent's own update to end and starts it
+                // again (acp/agent_updating.rs).
+                WaitReason::AgentUpdating
             } else {
                 WaitReason::Starting
             };
@@ -970,10 +979,18 @@ impl SessionChatQueueRuntime {
             {
                 (self.compacting_refresher)(project_id, session_id, composer_agent.as_deref());
             }
+            // CDXC:SessionChat 2026-12-15 WHY: GitHub #1629: a signed-out Claude ends the turn with
+            // "Not logged in · Please run /login" and rings attention, so a message sent next said
+            // "Needs your answer" though no question was asked; it waits for the sign-in.
+            let sign_in = (!prompt_waits)
+                .then(|| (self.notice_reader)(project_id, session_id))
+                .flatten()
+                .filter(|notice| notice.sign_in_error())
+                .and_then(|notice| sign_in_wait(repository, &session, &notice));
             let reason = if working {
                 WaitReason::Working
             } else {
-                WaitReason::Answer
+                sign_in.unwrap_or(WaitReason::Answer)
             };
             return hold(head, reason);
         }
@@ -1023,9 +1040,9 @@ impl SessionChatQueueRuntime {
         prompt sent meanwhile survives.
         */
         if let Some(notice) = (self.notice_reader)(project_id, session_id) {
-            if crate::accounts::recovery::holds_queue(repository, &session, &notice) {
+            if let Some(reason) = sign_in_wait(repository, &session, &notice) {
                 self.reset_gate(key);
-                return hold(head, WaitReason::AccountRecovery);
+                return hold(head, reason);
             }
             // An agent that could not start on an account without a saved login: the row waits
             // behind the card and goes out once the user's fix starts the agent (CDXC:SessionChat
@@ -1352,6 +1369,26 @@ fn startup_notice_wait(
         Some(WaitReason::Answer)
     } else {
         None
+    }
+}
+
+/// What a row waits for while the agent's account has to be ready again, or `None`. A chat on the
+/// computer's own login has no account to recover: it waits for the sign-in (CDXC:AgentProviders
+/// 2026-12-15 in session_chat_own_login.rs).
+fn sign_in_wait(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    notice: &crate::session_chat_notice::SessionChatTerminalNotice,
+) -> Option<WaitReason> {
+    if !crate::accounts::recovery::holds_queue(repository, session, notice) {
+        return None;
+    }
+    if notice.sign_in_error()
+        && crate::session_chat_own_login::uses_own_claude_login(repository, session)
+    {
+        Some(WaitReason::MissingLogin)
+    } else {
+        Some(WaitReason::AccountRecovery)
     }
 }
 

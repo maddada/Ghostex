@@ -90,6 +90,8 @@ export interface GxserverProjectDomainState {
   name: string;
   notificationRules: Record<string, unknown>;
   path?: string;
+  /** Extra folders beside the main folder `path` (server/src/domain/project_folders.rs); absent when it has none. */
+  extraFolders?: readonly string[];
   previousSessionHistory: readonly Record<string, unknown>[];
   projectBoardConfig: Record<string, unknown>;
   projectId: GxserverProjectId;

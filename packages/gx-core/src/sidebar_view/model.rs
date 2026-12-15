@@ -50,6 +50,7 @@ struct GroupKey {
     group_working_sessions: bool,
     collapsed: bool,
     hover_actions_expanded: bool,
+    folders_expanded: bool,
     /// The group coordinator rows whose threads are folded (every one not unfolded this run), by position.
     collapsed_coordinators: Vec<usize>,
     /// The group's coordinator rows whose older threads the user listed, by position.
@@ -1293,6 +1294,8 @@ pub(super) fn project_context(
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         worktree,
         repos: project.repos.iter().map(|repo| repo.name.clone()).collect(),
+        extra_folders: project.extra_folders.clone(),
+        missing_extra_folders: project.missing_extra_folders.clone(),
         diff_stats: inputs
             .host
             .project_diff_stats
@@ -1393,6 +1396,11 @@ fn group_key(
             .ui
             .collapse
             .expanded_hover_actions
+            .contains(&plan.storage_id),
+        folders_expanded: inputs
+            .ui
+            .collapse
+            .expanded_project_folders
             .contains(&plan.storage_id),
         collapsed_coordinators: plan
             .rows
@@ -1614,10 +1622,9 @@ fn focus_key(core: &Core, machine: &MachineId, merging: bool) -> FocusKey {
             || owner == machine
             || (machine.is_local() && crate::cloud_boxes::is_cloud_box_machine(owner))
     };
-    if let Some(pending) = core
-        .pending_focus()
-        .filter(|pending| drawn_here(&pending.machine) && core.presentation().session(pending).is_some())
-    {
+    if let Some(pending) = core.pending_focus().filter(|pending| {
+        drawn_here(&pending.machine) && core.presentation().session(pending).is_some()
+    }) {
         let project = pending.project_key();
         return FocusKey {
             active_group_id: Some(project.to_sidebar_group_id()),

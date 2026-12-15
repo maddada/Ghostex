@@ -175,6 +175,14 @@ pub fn rows_split(
             "needs": true,
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
+        // If a to-do (e.g. from an older server) links a Live page that is not already open in
+        // Pings, expose the floating card's native "Open Live page" button in its footer
+        // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
+        if let Some(url) = super::work_cards::first_live_page_url(text(item, "detail"))
+            .or_else(|| super::work_cards::first_live_page_url(title))
+        {
+            row["statusAction"] = super::inbox_statuses::status_action("Open Live page", &url);
+        }
         // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock
         // (`work_cards::reminder_of`).
         if super::work_cards::reminder_of(item, &key, state, now_ms) {

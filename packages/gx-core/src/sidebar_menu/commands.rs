@@ -482,6 +482,24 @@ pub(crate) mod message {
         json!({ "type": "openWorkspaceProjectInFinderForGroup", "groupId": group_id })
     }
 
+    /// A project's extra folders (sidebar_menu/project_folders.rs): the host opens its folder
+    /// picker, then asks gxserver's `/api/addProjectFolder`.
+    pub(crate) fn add_project_folder(group_id: &str) -> Value {
+        json!({ "type": "addProjectFolder", "groupId": group_id })
+    }
+
+    pub(crate) fn remove_project_folder(group_id: &str, folder: &str) -> Value {
+        json!({ "type": "removeProjectFolder", "groupId": group_id, "folder": folder })
+    }
+
+    pub(crate) fn set_project_main_folder(group_id: &str, folder: &str) -> Value {
+        json!({ "type": "setProjectMainFolder", "groupId": group_id, "folder": folder })
+    }
+
+    pub(crate) fn open_project_folder_path(group_id: &str, folder: &str) -> Value {
+        json!({ "type": "openProjectFolderPath", "groupId": group_id, "folder": folder })
+    }
+
     /// `target_label` names the app in the warning a remote project gets when the target cannot
     /// open a folder on another computer.
     pub(crate) fn open_project_in_target(

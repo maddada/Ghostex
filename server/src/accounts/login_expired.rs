@@ -561,6 +561,24 @@ pub(crate) fn recover(
             "reason": reason, "updatedAt": Utc::now().to_rfc3339()
         })
     };
+    let pname = provider_name(provider);
+    // An account set to Manual (rigid) keeps its sessions (`SavedAccount::keeps_its_sessions`).
+    if registry
+        .accounts
+        .iter()
+        .find(|a| a.id == current)
+        .is_some_and(SavedAccount::keeps_its_sessions)
+    {
+        super::recovery::save(
+            state,
+            repo,
+            &session,
+            attention(&format!(
+                "{pname} is signed out on this account. It is set to Manual (rigid), so this chat stays on it. Sign in again on the card or switch this chat to another account."
+            )),
+        )?;
+        return Ok(true);
+    }
     let workspace_pool = super::workspace_pool::session_pool(db, project, &session, provider);
     let Some(target) = replacement(
         &registry,
@@ -570,7 +588,6 @@ pub(crate) fn recover(
         &current,
         workspace_pool.as_deref(),
     ) else {
-        let pname = provider_name(provider);
         super::recovery::save(
             state,
             repo,

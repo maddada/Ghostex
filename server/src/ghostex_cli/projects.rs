@@ -37,6 +37,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                     "path": text(project, "path"),
                     "pinned": project.get("isPinned").and_then(Value::as_bool) == Some(true),
                     "parked": parked(project),
+                    "extraFolders": project.get("extraFolders").cloned().unwrap_or_else(|| json!([])),
                 }))
                 .collect::<Vec<_>>(),
         }));
@@ -62,6 +63,15 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             text(project, "path"),
             if parked(project) { "\t(parked)" } else { "" }
         );
+        for extra in project
+            .get("extraFolders")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            println!("\t\t+ {extra}");
+        }
     }
     Ok(())
 }

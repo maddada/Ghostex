@@ -281,6 +281,7 @@ pub(crate) mod session_chat_omp_local;
 pub mod session_chat_open_questions;
 pub(crate) mod session_chat_opencode;
 pub mod session_chat_options;
+mod session_chat_own_login;
 pub mod session_chat_paths;
 pub mod session_chat_pi_blocking;
 pub mod session_chat_pi_models;

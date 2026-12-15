@@ -386,19 +386,34 @@ pub(crate) fn dispatch_agent_http_blocking(
             // The terminal-typed half of "Unpark after sending a message"; the
             // chat half is in session_chat_queue_runtime/post_send.rs. Runs before the
             // delta below so the same publish carries the cleared flag.
-            if endpoint_path == "/api/ingestAgentHookEvent"
-                && crate::session_parking::is_user_prompt_submit_hook_event(&params)
-            {
+            if endpoint_path == "/api/ingestAgentHookEvent" {
                 if let Some((project_id, session_id)) = presentation_session.as_ref() {
-                    crate::coordinators::task_wait::cancel(project_id, session_id);
-                    if let Err(error) = crate::session_parking::unpark_session_after_user_message(
-                        &repository,
-                        &state.paths.app_config_dir,
-                        project_id,
-                        session_id,
-                        &now_iso(),
-                    ) {
-                        return domain_error_response(endpoint_path, request_id, error);
+                    let prompt_submit =
+                        crate::session_parking::is_user_prompt_submit_hook_event(&params);
+                    if prompt_submit {
+                        crate::coordinators::task_wait::cancel(project_id, session_id);
+                    }
+                    // An agent with no prompt-submit hook: a turn the user starts while using the
+                    // session (session_parking.rs `is_user_turn_start`, GitHub #1634).
+                    let user_turn_start = !prompt_submit
+                        && crate::session_parking::is_user_turn_start(
+                            &result,
+                            state
+                                .client_presence
+                                .is_session_in_use(project_id, session_id),
+                        );
+                    if prompt_submit || user_turn_start {
+                        if let Err(error) =
+                            crate::session_parking::unpark_session_after_user_message(
+                                &repository,
+                                &state.paths.app_config_dir,
+                                project_id,
+                                session_id,
+                                &now_iso(),
+                            )
+                        {
+                            return domain_error_response(endpoint_path, request_id, error);
+                        }
                     }
                 }
             }

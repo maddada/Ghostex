@@ -79,6 +79,10 @@ pub struct LimitReset {
     pub expires_in: Option<String>,
     /// Why it may not work now ("Only works once you reach a usage limit.").
     pub note: Option<String>,
+    /// "Fable" for a reset that only covers Fable, absent for one that covers all usage
+    /// (gxserver's `scope`, accounts/claude_resets.rs): the word shown beside it and in its
+    /// "Use this Fable reset now?".
+    pub scope: Option<String>,
     /// The body of its "Use this reset now?": what it clears, when that would reset by itself,
     /// and how many resets are left after it.
     pub confirm: String,
@@ -253,6 +257,12 @@ fn limit_resets(
                     .get("note")
                     .and_then(Value::as_str)
                     .filter(|note| !note.trim().is_empty())
+                    .map(str::to_string),
+                scope: credit
+                    .get("scope")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|scope| !scope.is_empty())
                     .map(str::to_string),
                 confirm: confirm_words(account, named, clears.as_deref(), left_after),
                 id,

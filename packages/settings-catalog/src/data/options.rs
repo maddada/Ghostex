@@ -704,6 +704,7 @@ pub const SESSION_CHAT_THEME_OPTIONS: &[Opt] = &[
 /// The values are sidebar agent ids, not executables, because settings and gxserver resolve the command through the sidebar agent registry.
 /// SEE-ALSO: server/src/server/title_generation/title_command.rs (normalize_title_generation_agent, build_title_generation_command).
 pub const SESSION_TITLE_GENERATION_AGENT_OPTIONS: &[Opt] = &[
+    opt("Automatic", "auto"),
     opt("Codex", "codex"),
     opt("Claude", "claude"),
     opt("Grok Build", "grok"),

@@ -238,11 +238,7 @@ impl Element for CachedTextView {
             self.content.clone(),
         ));
         let (layout_id, layout) = Element::request_layout(&mut view, None, None, window, cx);
-        let state: Entity<TextViewState> = window.use_keyed_state(
-            SharedString::from(format!("{}/state", self.id)),
-            cx,
-            |_, cx| TextViewState::markdown("", cx),
-        );
+        let state = seeded_text_view_state(&self.id, &self.content, window, cx);
         self.cache
             .borrow_mut()
             .insert(self.id.clone(), state, self.content.clone());
@@ -288,6 +284,27 @@ impl Element for CachedTextView {
             _ => {}
         }
     }
+}
+
+/// The state `TextView::markdown(id, …)` parsed `content` into this frame.
+///
+/// CDXC:SessionChat 2026-12-15 WHY: GitHub issue #1654: every reply over 4 KB that arrived whole drew zero pixels tall, showing only its time. gpui-component's `TextView` (`crates/component/src/text/compat.rs`) lays out the base view as an element of its own, so GPUI pushes the view's id before the base view keys its state `"{id}/state"`: the state lives under `[id, "{id}/state"]`. Looking it up under `"{id}/state"` alone found nothing and cached a new empty state, which every later frame drew. `a_long_reply_keeps_its_height_after_the_first_frame` fails if the key moves again.
+fn seeded_text_view_state(
+    id: &str,
+    content: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<TextViewState> {
+    window.with_id(
+        ElementId::Name(SharedString::from(id.to_owned())),
+        |window| {
+            window.use_keyed_state(SharedString::from(format!("{id}/state")), cx, |_, cx| {
+                #[cfg(all(test, feature = "modal-demo-snapshot"))]
+                tests::SEEDED_STATE_MISSES.with(|misses| misses.set(misses.get() + 1));
+                TextViewState::markdown(content.as_str(), cx)
+            })
+        },
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1672,5 +1689,108 @@ impl NativeChatView {
                 self.segment(&id, index, segment, references, p, projected, cx)
             }))
             .into_any_element()
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::*;
+    use gpui::{Render, TestAppContext, VisualTestContext};
+
+    thread_local! {
+        /// How often [`seeded_text_view_state`] did not find the state the view parsed.
+        pub(super) static SEEDED_STATE_MISSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The reply from issue #1654 (about 4.6 KB of Markdown, past the 4 KB synchronous parse).
+    const LONG_REPLY: &str = include_str!("fixtures/long_reply_issue_1654.md");
+
+    struct Probe {
+        cache: Rc<RefCell<TextViewCache>>,
+        content: SharedString,
+    }
+
+    impl Probe {
+        fn new(content: &str) -> Self {
+            Self {
+                cache: Rc::default(),
+                content: SharedString::from(content.to_owned()),
+            }
+        }
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(900.))
+                .child(
+                    div()
+                        .debug_selector(|| "reply-body".into())
+                        .child(CachedTextView {
+                            cache: self.cache.clone(),
+                            id: "row-1/text".into(),
+                            content: self.content.clone(),
+                            configure: Some(Box::new(|view: TextView| {
+                                view.parse_synchronously(true).selectable(true)
+                            })),
+                        }),
+                )
+        }
+    }
+
+    fn body_height(cx: &mut VisualTestContext) -> f32 {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        f32::from(
+            cx.debug_bounds("reply-body")
+                .expect("the reply body")
+                .size
+                .height,
+        )
+    }
+
+    #[gpui::test]
+    fn a_long_reply_keeps_its_height_after_the_first_frame(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        assert!(LONG_REPLY.len() > MAX_SYNC_TEXT_VIEW_BYTES);
+        let (_, cx) = cx.add_window_view(|_, _| Probe::new(LONG_REPLY));
+        let first = body_height(cx);
+        assert_eq!(
+            SEEDED_STATE_MISSES.with(std::cell::Cell::get),
+            0,
+            "the cache did not find the state the first frame parsed"
+        );
+        let heights: Vec<f32> = std::iter::once(first)
+            .chain((0..3).map(|_| body_height(cx)))
+            .collect();
+        for height in &heights {
+            assert!(*height > 400.0, "the reply body collapsed: {heights:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_reply_that_streamed_in_keeps_its_height(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (probe, cx) = cx.add_window_view(|_, _| Probe::new(""));
+        let mut cut = 0;
+        while cut < LONG_REPLY.len() {
+            cut = (cut + 97).min(LONG_REPLY.len());
+            while !LONG_REPLY.is_char_boundary(cut) {
+                cut += 1;
+            }
+            let part = SharedString::from(LONG_REPLY[..cut].to_owned());
+            probe.update(cx, |probe, cx| {
+                probe.content = part;
+                cx.notify();
+            });
+            body_height(cx);
+        }
+        let settled: Vec<f32> = (0..3).map(|_| body_height(cx)).collect();
+        for height in &settled {
+            assert!(
+                *height > 400.0,
+                "the streamed reply body collapsed: {settled:?}"
+            );
+        }
     }
 }

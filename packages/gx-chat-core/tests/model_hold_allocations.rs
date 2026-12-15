@@ -1,4 +1,4 @@
-//! The held-messages card costs nothing while nothing changes: every event of a retained chat
+//! The failed model change's card costs nothing while nothing changes: every event of a retained chat
 //! assembles the document again, and with a failed pick holding messages that assembly must share
 //! the card it already built instead of building it anew. Counted with a counting allocator, which
 //! is why this file is its own test binary.
@@ -105,8 +105,8 @@ fn an_unchanged_hold_builds_its_card_once() {
         core.document()
             .model_hold_card
             .as_ref()
-            .map(|card| card["heldCount"].clone()),
-        Some(json!(2))
+            .map(|card| card["title"].clone()),
+        Some(json!("Model change failed"))
     );
     let count = allocations(|| {
         for _ in 0..100 {

@@ -117,14 +117,21 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
     };
 
     if project.is_no_project {
-        // CDXC:Projects 2026-11-27 DECISION:
-        // User (Q5282 A): No project's menu has New Chat and Hide only. It is a Ghostex-made
-        // project with an empty folder, so the folder, rename, Space and close rows have nothing
-        // to act on; it can still be hidden like any project.
+        // CDXC:Projects 2026-12-15 DECISION:
+        // User (Q5282 A, extended by Q1605's notes): No project's menu has New Chat, Configure and
+        // Hide. It is a Ghostex-made project with an empty folder, so the folder, rename, Space and
+        // close rows have nothing to act on; Configure opens Settings at the folder its chats start
+        // in (`noProjectChatsFolder`), and it can still be hidden like any project. Supersedes the
+        // 2026-11-27 "New Chat and Hide only".
         let mut menu: Vec<MenuItem> = input.header.new_chat.iter().cloned().collect();
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
+        menu.push(MenuItem::row(
+            "Configure",
+            "settings",
+            MenuCommand::host(serde_json::json!({ "type": "openNoProjectSettings" })),
+        ));
         menu.push(entry_row(
             "hide",
             input.hidden_group,
@@ -243,6 +250,20 @@ impl ProjectPlaces<'_, '_> {
                 false,
                 command(message::copy_project_path(group_id)),
             )],
+            // A project's folders (project_folders.rs): not a worktree's (its chats use the main
+            // project's) and not a bot's.
+            "projectFolders"
+                if !bot
+                    && project.worktree.is_none()
+                    && !project.is_home
+                    && !project.is_no_project =>
+            {
+                vec![MenuItem::submenu(
+                    "Folders",
+                    "folders",
+                    super::project_folders::folder_rows(group_id, project, group.is_remote),
+                )]
+            }
             "copyRemoteUrl" => group
                 .git_remote_origin_url
                 .filter(|url| !url.is_empty())

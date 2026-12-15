@@ -35,10 +35,13 @@ impl GpuiOnboardingWindow {
 
     /// Start chatting (a project exists) or Add a project.
     pub(super) fn start_chatting(&mut self, cx: &mut Context<Self>) {
-        let target = if self.has_projects {
-            FinishTarget::Chat(self.chat_agent().unwrap_or("claude").to_string())
-        } else {
-            FinishTarget::None
+        // With every agent left out, the first one picked: its chat shows how to install it.
+        let agent = self
+            .chat_agent()
+            .or(self.picked.first().map(String::as_str));
+        let target = match agent {
+            Some(agent_id) if self.has_projects => FinishTarget::Chat(agent_id.to_string()),
+            _ => FinishTarget::None,
         };
         self.finish(target, cx);
     }

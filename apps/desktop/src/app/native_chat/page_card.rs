@@ -564,7 +564,10 @@ impl NativeChatView {
                 .text_color(p.muted)
                 .into_any_element(),
         });
-        let compact_menu = (resolved && !menu_rows.is_empty())
+        // CDXC:SessionChat 2026-12-15 DECISION:
+        // User, of the one-row finished cards: "i dont liek how the 3 dots shift the open and answered buttons ... show them only on hover for desktop", then picked "B: dots over title end on hover" on the Keep Inbox row buttons aligned page (Q1607). The row keeps no space for the ⋯: Open stays on the card's right edge like a waiting card's Open, and while the pointer is over the card the ⋯ appears at the end of the title, which ends short of it (the user's "fades out under it": a glass card is see-through, so the title is cut, never painted over). GPUI applies hover styles only when painting, so the view keeps the hovered card (`hovered_page_card`) to lay the title out again. Supersedes the ⋯ after Open.
+        let has_compact_menu = resolved && !menu_rows.is_empty();
+        let compact_menu = (has_compact_menu && self.hovered_page_card.as_deref() == Some(key))
             .then(|| page_menu_button(key, menu_rows.clone(), p, cx));
         let bar = div()
             .flex()
@@ -720,12 +723,13 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(if resolved { 8.0 } else { 12.0 } * s))
-            .px(px(if resolved { 10.0 } else { v.footer_padding_x } * s))
+            .px(px(v.footer_padding_x * s))
             .py(px(if resolved { 7.0 } else { v.footer_padding_y } * s))
             .children(compact_picture)
             .when(resolved && starred, |this| this.child(starred_mark(p)))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -748,6 +752,7 @@ impl NativeChatView {
                         )
                     }),
             )
+            .children(compact_menu)
             .when_some(withdrawn, |this, (label, hint)| {
                 let hint = SharedString::from(hint);
                 this.child(
@@ -858,8 +863,7 @@ impl NativeChatView {
                         open(cx)
                     })
                     .child(primary_button("Open", p)),
-            )
-            .children(compact_menu);
+            );
         div()
             .id(SharedString::from(format!("visual-page:{key}")))
             .group(CARD_GROUP)
@@ -877,6 +881,19 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.border_color(p.muted.opacity(0.6)))
             .on_click(move |_, _, cx| open_card(cx))
+            .when(has_compact_menu, |this| {
+                let hover_key = key.to_string();
+                this.on_hover(cx.listener(move |chat, hovered: &bool, _, cx| {
+                    let was = chat.hovered_page_card.as_deref() == Some(hover_key.as_str());
+                    if *hovered && !was {
+                        chat.hovered_page_card = Some(hover_key.clone());
+                        cx.notify();
+                    } else if !*hovered && was {
+                        chat.hovered_page_card = None;
+                        cx.notify();
+                    }
+                }))
+            })
             .when(!card_menu_rows.is_empty(), |this| {
                 this.on_mouse_down(
                     gpui::MouseButton::Right,

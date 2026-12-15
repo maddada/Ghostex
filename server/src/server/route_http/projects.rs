@@ -416,6 +416,59 @@ pub(super) async fn route_projects_http(
                 Ok(json!({ "project": project, "previousName": previous_name }))
             },
         ).await,
+        // A project's extra folders (domain/project_folders.rs): add one, take one out, or swap
+        // one with the main folder. Each is one update_project, so the presentation delta and
+        // the projects revision follow like a rename.
+        "/api/addProjectFolder" | "/api/removeProjectFolder" | "/api/setProjectMainFolder" => {
+            let route = endpoint.path.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    let project_id = resolve_sidebar_collection_project_id(repository, params)?;
+                    crate::project_folder_move::refuse_if_moving(&project_id, None)?;
+                    let current = repository.get_project(&project_id)?.ok_or_else(|| {
+                        DomainStateError::not_found(format!(
+                            "Project {project_id} does not exist."
+                        ))
+                    })?;
+                    let folder = params.get("folder").or_else(|| params.get("folderPath"));
+                    let update = match route.as_str() {
+                        "/api/addProjectFolder" => {
+                            crate::domain::project_folders::add_folder_update(
+                                &project_id,
+                                &current,
+                                folder,
+                            )?
+                        }
+                        "/api/removeProjectFolder" => {
+                            crate::domain::project_folders::remove_folder_update(
+                                &project_id,
+                                &current,
+                                folder,
+                            )?
+                        }
+                        _ => crate::domain::project_folders::set_main_folder_update(
+                            &project_id,
+                            &current,
+                            folder,
+                        )?,
+                    };
+                    let project = repository.update_project(&update)?;
+                    invalidate_places_cache(&state.paths);
+                    schedule_presentation_project_delta(
+                        &state,
+                        db,
+                        repository,
+                        &project_id,
+                        "projectUpdated",
+                    )?;
+                    Ok(json!({ "project": project }))
+                },
+            ).await
+        }
         // `ghostex move-project-folder` (project_folder_move/): off the async runtime, since it
         // renames a folder, runs git and writes the database; then every project it touched is
         // published.

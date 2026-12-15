@@ -159,9 +159,12 @@ impl UsageWindowRoot {
                     .flex_1()
                     .child(
                         label(
-                            reset.expires_in.as_ref().map_or_else(
-                                || "No expiry reported".to_string(),
-                                |expires_in| format!("Expires in {expires_in}"),
+                            scoped(
+                                reset.scope.as_deref(),
+                                reset.expires_in.as_ref().map_or_else(
+                                    || "No expiry reported".to_string(),
+                                    |expires_in| format!("Expires in {expires_in}"),
+                                ),
                             ),
                             12.5,
                             p.ink,
@@ -213,7 +216,15 @@ impl UsageWindowRoot {
                     .border_color(p.line)
                     .bg(p.raised)
                     .child(
-                        label("Use this reset now?", 12.5, p.ink).font_weight(FontWeight::SEMIBOLD),
+                        label(
+                            match reset.scope.as_deref() {
+                                Some(scope) => format!("Use this {scope} reset now?"),
+                                None => "Use this reset now?".to_string(),
+                            },
+                            12.5,
+                            p.ink,
+                        )
+                        .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(label(reset.confirm.clone(), 11.5, p.muted).line_height(px(16.0)))
                     .child(
@@ -354,4 +365,13 @@ fn small_button(
         .text_size(px(12.0))
         .text_color(p.ink)
         .child(words)
+}
+
+/// "Expires in 2d 4h · Fable" for a reset that only covers Fable; an all-usage reset shows no
+/// label (CDXC:AgentProviders 2026-12-15 in server/src/accounts/claude_resets.rs `scope`).
+fn scoped(scope: Option<&str>, words: String) -> String {
+    match scope {
+        Some(scope) => format!("{words} · {scope}"),
+        None => words,
+    }
 }

@@ -442,9 +442,17 @@ pub fn add_tag_looks(board: &mut Value, custom_tags: &Value) {
     board["tagOptions"] = json!(ghostex_gx_core::tag_choices(custom.as_ref()));
 }
 
-/// An item's link that is not a PR: a GitHub issue, a Linear ticket, or any other URL or file,
-/// named by what it points at.
+/// An item's link that is not a PR: a GitHub issue, a Linear ticket, a Live page, or any other
+/// URL or file, named by what it points at.
 pub(crate) fn item_link(link: &str) -> Value {
+    let root = crate::visual_pages::page_id_of(link)
+        .map(|_| crate::paths::get_gxserver_paths(None).root_dir);
+    item_link_in(link, root.as_deref())
+}
+
+/// [`item_link`] with an explicit gxserver state directory so `/visual/<id>` Live page links
+/// resolve to their saved title instead of showing raw 32-character hex IDs.
+pub(crate) fn item_link_in(link: &str, gxserver_state_dir: Option<&std::path::Path>) -> Value {
     if let Some((_, rest)) = link.split_once("/issues/") {
         let number = rest.split(['/', '?', '#']).next().unwrap_or_default();
         let mut out = json!({ "kind": "issue", "label": format!("#{number}"), "url": link });
@@ -463,6 +471,18 @@ pub(crate) fn item_link(link: &str) -> Value {
             .and_then(|rest| rest.split('/').next())
             .unwrap_or("Linear");
         return json!({ "kind": "linear", "label": identifier.to_ascii_uppercase(), "url": link });
+    }
+    // CDXC:Coordinators 2026-12-15 FIX:
+    // User, on a W464 card showing six stacked raw hex IDs (`a2fc1c1b604df7d1ece3c477949f5b03`):
+    // resolve `/visual/<id>` URLs to the Live page's saved title (falling back to "Live page")
+    // rather than falling through to `rsplit('/').next()`.
+    if let Some(page_id) = crate::visual_pages::page_id_of(link) {
+        let title = gxserver_state_dir
+            .and_then(|dir| crate::visual_pages::page_title(dir, &page_id))
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "Live page".to_string());
+        return json!({ "kind": "link", "label": title, "url": link });
     }
     let name = link
         .trim_end_matches('/')
@@ -834,6 +854,9 @@ pub fn handle_board_request(
             "link": params.get("link"),
             "release": params.get("release"),
             "untested": params.get("untested"),
+            // Legacy `/api/coordinatorBoard` add attaches `answers` right below (and supports
+            // pre-work-items callers/clients); agent `/api/coordinatorWork` strips `byUser`.
+            "byUser": true,
         }))?;
         // One-click answers make the item's ask, worded as its title.
         if let Some(answers) = param_text(params, "answers") {

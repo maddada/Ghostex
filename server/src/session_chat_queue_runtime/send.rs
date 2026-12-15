@@ -1488,7 +1488,16 @@ async fn send_session_chat_message_locked(
             message: format!("{}. Answer it in chat before sending.", blocking.title),
         });
     }
-    if source == SessionChatMessageSource::Composer {
+    // `/login` on a signed-out Claude whose input box is up goes ahead of the messages held for the
+    // sign-in, since it is what lets them go (CDXC:AgentProviders 2026-12-15 in send_http.rs).
+    let login_first = text.trim().eq_ignore_ascii_case("/login")
+        && detection
+            .notice
+            .as_ref()
+            .is_some_and(|notice| notice.sign_in_error())
+        && detection.composer.state
+            == crate::session_chat_composer::SessionChatComposerState::Ready;
+    if source == SessionChatMessageSource::Composer && !login_first {
         if let Some(starting) =
             crate::session_chat_send_wake::starting_session_refusal(state, &target, &detection)
                 .await

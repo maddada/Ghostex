@@ -233,6 +233,7 @@ pub(crate) async fn handle_terminal(
         ),
         paths: state.paths.clone(),
         server_id: state.metadata.server_id.clone(),
+        client_presence: state.client_presence.clone(),
     };
     ws.on_upgrade(move |socket| handle_terminal_socket(socket, uri, terminal_state))
 }

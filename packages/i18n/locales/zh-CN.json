@@ -3007,6 +3007,7 @@
  "My default browser": "我的默认浏览器",
  "NEVER SENT": "从未发送",
  "NEW TAG": "新标签",
+ "No computer has Remote screen on": "没有电脑开启了远程屏幕",
  "NOT INSTALLED": "未安装",
  "Name": "名称",
  "Name a session after the branch it works on, without your name and the ticket number (yahia/spx-1245-copy-link shows as copy-link), until you rename it yourself. Sessions on main keep their own title.": "按会话所在的分支为其命名，去掉你的名字和工单编号（yahia/spx-1245-copy-link 显示为 copy-link），直到你自己重命名。main 上的会话保留自己的标题。",
@@ -6131,5 +6132,10 @@
  "Zoom In": "放大",
  "Zoom Out": "缩小",
  "Zoom in": "放大",
- "Zoom out": "缩小"
+ "Zoom out": "缩小",
+ "Manual (flexible)": "手动（灵活）",
+ "Only used when you choose it. At a limit, its chats move to an Automatically account.": "仅在你选择时使用。达到限额时，其聊天会移到自动账户。",
+ "Only used when you choose it. Its chats never move to another account, and a coordinator's workers use it too.": "仅在你选择时使用。其聊天绝不会移到其他账户，协调者的工作线程也会使用它。",
+ "Only used when you pick it, and its chats stay on it.": "仅在你选择时使用，其聊天会留在该账户。",
+ "Manual (rigid)": "手动（固定）"
 }

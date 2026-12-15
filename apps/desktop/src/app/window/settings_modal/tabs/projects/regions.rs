@@ -17,7 +17,7 @@ use gpui_component::v_flex;
 use std::ops::Range;
 
 /// The catalog sections the Global settings fold holds (packages/settings-catalog/src/pages/projects.rs).
-const GLOBAL_SECTIONS: [&str; 3] = ["newProjects", "docs", "globalDefaults"];
+const GLOBAL_SECTIONS: [&str; 4] = ["newProjects", "noProject", "docs", "globalDefaults"];
 
 /// The catalog sections of the picked project's panel (the custom views have none).
 const PROJECT_SECTIONS: [&str; 3] = ["projectSettings", "issuesWorkflow", "projectCloudBox"];
@@ -162,6 +162,7 @@ fn region_panel(
 fn fold_trailing(p: &SettingsPalette, open: bool, values: &SettingsValues) -> AnyElement {
     let pairs = global_summary(&[
         ("Projects folder", values.string("defaultProjectsFolder")),
+        ("No project chats", values.string("noProjectChatsFolder")),
         ("Docs folders", values.string("manageAdditionalDocsFolders")),
         ("Worktree command", values.string("globalWorktreeCommand")),
         ("Worktrees folder", values.string("globalWorktreesFolder")),
