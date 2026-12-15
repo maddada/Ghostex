@@ -2012,9 +2012,9 @@ Antigravity pick uses Claude.
 The Background model (formerly Quick tasks model / Title Generation Agent) is the small,
 fast model Ghostex uses for automatic and on-demand background jobs. It has its own
 Settings > Background model page (under Agents, visible on every Experience level, and
-on the phone app) and opens the same model picker as a new chat: pick any supported agent
-(Claude, Codex, Grok Build, Pi, Empryo), any of its models and any effort, Automatic,
-Off, or Custom command while Power User Flags show. Session & coordinator naming,
+on the phone app) with a Mode switcher (Auto, Pick model, Off) and a separate model picker
+matching a new chat: pick any supported agent (Claude, Codex, Grok Build, Pi, Empryo), any
+of its models and any effort, or turn on Custom background command under Power User Flags. Session & coordinator naming,
 Generate Name, Git commit messages, Catch Me Up, untitled board items, GBot memory
 reflection and script extensions (`ctx.ai.quick`) run on that model and effort; with no
 model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Untitled

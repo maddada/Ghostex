@@ -2,9 +2,9 @@
 //! model and effort that opens the picker under it (agent tabs, search on a long list, starred
 //! rows, Legacy models, Reasoning and Context Window, the key reminder). gxserver projects what
 //! it shows (gx-chat-core `menus/picker/standalone.rs`) and answers a pick; the page that owns the
-//! row saves it. Settings > Autopilot's supervisor rows (tabs/autopilot/supervisor_picker.rs) and
-//! Settings > Agents' Title Generation Agent (tabs/agents/title_picker.rs) and Settings >
-//! Coordinators' Thread models rows (tabs/coordinators/work_picker.rs) use it.
+//! row saves it. Settings > Autopilot's supervisor rows (tabs/autopilot/supervisor_picker.rs),
+//! Settings > Background model (tabs/background_model.rs) and Settings > Coordinators' Thread
+//! models rows (tabs/coordinators/work_picker.rs) use it.
 //!
 //! CDXC:Autopilot 2026-11-26 DECISION:
 //! Issue #765, user: "show the model picker we show when user is on new session, he can pick any agent and any model and any effort there". Mockup answers: Q5008 "picker" (the Supervisor model row opens the new session's picker) and Q5009 "fallback row" (a "When it's at its limit" row with the same picker, plus an "Automatic" row at its top). The card keeps the chat picker's sizes (native_chat/option_menu/model_menu/style.rs: 304px card, 12px radius, 40px tab bar, 36px search, 216px list, 30px buttons, 26px key reminder) in Settings' own palette, and, as on the mockup, the open tab's underline is the text colour, not the accent.
@@ -77,8 +77,6 @@ pub(crate) enum ModelPickerEvent {
 struct OpenPicker {
     menu: Value,
     extra_selected: bool,
-    /// The `always` rows that are currently selected (one bool per `ModelPickerField::always` row).
-    always_selected: Vec<bool>,
     tab: Option<String>,
     legacy_open: bool,
     active: usize,
@@ -98,8 +96,6 @@ pub(crate) struct ModelPickerField {
     label: String,
     icon: Option<String>,
     show_extra: bool,
-    /// Rows shown above `extra` whatever `show_extra` says (e.g. "Automatic" and "Off").
-    always: Vec<ExtraRow>,
     no_agent_hint: Option<&'static str>,
     palette: Option<SettingsPalette>,
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -192,7 +188,6 @@ impl ModelPickerField {
             label: String::new(),
             icon: None,
             show_extra: true,
-            always: Vec::new(),
             no_agent_hint: None,
             palette: None,
             trigger: Rc::new(Cell::new(None)),
@@ -203,12 +198,6 @@ impl ModelPickerField {
     /// Guidance when Favorites has no agent tab to point to.
     pub(crate) fn with_no_agent_hint(mut self, hint: &'static str) -> Self {
         self.no_agent_hint = Some(hint);
-        self
-    }
-
-    /// Adds a row the card always shows above the extra row.
-    pub(crate) fn with_always_row(mut self, row: ExtraRow) -> Self {
-        self.always.push(row);
         self
     }
 
@@ -248,7 +237,6 @@ impl ModelPickerField {
         self.open = Some(OpenPicker {
             menu: Value::Null,
             extra_selected: false,
-            always_selected: vec![false; self.always.len()],
             tab: None,
             legacy_open: false,
             active: 0,
@@ -295,11 +283,6 @@ impl ModelPickerField {
             .extra
             .as_ref()
             .is_some_and(|extra| answer[extra.selected_key] == true);
-        picker.always_selected = self
-            .always
-            .iter()
-            .map(|always| answer[always.selected_key] == true)
-            .collect();
         if picker.tab.is_none() {
             picker.tab = picker.menu["tab"].as_str().map(str::to_owned);
         }
@@ -488,16 +471,6 @@ impl ModelPickerField {
             .on_key_down(
                 cx.listener(|page, event: &KeyDownEvent, _, cx| page.picker_key(event, cx)),
             );
-        for (index, always) in self.always.iter().enumerate() {
-            let selected = picker.always_selected.get(index).copied().unwrap_or(false);
-            card = card.child(self.render_extra(
-                always,
-                &format!("always-{index}"),
-                &tones,
-                selected,
-                cx,
-            ));
-        }
         if let Some(extra) = self.config.extra.as_ref().filter(|_| self.show_extra) {
             card = card.child(self.render_extra(extra, "extra", &tones, picker.extra_selected, cx));
         }
