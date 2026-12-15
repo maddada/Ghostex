@@ -299,7 +299,6 @@ pub const PAGES: &[PageFlags] = &[
             "chatStatusLineCommandEnabled",
             "chatStatusLineCommand",
             "piMessagesWhileWorking",
-            "customTitleCommand",
             "agentGhostexNote",
             "sessionDetailsClaudeTaskTools",
             "agentHooksAutoInstall",
@@ -307,11 +306,6 @@ pub const PAGES: &[PageFlags] = &[
             "useAgentHooks",
             "defaultPromptAgent",
             "defaultPromptAgentId",
-            "titleGenerationAgent",
-            "sessionTitleGenerationAgent",
-            "sessionTitleGenerationModel",
-            "sessionTitleGenerationEffort",
-            "customSessionTitleGenerationCommand",
             "newSessionAgentScope",
             "offerCompactBeforeSending",
             "compactWorkersBeforeReturn",
@@ -327,6 +321,13 @@ pub const PAGES: &[PageFlags] = &[
             "homeSecretFolders",
             "gbotsChiefAddsOnItsOwn",
             "claudePromptSuggestions",
+        ],
+    },
+    PageFlags {
+        page: "backgroundModel",
+        keys: &[
+            "customTitleCommand",
+            "customSessionTitleGenerationCommand",
         ],
     },
     PageFlags {

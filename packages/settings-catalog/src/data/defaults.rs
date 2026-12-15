@@ -66,6 +66,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionTitleGenerationModel", J::Str("")),
     ("sessionTitleGenerationEffort", J::Str("")),
     ("customSessionTitleGenerationCommand", J::Str("")),
+    ("backgroundModelAutoNameSessions", J::Bool(true)),
+    ("backgroundModelNameBoardItems", J::Bool(true)),
+    ("backgroundModelGbotMemory", J::Bool(true)),
+    ("backgroundModelCommitMessages", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in

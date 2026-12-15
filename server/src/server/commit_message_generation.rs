@@ -230,13 +230,77 @@ pub(crate) async fn generate_commit_message_in(
         ));
     }
 
-    let agent = resolve_commit_message_generation_agent(project, params, settings)?;
     let prompt = build_gxserver_commit_message_generation_prompt(
         typed_result_stdout(&branch).trim(),
         read_project_generate_commit_body(project),
         &staged_summary,
         &staged_patch,
     );
+    let explicit_agent = params
+        .get("agentId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty());
+    let shared_settings = crate::session_chat_catch_up::read_settings(&state.paths);
+    let use_background_model = !explicit_agent
+        && crate::server::title_generation::background_job_enabled(
+            &shared_settings,
+            crate::server::title_generation::BACKGROUND_MODEL_COMMIT_MESSAGES_KEY,
+        )
+        && !crate::server::title_generation::quick_tasks_off(&shared_settings);
+    if use_background_model {
+        let resolved = crate::server::title_generation::resolve_background_model_for_state(
+            state,
+            &shared_settings,
+            &json!({}),
+        )
+        .map_err(|message| DomainStateError {
+            code: "dependencyUnavailable",
+            message,
+        })?;
+        let label = crate::session_chat_catch_up::agent_label(&resolved.agent);
+        let account_command = crate::accounts::launch::one_shot_command(
+            state,
+            &resolved.agent,
+            &resolved.command,
+            None,
+        );
+        let (shell_command, stdin) =
+            match stdin_title_generation_command(&resolved.agent, &account_command, &resolved.pick)
+            {
+                Some(shell_command) => (shell_command, Some(prompt)),
+                None => {
+                    // Argument-based CLIs (Grok/Pi) have command-line length caps, so trim patch.
+                    let short_prompt: String = prompt.chars().take(8_000).collect();
+                    let shell_command = argument_title_generation_command(
+                        &resolved.agent,
+                        &account_command,
+                        &resolved.pick,
+                        &crate::session_chat_catch_up::quote_prompt_argument(&short_prompt),
+                    )
+                    .ok_or_else(|| DomainStateError {
+                        code: "badRequest",
+                        message: format!(
+                            "{label} does not support background commit message generation."
+                        ),
+                    })?;
+                    (shell_command, None)
+                }
+            };
+        let stdout = crate::session_chat_catch_up::run_agent(
+            state,
+            Some(project_path),
+            &shell_command,
+            stdin,
+            &label,
+            &resolved.command,
+            "Commit message",
+        )
+        .await?;
+        return parse_gxserver_generated_commit_message(&stdout, &label);
+    }
+
+    let agent = resolve_commit_message_generation_agent(project, params, settings)?;
     let stdout = run_commit_message_generation_agent(state, project_path, &agent, &prompt).await?;
     parse_gxserver_generated_commit_message(&stdout, &agent.name)
 }

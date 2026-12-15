@@ -101,7 +101,9 @@ async fn run_coordinator_auto_title(
 ) -> bool {
     // Off: name nothing now, and try again later in case it is turned back on (CDXC:SessionTitles
     // 2026-12-09 DECISION on `quick_tasks_off` in title_command.rs).
-    if quick_tasks_off_here(&state.paths) {
+    if quick_tasks_off_here(&state.paths)
+        || !background_job_enabled_here(&state.paths, BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY)
+    {
         return true;
     }
     let (session, project) = {
@@ -127,11 +129,12 @@ async fn run_coordinator_auto_title(
         .unwrap_or_else(|| state.paths.home_dir.to_string_lossy().to_string());
     let project_name = read_session_text(&project, "name").unwrap_or_default();
     let source = js_string_slice_prefix(&request, GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MAX_LENGTH);
-    let topic = match run_title_generation(
+    let topic = match run_title_generation_for_job(
         state,
         Some(&project_path),
         build_coordinator_title_generation_prompt(&project_name, &source),
         &session,
+        "Coordinator title",
     )
     .await
     {

@@ -309,7 +309,12 @@ async fn reflect(state: &AppState, bot_id: &str, key: &str, session: &Value) -> 
     if !bot.memory_enabled || bot.paused_at.is_some() {
         return Ok(());
     }
-    if crate::server::title_generation::quick_tasks_off_here(&state.paths) {
+    if crate::server::title_generation::quick_tasks_off_here(&state.paths)
+        || !crate::server::title_generation::background_job_enabled_here(
+            &state.paths,
+            crate::server::title_generation::BACKGROUND_MODEL_GBOT_MEMORY_KEY,
+        )
+    {
         return Ok(());
     }
     let folder = bot_folder(&state.paths, &bot.bot_id);

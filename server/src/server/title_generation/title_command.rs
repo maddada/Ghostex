@@ -43,17 +43,37 @@ pub(crate) async fn generate_first_prompt_session_title(
     source_max_length: usize,
     session: &Value,
 ) -> Result<String, String> {
-    let source_text = js_string_slice_prefix(prompt, source_max_length);
-    run_title_generation(
+    generate_first_prompt_session_title_for_job(
         state,
         cwd,
-        build_first_prompt_title_generation_prompt(&source_text),
+        prompt,
+        source_max_length,
         session,
+        "Session title",
     )
     .await
 }
 
-/// Names an untitled board task with the Title Generation Agent, using a prompt for task names
+pub(crate) async fn generate_first_prompt_session_title_for_job(
+    state: &AppState,
+    cwd: Option<&str>,
+    prompt: &str,
+    source_max_length: usize,
+    session: &Value,
+    job: &str,
+) -> Result<String, String> {
+    let source_text = js_string_slice_prefix(prompt, source_max_length);
+    run_title_generation_for_job(
+        state,
+        cwd,
+        build_first_prompt_title_generation_prompt(&source_text),
+        session,
+        job,
+    )
+    .await
+}
+
+/// Names an untitled board task with the Background model, using a prompt for task names
 /// rather than the session-title one.
 pub(crate) async fn generate_task_title(
     state: &AppState,
@@ -63,25 +83,52 @@ pub(crate) async fn generate_task_title(
     session: &Value,
 ) -> Result<String, String> {
     let source_text = js_string_slice_prefix(prompt, source_max_length);
-    run_title_generation(
+    run_title_generation_for_job(
         state,
         cwd,
         build_task_title_generation_prompt(&source_text),
         session,
+        "Board item",
     )
     .await
 }
 
-/// The `sessionTitleGenerationAgent` value that turns the Quick tasks model off.
+/// The `sessionTitleGenerationAgent` value that turns the Background model off.
 pub(crate) const QUICK_TASKS_OFF: &str = "off";
-/// What a quick task answers while the Quick tasks model is off.
+/// The `sessionTitleGenerationAgent` value that picks the first enabled & installed agent.
+pub(crate) const BACKGROUND_MODEL_AUTO: &str = "auto";
+/// What a Background model job answers while the Background model is off.
 pub(crate) const QUICK_TASKS_OFF_MESSAGE: &str =
-    "Quick tasks are off. Turn them on in Settings > Agents > Quick tasks model.";
+    "Background model is off. Turn it on in Settings > Background model.";
 
-/// Whether the Quick tasks model is off in `settings`.
+/// Per-job switches on Settings > Background model (all on by default so older clients keep
+/// today's behaviour).
+pub(crate) const BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY: &str = "backgroundModelAutoNameSessions";
+pub(crate) const BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY: &str = "backgroundModelNameBoardItems";
+pub(crate) const BACKGROUND_MODEL_GBOT_MEMORY_KEY: &str = "backgroundModelGbotMemory";
+pub(crate) const BACKGROUND_MODEL_COMMIT_MESSAGES_KEY: &str = "backgroundModelCommitMessages";
+
+/// Built-in Background model agents in fallback preference order.
+pub(crate) const BACKGROUND_MODEL_FALLBACK_ORDER: [&str; 5] =
+    ["claude", "codex", "grok", "pi", "empryo"];
+
+/// Whether a per-job Background model switch is on (defaults to `true` when absent).
+pub(crate) fn background_job_enabled(settings: &Value, key: &str) -> bool {
+    settings
+        .get(key)
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// [`background_job_enabled`] for this computer's settings file.
+pub(crate) fn background_job_enabled_here(paths: &GxserverPaths, key: &str) -> bool {
+    background_job_enabled(&crate::session_chat_catch_up::read_settings(paths), key)
+}
+
+/// Whether the Background model is off in `settings`.
 ///
 /// CDXC:SessionTitles 2026-12-09 DECISION:
-/// User (Q974, "Add an explicit Off choice"): the Quick tasks model gets an Off choice in its picker, instead of only reading "Unavailable (<name>)" when its agent is switched off. Off is the value `off` of the same key, so older apps keep the key; an older gxserver reads it as the default agent. gxserver checks this computer's settings before every quick task: the automatic names are skipped quietly, and Generate name, Catch me up and untitled board items answer [`QUICK_TASKS_OFF_MESSAGE`].
+/// User (Q974, "Add an explicit Off choice"): the Background model (formerly Quick tasks model / Title Generation Agent) gets an Off choice in its picker, instead of only reading "Unavailable (<name>)" when its agent is switched off. Off is the value `off` of the same key, so older apps keep the key; an older gxserver reads it as the default agent. gxserver checks this computer's settings before every background job: automatic jobs skip quietly, and on-demand jobs answer [`QUICK_TASKS_OFF_MESSAGE`].
 pub(crate) fn quick_tasks_off(settings: &Value) -> bool {
     settings
         .get("sessionTitleGenerationAgent")
@@ -94,26 +141,230 @@ pub(crate) fn quick_tasks_off_here(paths: &GxserverPaths) -> bool {
     quick_tasks_off(&crate::session_chat_catch_up::read_settings(paths))
 }
 
-pub(crate) async fn run_title_generation(
+/// The resolved Background model execution plan on this computer, including any auto-fallback.
+#[derive(Clone, Debug)]
+pub(crate) struct ResolvedBackgroundAgent {
+    pub(crate) agent: String,
+    pub(crate) command: String,
+    pub(crate) pick: TitleModelPick,
+    pub(crate) fallback_from: Option<String>,
+    pub(crate) fallback_reason: Option<String>,
+}
+
+/// Agents currently switched on in Ghostex on this computer (from the first registered project's
+/// enabled agent list, which every project shares). `None` before any project exists.
+pub(crate) fn enabled_background_agents(state: &AppState) -> Option<Vec<String>> {
+    let db = open_gxserver_database(&state.paths).ok()?;
+    let project = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .list_projects()
+        .ok()?
+        .into_iter()
+        .next()?;
+    let icons = crate::agents::enabled_agent_icons(&project);
+    let mut enabled = Vec::new();
+    for icon in icons {
+        if let Some(id) = crate::agents::identity::normalize_agent_id(Some(&icon)) {
+            if is_builtin_background_agent(&id) && !enabled.contains(&id) {
+                enabled.push(id);
+            }
+        }
+    }
+    Some(enabled)
+}
+
+pub(crate) fn is_builtin_background_agent(agent: &str) -> bool {
+    BACKGROUND_MODEL_FALLBACK_ORDER.contains(&agent)
+}
+
+fn background_agent_installed(state: &AppState, agent: &str, command: Option<&str>) -> bool {
+    if !crate::agents::cli_missing::should_check_launch_cli() {
+        return true;
+    }
+    !crate::agents::cli_missing::launch_cli_missing_cached(agent, command, &state.paths.home_dir)
+}
+
+fn find_fallback_agent(
+    state: &AppState,
+    enabled: Option<&[String]>,
+    exclude: Option<&str>,
+) -> Option<String> {
+    // First pass: both enabled in Ghostex and installed on this computer.
+    for candidate in BACKGROUND_MODEL_FALLBACK_ORDER {
+        if exclude == Some(candidate) {
+            continue;
+        }
+        let is_enabled = enabled.is_none_or(|list| list.iter().any(|item| item == candidate));
+        if is_enabled && background_agent_installed(state, candidate, None) {
+            return Some(candidate.to_string());
+        }
+    }
+    // Second pass: any installed built-in agent even if switched off in the sidebar list.
+    for candidate in BACKGROUND_MODEL_FALLBACK_ORDER {
+        if exclude == Some(candidate) {
+            continue;
+        }
+        if background_agent_installed(state, candidate, None) {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
+/// Resolves which Background model agent, command, and model/effort pick should run on this
+/// computer, automatically falling back to the next enabled & installed agent when the chosen
+/// agent is switched off or not installed here.
+pub(crate) fn resolve_background_model_for_state(
+    state: &AppState,
+    settings: &Value,
+    session: &Value,
+) -> Result<ResolvedBackgroundAgent, String> {
+    if quick_tasks_off(settings) {
+        return Err(QUICK_TASKS_OFF_MESSAGE.to_string());
+    }
+    let configured_raw = settings
+        .get("sessionTitleGenerationAgent")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let session_agent = read_runtime_text(session, "firstPromptTitleGenerationAgent");
+
+    // Explicit "auto": pick the first enabled & installed supported agent.
+    if configured_raw.as_deref() == Some(BACKGROUND_MODEL_AUTO) {
+        let enabled = enabled_background_agents(state);
+        let picked = find_fallback_agent(state, enabled.as_deref(), None)
+            .unwrap_or_else(|| "claude".to_string());
+        let command = read_title_generation_command(&json!({}), &picked)?;
+        return Ok(ResolvedBackgroundAgent {
+            agent: picked,
+            command,
+            pick: TitleModelPick::default(),
+            fallback_from: None,
+            fallback_reason: None,
+        });
+    }
+
+    let desired = normalize_title_generation_agent(
+        configured_raw.as_deref().or(session_agent.as_deref()),
+    );
+
+    if desired == "custom" {
+        let custom = settings
+            .get("customSessionTitleGenerationCommand")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(|command| command.chars().take(240).collect::<String>());
+        let runtime = if let Some(command) = custom {
+            json!({"runtimeSettings": {
+                "firstPromptTitleGenerationAgent": "custom",
+                "firstPromptTitleGenerationCommand": command,
+            }})
+        } else {
+            session.clone()
+        };
+        let command = read_title_generation_command(&runtime, "custom")?;
+        let (agent, command) = without_agy_title_command("custom".to_string(), command);
+        let pick = if agent == "custom" {
+            TitleModelPick::default()
+        } else {
+            title_model_pick_from_settings(settings, &agent)
+        };
+        return Ok(ResolvedBackgroundAgent {
+            agent,
+            command,
+            pick,
+            fallback_from: None,
+            fallback_reason: None,
+        });
+    }
+
+    let command = read_title_generation_command(session, &desired)?;
+    let (desired, command) = without_agy_title_command(desired, command);
+
+    let enabled = enabled_background_agents(state);
+    let is_enabled = enabled
+        .as_deref()
+        .is_none_or(|list| list.is_empty() || list.iter().any(|item| item == &desired));
+    let is_installed = background_agent_installed(state, &desired, Some(&command));
+
+    if !is_enabled || !is_installed {
+        let reason = if !is_installed {
+            "not installed"
+        } else {
+            "switched off"
+        };
+        if let Some(fallback_agent) = find_fallback_agent(state, enabled.as_deref(), Some(&desired))
+        {
+            if let Ok(fallback_command) = read_title_generation_command(&json!({}), &fallback_agent)
+            {
+                return Ok(ResolvedBackgroundAgent {
+                    agent: fallback_agent,
+                    command: fallback_command,
+                    pick: TitleModelPick::default(),
+                    fallback_from: Some(desired),
+                    fallback_reason: Some(reason.to_string()),
+                });
+            }
+        }
+    }
+
+    let pick = title_model_pick_from_settings(settings, &desired);
+    Ok(ResolvedBackgroundAgent {
+        agent: desired,
+        command,
+        pick,
+        fallback_from: None,
+        fallback_reason: None,
+    })
+}
+
+fn title_generation_error_detail(
+    agent_label: &str,
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> String {
+    let pick_line = |text: &str| {
+        text.lines()
+            .map(|line| crate::session_chat_options::strip_ansi_sgr(line).trim().to_string())
+            .filter(|line| !line.is_empty())
+            .next_back()
+            .map(|line| line.chars().take(180).collect::<String>())
+    };
+    if let Some(reason) = pick_line(stderr).or_else(|| pick_line(stdout)) {
+        format!("{agent_label} failed: {reason}")
+    } else {
+        match exit_code {
+            Some(code) => format!("{agent_label} exited with code {code}"),
+            None => format!("{agent_label} was stopped by a signal"),
+        }
+    }
+}
+
+pub(crate) async fn run_title_generation_for_job(
     state: &AppState,
     cwd: Option<&str>,
     generation_prompt: String,
     session: &Value,
+    job: &str,
 ) -> Result<String, String> {
-    if quick_tasks_off_here(&state.paths) {
-        return Err(QUICK_TASKS_OFF_MESSAGE.to_string());
-    }
-    let agent = normalize_title_generation_agent(
-        read_runtime_text(session, "firstPromptTitleGenerationAgent").as_deref(),
-    );
-    let command = read_title_generation_command(session, &agent)?;
-    let (agent, command) = without_agy_title_command(agent, command);
+    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
+    let resolved = resolve_background_model_for_state(state, &settings, session)?;
+    let agent = resolved.agent;
+    let label = crate::session_chat_catch_up::agent_label(&agent);
     // The job names its own account; see `one_shot_command` in accounts/launch.rs.
-    let command = crate::accounts::launch::one_shot_command(state, &agent, &command, Some(session));
-    let pick = title_model_pick(&state.paths, &agent);
+    let command =
+        crate::accounts::launch::one_shot_command(state, &agent, &resolved.command, Some(session));
     // See CDXC:SessionTitles 2026-10-17 on `title_generation_shell_command`.
     let (shell_command, stdin) =
-        title_generation_shell_command(&agent, &command, &pick, generation_prompt)?;
+        match title_generation_shell_command(&agent, &command, &resolved.pick, generation_prompt) {
+            Ok(parts) => parts,
+            Err(error) => {
+                record_background_model_error(&state.paths, job, &label, &error);
+                return Err(error);
+            }
+        };
     let shell = command_shell();
     let (shell_args, stdout_marker) = shell.interactive_command_output_args(&shell_command);
     let mut child = Command::new(&shell.executable);
@@ -131,9 +382,11 @@ pub(crate) async fn run_title_generation(
     child.stdout(std::process::Stdio::piped());
     child.stderr(std::process::Stdio::piped());
     child.kill_on_drop(true);
-    let mut process = child
-        .spawn()
-        .map_err(|error| format!("title generation failed: {error}"))?;
+    let mut process = child.spawn().map_err(|error| {
+        let message = format!("{label} could not start: {error}");
+        record_background_model_error(&state.paths, job, &label, &message);
+        message
+    })?;
     if let (Some(prompt), Some(mut pipe)) = (stdin, process.stdin.take()) {
         use tokio::io::AsyncWriteExt;
         // A CLI that exits before reading its prompt closes the pipe; its exit status says why.
@@ -145,19 +398,37 @@ pub(crate) async fn run_title_generation(
         process.wait_with_output(),
     )
     .await
-    .map_err(|_| "title generation timed out".to_string())?
-    .map_err(|error| format!("title generation failed: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "title generation exited {:?}",
-            output.status.code()
-        ));
-    }
-    // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
-    parse_generated_session_title_text(&crate::platform::shell::extract_interactive_command_stdout(
+    .map_err(|_| {
+        let message = format!("{label} timed out");
+        record_background_model_error(&state.paths, job, &label, &message);
+        message
+    })?
+    .map_err(|error| {
+        let message = format!("{label} failed: {error}");
+        record_background_model_error(&state.paths, job, &label, &message);
+        message
+    })?;
+    let stdout = crate::platform::shell::extract_interactive_command_stdout(
         &String::from_utf8_lossy(&output.stdout),
         &stdout_marker,
-    ))
+    );
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let message = title_generation_error_detail(&label, output.status.code(), &stdout, &stderr);
+        record_background_model_error(&state.paths, job, &label, &message);
+        return Err(message);
+    }
+    // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
+    match parse_generated_session_title_text(&stdout) {
+        Ok(title) => {
+            record_background_model_success(&state.paths, job, &label);
+            Ok(title)
+        }
+        Err(error) => {
+            record_background_model_error(&state.paths, job, &label, &error);
+            Err(error)
+        }
+    }
 }
 
 /// CDXC:SessionTitles 2026-09-11 WHY:
@@ -214,14 +485,14 @@ pub(crate) fn read_title_generation_command(
         "grok" => Ok("grok".to_string()),
         "pi" => Ok("pi".to_string()),
         "empryo" => Ok("empryo".to_string()),
-        "custom" => Err("Custom title generation command is not configured.".to_string()),
+        "custom" => Err("Custom background command is not configured.".to_string()),
         _ => Ok("claude".to_string()),
     }
 }
 
 /// CDXC:SessionTitles 2026-10-17 WHY:
 /// The title job gave Codex, Claude, Empryo and a custom command their prompt through a POSIX heredoc (`codex exec … <<'DELIM'`), which PowerShell, the Windows command shell, cannot run, so Generate Name and the automatic title failed silently for them on Windows (seen with Codex 0.163 on 2026-10-17). The prompt now goes to the CLI's stdin, as Catch me up does (session_chat_catch_up.rs), and an argument prompt is quoted for the shell that runs it.
-fn title_generation_shell_command(
+pub(crate) fn title_generation_shell_command(
     agent: &str,
     command: &str,
     pick: &TitleModelPick,
@@ -249,12 +520,6 @@ fn title_generation_shell_command(
 pub(crate) struct TitleModelPick {
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
-}
-
-/// The saved pick for `agent` (`TitleModelPick::default()` when another agent is saved).
-pub(crate) fn title_model_pick(paths: &GxserverPaths, agent: &str) -> TitleModelPick {
-    let settings = crate::session_chat_catch_up::read_settings(paths);
-    title_model_pick_from_settings(&settings, agent)
 }
 
 pub(crate) fn title_model_pick_from_settings(settings: &Value, agent: &str) -> TitleModelPick {

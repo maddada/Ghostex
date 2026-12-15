@@ -77,8 +77,8 @@ pub(crate) enum ModelPickerEvent {
 struct OpenPicker {
     menu: Value,
     extra_selected: bool,
-    /// The `always` row is the pick.
-    always_selected: bool,
+    /// The `always` rows that are currently selected (one bool per `ModelPickerField::always` row).
+    always_selected: Vec<bool>,
     tab: Option<String>,
     legacy_open: bool,
     active: usize,
@@ -98,8 +98,8 @@ pub(crate) struct ModelPickerField {
     label: String,
     icon: Option<String>,
     show_extra: bool,
-    /// A row shown above `extra` whatever `show_extra` says (the Quick tasks model's "Off").
-    always: Option<ExtraRow>,
+    /// Rows shown above `extra` whatever `show_extra` says (e.g. "Automatic" and "Off").
+    always: Vec<ExtraRow>,
     no_agent_hint: Option<&'static str>,
     palette: Option<SettingsPalette>,
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -192,7 +192,7 @@ impl ModelPickerField {
             label: String::new(),
             icon: None,
             show_extra: true,
-            always: None,
+            always: Vec::new(),
             no_agent_hint: None,
             palette: None,
             trigger: Rc::new(Cell::new(None)),
@@ -208,7 +208,7 @@ impl ModelPickerField {
 
     /// Adds a row the card always shows above the extra row.
     pub(crate) fn with_always_row(mut self, row: ExtraRow) -> Self {
-        self.always = Some(row);
+        self.always.push(row);
         self
     }
 
@@ -248,7 +248,7 @@ impl ModelPickerField {
         self.open = Some(OpenPicker {
             menu: Value::Null,
             extra_selected: false,
-            always_selected: false,
+            always_selected: vec![false; self.always.len()],
             tab: None,
             legacy_open: false,
             active: 0,
@@ -297,8 +297,9 @@ impl ModelPickerField {
             .is_some_and(|extra| answer[extra.selected_key] == true);
         picker.always_selected = self
             .always
-            .as_ref()
-            .is_some_and(|always| answer[always.selected_key] == true);
+            .iter()
+            .map(|always| answer[always.selected_key] == true)
+            .collect();
         if picker.tab.is_none() {
             picker.tab = picker.menu["tab"].as_str().map(str::to_owned);
         }
@@ -487,9 +488,15 @@ impl ModelPickerField {
             .on_key_down(
                 cx.listener(|page, event: &KeyDownEvent, _, cx| page.picker_key(event, cx)),
             );
-        if let Some(always) = self.always.as_ref() {
-            card =
-                card.child(self.render_extra(always, "always", &tones, picker.always_selected, cx));
+        for (index, always) in self.always.iter().enumerate() {
+            let selected = picker.always_selected.get(index).copied().unwrap_or(false);
+            card = card.child(self.render_extra(
+                always,
+                &format!("always-{index}"),
+                &tones,
+                selected,
+                cx,
+            ));
         }
         if let Some(extra) = self.config.extra.as_ref().filter(|_| self.show_extra) {
             card = card.child(self.render_extra(extra, "extra", &tones, picker.extra_selected, cx));

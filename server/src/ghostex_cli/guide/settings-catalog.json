@@ -12181,60 +12181,6 @@
       "agentWritable": false
     },
     {
-      "key": "titleGenerationAgent",
-      "title": "Quick tasks model",
-      "subtitle": "The agent, model and effort Ghostex uses for small background jobs: naming sessions, Generate name, Catch me up and untitled board items. Opens the same model picker as a new chat, with Off to stop them. Hover the info icon to see the exact command Ghostex sends.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "ui",
-      "options": [
-        {
-          "label": "Codex",
-          "value": "codex"
-        },
-        {
-          "label": "Claude",
-          "value": "claude"
-        },
-        {
-          "label": "Grok Build",
-          "value": "grok"
-        },
-        {
-          "label": "Pi Agent",
-          "value": "pi"
-        },
-        {
-          "label": "Empryo",
-          "value": "empryo"
-        },
-        {
-          "label": "Custom",
-          "value": "custom"
-        },
-        {
-          "label": "Off",
-          "value": "off"
-        }
-      ],
-      "powerUserFlag": true,
-      "agentWritable": false
-    },
-    {
-      "key": "customTitleCommand",
-      "title": "Custom Title Command",
-      "subtitle": "Run this command with the prompt on stdin. It should print only the answer.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "ui",
-      "powerUserFlag": true,
-      "agentWritable": false
-    },
-    {
       "key": "newSessionAgentScope",
       "title": "Remember the agent you pick",
       "subtitle": "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last.",
@@ -12271,88 +12217,6 @@
       "sectionTitle": "Agent roles",
       "type": "string",
       "default": "claude",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionTitleGenerationAgent",
-      "title": "Quick tasks model",
-      "subtitle": "Agent Ghostex uses for small background jobs: naming sessions, Generate name, Catch me up and untitled board items. The value off stops them all. Settings > Agents opens the model picker to choose it with its model and effort.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "enum",
-      "default": "claude",
-      "options": [
-        {
-          "label": "Codex",
-          "value": "codex"
-        },
-        {
-          "label": "Claude",
-          "value": "claude"
-        },
-        {
-          "label": "Grok Build",
-          "value": "grok"
-        },
-        {
-          "label": "Pi Agent",
-          "value": "pi"
-        },
-        {
-          "label": "Empryo",
-          "value": "empryo"
-        },
-        {
-          "label": "Custom",
-          "value": "custom"
-        },
-        {
-          "label": "Off",
-          "value": "off"
-        }
-      ],
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionTitleGenerationModel",
-      "title": "Quick tasks model: model",
-      "subtitle": "Model the Quick tasks model runs, as the model picker names it. Empty uses that agent's quick default (Haiku for Claude, GPT 6 Luna for Codex).",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "string",
-      "default": "",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionTitleGenerationEffort",
-      "title": "Quick tasks model: effort",
-      "subtitle": "Reasoning effort for the Quick tasks model, such as low or medium. Empty uses the agent's default for titles (low).",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "string",
-      "default": "",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "customSessionTitleGenerationCommand",
-      "title": "Custom Title Command",
-      "subtitle": "Custom command run with the prompt on stdin when the Quick tasks model is custom. It should print only the answer.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "string",
-      "default": "",
       "powerUserFlag": true,
       "agentWritable": true
     },
@@ -13155,6 +13019,194 @@
       "sectionTitle": "Agent configs",
       "type": "boolean",
       "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "titleGenerationAgent",
+      "title": "Background model",
+      "subtitle": "The agent, model and effort Ghostex uses for small automatic and on-demand jobs: naming sessions & coordinators, Generate name, Git commit messages, Catch Me Up, untitled board items, GBot memory reflection and script extensions. Automatically falls back to another enabled agent if your pick isn't available here. Hover the info icon to see the exact command Ghostex sends.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModel",
+      "sectionTitle": "Model",
+      "type": "ui",
+      "options": [
+        {
+          "label": "Automatic",
+          "value": "auto"
+        },
+        {
+          "label": "Codex",
+          "value": "codex"
+        },
+        {
+          "label": "Claude",
+          "value": "claude"
+        },
+        {
+          "label": "Grok Build",
+          "value": "grok"
+        },
+        {
+          "label": "Pi Agent",
+          "value": "pi"
+        },
+        {
+          "label": "Empryo",
+          "value": "empryo"
+        },
+        {
+          "label": "Custom",
+          "value": "custom"
+        },
+        {
+          "label": "Off",
+          "value": "off"
+        }
+      ],
+      "agentWritable": false
+    },
+    {
+      "key": "sessionTitleGenerationAgent",
+      "title": "Background model",
+      "subtitle": "Agent Ghostex uses for small automatic and on-demand jobs: naming sessions & coordinators, Generate name, Git commit messages, Catch Me Up, untitled board items, GBot memory reflection and script extensions. The value auto picks the first enabled agent; off stops them all. Settings > Background model opens the model picker to choose it with its model and effort.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModel",
+      "sectionTitle": "Model",
+      "type": "enum",
+      "default": "claude",
+      "options": [
+        {
+          "label": "Automatic",
+          "value": "auto"
+        },
+        {
+          "label": "Codex",
+          "value": "codex"
+        },
+        {
+          "label": "Claude",
+          "value": "claude"
+        },
+        {
+          "label": "Grok Build",
+          "value": "grok"
+        },
+        {
+          "label": "Pi Agent",
+          "value": "pi"
+        },
+        {
+          "label": "Empryo",
+          "value": "empryo"
+        },
+        {
+          "label": "Custom",
+          "value": "custom"
+        },
+        {
+          "label": "Off",
+          "value": "off"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "sessionTitleGenerationModel",
+      "title": "Background model: model",
+      "subtitle": "Model the Background model runs, as the model picker names it. Empty uses that agent's fast default (Haiku for Claude, GPT 6 Luna for Codex).",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModel",
+      "sectionTitle": "Model",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "sessionTitleGenerationEffort",
+      "title": "Background model: effort",
+      "subtitle": "Reasoning effort for the Background model, such as low or medium. Empty uses the agent's default (low).",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModel",
+      "sectionTitle": "Model",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelAutoNameSessions",
+      "title": "Auto-name sessions & coordinators",
+      "subtitle": "Automatically name sessions when their agent doesn't, and name coordinators from their first request. On-demand Generate name still works while this is off.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelNameBoardItems",
+      "title": "Name untitled board items",
+      "subtitle": "Generate a short task title when you create a board or Beads item without one.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelGbotMemory",
+      "title": "GBot memory reflection",
+      "subtitle": "A few minutes after a GBot finishes a turn, reflect on the conversation and save up to three lasting notes.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelCommitMessages",
+      "title": "Git commit messages",
+      "subtitle": "Write commit messages with the Background model when you commit without typing one. Off uses your Default Prompt Agent instead.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "customTitleCommand",
+      "title": "Custom background command",
+      "subtitle": "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelCustom",
+      "sectionTitle": "Custom command",
+      "type": "ui",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "customSessionTitleGenerationCommand",
+      "title": "Custom background command",
+      "subtitle": "Custom command run with the prompt on stdin when the Background model is custom. It should print only the answer.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelCustom",
+      "sectionTitle": "Custom command",
+      "type": "string",
+      "default": "",
       "powerUserFlag": true,
       "agentWritable": true
     },
@@ -14570,7 +14622,7 @@
     {
       "key": "catchMeUp",
       "title": "Catch Me Up",
-      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Quick tasks model (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
+      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Background model (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14870,7 +14922,7 @@
     {
       "key": "chatCatchMeUp",
       "title": "Catch Me Up",
-      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Quick tasks model (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
+      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Background model (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -16100,7 +16152,7 @@
     {
       "key": "syncAgentDefaults",
       "title": "Agent defaults",
-      "subtitle": "Keep the default agent, how new sessions open, the title agent, and each agent's default model and effort the same on your computers. Permission levels stay on each computer. Off by default.",
+      "subtitle": "Keep the default agent, how new sessions open, the background model, and each agent's default model and effort the same on your computers. Permission levels stay on each computer. Off by default.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",

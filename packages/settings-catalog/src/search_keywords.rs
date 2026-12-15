@@ -113,6 +113,17 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         // CDXC:SessionChat 2026-11-19: Live pages were Ghostex pages (gx page) and inline HTML
         // until the user renamed them (Q4207, Q4208); a search for the old names still finds them.
+        "titleGenerationAgent" | "sessionTitleGenerationAgent" => &[
+            "title agent",
+            "title generation",
+            "quick tasks",
+            "quick tasks model",
+            "helper model",
+            "auto title",
+        ],
+        "customTitleCommand" | "customSessionTitleGenerationCommand" => {
+            &["custom title command", "title command", "background command"]
+        }
         "chatPageOpenTarget" | "chatAnswersWaitForIdle" => {
             &["ghostex page", "gx page", "inline html"]
         }

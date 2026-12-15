@@ -591,7 +591,7 @@ fn describe(prefix: &str) -> &'static str {
             "Theme, colours, fonts, the chat's look and the glass. The glass picture or video, the interface scale and zoom stay on each computer."
         }
         "agents" => {
-            "The default agent, how new sessions open, the title agent, Accept all, and each agent's default model and effort."
+            "The default agent, how new sessions open, the background model, Accept all, and each agent's default model and effort."
         }
         "agentRoster" => {
             "Which agents are on in Settings > Agents, their names, commands and flags, and their order. An agent this computer doesn't have shows Not installed here, with Install."
