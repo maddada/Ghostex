@@ -75,6 +75,8 @@ pub(crate) struct GpuiSettingsModalWindow {
     /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
     /// while the app that owns the Devices page is still being updated, so the page waits a frame.
     devices_ready: bool,
+    /// The search words Devices' page last heard (`next_devices_search`).
+    devices_query: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -109,12 +111,6 @@ impl GpuiSettingsModalWindow {
                     let query = input.read(cx).value().to_string();
                     let store = shell.store.clone();
                     store.update(cx, |store, cx| store.set_search_query(query, cx));
-                    // The app draws Devices, so it shows the controls the new words match (or
-                    // the overview again once the box is empty).
-                    let active = store.read(cx).active_tab();
-                    if shell.draws_devices_page(active, cx) {
-                        store.update(cx, |store, cx| store.forward_devices_search(cx));
-                    }
                 }
             },
         );
@@ -137,7 +133,14 @@ impl GpuiSettingsModalWindow {
                 if shell.search_input.read(cx).value().as_ref() != query.as_str() {
                     shell
                         .search_input
-                        .update(cx, |input, cx| input.set_value(query, window, cx));
+                        .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
+                }
+                // The app draws Devices, so it shows the controls the new words match (or the
+                // overview again once the box is empty), whichever way the words changed.
+                let active = store.read(cx).active_tab();
+                let draws_devices = shell.draws_devices_page(active, cx);
+                if next_devices_search(&mut shell.devices_query, &query, draws_devices) {
+                    store.update(cx, |store, cx| store.forward_devices_search(cx));
                 }
                 shell.ensure_tab_view(store.read(cx).active_tab(), window, cx);
                 cx.notify();
@@ -162,6 +165,7 @@ impl GpuiSettingsModalWindow {
             collab_install: Default::default(),
             devices_page: config.devices_page,
             devices_ready: false,
+            devices_query: initial_query.clone(),
             _subscriptions: vec![search_subscription, store_subscription],
         };
         // Runs after the update that opened the window has finished, so the app is free again.
@@ -674,5 +678,42 @@ impl ModalCornerClose for GpuiSettingsModalWindow {
         self.tabs
             .values()
             .any(|view| super::tabs::settings_tab_holds_unsaved_input(view, cx))
+    }
+}
+
+/// Whether Devices' page must hear the search words `query`, remembering them in `last`.
+///
+/// CDXC:Settings 2026-12-15 WHY: Escape, the clear button and a letter typed outside the field
+/// change the search with `set_value`, which sends no change event, so forwarding from the
+/// field's event left Devices on its old words: a search cleared that way and typed again stayed
+/// on the Overview tab. Forwarding follows the store's query instead; words that only came along
+/// with a page switch (which carries them itself) are remembered without being sent again.
+fn next_devices_search(last: &mut String, query: &str, draws_devices: bool) -> bool {
+    if last == query {
+        return false;
+    }
+    *last = query.to_string();
+    draws_devices
+}
+
+#[cfg(test)]
+mod devices_search_tests {
+    use super::next_devices_search;
+
+    #[test]
+    fn every_change_of_words_reaches_devices() {
+        let mut last = String::new();
+        assert!(next_devices_search(&mut last, "Devices", true));
+        assert!(!next_devices_search(&mut last, "Devices", true));
+        assert!(next_devices_search(&mut last, "", true));
+        assert!(next_devices_search(&mut last, "Devices", true));
+    }
+
+    #[test]
+    fn words_typed_on_another_page_are_not_sent_on_switch() {
+        let mut last = String::new();
+        assert!(!next_devices_search(&mut last, "tail", false));
+        assert!(!next_devices_search(&mut last, "tail", true));
+        assert!(next_devices_search(&mut last, "", true));
     }
 }
