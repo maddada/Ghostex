@@ -7933,6 +7933,35 @@ settings as you left them.
 
 Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Voice, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
 
+## Freefall (Mac only, off by default)
+
+Say or type what you want done on your Mac and Freefall does it: it looks at
+your screen, clicks and types for you, and tells you what it did. Freefall is an
+open-source project by Walid Boulanouar and contributors (MIT license) that
+Ghostex installs and runs for you. Turn it on with its switch on Settings >
+Extensions (the Freefall card); a parachute button then shows in the rail.
+Click it to turn Freefall on and click it again to turn it off. The first time,
+the panel that opens at the top right asks before it installs Freefall (it
+downloads a checked version from GitHub and builds it; it needs Apple's Command
+Line Tools and Python 3.11 or uv, and takes a few minutes). macOS then asks
+Ghostex for Screen Recording, Accessibility and Microphone.
+
+Freefall starts in Live: it listens the whole time, and Mute stops it hearing
+you. The panel's Live button opens a small menu to switch to Ask (hold the talk
+button or type a request) and back at any time, and to pick how it acts: Dry
+run (it says what it would do), Background (it acts without taking your mouse
+and keyboard) or Drive (it moves your mouse and types, only when Allow Drive is
+on in Settings > Freefall). Stop ends what it is doing; the X turns it off.
+
+Settings > Freefall picks how it starts (Live or Ask), the live voice model, the
+model that works out the steps (or your own with Custom), the quick checks
+model, how it acts, Allow Drive, and an app to keep it to. Its API keys are
+saved there too: they stay on your computer (or are read from 1Password with an
+op:// reference) and are never shown again. The OpenAI key is the same one the
+Voice agent uses.
+
+Settings: `freefallEnabled` (off by default), `freefallStartIn`, `freefallLiveModel`, `freefallModel`, `freefallCustomModel`, `freefallDecider`, `freefallInputMode`, `freefallAllowDrive`, `freefallTargetApp`.
+
 ## Remote machines, web, and mobile
 
 Ghostex is a client/server system: gxserver runs on each computer and owns its

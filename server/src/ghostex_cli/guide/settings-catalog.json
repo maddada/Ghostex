@@ -11117,6 +11117,19 @@
       "agentWritable": false
     },
     {
+      "key": "freefallEnabled",
+      "title": "freefallEnabled",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false,
+      "availability": "Only on macOS."
+    },
+    {
       "key": "chatPageKeepOpen",
       "title": "chatPageKeepOpen",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -14554,6 +14567,17 @@
       "agentWritable": false
     },
     {
+      "key": "freefall",
+      "title": "Freefall",
+      "subtitle": "Say what you want done on your Mac and Freefall does it: it watches the screen and clicks and types for you, live like a call or when you ask. Turn it on from its button on the rail. By Walid Boulanouar, MIT license.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "readAloud",
       "title": "Read aloud",
       "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Experimental, off by default; your Voice and Speed are kept.",
@@ -17410,6 +17434,248 @@
       "sectionTitle": "Memory",
       "type": "ui",
       "agentWritable": false
+    },
+    {
+      "key": "freefallInstall",
+      "title": "Freefall",
+      "subtitle": "Freefall lets you say what you want done on your Mac and does it: it watches the screen and clicks and types for you. Ghostex installs a version we checked in its own folder the first time you turn it on; it needs Apple's Command Line Tools and Python 3.11 or uv. Made by Walid Boulanouar and contributors, MIT license.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallStartIn",
+      "title": "Starts in",
+      "subtitle": "Live: Freefall listens and watches the screen the whole time it is on, like a call. Ask: it waits until you hold to talk or type a task in its panel. The panel's menu switches between them at any time.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "live",
+      "options": [
+        {
+          "label": "Live",
+          "value": "live"
+        },
+        {
+          "label": "Ask",
+          "value": "ask"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallLiveModel",
+      "title": "Live model",
+      "subtitle": "The realtime model Freefall talks with in Live. Gemini Live needs a Gemini key, OpenAI Realtime the OpenAI key. Billed by the provider while Live is on.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "gemini-live:gemini-4-live",
+      "options": [
+        {
+          "label": "Gemini Live",
+          "value": "gemini-live:gemini-4-live"
+        },
+        {
+          "label": "OpenAI Realtime",
+          "value": "openai-realtime:gpt-realtime"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallModel",
+      "title": "Model",
+      "subtitle": "The model that plans and does what you ask in Ask. OpenRouter gives you many models with one key; a local model through Ollama needs no key. Custom takes any provider:model Freefall supports.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "openrouter:google/gemini-3.1-flash-lite",
+      "options": [
+        {
+          "label": "Gemini 3.1 Flash Lite (OpenRouter)",
+          "value": "openrouter:google/gemini-3.1-flash-lite"
+        },
+        {
+          "label": "Claude Haiku 5.5 (OpenRouter)",
+          "value": "openrouter:anthropic/claude-haiku-5.5"
+        },
+        {
+          "label": "GPT-6 Luna (OpenAI)",
+          "value": "openai:gpt-6-luna"
+        },
+        {
+          "label": "Claude Haiku 5.5 (Anthropic)",
+          "value": "anthropic:claude-haiku-5-5"
+        },
+        {
+          "label": "Gemini 3.1 Flash Lite (Gemini)",
+          "value": "gemini:gemini-3.1-flash-lite"
+        },
+        {
+          "label": "Qwen 2.5 VL (Ollama, on this Mac)",
+          "value": "ollama:qwen2.5vl:7b"
+        },
+        {
+          "label": "Custom",
+          "value": "custom"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallCustomModel",
+      "title": "Custom model",
+      "subtitle": "Any model Freefall supports, written as provider:model, such as openrouter:google/gemini-3.1-flash-lite or lmstudio:qwen2.5-vl.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "string",
+      "default": "",
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallDecider",
+      "title": "Quick checks",
+      "subtitle": "The model that answers Freefall's quick questions while it works: is this speech for me, is the step done, is this action risky. OpenAI Decisions needs the OpenAI key; Offline needs nothing.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "openai:gpt-6-luna",
+      "options": [
+        {
+          "label": "OpenAI Decisions",
+          "value": "openai:gpt-6-luna"
+        },
+        {
+          "label": "Same as the model",
+          "value": "structured"
+        },
+        {
+          "label": "Offline",
+          "value": "local"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallInputMode",
+      "title": "Acts by",
+      "subtitle": "Dry run: shows where it would act and changes nothing. Background: works inside the app through Accessibility while your pointer stays put. Drive: uses your real mouse and keyboard, and needs Allow Drive. In every mode, Esc twice stops it, and sends, deletes and purchases ask you first. The panel's menu changes it too.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "background",
+      "options": [
+        {
+          "label": "Dry run",
+          "value": "dry-run"
+        },
+        {
+          "label": "Background",
+          "value": "background"
+        },
+        {
+          "label": "Drive",
+          "value": "drive"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallAllowDrive",
+      "title": "Allow Drive",
+      "subtitle": "Lets Freefall move your real mouse and type with your keyboard. Moving the mouse or typing takes over again.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallTargetApp",
+      "title": "Keep to one app",
+      "subtitle": "The name of one app Freefall may see and use, such as Safari. Only that app is captured and read. Leave empty to use the whole screen.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "string",
+      "default": "",
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallOpenaiKey",
+      "title": "OpenAI API key",
+      "subtitle": "The same key as the Voice agent's. Freefall uses it for OpenAI models, OpenAI Realtime, speech-to-text when you hold to talk, and OpenAI Decisions. Kept encrypted on this computer.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefallKeys",
+      "sectionTitle": "API keys",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallAnthropicKey",
+      "title": "Anthropic API key",
+      "subtitle": "For Anthropic models. Kept encrypted on this computer and never shown again. With a 1Password account added in Settings > Secrets, paste an op://vault/item/field reference instead.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefallKeys",
+      "sectionTitle": "API keys",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallGeminiKey",
+      "title": "Gemini API key",
+      "subtitle": "For Gemini models and Gemini Live. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefallKeys",
+      "sectionTitle": "API keys",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "freefallOpenrouterKey",
+      "title": "OpenRouter API key",
+      "subtitle": "One key for many models through OpenRouter. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefallKeys",
+      "sectionTitle": "API keys",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS."
     },
     {
       "key": "expandCollapsedProjectsOnJump",

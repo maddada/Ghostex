@@ -550,6 +550,8 @@ pub struct GhostexGpuiApp {
     pub(crate) dictate_hotkey: crate::app::voice_agent::dictate_hotkey::DictateHotkey,
     /// The manager voice agent's conversation and its panel (the header's Voice button).
     pub(crate) voice_agent: crate::app::voice_agent::VoiceAgent,
+    /// Freefall mode while the rail's Freefall button has it on, and its panel.
+    pub(crate) freefall: crate::app::freefall::Freefall,
     /// A Claude or Codex session's flyout rows while that flyout is open: the sidebar session id
     /// the accounts were asked for, and the rows gx-core's `sessionAccounts` page last published
     /// (`gx_store/sidebar_accounts.rs`), the same rows the sidebar row's Switch Account shows.

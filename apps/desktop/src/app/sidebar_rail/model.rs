@@ -89,6 +89,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "grok" => "agent-icons/grok-build.svg",
         "codexWeb" => "agent-icons/codex.svg",
         "voiceCall" => "titlebar/headset.svg",
+        "freefall" => "titlebar/parachute.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
         "usage" => "titlebar/chart-line.svg",

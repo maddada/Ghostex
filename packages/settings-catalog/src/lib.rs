@@ -650,6 +650,28 @@ pub fn pin_remote_screen_on_saved_rail_pins(
     true
 }
 
+/// Pins Freefall on the rail's saved pins (`sidebarRailPins`), once: right after Voice Call when
+/// it is pinned, else at the end of the top group. Returns whether it changed anything. The button
+/// is CDXC:Freefall 2026-12-15 in gx-core `sidebar_rail.rs`; it is drawn only while Freefall is on,
+/// and unpinning it afterwards sticks.
+pub fn pin_freefall_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("freefall")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("voiceCall")
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("freefall".to_string()));
+    true
+}
+
 /// Takes Devices (the rail key `remote`) off saved rail pins once.
 ///
 /// CDXC:RemoteMachines 2026-12-14 DECISION:

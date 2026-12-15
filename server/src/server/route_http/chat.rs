@@ -156,6 +156,14 @@ pub(super) async fn route_chat_http(
             crate::voice_agent::handle_dictate_http(&state, endpoint.path, request_id, &body_json)
                 .await
         }
+        "/api/readFreefall"
+        | "/api/installFreefall"
+        | "/api/startFreefall"
+        | "/api/stopFreefall"
+        | "/api/setFreefallKey" => {
+            crate::freefall::handle_freefall_http(&state, endpoint.path, request_id, &body_json)
+                .await
+        }
         "/api/setVoiceAgentKey" => {
             crate::voice_agent::handle_set_voice_agent_key_http(
                 &state,

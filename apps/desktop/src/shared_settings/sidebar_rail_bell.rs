@@ -137,6 +137,21 @@ pub fn migrate_sidebar_rail_remote_screen_once() {
     );
 }
 
+/// Pins Freefall on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:Freefall 2026-12-15 in gx-core `sidebar_rail.rs`); it is drawn only while Freefall is on.
+/// Its own marker, `sidebar-rail-freefall-pinned`.
+pub fn migrate_sidebar_rail_freefall_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths().sidebar_rail_freefall_marker_file(),
+        ghostex_settings_catalog::pin_freefall_on_saved_rail_pins,
+        (
+            "saved rail pins, freefall pinned",
+            "no saved rail pins without freefall",
+        ),
+        "pin Freefall on the rail",
+    );
+}
+
 /// Runs `edit` over the settings file once, behind `marker`, writing the file when it changed
 /// something; `notes` are the marker's text when it did and when it did not, `what` the error's.
 fn edit_rail_pins_once(

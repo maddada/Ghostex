@@ -1,0 +1,36 @@
+//! Freefall: a voice and screen agent for macOS by Walid Boulanouar and contributors (MIT,
+//! https://github.com/walidboulanouar/freefall), run by Ghostex as the Freefall built-in
+//! extension. gxserver owns its install (a pinned, reviewed commit built in Ghostex's own folder,
+//! `install.rs`), its API keys (sealed in the vault, `keys.rs`) and its brain, the Python process
+//! that talks to the models (`brain.rs`); the desktop app runs the small Swift driver that captures
+//! the screen and the microphone and acts (apps/desktop/src/app/freefall/), so macOS asks Ghostex
+//! for those permissions.
+//!
+//! CDXC:Freefall 2026-12-15 DECISION:
+//! User: "Please add an extension to ghostex for this: https://github.com/walidboulanouar/freefall show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have) i want it to have settings page under extensions for configuring stuff like which model etc". Q1654-Q1656: Mac only (Freefall itself is macOS 14+), Ghostex installs a version we checked on first use (like Install Hex), and the mode does both: it starts in Live (always listening) and the panel switches to Ask (hold to talk or type) at any time.
+//! SEE-ALSO: packages/settings-catalog/src/pages/freefall.rs (the settings), apps/desktop/src/app/freefall/ (rail button, panel, driver), server/src/freefall/driver/ (the Swift driver's source).
+
+mod brain;
+mod feature;
+mod http;
+mod install;
+mod keys;
+
+pub(crate) use http::handle_freefall_http;
+
+/// The routes of this module, for route access (protocol.rs) and the owner gate
+/// (server/security_gates.rs).
+pub(crate) const READ_ENDPOINT: &str = "/api/readFreefall";
+pub(crate) const INSTALL_ENDPOINT: &str = "/api/installFreefall";
+pub(crate) const START_ENDPOINT: &str = "/api/startFreefall";
+pub(crate) const STOP_ENDPOINT: &str = "/api/stopFreefall";
+pub(crate) const SET_KEY_ENDPOINT: &str = "/api/setFreefallKey";
+
+/// The routes only the user may call (an agent may not install Freefall, start the process that
+/// clicks on the screen, or change its keys).
+pub(crate) fn owner_only(endpoint_path: &str) -> bool {
+    matches!(
+        endpoint_path,
+        INSTALL_ENDPOINT | START_ENDPOINT | SET_KEY_ENDPOINT
+    )
+}

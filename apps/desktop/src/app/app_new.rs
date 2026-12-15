@@ -349,6 +349,7 @@ impl GhostexGpuiApp {
                 terminal_dictation: None,
                 dictate_hotkey: Default::default(),
                 voice_agent: Default::default(),
+                freefall: Default::default(),
                 agents_terminal_action_bar_account_page: None,
                 agents_terminal_action_bar_skills: None,
                 agents_terminal_action_bar_menu_measure: Default::default(),
