@@ -144,6 +144,8 @@ impl GhostexGpuiApp {
             .as_ref()
             .is_some_and(|v| !v.trim().is_empty());
         if section.is_none() && !editing && !searching {
+            // The same words typed again flash their tab again.
+            checks.search_flash.0 = None;
             cx.notify();
             return;
         }
