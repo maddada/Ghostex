@@ -6549,7 +6549,7 @@ missing), and chats you already started keep theirs. Blank means the home
 folder. It is
 made by Ghostex in its own empty folder, so it has no Git, branches or
 worktrees. It is always in the list, even with no chats; its header's menu is
-New Chat and Hide (on the phone, New Chat). Terminals and coordinators started in your home folder go there too.
+New Chat, Configure and Hide (on the phone, New Chat and Configure); Configure opens No project chats start in. Terminals and coordinators started in your home folder go there too.
 When you update, the chats, terminals and coordinators that were under Main Hub
 move into it once, with their history (a session that is running then moves at
 a later start, once it is idle; a coordinator is never moved during a turn).
