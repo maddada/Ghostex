@@ -22,6 +22,7 @@ use crate::paths::GxserverPaths;
 use crate::session_chat_files::SESSION_CHAT_IMAGE_MAX_BYTES;
 
 pub(crate) mod acp_mirror;
+pub(crate) mod agent_updating;
 pub(crate) mod antigravity_profile;
 pub(crate) mod antigravity_review;
 pub mod approval;
