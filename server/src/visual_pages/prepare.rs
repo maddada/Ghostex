@@ -181,6 +181,43 @@ pub(super) fn inline_local_images(html: &str, base_dir: &Path) -> Result<String,
 
 /// Absolute image paths that are a whole quoted string (`"…"`, `'…'`, `` `…` ``) or an unquoted
 /// CSS `url(…)`, in document order.
+/// What each local image adds to the finished page, by the path the page writes, for the size
+/// report (size_report.rs): its data URI's length times the places that name it. Images that
+/// cannot be read are left out (publishing names them).
+pub(super) fn embedded_image_sizes(html: &str, base_dir: &Path) -> Vec<(String, usize)> {
+    let mut references = find_local_image_references(html);
+    references.extend(find_page_image_references(html, base_dir));
+    // Both scans can find the same reference; keep one per place, as `inline_local_images` does.
+    references.sort_by_key(|reference| reference.start);
+    let mut last_end = 0;
+    references.retain(|reference| {
+        let keep = reference.start >= last_end;
+        if keep {
+            last_end = reference.end;
+        }
+        keep
+    });
+    let mut sizes: Vec<(String, usize)> = Vec::new();
+    let mut loaded: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    for reference in &references {
+        let size = *loaded.entry(reference.path.clone()).or_insert_with(|| {
+            load_image(&reference.path).ok().map(|(mime, bytes)| {
+                "data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4
+            })
+        });
+        let Some(size) = size else { continue };
+        let grows = size.saturating_sub(reference.end - reference.start);
+        match sizes
+            .iter_mut()
+            .find(|(written, _)| *written == reference.written)
+        {
+            Some((_, total)) => *total += grows,
+            None => sizes.push((reference.written.clone(), grows)),
+        }
+    }
+    sizes
+}
+
 fn find_local_image_references(html: &str) -> Vec<ImageReference> {
     let bytes = html.as_bytes();
     let mut references = Vec::new();

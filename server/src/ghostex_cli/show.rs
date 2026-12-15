@@ -554,7 +554,15 @@ fn local_page(file: &str) -> CliResult<ShowPage> {
     let source = read_source(&path)?;
     let fixed = autofix_page(&source);
     let base_dir = path.parent().unwrap_or(Path::new("/"));
-    let prepared = prepare_page(&fixed.html, base_dir).map_err(CliError::Other)?;
+    let prepared = prepare_page(&fixed.html, base_dir).map_err(|error| {
+        // A page over the limit says what makes it large, biggest first (size_report.rs).
+        if error.contains("the limit is 8 MiB") {
+            let report = crate::visual_pages::size_report(&fixed.html, base_dir, None).lines();
+            CliError::Other(format!("{error}\n{}", report.join("\n")))
+        } else {
+            CliError::Other(error)
+        }
+    })?;
     Ok(ShowPage {
         questions: crate::visual_pages::page_question_tags(&fixed.html),
         current_layout: is_modern_page(&fixed.html),

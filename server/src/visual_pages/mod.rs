@@ -33,6 +33,7 @@ mod scroll;
 mod serve;
 mod serve_lane;
 mod shared;
+mod size_report;
 mod source;
 mod status_page;
 mod store;
@@ -100,6 +101,7 @@ pub(crate) use retire::{
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
 pub(crate) use shared::{shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
+pub(crate) use size_report::size_report;
 pub(crate) use source::{
     handle_read_http as handle_read_visual_page_source_http,
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
