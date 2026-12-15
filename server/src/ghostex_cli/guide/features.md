@@ -8289,8 +8289,11 @@ agents, a connection from either side is enough.
   Devices brings connection checks and controls together. Overview shows the
   graph, and the tabs beside it (Pairing & access, Saved computers, This
   computer, Tailscale, Remote screen, Advanced) hold the settings. Add
-  computer and Check all are at the top. Choose a computer to open its
-  screen, edit it or remove it. Remove asks first.
+  computer is at the top. Devices checks your computers quietly each time it
+  opens: while everything works it shows no checks at all, and when a
+  connection fails it names it under the title and shows Recheck all and the
+  connection's details. Choose a computer to open its screen, edit it or
+  remove it. Remove asks first.
   It forgets the outgoing connection here, even if the computer is offline.
   It leaves the other direction, files and sessions alone. To revoke incoming
   access separately, use Pairing & access on the receiving computer.
@@ -8301,7 +8304,7 @@ agents, a connection from either side is enough.
   menu. Devices is also in the left rail's ⋯ menu, where you can pin it to the
   rail; it opens the same Settings page. On a phone, choose Settings >
   Connection.
-  Check all asks directly connected computers for reports. Select an arrow
+  The check asks directly connected computers for reports. Select an arrow
   for its direction or drag between computers to review a pair.
   One-way means only the named source has a confirmed saved connection.
   To add the reverse, choose One-way, then Connect both ways on the
@@ -8321,11 +8324,12 @@ agents, a connection from either side is enough.
   answer a Ghostex health request without verifying identity or agent access.
   Disabled or unapproved paths are skipped. No fresh SSH login is made.
   Channel live verifies session-list access and a temporary diagnostic
-  message and readback. Check all never starts a model or sends chat messages.
+  message and readback. The check never starts a model or sends chat messages.
   For a separate real test on a directly connected computer, choose Test
   Codex and confirm Run once. This requests a fixed reply in a temporary
   read-only Codex session there. It may use account quota and leave logs.
-  Older computers may need updating. Recheck after five minutes.
+  Older computers may need updating. While nothing fails, Devices checks
+  again by itself every five minutes.
   From one computer use `ghostex computers check [--json]` for the checks
   without a model. A phone's last contact is historical evidence only.
   Server links link two computers' Ghostex servers directly, with no app
