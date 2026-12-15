@@ -422,6 +422,16 @@ impl NativeChatView {
         // Snoozed and Recent drawer rows open it too (with legacy "done" fallback), and the
         // Statuses section's to-do style statuses (inbox_statuses.rs).
         let dock = &self.snapshot["workDock"];
+        let recent = dock["recent"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["key"].as_str() == Some(key));
+        // A finished row under Recent is drawn gray (work_cards.rs `recent_row_look`), and its
+        // card takes the same mark (`dock_row_mark`).
+        if let Some(row) = recent.filter(|row| text(row, "kind") == "finished") {
+            return Some(super::work_cards::recent_row_look(row));
+        }
         ["rows", "snoozed", "recent", "done"]
             .into_iter()
             .flat_map(|list| dock[list].as_array().into_iter().flatten())
@@ -942,7 +952,7 @@ impl NativeChatView {
         }
         let s = p.scale;
         let key = text(&row, "key");
-        let (icon, color) = row_mark(&row, p);
+        let (icon, color) = super::work_cards::dock_row_mark(&row, p);
         let body = p.strengthened(p.prose);
         let busy = row["busy"] == true;
         let title = text(&row, "title");

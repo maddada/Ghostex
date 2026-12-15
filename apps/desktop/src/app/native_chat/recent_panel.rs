@@ -27,6 +27,16 @@ const DONE_GREEN: u32 = 0x2fa865;
 /// A Recent row's mark: the icon its open row had (`row_mark`: a page, a form, a question, a
 /// to-do, an approval) in green, a denied approval's red shield as before (Q414 B, the decision
 /// in gx-chat-core extras/recent_answers.rs).
+/// A Recent row's mark, shared by its row and the card it opens so the two always match
+/// (CDXC:Coordinators 2026-12-15 in work_cards.rs `dock_row_mark`).
+pub(super) fn recent_row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::Hsla) {
+    if text(row, "kind") == "finished" {
+        super::work_cards::status_look("finished", p)
+    } else {
+        recent_mark(row)
+    }
+}
+
 pub(super) fn recent_mark(row: &Value) -> (&'static str, gpui::Hsla) {
     let green: gpui::Hsla = gpui::rgb(DONE_GREEN).into();
     let red: gpui::Hsla = gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into();
@@ -118,11 +128,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let (icon, color) = if text(row, "kind") == "finished" {
-            super::work_cards::status_look("finished", p)
-        } else {
-            recent_mark(row)
-        };
+        let (icon, color) = recent_row_mark(row, p);
         let outcome = text(row, "outcome");
         let age = text(row, "age");
         let clicked = row.clone();
@@ -407,7 +413,7 @@ impl NativeChatView {
         let s = p.scale;
         let key = text(row, "key");
         let title = text(row, "title");
-        let (icon, color) = recent_mark(row);
+        let (icon, color) = recent_row_mark(row, p);
         let read_only = &row["readOnly"];
         let age = text(row, "age");
         // The core's age is "now", "5m", "2h", "yesterday" or "3d": only a duration takes "ago".
