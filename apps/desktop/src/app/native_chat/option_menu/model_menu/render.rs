@@ -687,11 +687,7 @@ impl ChatOptionMenuPanel {
                         }),
                     );
                 let button = if is_single {
-                    let mut left = div()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0 * scale));
+                    let mut left = div().min_w_0().flex().items_center().gap(px(6.0 * scale));
                     if let Some(icon_el) = render_icon() {
                         left = left.child(icon_el);
                     }
