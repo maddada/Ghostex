@@ -462,6 +462,16 @@ pub(crate) fn zmx_session_has_only_chat_viewers(zmx_name: &str) -> Option<bool> 
 }
 
 pub(crate) fn read_zmx_grid(zmx_name: &str) -> Option<String> {
+    #[cfg(unix)]
+    {
+        match super::unix_client::read_grid_info(zmx_name) {
+            super::unix_client::GridProbeOutcome::Ok(grid) => return Some(grid),
+            super::unix_client::GridProbeOutcome::Unavailable => return None,
+            super::unix_client::GridProbeOutcome::ProtocolMismatch => {
+                // Already logged once in `unix_client`; fall back to `zmx grid`.
+            }
+        }
+    }
     let zmx = crate::toolchain::require_bundled_zmx().ok()?;
     let result = crate::zmx::run_zmx_interaction_command(
         crate::zmx::build_zmx_grid_command(zmx_name, &zmx.executable_path),

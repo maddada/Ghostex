@@ -16,13 +16,19 @@ pub(crate) const ZMX_IPC_TAG_INFO: u8 = 6;
 pub(crate) const ZMX_IPC_TAG_TITLE_SUBSCRIBE: u8 = 201;
 /// `ipc.Tag.TitleObserved`.
 pub(crate) const ZMX_IPC_TAG_TITLE_OBSERVED: u8 = 202;
+/// `ipc.Tag.GridInfo`.
+pub(crate) const ZMX_IPC_TAG_GRID_INFO: u8 = 208;
 /// `ipc.Tag.ProgramStatusSubscribe`.
 pub(crate) const ZMX_IPC_TAG_PROGRAM_STATUS_SUBSCRIBE: u8 = 211;
 /// `ipc.Tag.ProgramStatus`.
 pub(crate) const ZMX_IPC_TAG_PROGRAM_STATUS: u8 = 212;
+/// `ipc.Tag.Unsupported`.
+pub(crate) const ZMX_IPC_TAG_UNSUPPORTED: u8 = 255;
 /// Exact payload size of frozen `ipc.Info` (`@sizeOf(ipc.Info)` in `.dependencies/zmx/src/ipc.zig`):
 /// `u64 + i32 + u16 + u16 + [256]u8 + [256]u8 + u64 + u64 + u8 + u8 + [6]u8 = 552`.
 pub(crate) const ZMX_IPC_INFO_BYTES: usize = 552;
+/// Byte offset of `pid: i32` inside frozen `ipc.Info` (immediately after `clients_len: u64`).
+pub(crate) const ZMX_IPC_INFO_PID_OFFSET: usize = 8;
 
 /// Directory the zmx daemon binds its session sockets in, resolved exactly as
 /// `Cfg.socketDir` does in `.dependencies/zmx/src/main.zig`. Both ends agree: gxserver exports

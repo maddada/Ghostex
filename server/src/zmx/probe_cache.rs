@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(unix))]
 use super::read_zmx_existing_session_names;
 use super::{ZmxEndpointError, ZmxEndpointResult, ZmxProcessIdentity};
 
@@ -29,11 +30,13 @@ const ZMX_PROBE_CACHE_TTL: Duration = Duration::from_millis(2_000);
 /// On Windows every process-identity miss starts `wmx process-snapshot` (a `wmx.exe`, its conhost and an antivirus scan of the image). The loops that only show what runs (the subagent status pass, the Codex rollout follower, the hook-free fallback watch, the memory guard's size attribution) tick every 2 to 5 seconds on their own clocks, so the two-second snapshot was almost always stale when the next one asked: 27 snapshots a minute with six idle agents, and 35 to 60 `wmx.exe` a minute in all with about 40 (GitHub #666). Those loops read through `read_display_zmx_session_process_identities`, which accepts a snapshot up to this old, so one probe serves all of them. Liveness decisions (self-heal, the send heal and start-failure check, the identity repair the session list runs) keep the two-second snapshot, or probe directly, exactly as before: a longer TTL there would read a just-restarted agent as gone. A longer TTL for everyone was rejected for that reason.
 const ZMX_PROBE_DISPLAY_TTL: Duration = Duration::from_millis(6_000);
 
+#[cfg(not(unix))]
 struct CachedExistingSessionNames {
     fetched_at: Instant,
     names: HashSet<String>,
 }
 
+#[cfg(not(unix))]
 #[derive(Default)]
 struct ListedSessionNamesCache {
     entry: Option<CachedExistingSessionNames>,
@@ -87,7 +90,9 @@ struct ProcessIdentitiesCache {
     shutdown: Option<tokio::sync::broadcast::Receiver<()>>,
 }
 
+#[cfg(not(unix))]
 static EXISTING_SESSION_NAMES_CACHE: OnceLock<Mutex<ListedSessionNamesCache>> = OnceLock::new();
+#[cfg(not(unix))]
 static LISTED_SESSION_NAMES_PROBE: Mutex<()> = Mutex::new(());
 static PROCESS_IDENTITIES_CACHE: OnceLock<Mutex<ProcessIdentitiesCache>> = OnceLock::new();
 static PROCESS_IDENTITIES_PROBE: Mutex<()> = Mutex::new(());
@@ -140,6 +145,15 @@ pub(crate) fn invalidate_zmx_process_identity_cache() {
         shared.output = None;
         shared.generation = shared.generation.wrapping_add(1);
     }
+    #[cfg(unix)]
+    {
+        let mut shared = SHARED_UNIX_SESSION_PIDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared.snapshot = None;
+        shared.failed_at = None;
+        shared.generation = shared.generation.wrapping_add(1);
+    }
     if let Some(cache) = PROCESS_IDENTITIES_CACHE.get() {
         if let Ok(mut cache) = cache.lock() {
             cache.snapshot = None;
@@ -157,13 +171,18 @@ pub fn read_cached_zmx_existing_session_names() -> Result<HashSet<String>, ZmxEn
     {
         windows_live_session_names()
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        unix_live_session_names()
+    }
+    #[cfg(all(not(unix), not(windows)))]
     {
         read_listed_session_names()
     }
 }
 
 /// The live session names from `zmx list --short`, cached for the two-second TTL.
+#[cfg(not(unix))]
 fn read_listed_session_names() -> Result<HashSet<String>, ZmxEndpointError> {
     let asked_at = Instant::now();
     let cache = EXISTING_SESSION_NAMES_CACHE.get_or_init(Mutex::default);
@@ -301,7 +320,18 @@ fn read_process_identities_within(
             output.read_at,
         ))
     });
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    let probed = shared_unix_session_pids_within(max_age, asked_at).map(|snapshot| {
+        (
+            super::provider::zmx_session_process_identities_from_root_pids(
+                &snapshot.pids,
+                &probe_names,
+                home_dir,
+            ),
+            snapshot.read_at,
+        )
+    });
+    #[cfg(all(not(unix), not(windows)))]
     let probed = super::read_zmx_session_process_identities(&probe_names, home_dir)
         .map(|identities| (identities, Instant::now()));
     let (identities, fetched_at) = match probed {
@@ -425,6 +455,119 @@ fn windows_live_session_names() -> Result<HashSet<String>, ZmxEndpointError> {
     }
     ensure_probes_active()?;
     read_listed_session_names()
+}
+
+/// One `ZMX_DIR` Unix socket scan (`name -> pid`) with the moment its probe started, shared by
+/// every live-name and process-identity reader on Linux and macOS (GitHub #1600).
+///
+/// CDXC:Zmx 2026-12-15 WHY:
+/// Mirroring Windows `SHARED_PROCESS_SNAPSHOT`, live-name readers
+/// (`read_cached_zmx_existing_session_names`, 2 s TTL) and process-identity readers
+/// (`read_cached_zmx_session_process_identities` / `read_display_zmx_session_process_identities`,
+/// 2 s / 6 s TTL) previously kept separate caches and each spawned its own `zmx list`. Sharing
+/// one `HashMap<String, i64>` probed in-process via `unix_client::list_live_sessions` halves
+/// socket scans and eliminates every periodic `bash`/`zmx list` subprocess.
+#[cfg(unix)]
+struct SharedUnixSessionPids {
+    generation: u64,
+    snapshot: Option<CachedUnixSessionPids>,
+    failed_at: Option<Instant>,
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+struct CachedUnixSessionPids {
+    /// When the probe started, before scanning `ZMX_DIR`.
+    read_at: Instant,
+    /// `name -> pid` for every daemon that answered `Tag::Info` (or CLI fallback).
+    pids: std::sync::Arc<HashMap<String, i64>>,
+}
+
+#[cfg(unix)]
+static SHARED_UNIX_SESSION_PIDS: Mutex<SharedUnixSessionPids> = Mutex::new(SharedUnixSessionPids {
+    generation: 0,
+    snapshot: None,
+    failed_at: None,
+});
+
+#[cfg(unix)]
+static SHARED_UNIX_SESSION_PIDS_PROBE: Mutex<()> = Mutex::new(());
+
+#[cfg(unix)]
+fn shared_unix_session_pids_cached(
+    max_age: Duration,
+    asked_at: Instant,
+) -> Option<ZmxEndpointResult<CachedUnixSessionPids>> {
+    let guard = SHARED_UNIX_SESSION_PIDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(snapshot) = guard
+        .snapshot
+        .as_ref()
+        .filter(|snapshot| fresh_for(snapshot.read_at, asked_at, max_age))
+    {
+        return Some(Ok(snapshot.clone()));
+    }
+    if guard
+        .failed_at
+        .is_some_and(|failed_at| failed_at.elapsed() < ZMX_PROBE_CACHE_TTL)
+    {
+        return Some(Err(ZmxEndpointError::DependencyUnavailable(
+            "The session list failed moments ago.".to_string(),
+        )));
+    }
+    None
+}
+
+#[cfg(unix)]
+fn shared_unix_session_pids_within(
+    max_age: Duration,
+    asked_at: Instant,
+) -> ZmxEndpointResult<CachedUnixSessionPids> {
+    if let Some(result) = shared_unix_session_pids_cached(max_age, asked_at) {
+        return result;
+    }
+    let _probe = SHARED_UNIX_SESSION_PIDS_PROBE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ensure_probes_active()?;
+    if let Some(result) = shared_unix_session_pids_cached(max_age, asked_at) {
+        return result;
+    }
+    let generation = SHARED_UNIX_SESSION_PIDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .generation;
+    let read_at = Instant::now();
+    let probed = super::provider::read_unix_zmx_session_pids();
+    let mut guard = SHARED_UNIX_SESSION_PIDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match probed {
+        Ok(pids) => {
+            let snapshot = CachedUnixSessionPids {
+                read_at,
+                pids: std::sync::Arc::new(pids),
+            };
+            if guard.generation == generation {
+                guard.snapshot = Some(snapshot.clone());
+                guard.failed_at = None;
+            }
+            Ok(snapshot)
+        }
+        Err(error) => {
+            if guard.generation == generation {
+                guard.failed_at = Some(Instant::now());
+            }
+            Err(error)
+        }
+    }
+}
+
+#[cfg(unix)]
+fn unix_live_session_names() -> Result<HashSet<String>, ZmxEndpointError> {
+    let snapshot = shared_unix_session_pids_within(ZMX_PROBE_CACHE_TTL, Instant::now())?;
+    Ok(snapshot.pids.keys().cloned().collect())
 }
 
 fn ensure_no_recent_probe_failure(cache: &ProcessIdentitiesCache) -> ZmxEndpointResult<()> {
