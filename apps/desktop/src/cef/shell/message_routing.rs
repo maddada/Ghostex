@@ -167,6 +167,8 @@ pub enum BrowserPageMetadataEvent {
     CopyFailed(&'static str),
     /// A right-click on the page, shown in Ghostex's own menu instead of CEF's.
     ContextMenuRequested(BrowserPageContextMenu),
+    /// Escape, pressed while the page had the keyboard. The page still gets it.
+    EscapePressed,
 }
 
 pub type BrowserPageMetadataHandler = StdRc<dyn Fn(BrowserPageMetadataEvent)>;

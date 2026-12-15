@@ -570,6 +570,20 @@ impl GpuiVisualPageModalWindow {
                             .detach();
                         return;
                     }
+                    // The page's menu never has the keyboard (CDXC:ContextMenus 2026-12-15 in
+                    // cef/shell/lifecycle.rs).
+                    cef::BrowserPageMetadataEvent::EscapePressed => {
+                        let modal = modal.clone();
+                        let mut async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                let _ = modal.update(&mut async_cx, |this, cx| {
+                                    this.dismiss_page_context_menu(cx);
+                                });
+                            })
+                            .detach();
+                        return;
+                    }
                     cef::BrowserPageMetadataEvent::ContextMenuRequested(menu) => {
                         let modal = modal.clone();
                         let mut async_cx = async_cx.clone();
@@ -1477,7 +1491,12 @@ impl GpuiVisualPageModalWindow {
         &mut self,
         menu: cef::BrowserPageContextMenu,
     ) -> cef::BrowserPageContextMenu {
-        let menu = menu.without_history();
+        let mut menu = menu.without_history();
+        // Inspect Element only for developers (CDXC:ContextMenus 2026-12-15 on
+        // `without_inspect_element`).
+        if !crate::shared_settings::shared_sidebar_settings_snapshot().debugging_mode() {
+            menu = menu.without_inspect_element();
+        }
         self.page_context_menu = Some(PageContextMenu {
             run: Rc::downgrade(&menu.run),
             opened_at: Instant::now(),
@@ -1534,8 +1553,9 @@ fn report_page_presses(
 fn dismiss_page_context_menu_on_click_away(
     window: &mut Window,
     cx: &mut Context<GpuiVisualPageModalWindow>,
-) -> [Subscription; 2] {
+) -> [Subscription; 3] {
     let own_window = gpui::Window::window_handle(window).window_id();
+    let modal = cx.entity().downgrade();
     [
         cx.observe_global_in::<super::popup_dismissal::PagePointerPress>(
             window,
@@ -1566,6 +1586,24 @@ fn dismiss_page_context_menu_on_click_away(
             super::popup_dismissal::dismiss_on_focus_loss(this, window, cx, |this, _, cx| {
                 this.dismiss_page_context_menu(cx);
             });
+        }),
+        // Escape closes the menu, which never has the keyboard (CDXC:ContextMenus 2026-12-15 in
+        // cef/shell/lifecycle.rs): this window's own keys here, the page's through
+        // `EscapePressed`.
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let key = &event.keystroke;
+            if key.key != "escape"
+                || key.modifiers.modified()
+                || gpui::Window::window_handle(window).window_id() != own_window
+            {
+                return;
+            }
+            let dismissed = modal
+                .update(cx, |this, cx| this.dismiss_page_context_menu(cx))
+                .unwrap_or(false);
+            if dismissed {
+                cx.stop_propagation();
+            }
         }),
     ]
 }
