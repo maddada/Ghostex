@@ -9,6 +9,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 mod controls;
+mod evidence;
 mod look;
 mod removal;
 mod selected;
@@ -45,6 +46,8 @@ pub(crate) struct Checks {
     scroll: gpui::ScrollHandle,
     /// Opening Devices reads the saved computers first, then checks them quietly.
     quiet_followup: bool,
+    /// Connection cards whose four checks are shown (Show the 4 checks).
+    steps: std::collections::BTreeSet<String>,
     /// The last finished check found a failure (opens the details once when one appears).
     trouble: bool,
 }
@@ -571,7 +574,20 @@ impl GhostexGpuiApp {
                 } else {
                     "No recorded contact".into()
                 };
-                let mut item = detail_card()
+                if !paired {
+                    body = body.child(self.link_evidence(
+                        n,
+                        key.clone(),
+                        title,
+                        (state, color),
+                        r,
+                        stale,
+                        seen,
+                        cx,
+                    ));
+                    continue;
+                }
+                let item = detail_card()
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -580,49 +596,6 @@ impl GhostexGpuiApp {
                             .child(div().text_color(color).child(state.to_owned())),
                     )
                     .child(fact("Last contact", seen.clone()));
-                if !paired {
-                    let session = proof(&r["sessionList"]);
-                    let send = proof(&r["probe"]["message"]);
-                    let read = proof(&r["probe"]["read"]);
-                    let verdict = if stale {
-                        "Out of date"
-                    } else if r["state"] == "failed" {
-                        "Failed"
-                    } else if r["state"] == "live" {
-                        "Channel live"
-                    } else {
-                        "Unverified"
-                    };
-                    let summary = format!(
-                        "Ghostex connection: {verdict}\nLast contact: {seen}\nSession list: {session}\nDiagnostic send: {send}\nDiagnostic read: {read}"
-                    );
-                    item = item
-                        .child(fact(
-                            "Route",
-                            format!("{} · {}", text(r, "route"), route_result(r)),
-                        ))
-                        .child(fact("Session list", session))
-                        .child(fact(
-                            "Diagnostic message",
-                            format!("Send {send} · Read {read}"),
-                        ))
-                        .child(muted(
-                            "This checks the channel. It does not run an agent or sign in over SSH.",
-                        ))
-                        .child(h_flex().child(
-                            button("Copy check results", n, Look::Secondary, Some("titlebar/copy.svg"))
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    gpui_copy_to_clipboard(
-                                        gpui::ClipboardItem::new_string(summary.clone()),
-                                        cx,
-                                    );
-                                    app.native_sidebar.checks.notice = Some(
-                                        "Copied results without names, addresses or keys.".into(),
-                                    );
-                                    cx.notify();
-                                })),
-                        ));
-                }
                 body = body.child(item);
             }
             for (i, local, data) in locals {
@@ -1126,15 +1099,6 @@ impl GhostexGpuiApp {
     }
 }
 
-fn proof(v: &Value) -> &'static str {
-    if v == true {
-        "verified"
-    } else if v == false {
-        "failed"
-    } else {
-        "untested"
-    }
-}
 fn route_result(r: &Value) -> &str {
     if r["kind"] == "phone" || r["kind"] == "paired" {
         return "Last contact only";
