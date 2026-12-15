@@ -4,6 +4,7 @@
 //! gxserver owns it because it is the one place that sees prompts from every surface: chat sends from the desktop, web and mobile clients all go through the chat queue runtime, and terminal-typed prompts arrive as agent hook events.
 //! Only explicit prompt-submit hook events count as a message. The first user message rides on every later hook event as cached sidecar state, so its presence says nothing about this event, and tool or turn events fire long after the user last typed.
 //! Option commands Ghostex types on the user's behalf and raw keys are not messages either.
+//! 2026-12-15 (GitHub #1634): for an agent with no prompt-submit hook, a turn start the user makes while using the session also counts (`is_user_turn_start`).
 //! SEE-ALSO: server/src/server/agent_http.rs, server/src/session_chat_queue_runtime/post_send.rs, packages/settings-catalog/src/data/defaults.rs.
 
 use std::path::Path;
@@ -42,6 +43,28 @@ pub(crate) fn is_user_prompt_submit_hook_event(params: &Map<String, Value>) -> b
                 "userpromptsubmit" | "beforesubmitprompt"
             )
         })
+}
+
+/// CDXC:Sessions 2026-12-15 WHY:
+/// GitHub #1634: a message typed into the terminal of an agent with no prompt-submit hook
+/// (Antigravity, whose turns open with `PreInvocation`, and any agent the hook-free observer
+/// follows) never unparked its session, so it stayed Parked while it worked on the message. A
+/// hook event that takes the agent from not working to working, while the user is using that
+/// session (on screen in a focused Ghostex window, or typed into, `ClientPresence::is_session_in_use`),
+/// is the user sending it a message. Mid-turn tool events and a wake the user is not watching do
+/// not count: the agent was already working, or nobody is there.
+pub(crate) fn is_user_turn_start(hook_result: &Value, session_in_use: bool) -> bool {
+    if !session_in_use {
+        return false;
+    }
+    let previous = hook_result
+        .get("previousActivity")
+        .and_then(Value::as_str)
+        .unwrap_or("idle");
+    let current = hook_result
+        .pointer("/activity/activity")
+        .and_then(Value::as_str);
+    previous != "working" && current == Some("working")
 }
 
 /// Clears `isParked` and any live snooze on a session the user just sent a
