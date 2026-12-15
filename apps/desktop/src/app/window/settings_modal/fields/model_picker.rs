@@ -945,19 +945,41 @@ impl ModelPickerField {
 
     /// Reasoning (following the highlighted row and the level Left and Right moved to) and
     /// Context Window.
+    ///
+    /// CDXC:ModelPicker 2026-12-15 DECISION:
+    /// User (Q1634, Q1635, Q1647) picked Option A ("Adaptive labeled row") for the bottom
+    /// reasoning/controls tray: 1 control renders as a full-width labeled menu row (icon + label on
+    /// the left, value + chevron on the right), 2 controls render as two flat labeled halves with a
+    /// short vertical separator line between them (no boxed frames), and 3+ controls keep the
+    /// compact centered icon + value bar. Tooltips never repeat a visible label. Mirrors
+    /// `native_chat/option_menu/model_menu/render.rs` and Phone `ModelMenuTray.tsx`.
     fn render_traits(&self, menu: &Value, tones: &Tones, cx: &mut Context<Self>) -> AnyElement {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
         };
+        let list = traits(menu);
+        let count = list.len();
+        let is_single = count == 1;
+        let is_dual = count == 2;
         let mut tray = div()
             .flex_shrink_0()
             .border_t_1()
             .border_color(tones.ink(0.08))
             .p(px(4.0))
             .flex()
+            .items_center()
             .gap(px(4.0));
         let row = rows(menu).get(picker.active);
-        for (index, setting) in traits(menu).iter().enumerate() {
+        for (index, setting) in list.iter().enumerate() {
+            if is_dual && index == 1 {
+                tray = tray.child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .bg(tones.ink(0.12)),
+                );
+            }
             let effort = setting["id"] == "effort";
             // While the cursor rests on another row or Left and Right moved the level, Reasoning
             // shows that row's level, as the chat picker's does.
@@ -986,53 +1008,163 @@ impl ModelPickerField {
             let disabled = setting["disabled"] == true;
             let lit = picker.flyout == Some(index);
             let label = setting["label"].as_str().unwrap_or_default().to_owned();
+            let short_label = if effort {
+                "Reasoning".to_string()
+            } else if setting["id"] == "context" || label.eq_ignore_ascii_case("Context Window") {
+                "Context".to_string()
+            } else {
+                label.clone()
+            };
             let glyph = if effort {
                 "titlebar/brain.svg"
             } else {
                 "titlebar/chart-bar.svg"
             };
             let hover = tones.ink(0.06);
-            tray = tray.child(
-                div()
-                    .id(("model-picker-setting", index))
-                    .role(gpui::Role::MenuItem)
-                    .aria_label(format!("{label}: {value}"))
-                    .aria_expanded(lit)
-                    .flex_auto()
-                    .flex_shrink_0()
-                    .h(px(TRAIT_ROW_HEIGHT))
-                    .px(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.0))
-                    .rounded(px(ITEM_RADIUS))
-                    .text_size(px(12.0))
-                    .opacity(if disabled { 0.42 } else { 1.0 })
-                    .when(lit, |button| button.bg(tones.ink(0.11)))
-                    .when(!disabled, |button| {
-                        button
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(hover))
-                            .on_click(cx.listener(move |page, _, _, cx| {
-                                if let Some(picker) = page.open.as_mut() {
-                                    picker.flyout = (picker.flyout != Some(index)).then_some(index);
-                                }
-                                cx.notify();
-                            }))
+            let base = div()
+                .id(("model-picker-setting", index))
+                .role(gpui::Role::MenuItem)
+                .aria_label(format!("{label}: {value}"))
+                .aria_expanded(lit)
+                .h(px(TRAIT_ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .rounded(px(ITEM_RADIUS))
+                .opacity(if disabled { 0.42 } else { 1.0 })
+                .when(is_dual, |button| {
+                    button
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(8.0))
+                        .justify_between()
+                        .gap(px(4.0))
+                        .text_size(px(11.5))
+                        .when(lit, |button| button.bg(tones.ink(0.11)))
+                })
+                .when(is_single, |button| {
+                    button
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(8.0))
+                        .justify_between()
+                        .gap(px(8.0))
+                        .text_size(px(12.0))
+                        .when(lit, |button| button.bg(tones.ink(0.11)))
+                })
+                .when(!is_single && !is_dual, |button| {
+                    button
+                        .flex_auto()
+                        .flex_shrink_0()
+                        .px(px(6.0))
+                        .justify_center()
+                        .gap(px(6.0))
+                        .text_size(px(12.0))
+                        .when(lit, |button| button.bg(tones.ink(0.11)))
+                })
+                .when(!disabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover))
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            if let Some(picker) = page.open.as_mut() {
+                                picker.flyout = (picker.flyout != Some(index)).then_some(index);
+                            }
+                            cx.notify();
+                        }))
+                })
+                // Tooltips never repeat a visible label: 1-2 controls display their label on the row.
+                .when(!is_single && !is_dual, |button| {
+                    let tip_label = label.clone();
+                    button.tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip_label.clone()).build(window, cx)
                     })
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-                    })
-                    .child(
-                        svg()
-                            .path(glyph)
-                            .size(px(14.0))
-                            .flex_shrink_0()
-                            .text_color(tones.muted),
-                    )
-                    .child(div().truncate().child(value)),
-            );
+                });
+            let button = if is_single {
+                base.child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            svg()
+                                .path(glyph)
+                                .size(px(14.0))
+                                .flex_shrink_0()
+                                .text_color(tones.muted),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(tones.muted)
+                                .child(label),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(tones.text)
+                                .child(value),
+                        )
+                        .when(!disabled, |right| {
+                            right.child(
+                                svg()
+                                    .path("titlebar/chevron-right.svg")
+                                    .size(px(12.0))
+                                    .flex_shrink_0()
+                                    .text_color(tones.muted),
+                            )
+                        }),
+                )
+            } else if is_dual {
+                base.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(
+                            svg()
+                                .path(glyph)
+                                .size(px(13.0))
+                                .flex_shrink_0()
+                                .text_color(tones.muted),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(tones.muted)
+                                .child(short_label),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(tones.text)
+                        .child(value),
+                )
+            } else {
+                base.child(
+                    svg()
+                        .path(glyph)
+                        .size(px(14.0))
+                        .flex_shrink_0()
+                        .text_color(tones.muted),
+                )
+                .child(div().truncate().child(value))
+            };
+            tray = tray.child(button);
         }
         tray.into_any_element()
     }
