@@ -271,6 +271,16 @@ impl SettingsCatalog {
         self.defaults.get(key)
     }
 
+    /// What resetting `key` saves: its default, or for the Spaces switch what a new install saves
+    /// (`ghostex_settings_catalog::reset_value`).
+    pub(crate) fn reset_value(&self, key: &str) -> Option<Value> {
+        if key == ghostex_settings_catalog::spaces::SWITCH_KEY {
+            return ghostex_settings_catalog::reset_value(key)
+                .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value());
+        }
+        self.default_value(key).cloned()
+    }
+
     /// A row of its page's Power User Flags section (`ghostex_settings_catalog::power_user_flags`).
     pub(crate) fn is_power_user_flag(&self, key: &str) -> bool {
         catalog::is_power_user_flag(key)

@@ -566,13 +566,33 @@ impl GpuiOnboardingWindow {
                     .into_any_element()
             })
             .collect();
-        let guidance = div().w_full().px(px(18.0)).py(px(12.0))
-            .bg(hsla(css_mix(p.foreground, 0.055, p.panel)))
-            .flex().flex_col().gap(px(4.0))
-            .child(div().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD)
-                .child(tr_text("Finish these two together")))
-            .child(div().text_size(px(13.0)).line_height(px(18.0)).text_color(hsla(p.muted))
-                .child(tr_text("For Full Disk Access, drag Ghostex from the floating window into Settings. Choose Later if offered. Turn on Screen Recording last, then quit and reopen Ghostex if asked. Setup resumes here.")));
+        // CDXC:Onboarding 2026-12-15 DECISION: User (Q1593, fresh-install audit): the tip names
+        // only what is still missing, and goes away once both are granted (Unknown counts as
+        // missing). It sits above the first missing row.
+        let missing = |permission: MacPermission| {
+            self.integrations.states[permission.index()] != MacPermissionState::Granted
+        };
+        let tip = match (
+            missing(MacPermission::FullDiskAccess),
+            missing(MacPermission::ScreenRecording),
+        ) {
+            (true, true) => Some((
+                "Finish these two together",
+                "For Full Disk Access, drag Ghostex from the floating window into Settings. Choose Later if offered. Turn on Screen Recording last, then quit and reopen Ghostex if asked. Setup resumes here.",
+                MacPermission::FullDiskAccess,
+            )),
+            (true, false) => Some((
+                "Turn on Full Disk Access",
+                "Drag Ghostex from the floating window into Settings. Choose Later if offered. Setup resumes here.",
+                MacPermission::FullDiskAccess,
+            )),
+            (false, true) => Some((
+                "Turn on Screen Recording",
+                "Turn on Ghostex in Settings, then quit and reopen Ghostex if asked. Setup resumes here.",
+                MacPermission::ScreenRecording,
+            )),
+            (false, false) => None,
+        };
         let done = ui::big_button(
             &p,
             "onboarding-permissions-done",
@@ -584,10 +604,30 @@ impl GpuiOnboardingWindow {
                 this.close_permissions_sheet(cx)
             }),
         );
-        rows.insert(
-            MacPermission::FullDiskAccess.index(),
-            guidance.into_any_element(),
-        );
+        if let Some((title, line, before)) = tip {
+            let guidance = div()
+                .w_full()
+                .px(px(18.0))
+                .py(px(12.0))
+                .bg(hsla(css_mix(p.foreground, 0.055, p.panel)))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr_text(title)),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(line)),
+                );
+            rows.insert(before.index(), guidance.into_any_element());
+        }
         let sheet = div()
             .id("onboarding-permissions-sheet")
             .w_full()
