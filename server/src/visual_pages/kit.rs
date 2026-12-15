@@ -78,13 +78,13 @@
 //!
 //! CDXC:SessionChat 2026-10-11 DECISION:
 //! User: "please same style for the html modal also and the inline questions": each question is a "Clear ask, clear answer" card like the chat's (apps/desktop/src/app/native_chat/ask_card.rs): a tile beside the tag chip and title (see the later decision on the yellow "?"), picks that turn green with it, options that light up amber when picked (the mockup Pick button too), and a footer bar with the status and a filled send button showing its key. It keeps the chat card's send button and its bright labels and titles at medium weight, and a picked option, the tile, the mockup ring and the Picked button take a light amber tint instead of a strong one or a solid fill ("please make the yellow more subtle"). Its colours are now frosted glass rather than the chat card's (CDXC:SessionChat 2026-11-02 DECISION in theme.rs). Only the tile stays beside the tag chip and title, since a page spreads its questions between mockups.
-//! User, about the yellow "?" tile at the left of every question heading: "remove this yellow thing here please so i can tell what i answered and what i didn't answer". A question shows the green check as soon as it has an answer (a pick made, text typed, or a restored draft). After the page is sent, an answered question keeps the green check and one left blank keeps the plain tile. User (2026-10-19): "can we make this match the look of other icons we just worked on please?", so that tile is the chat's shared one (the SessionChat 2026-10-18 DECISION on `SINGLE_LINE_CARD` in apps/desktop/src/app/native_chat/cards.rs: 28px neutral tile, question-bubble glyph, a 12px green check badge), superseding the tinted green and muted squares. Then, of the empty slot an unanswered question kept: "fix this not showing an icon here, should show one with this color question mark #D2A024", so a question still waiting shows the chat's waiting tile (the checklist glyph with a #D2A024 "?" badge, Q305) until it has an answer, superseding the empty slot from "remove this yellow thing here please"; the green check still tells an answered question from a waiting one. User (2026-11-11): "let's change these to the same #F472B6 color that we use to represent questions everywhere", then "All four": that "?" badge is the questions pink #F472B6 in both themes (the ink stays #161616), superseding #D2A024, as in the chat (`ask_color` in apps/desktop/src/app/native_chat/ask_card.rs).
+//! User, about the yellow "?" tile at the left of every question heading: "remove this yellow thing here please so i can tell what i answered and what i didn't answer". A question shows the green check as soon as it has an answer (a pick made, text typed, or a restored draft). After the page is sent, an answered question keeps the green check and one left blank keeps the plain tile. User (2026-10-19): "can we make this match the look of other icons we just worked on please?", so that tile is the chat's shared one (the SessionChat 2026-10-18 DECISION on `SINGLE_LINE_CARD` in apps/desktop/src/app/native_chat/cards.rs: 28px neutral tile, question-bubble glyph, a 12px green check badge), superseding the tinted green and muted squares. Then, of the empty slot an unanswered question kept: "fix this not showing an icon here, should show one with this color question mark #D2A024", so a question still waiting shows the chat's waiting tile (the checklist glyph with a #D2A024 "?" badge, Q305) until it has an answer, superseding the empty slot from "remove this yellow thing here please"; the green check still tells an answered question from a waiting one. User (2026-11-11): "let's change these to the same #F472B6 color that we use to represent questions everywhere", then "All four": that "?" badge is the questions pink #F472B6 in both themes (the ink stays #161616), superseding #D2A024, as in the chat (`ask_color` in apps/desktop/src/app/native_chat/ask_card.rs). Since 2026-12-15 (Q1627) there is no tile: a small green check before the title marks an answered question (the DECISION on KIT_SCRIPT `question`).
 //! User picked from the looks page: a question's tag is a filled chip ("make it show like eyebrow"), and a choice keeps its radio or checkbox with the letter as a muted keycap on the right; the in-chat form (apps/desktop/src/app/native_chat/question_form.rs, the phone's QuestionForm.tsx) matches. User (2026-10-19): "please move the Q294 to be right aligned same row as the question", so the chip sits at the right end of the title's first line and a long title wraps beside it, superseding the chip above the title.
 //! User: Ctrl+Enter (Cmd+Enter on macOS) presses the page's send button from anywhere on it, a note box included; the in-chat form does the same.
 //! User: a reader picks an option right at its mockup (a Pick button by the mockup's title that picks that choice in its question, shown picked on both and cleared from either), and (first version) wrote a note under each mockup, keyed to that question and choice.
 //! User 2026-10-30: no note box under each option in pages, for every page and for customers. The kit no longer makes the box (its collect, restore, lock and CSS are gone); the Pick button, each question's own "Note (optional)" box and the form's closing notes box stay. Answers to pages sent earlier with a `"<question> · <choice> (note)"` key still show in the answers card (packages/gx-chat-core/src/transcript/page_answers.rs reads them), but the kit sends no new ones. Superseded for rows on 2026-11-20 (Q4235): every row of a list has a Note again (`bindRows`, KIT_SCRIPT); pictures still have none.
 //! User: "question cards in the html having different width is an absolute NO GO … all take up the width as they should": every question card fills the column, even when a page's own CSS centres it with auto margins (which shrink a grid item to its content).
-//! User: the picked mockup's outline must never be cut off and needs more padding so it is not tight on the design: a tagged option gets 14px of room and a 2px ring inside its own box (content-box, so a fixed-width mockup keeps its width), because an outline drawn outside the box is clipped by a scrolling wrapper such as an `overflow-x:auto` frame.
+//! User: the picked mockup's outline must never be cut off and needs more padding so it is not tight on the design: a tagged option gets 15px of room and a 2px ring inside its own box (1px border plus a 1px inset line since 2026-12-15) (content-box, so a fixed-width mockup keeps its width), because an outline drawn outside the box is clipped by a scrolling wrapper such as an `overflow-x:auto` frame.
 //! User: every question page offers "Other / none of these" with a note box, consistently, instead of each agent hand-rolling it, and the reader may leave a question unanswered. An agent marks the one it recommends with a Recommended mark, and since 2026-11-28 that choice opens picked (below). Mockups can use the full width of the page between or above the questions, and the Answered note is as wide as the question cards.
 //!
 //! CDXC:SessionChat 2026-12-08 DECISION:
@@ -97,7 +97,7 @@
 //! User: pages "with all recommended options pre-selected so I can go through it". A question with no `picked` choice opens with its `recommended` choice picked (every recommended one for `multiple`, the first for pick one), the same for a row (`recommended` / `data-recommended`) and a card with a `.gx-ribbon`, which become recommended choices; a question with `picked` choices opens on those instead, and `preselect="false"` on a `<gx-question>` keeps it blank. A saved draft still wins, so a recommendation the reader cleared stays cleared. The chat's ```questions form does the same (`FormQuestion::preselected`, packages/gx-visual/src/questions.rs). Supersedes "an unmarked page still opens blank" for recommended choices.
 //!
 //! CDXC:SessionChat 2026-11-02 DECISION:
-//! User: "make the 'recommended' tag more subtle, not like a pill, and not all caps." The recommended choice in a question and the recommended variant's `.gx-ribbon` both show the same quiet mark: a small muted "Recommended" in sentence case after a faint star in the pick colour (`--gx-pick`, neutral ink since 2026-11-04, theme.rs), with no pill, fill or border. The chat's own question card (apps/desktop/src/app/native_chat/ask_card.rs `recommended_mark`, the phone's askCard.tsx `RecommendedMark`) shows the same mark. The ribbon sits centred just above its card instead of on the card's top edge, so no card's title or layout moves for it (beside the title it pushed long titles onto two lines).
+//! User: "make the 'recommended' tag more subtle, not like a pill, and not all caps." The recommended choice in a question and the recommended variant's `.gx-ribbon` both show the same quiet mark: a small muted "Recommended" in sentence case after a faint star in the pick colour (`--gx-pick`, neutral ink since 2026-11-04, theme.rs), with no pill, fill or border. The chat's own question card (apps/desktop/src/app/native_chat/ask_card.rs `recommended_mark`, the phone's askCard.tsx `RecommendedMark`) shows the same mark. The ribbon is the first line inside its card since 2026-12-15 (the DECISION on KIT_STYLE), no longer centred above it.
 //!
 //! CDXC:SessionChat 2026-10-24 DECISION:
 //! User, after an agent's page showed its variants A, B, C but listed the question's choices C, B, A (recommended first): "some agent gave me the options flipped in the selection area below!! ... the order of the options above, has to match their order below!" The kit enforces it instead of trusting every agent: before lettering, a question's choices are sorted into the order their `data-question` / `data-choice` mockups appear in the document (matched by the choice's value or label; a bare letter cannot rank because letters come from the order). Choices no mockup names keep their relative order after the matched ones, "Other / none of these" stays last, and a question with no mockups is left as written. server/src/ghostex_cli/visual_guide.md teaches the same rule.
@@ -175,6 +175,8 @@ fn lighten_hex(hex: &str, amount: f64) -> Option<String> {
 ///
 /// CDXC:Tooltips 2026-12-06 DECISION:
 /// User, of the Send button's "Send answers [Ctrl][Enter] Pick [Ctrl][Alt][Shift][Enter]" bubble, where "Send answers" wrapped onto two lines: "bro this is very bad tooltip. put those on 2 lines please". A tooltip that names more than one action with keys shows one row per action, its label on the left without wrapping and its key caps on the right (`.gx-tip-row`, built in `showTip`), the same mini menu as the app's own tooltips (`Tooltip::row` in gpui-component's tooltip.rs). Supersedes the muted second label and caps that followed the first on one line.
+/// CDXC:SessionChat 2026-12-15 DECISION:
+/// User approved the calmer look on "Live pages: the final result" (Q1610 "Approve the look"): the eyebrow is a plain small muted line instead of an uppercase pill, the title is 28px, the lede 16px and facts are outlined chips; Recommended is the first line inside its card (its neighbours keep that line empty so titles line up) instead of floating above it; a picked card has one thin ink outline inside its box (no outer halo) and a filled Picked button; an option's trade-offs are `+`/`−` lines (`.gx-pc`) and its `.gx-stats` one quiet line under a hairline. The backdrop, glass, theme switch and every page's markup stay as they were, and pages already published take the look when they open (builtin.rs swaps the block). Supersedes the outer ring and the floating ribbon of the 2026-10-11 and 2026-11-02 decisions above.
 pub(super) const KIT_STYLE: &str = r#"<style id="ghostex-kit">
 gx-page,gx-questions{display:grid;grid-template-columns:minmax(var(--gx-gutter),1fr) minmax(0,var(--gx-text-width)) minmax(var(--gx-gutter),1fr);row-gap:20px;align-content:start;padding:56px 0 88px;font-size:15px;line-height:1.65;color:var(--gx-text);overflow-wrap:break-word}
 gx-page{display:grid}
@@ -205,8 +207,8 @@ gx-page>gx-wide,gx-questions>gx-wide,html:not([data-gx-app])>body:not(:has(gx-pa
 :where(html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))),html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide),html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide)>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:not(.gx-card,.gx-callout,.gx-frame,.gx-figure,figure,nav,aside)>header:has(h1,.gx-theme-switch))>:where(h1,h2,h3,h4,p,figure){margin:0}
 :where(html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(.gx-card,.gx-callout,.gx-figure,gx-wide) :where(h1,h2,h3,h4,p,figure){margin:0}
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h1,h2,h3,h4){color:var(--gx-fg)}
-:where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h1){font-size:32px;line-height:1.15;font-weight:700;letter-spacing:-.025em}
-:where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h2){margin-top:28px;font-size:22px;line-height:1.25;font-weight:650;letter-spacing:-.015em}
+:where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h1){font-size:28px;line-height:1.2;font-weight:650;letter-spacing:-.018em}
+:where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h2){margin-top:28px;font-size:20px;line-height:1.3;font-weight:620;letter-spacing:-.01em}
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h3){margin-top:6px;font-size:17px;line-height:1.35;font-weight:600;letter-spacing:-.005em}
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h4){font-size:15px;line-height:1.4;font-weight:600}
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(a){color:var(--gx-accent);text-underline-offset:2px}
@@ -220,8 +222,8 @@ gx-page>gx-wide,gx-questions>gx-wide,html:not([data-gx-app])>body:not(:has(gx-pa
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(td){border-bottom:1px solid var(--gx-line);padding:10px;vertical-align:top}
 :where(gx-page>header,gx-questions>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide)>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:not(.gx-card,.gx-callout,.gx-frame,.gx-figure,figure,nav,aside)>header:has(h1,.gx-theme-switch)){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:12px;align-items:start;margin-bottom:12px}
 :where(gx-page>header>*,gx-questions>header>*,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>header>*,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main>header>*,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide)>header>*,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:not(.gx-card,.gx-callout,.gx-frame,.gx-figure,figure,nav,aside)>header:has(h1,.gx-theme-switch)>*){grid-column:1}
-.gx-eyebrow{display:inline-flex;align-items:center;gap:7px;width:max-content;max-width:100%;box-sizing:border-box;padding:4px 11px;border-radius:999px;border:1px solid var(--gx-line-strong);background:var(--gx-surface);font:700 11px/1.3 var(--font-sans);letter-spacing:.12em;text-transform:uppercase;color:var(--gx-pick)}
-.gx-lede{font-size:17px;line-height:1.6;color:var(--gx-muted)}
+.gx-eyebrow{display:inline-flex;align-items:center;gap:7px;width:max-content;max-width:100%;box-sizing:border-box;font:500 13px/1.4 var(--font-sans);color:var(--gx-muted)}
+.gx-lede{font-size:16px;line-height:1.6;color:var(--gx-muted)}
 .gx-muted{color:var(--gx-muted)}
 .gx-callout{padding:14px 18px;border-radius:12px;background:color-mix(in srgb,var(--gx-tone,var(--gx-accent)) 10%,var(--gx-bg));color:var(--gx-text)}
 .gx-callout[data-tone=warn]{--gx-tone:var(--gx-warn)}.gx-callout[data-tone=good]{--gx-tone:var(--gx-good)}.gx-callout[data-tone=bad]{--gx-tone:var(--gx-bad)}
@@ -234,16 +236,35 @@ gx-wide>.gx-options{width:100%}
 .gx-options>[data-question][data-choice]{display:flex;flex-direction:column;gap:10px}
 .gx-ribbon,.gx-rec{display:inline-flex;flex:none;align-items:center;gap:4px;font:500 12px/18px var(--font-sans);letter-spacing:0;text-transform:none;color:var(--gx-muted);white-space:nowrap}
 .gx-ribbon::before,.gx-rec::before{content:"\2605";font-size:10px;color:color-mix(in srgb,var(--gx-pick) 75%,transparent)}
-.gx-ribbon{position:absolute;bottom:calc(100% + 5px);left:50%;transform:translateX(-50%);line-height:14px}
-.gx-card:has(>.gx-ribbon){position:relative}
-.gx-options:has(>*>.gx-ribbon){row-gap:30px;padding-top:14px}
+/* Recommended is the first line inside its card (CDXC:SessionChat 2026-12-15 DECISION on KIT_STYLE); its neighbours in the row keep the same line empty, so every title starts at the same height. */
+.gx-ribbon{order:-1;align-self:flex-start;line-height:16px}
+.gx-options:has(>*>.gx-ribbon)>[data-question][data-choice]:not(:has(>.gx-ribbon))::before{content:"";display:block;height:16px;order:-1}
 .gx-chips{display:flex;flex-wrap:wrap;gap:6px}
-.gx-chip{display:inline-flex;flex:none;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--gx-line);background:var(--gx-surface);color:var(--gx-text);font-size:12px;line-height:1.5;white-space:nowrap}
+.gx-chip{display:inline-flex;flex:none;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--gx-line-strong);background:transparent;color:var(--gx-text);font-size:12px;line-height:1.5;white-space:nowrap}
 .gx-chip b,.gx-stat b{color:var(--gx-fg);font-weight:650}
 .gx-stats{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--gx-stat-min,96px)),1fr))}
 .gx-stat{min-width:0;padding:7px 10px 6px;border-radius:10px;border:1px solid var(--gx-line);background:var(--gx-surface)}
 .gx-stat small{display:block;font-size:10px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:var(--gx-muted)}
 .gx-stat b{display:block;font-size:15px;line-height:1.35;text-wrap:balance;font-variant-numeric:tabular-nums}
+/* In an option card the numbers it is judged by are one quiet line under a hairline, not boxed tiles. */
+:is(.gx-options,[data-question][data-choice]) .gx-stats{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:auto;padding-top:9px;border-top:1px solid var(--gx-line)}
+:is(.gx-options,[data-question][data-choice]) .gx-stat{display:inline-flex;align-items:baseline;gap:5px;padding:0;border:0;border-radius:0;background:none}
+:is(.gx-options,[data-question][data-choice]) .gx-stat small{display:inline;font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none}
+:is(.gx-options,[data-question][data-choice]) .gx-stat b{display:inline;font-size:12.5px;line-height:1.5;font-weight:600}
+/* An option's trade-offs: one short line each, + for what it gains and − for what it costs. */
+.gx-pc{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:14px}
+.gx-pc>li{display:flex;gap:8px;margin:0}
+.gx-pc>li::before{flex:none;width:10px;color:var(--gx-muted)}
+.gx-pc>.gx-pro::before{content:"+"}
+.gx-pc>.gx-con::before{content:"\2212"}
+/* A working example (`<gx-example>`, kit/example.js): the example on glass, with a bar of its named screens and Restart under it. */
+gx-example{display:flex;flex-direction:column;min-width:0;border:1px solid var(--gx-card-border);border-radius:16px;background:var(--gx-card);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
+:where(gx-example>:not(.gx-example-bar)){padding:16px}
+.gx-example-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:auto;padding:8px 10px 8px 14px;border-top:1px solid var(--gx-line);border-radius:0 0 15px 15px;background:color-mix(in srgb,var(--gx-fg) 3%,transparent)}
+.gx-example-label{flex:none;font-size:12.5px;color:var(--gx-muted)}
+.gx-example-bar>.gx-seg{flex-wrap:wrap;max-width:100%}
+.gx-example-bar>.gx-example-restart{margin-left:auto;height:28px;background:transparent;border-color:transparent;color:var(--gx-muted)}
+.gx-example-bar>.gx-example-restart:hover{color:var(--gx-fg);background:color-mix(in srgb,var(--gx-fg) 6%,transparent)}
 .gx-figure{display:flex;flex-direction:column;gap:10px}
 .gx-figure>img{display:block;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--gx-line)}
 .gx-figure figcaption{font-size:13px;line-height:1.5;color:var(--gx-muted)}
@@ -267,16 +288,8 @@ gx-tabs>[data-tab][hidden]{display:none!important}
 gx-question{display:block;border:1px solid var(--gx-card-border);background:var(--gx-card);color:var(--gx-card-muted);border-radius:16px;padding:12px 14px 14px;box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 gx-questions gx-question{width:100%;box-sizing:border-box;min-width:0}
 .gx-q-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-.gx-q-tile{position:relative;flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:8px;color:color-mix(in srgb,var(--gx-fg) 80%,transparent);background:color-mix(in srgb,var(--gx-fg) 6%,transparent)}
-.gx-q-tile>svg{width:17px;height:17px}
-.gx-q-done,gx-question.gx-has-answer .gx-q-wait,gx-question.gx-answered .gx-q-wait,gx-question.gx-unanswered .gx-q-wait{display:none}
-gx-question.gx-has-answer .gx-q-done,gx-question.gx-answered .gx-q-done,gx-question.gx-unanswered .gx-q-done{display:block}
-.gx-q-badge{position:absolute;right:-4px;bottom:-4px;display:grid;place-items:center;width:16px;height:16px;box-sizing:border-box;border-radius:50%;border:2px solid var(--gx-card);background:#16a34a;color:#fff}
-.gx-q-badge.gx-ask{background:#F472B6;color:#161616}
-.gx-q-badge.gx-check,gx-question.gx-has-answer .gx-q-badge.gx-ask,gx-question.gx-answered .gx-q-badge.gx-ask{display:none}
-gx-question.gx-has-answer .gx-q-badge.gx-check,gx-question.gx-answered .gx-q-badge.gx-check{display:grid}
-.gx-q-badge svg{width:6px;height:6px}
-gx-question.gx-unanswered .gx-q-badge.gx-ask,gx-question.gx-unanswered .gx-q-badge.gx-check{display:none}
+/* A question with an answer (a pick, typed text, a restored draft) shows a small green check before its title; once sent, one left blank shows none (CDXC:SessionChat 2026-12-15 DECISION on KIT_SCRIPT `question`). */
+gx-question:is(.gx-has-answer,.gx-answered):not(.gx-unanswered) .gx-q-title::before{content:"\2713";display:inline-block;margin-right:7px;color:var(--success);font-weight:650}
 .gx-q-heading{display:flex;flex:1;min-width:0;align-items:flex-start;gap:10px}
 .gx-q-tag{flex:none;margin-top:2px;font:500 10.5px/18px var(--font-mono);color:var(--gx-muted);background:color-mix(in srgb,var(--gx-muted) 18%,transparent);border-radius:999px;padding:0 7px}
 .gx-q-title{flex:1;min-width:0;color:var(--gx-fg);font-size:15px;font-weight:500;line-height:22px}
@@ -372,21 +385,26 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-thumb>.gx-pill-x:hover{background:rgba(0,0,0,.82);color:#fff}
 .gx-tally{position:fixed;right:max(var(--gx-gutter,16px),env(safe-area-inset-right,0px));bottom:max(var(--gx-gutter,16px),env(safe-area-inset-bottom,0px));left:auto;max-width:calc(100% - 2*max(var(--gx-gutter,16px),env(safe-area-inset-right,0px)));overflow:hidden;text-overflow:ellipsis;z-index:20;box-sizing:border-box;padding:3px 10px;border-radius:999px;border:1px solid var(--gx-card-border);background:var(--gx-card);color:var(--gx-muted);font:500 12px/18px var(--font-sans);font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);pointer-events:none}
 .gx-tally.gx-all{color:var(--success)}
+/* The count lives in the send bar (`.gx-send-count`, CDXC:SessionChat 2026-12-15 DECISION in kit/setup.js); the pill is only the list bar's invisible anchor. */
+.gx-tally{visibility:hidden!important}
+.gx-send-count{flex:none;font-size:12.5px;color:var(--gx-muted);white-space:nowrap}
+.gx-send-count:empty{display:none}
+.gx-send-count.gx-all{color:var(--success)}
 .gx-tally-room{display:block;height:calc(var(--gx-gutter,16px) + 34px)}
 /* A title too long for its narrow card beside the Picked button (wider than Pick, and shown from the start since recommended choices open picked, 2026-11-28) breaks inside a word rather than pushing the button past the card's edge; a title that fits lays out as before. */
 .gx-has-pick{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
 .gx-pick{display:inline-flex;flex:none;align-items:center;gap:4px;margin-left:auto;padding:2px 10px;vertical-align:middle;border:1px solid var(--gx-line-strong);border-radius:999px;background:transparent;color:var(--gx-text);font:500 12px/1.5 var(--font-sans);cursor:pointer}
 .gx-pick:hover:not(:disabled):not([aria-pressed=true]){background:var(--gx-surface);color:var(--gx-fg)}
-.gx-pick[aria-pressed=true]{background:color-mix(in srgb,var(--gx-pick) 14%,transparent);border-color:color-mix(in srgb,var(--gx-pick) 50%,transparent);color:var(--gx-pick)}
-.gx-pick[aria-pressed=true]:hover:not(:disabled),.gx-pick[aria-pressed=true]:active:not(:disabled){background:color-mix(in srgb,var(--gx-pick) 22%,transparent);border-color:color-mix(in srgb,var(--gx-pick) 62%,transparent);color:var(--gx-pick)}
+.gx-pick[aria-pressed=true]{background:var(--gx-control);border-color:var(--gx-control);color:var(--gx-bg)}
+.gx-pick[aria-pressed=true]:hover:not(:disabled),.gx-pick[aria-pressed=true]:active:not(:disabled){background:color-mix(in srgb,var(--gx-control) 88%,transparent);border-color:transparent;color:var(--gx-bg)}
 .gx-pick:focus-visible{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 35%,transparent)}
 .gx-pick:disabled{cursor:default}
 .gx-pick:disabled:not([aria-pressed=true]){opacity:.5}
 .gx-option-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-weight:600}
-[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6){box-sizing:content-box;padding:14px;border:2px solid var(--gx-card-border);border-radius:18px;transition:border-color .18s,box-shadow .18s}
+[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6){box-sizing:content-box;padding:15px;border:1px solid var(--gx-card-border);border-radius:16px;transition:border-color .18s,box-shadow .18s}
 :where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){position:relative;background:var(--gx-card);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 :where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){max-width:calc(100% - 32px)}
-[data-question][data-choice].gx-picked:not(h1,h2,h3,h4,h5,h6){border-color:color-mix(in srgb,var(--gx-pick) 78%,transparent);box-shadow:0 0 0 5px color-mix(in srgb,var(--gx-pick) 10%,transparent),var(--gx-glass-shadow)}
+[data-question][data-choice].gx-picked:not(h1,h2,h3,h4,h5,h6){border-color:color-mix(in srgb,var(--gx-pick) 45%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gx-pick) 45%,transparent),var(--gx-glass-shadow)}
 .gx-send{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid var(--gx-card-border);border-radius:16px;background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 .gx-send-button{display:inline-flex;align-items:center;gap:6px;margin-left:auto;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg);cursor:pointer}
 .gx-send-button>svg{width:14px;height:14px;flex:none}
@@ -578,7 +596,6 @@ pub(super) const KIT_SCRIPT: &str = concat!(
 var OTHER="Other",LEGACY_OTHER="Other / none of these",SKIPPED="skipped",NOTES="Additional notes",OWN_NOTES=/^(anything else|any other|additional notes|other notes|notes|comments?)\b/i;
 function isOther(v){return v===OTHER||v===LEGACY_OTHER;}
 var IMAGE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8h.01"/><path d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/><path d="m3 16 5-5c.928-.893 2.072-.893 3 0l5 5"/><path d="m14 14 1-1c.928-.893 2.072-.893 3 0l3 3"/></svg>';
-var TILE_ICON='<svg class="gx-q-wait" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5 3.6 5.6 5.5 3.6M2.5 10.5l1.1 1.1 1.9-2M8 4.6h5.5M8 10.6h5.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="gx-q-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5V11.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.6 6.2a1.5 1.5 0 1 1 2.1 1.4c-.5.2-.7.5-.7 1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="10" r=".7" fill="currentColor"/></svg><span class="gx-q-badge gx-ask"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3.4 3.6a1.7 1.7 0 1 1 2.4 1.5c-.5.25-.8.55-.8 1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="5" cy="8.1" r=".8" fill="currentColor"/></svg></span><span class="gx-q-badge gx-check"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5.2 4.2 7.4 8 2.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
 var AGENT_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 13v2M15 13v2"/></svg>';
 var REF_VISUAL=(function(){try{return JSON.parse(document.getElementById("gx-ref-visual").textContent);}catch(x){return{boostIcon:""};}})();
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
@@ -860,12 +877,12 @@ function question(qe,index,used,changed){
   for(var n=2;used[key];n++)key=key.replace(/ \(\d+\)$/,"")+" ("+n+")";
   used[key]=true;
   var multiple=qe.hasAttribute("multiple"),kind=(qe.getAttribute("type")||"").toLowerCase(),text=kind==="text",menus=kind==="menus";
-  var titleId="gx-q-"+index,head=el("div","gx-q-head"),heading=el("div","gx-q-heading"),tile=el("span","gx-q-tile"),tag=qe.getAttribute("tag");
+  var titleId="gx-q-"+index,head=el("div","gx-q-head"),heading=el("div","gx-q-heading"),tag=qe.getAttribute("tag");
   qe.removeAttribute("title");
-  tile.innerHTML=TILE_ICON;head.append(tile,heading);
+  head.append(heading);
   var titleEl=el("div","gx-q-title");linked(titleEl,title);titleEl.id=titleId;heading.append(titleEl);
   if(tag)heading.append(el("span","gx-q-tag",tag));
-  /* The tile shows the waiting checklist with the "?" badge until the question has an answer, then the question bubble with the green check; once sent, a question left blank shows the bubble without a badge. */
+  /* CDXC:SessionChat 2026-12-15 DECISION: User, asked whether the calmer look's removal of the question tile wins over the 2026-10-18/19 tile and its green check ("so i can tell what i answered and what i didn't answer"), picked "Small check when answered" (Q1627): no tile; a small green check before the title marks a question with an answer (`gx-has-answer`, or `gx-answered` once sent), and a question left blank shows none. Supersedes the tile of the 2026-10-11 decision in this file's header. */
   var has=function(){return false;};
   function live(){qe.classList.toggle("gx-has-answer",has());}
   function notify(){live();changed();}
@@ -977,7 +994,7 @@ function attachPick(node,heading,c,q){
   pick.addEventListener("click",choose);
   if(node.matches(CARD_SEL))bindCardPick(node,pick,choose);
   return{q:q,c:c,node:node,
-    sync:function(){var on=c.on();node.classList.toggle("gx-picked",on);pick.setAttribute("aria-pressed",on?"true":"false");pick.textContent=on?"\u2713 Picked":"Pick";pick.setAttribute("data-gx-tip",on?"Click again to clear":"Pick \u201c"+c.label+"\u201d");pick.disabled=c.button.disabled;}};
+    sync:function(){var on=c.on();node.classList.toggle("gx-picked",on);pick.setAttribute("aria-pressed",on?"true":"false");pick.textContent=on?"Picked":"Pick";pick.setAttribute("data-gx-tip",on?"Click again to clear":"Pick \u201c"+c.label+"\u201d");pick.disabled=c.button.disabled;}};
 }
 /* A mockup tied to a choice (`data-question` + `data-choice`): a Pick button by its title that
    clicks that choice. It has no note box (User 2026-10-30). */
@@ -1323,6 +1340,7 @@ function setupTabs(){
 }
 "#,
     include_str!("kit/mentions.js"),
+    include_str!("kit/example.js"),
     r#"/* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and Archive (which switches live to Send to agent when the reader types a reply), sending `{"seen": true, "reply": …}` as its answers. It goes at the very end of the page, so the reader reaches the end to press it. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");r.setAttribute("submit","Seen");(document.querySelector("gx-page")||document.body).append(r);setup(r);}
 /* CDXC:SessionChat 2026-12-12 DECISION:
@@ -1344,7 +1362,7 @@ function setupFailed(root,err){
   var show=function(){status.classList.add("gx-error");status.textContent=msg;};show();
   document.querySelectorAll(".gx-send-button").forEach(function(b){b.addEventListener("click",function(){show();status.scrollIntoView({block:"nearest"});});});
 }
-function init(){followPaint();addThemeSwitch();setupTabs();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root){try{setup(root);}catch(e){setupFailed(root,e);}}else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
+function init(){followPaint();addThemeSwitch();setupTabs();setupExamples();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root){try{setup(root);}catch(e){setupFailed(root,e);}}else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 addEventListener("load",followPaint);
 })();</script>"#,

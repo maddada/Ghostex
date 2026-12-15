@@ -79,11 +79,15 @@ pub(crate) struct PageCheck {
     pub(crate) text_scale: f64,
     pub(crate) light: bool,
     pub(crate) screenshot: Option<PathBuf>,
+    /// A named screen of the page's working example (`<gx-example screens>`), opened through
+    /// `ghostex.example.show` before the page is inspected.
+    pub(crate) screen: Option<String>,
 }
 
 /// What one width showed: the kit's fit report, what the page itself got wrong, and its size.
 pub(crate) struct PageCheckResult {
     pub(crate) width: u32,
+    pub(crate) screen: Option<String>,
     pub(crate) text_scale: f64,
     pub(crate) report: Value,
     /// The page's screenshot, top to bottom: one file, or several parts for a long page.
@@ -113,7 +117,7 @@ fn is_large_text(text_scale: f64) -> bool {
     (text_scale - 1.0).abs() > 0.001
 }
 
-/// `ghostex visual check <page.html> [--width N] [--text-scale P] [--light] [--out file.png]`.
+/// `ghostex visual check <page.html> [--width N] [--text-scale P] [--light] [--screens] [--out file.png]`.
 /// Ends with an error when anything overflows or overlaps, so a script can rely on it.
 pub(crate) fn check_page_command(
     file: &str,
@@ -121,6 +125,7 @@ pub(crate) fn check_page_command(
     text_scale: Option<f64>,
     light: bool,
     out: Option<PathBuf>,
+    screens: bool,
 ) -> CliResult<()> {
     let path = absolute(file);
     let runs: Vec<(u32, f64)> = match (width, text_scale) {
@@ -136,28 +141,48 @@ pub(crate) fn check_page_command(
         .collect(),
         (None, None) => DEFAULT_CHECKS.to_vec(),
     };
-    let several = runs.len() > 1;
-    let checks = runs
-        .iter()
-        .map(|&(width, text_scale)| PageCheck {
-            width,
-            text_scale,
-            light,
-            screenshot: Some(screenshot_path(
-                &path,
-                out.as_deref(),
-                width,
-                text_scale,
-                several,
-            )),
-        })
-        .collect::<Vec<_>>();
     let source = std::fs::read_to_string(&path)
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
+    let base_dir = path.parent().unwrap_or(Path::new("/"));
+    let named_screens = if screens {
+        let names = example_screens(&source);
+        if names.is_empty() {
+            return Err(CliError::Other(
+                "--screens checks the named screens of a working example, and this page has none: add `<gx-example screens=\"First, Second\">` around the example (or `\"screens\"` in a `ghostex visual build` example)."
+                    .to_string(),
+            ));
+        }
+        names
+    } else {
+        Vec::new()
+    };
+    let several = runs.len() > 1 || !named_screens.is_empty();
+    let mut checks = Vec::new();
+    for screen in std::iter::once(None).chain(named_screens.iter().map(Some)) {
+        for &(width, text_scale) in &runs {
+            let shot = screenshot_path(&path, out.as_deref(), width, text_scale, several);
+            checks.push(PageCheck {
+                width,
+                text_scale,
+                light,
+                screenshot: Some(match screen {
+                    Some(name) => with_screen(&shot, name),
+                    None => shot,
+                }),
+                screen: screen.cloned(),
+            });
+        }
+    }
     // Prepared once (its videos are converted and downloaded here), then opened once per width.
-    let prepared =
-        crate::visual_pages::prepare_page(&source, path.parent().unwrap_or(Path::new("/")))
-            .map_err(CliError::Other)?;
+    let prepared = match crate::visual_pages::prepare_page(&source, base_dir) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            for line in crate::visual_pages::size_report(&source, base_dir, None).lines() {
+                println!("{line}");
+            }
+            return Err(CliError::Other(error));
+        }
+    };
     let title_refusal = prepared
         .title
         .as_deref()
@@ -179,11 +204,24 @@ pub(crate) fn check_page_command(
                     .join(", ")
             )
         };
+        let screen = result
+            .screen
+            .as_ref()
+            .map(|name| format!(", screen \"{name}\""))
+            .unwrap_or_default();
         println!(
-            "{} ({} theme){shot}",
+            "{} ({} theme{screen}){shot}",
             screen_label(result.width, result.text_scale),
             if light { "light" } else { "dark" }
         );
+        if result.screen.is_some()
+            && result.report.get("screenShown").and_then(Value::as_bool) == Some(false)
+        {
+            println!(
+                "  - Nothing answered this screen: the page's script needs `ghostex.example.onScreen(name => …)` to open it."
+            );
+            broken += 1;
+        }
         let problems = problem_findings(&result.report);
         let findings = page_findings(result.width, &result.report);
         let notes = kit_notes(&result.report);
@@ -263,6 +301,11 @@ pub(crate) fn check_page_command(
     if let Some(refusal) = &placement_refusal {
         println!("Question placement:\n  - {refusal}");
     }
+    for line in
+        crate::visual_pages::size_report(&source, base_dir, Some(prepared.html.len())).lines()
+    {
+        println!("{line}");
+    }
     println!("Look at each screenshot before sending the page.");
     if let Some(refusal) = title_refusal {
         return Err(CliError::Other(refusal));
@@ -294,7 +337,7 @@ pub(crate) fn check_page_command(
     }
     if broken > 0 {
         return Err(CliError::Other(format!(
-            "The page overflows or overlaps at {broken} of {} sizes; fix what is listed above and check again.",
+            "The page overflows or overlaps (or a screen did not open) in {broken} of {} checks; fix what is listed above and check again.",
             results.len()
         )));
     }
@@ -333,6 +376,7 @@ pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport
             text_scale,
             light: false,
             screenshot: None,
+            screen: None,
         })
         .collect();
     // Coordinators v2: also validate a light-mode desktop render so dark-only contrast bugs fail
@@ -342,6 +386,7 @@ pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport
         text_scale: 1.0,
         light: true,
         screenshot: None,
+        screen: None,
     });
     let results = check_prepared_html(prepared_html, &checks)?;
     let mut blocking = Vec::new();
@@ -426,7 +471,11 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
         json!({ "enabled": mobile }),
     )?;
     let theme = if check.light { "light" } else { "dark" };
-    let url = format!("{}#gx-theme={theme}", file_url(page));
+    // A screen check opens the page in a state of its own, so every check loads a fresh document:
+    // a navigation to the same address with only the fragment kept the previous one.
+    static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let load = LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let url = format!("{}?gx-check={load}#gx-theme={theme}", file_url(page));
     cdp.call("Page.navigate", json!({ "url": url }))?;
     let deadline = Instant::now() + CDP_TIMEOUT;
     loop {
@@ -448,6 +497,23 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
             ));
         }
         std::thread::sleep(Duration::from_millis(150));
+    }
+    let mut screen_shown = None;
+    if let Some(name) = &check.screen {
+        let answer = cdp.call(
+            "Runtime.evaluate",
+            json!({
+                "expression": format!("({SHOW_SCREEN})({})", Value::String(name.clone())),
+                "awaitPromise": true,
+                "returnByValue": true,
+            }),
+        )?;
+        screen_shown = Some(
+            answer
+                .pointer("/result/value")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        );
     }
     let answer = cdp.call(
         "Runtime.evaluate",
@@ -477,6 +543,9 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
     )?;
     if let (Some(report), Some(fill)) = (report.as_object_mut(), fill.pointer("/result/value")) {
         report.insert("pageFill".to_string(), fill.clone());
+    }
+    if let (Some(report), Some(shown)) = (report.as_object_mut(), screen_shown) {
+        report.insert("screenShown".to_string(), Value::Bool(shown));
     }
     let mut screenshots = Vec::new();
     if let Some(out) = &check.screenshot {
@@ -515,10 +584,69 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
     }
     Ok(PageCheckResult {
         width: check.width,
+        screen: check.screen.clone(),
         text_scale: check.text_scale,
         report,
         screenshots,
     })
+}
+
+/// Opens a named screen of the page's working example and waits for it to draw; true when the
+/// page's script answered (`ghostex.example.onScreen`).
+const SHOW_SCREEN: &str = r#"function(name){
+var shown=!!(window.ghostex&&ghostex.example&&ghostex.example.show(name));
+return new Promise(function(done){setTimeout(function(){requestAnimationFrame(function(){requestAnimationFrame(function(){done(shown);});});},250);});
+}"#;
+
+/// The screens a page's working examples name (`<gx-example screens="A, B">`), in order.
+pub(crate) fn example_screens(source: &str) -> Vec<String> {
+    let lower = source.to_ascii_lowercase();
+    let mut names: Vec<String> = Vec::new();
+    let mut index = 0;
+    while let Some(offset) = lower[index..].find("<gx-example") {
+        let at = index + offset;
+        let end = lower[at..].find('>').map_or(source.len(), |end| at + end);
+        let tag = &source[at..end];
+        if let Some(start) = tag.to_ascii_lowercase().find("screens=") {
+            let rest = &tag[start + "screens=".len()..];
+            let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'');
+            let value = match quote {
+                Some(quote) => rest[1..].split(quote).next().unwrap_or_default(),
+                None => rest.split_whitespace().next().unwrap_or_default(),
+            };
+            for name in value
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            {
+                if !names.iter().any(|known| known == name) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        index = end.max(at + 1);
+    }
+    names
+}
+
+/// `page-1280.png` for the screen "Waiting to switch" becomes `page-1280-waiting-to-switch.png`.
+fn with_screen(shot: &Path, screen: &str) -> PathBuf {
+    let slug: String = screen
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let stem = shot
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "page".to_string());
+    shot.with_file_name(format!("{stem}-{slug}.png"))
 }
 
 /// Waits for the page to load and settle, then reads the kit's fit report and the page's size.
@@ -2242,6 +2370,7 @@ mod tests {
             text_scale: 1.0,
             light: false,
             screenshot: None,
+            screen: None,
         });
         let results = check_page(&page, &checks).expect("the check");
         let fit = |index: usize, key: &str| {
@@ -2464,19 +2593,10 @@ mod tests {
         let log: Vec<Vec<String>> = serde_json::from_value(log).expect("states");
         // Order: pick A, pick B, choice a, choice b.
         assert_eq!(log[0], ["false:Pick", "false:Pick", "false", "false"]);
-        assert_eq!(
-            log[1],
-            ["false:Pick", "true:\u{2713} Picked", "false", "true"]
-        );
+        assert_eq!(log[1], ["false:Pick", "true:Picked", "false", "true"]);
         assert_eq!(log[2], ["false:Pick", "false:Pick", "false", "false"]);
-        assert_eq!(
-            log[3],
-            ["true:\u{2713} Picked", "false:Pick", "true", "false"]
-        );
-        assert_eq!(
-            log[4],
-            ["false:Pick", "true:\u{2713} Picked", "false", "true"]
-        );
+        assert_eq!(log[3], ["true:Picked", "false:Pick", "true", "false"]);
+        assert_eq!(log[4], ["false:Pick", "true:Picked", "false", "true"]);
         assert_eq!(log[5], ["false:Pick", "false:Pick", "false", "false"]);
         // Every choice has its Pick, so the card shows what was picked instead of its list.
         assert_eq!(log[6], ["true"]);
