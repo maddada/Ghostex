@@ -43,6 +43,9 @@ pub(super) struct MenuHostCache {
     storage_read_at: Option<Instant>,
     /// A background read of the two client-storage values is under way.
     reading: bool,
+    /// A forced storage refresh arrived while a read was already in flight, so one fresh read
+    /// runs immediately after the in-flight read completes.
+    pending_storage_read: bool,
     /// The first read has landed. Until then an install reads storage itself, once, so the first
     /// list shows the real agent picks instead of defaults for a second.
     seeded: bool,
@@ -146,17 +149,25 @@ impl GhostexGpuiApp {
     /// This read ran on the GPUI thread once a second, and while a background write held the
     /// storage lock it froze the window for seconds. It now runs on the background executor; a
     /// read already under way is not doubled, and its answer is dropped for the agent picks when a
-    /// launch noted a newer pick while it ran.
-    fn gx_store_refresh_menu_host_storage(&mut self, cx: &mut gpui::Context<Self>) {
+    /// launch noted a newer pick while it ran. A forced poll while a read is in flight queues one
+    /// fresh read behind it so callers do not wait for the next idle clock tick.
+    fn gx_store_refresh_menu_host_storage(&mut self, force: bool, cx: &mut gpui::Context<Self>) {
         let cache = &mut self.gx_store.menu_host;
-        if cache.reading
-            || cache
+        if cache.reading {
+            if force || cache.storage_read_at.is_none() {
+                cache.pending_storage_read = true;
+            }
+            return;
+        }
+        if !force
+            && cache
                 .storage_read_at
                 .is_some_and(|at| at.elapsed() < HOST_STORAGE_POLL_INTERVAL)
         {
             return;
         }
         cache.reading = true;
+        cache.pending_storage_read = false;
         cache.storage_read_at = Some(Instant::now());
         let noted = cache.noted;
         let read = cx
@@ -167,6 +178,7 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 let cache = &mut this.gx_store.menu_host;
                 cache.reading = false;
+                let rerun = std::mem::take(&mut cache.pending_storage_read);
                 cache.apply_storage(keep_awake, choices, noted);
                 let generation = cache.generation;
                 if this.gx_store_sidebar_list_ready()
@@ -174,6 +186,9 @@ impl GhostexGpuiApp {
                         != Some(generation)
                 {
                     this.gx_store_install_sidebar_list(cx);
+                }
+                if rerun {
+                    this.gx_store_refresh_menu_host_storage(true, cx);
                 }
             });
         })
@@ -229,7 +244,7 @@ impl GhostexGpuiApp {
             self.gx_store.menu_host.storage_read_at = None;
         }
         self.gx_store_poll_agentbox_locations(cx);
-        self.gx_store_refresh_menu_host_storage(cx);
+        self.gx_store_refresh_menu_host_storage(force, cx);
         let generation = self.gx_store_menu_host_generation();
         if self.gx_store.sidebar_list.installed_menu_host_generation() != Some(generation) {
             self.gx_store_install_sidebar_list(cx);
