@@ -602,6 +602,7 @@ impl NativeChatView {
                         None,
                         false,
                         p,
+                        cx,
                     ));
                 }
             }
@@ -1183,6 +1184,7 @@ impl NativeChatView {
                 copy.take(),
                 false,
                 p,
+                cx,
             ));
         }
         if !output.is_empty() && !detail_value["searchResults"].is_object() {
@@ -1196,6 +1198,7 @@ impl NativeChatView {
                 // The 12 lines and the full output after "Show all" both show without a scroll box.
                 p.tool_lines,
                 p,
+                cx,
             ));
             if capped {
                 let show_all_label = if output_lines == 1 {
@@ -1236,6 +1239,7 @@ impl NativeChatView {
     /// the copy button on the first block's label row.
     ///
     /// CDXC:SessionChat 2026-10-05 DECISION: "please let me select text here and copy". The text is a selectable `TextView` (one headerless fenced block, so it stays verbatim), the selection mechanism the transcript's prose already uses, so a drag selects it and Cmd/Ctrl+C or the transcript menu copies it.
+    #[allow(clippy::too_many_arguments)]
     fn tool_body(
         &self,
         key: String,
@@ -1245,6 +1249,7 @@ impl NativeChatView {
         copy: Option<String>,
         uncapped: bool,
         p: &ChatAppearance,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
         let color = if failed { p.error() } else { p.muted };
@@ -1264,6 +1269,7 @@ impl NativeChatView {
             SharedString::from(verbatim_fence(&content)),
             style,
             color,
+            cx,
         );
         div()
             .flex()

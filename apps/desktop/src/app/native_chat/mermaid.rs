@@ -110,6 +110,24 @@ impl ChatMermaidCache {
             })
             .collect()
     }
+
+    /// Drops cached diagrams that have not been drawn within `recent_grace` (both SVG strings and
+    /// any remaining rasters) when a hidden view pauses, preserving `showing_source` toggles and
+    /// any in-flight `Rendering` entries.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn prune_stale(&self, recent_grace: std::time::Duration) -> Vec<Arc<RenderImage>> {
+        let mut rasters = Vec::new();
+        self.entries.borrow_mut().retain(|_, entry| match entry {
+            Entry::Ready(diagram) if diagram.drawn_at.elapsed() >= recent_grace => {
+                if let Some((_, raster)) = diagram.raster.take() {
+                    rasters.push(raster);
+                }
+                false
+            }
+            _ => true,
+        });
+        rasters
+    }
 }
 
 /// The diagram's Mermaid text: the fence's lines without its opening and closing runs.

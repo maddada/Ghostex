@@ -16,6 +16,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -158,6 +159,8 @@ pub(crate) struct ChatHostHandle {
     key: String,
     id: u64,
     outputs: mpsc::Receiver<ChatHostOutput>,
+    holds_unrecorded_send: Arc<AtomicBool>,
+    oversized: Arc<AtomicBool>,
 }
 
 impl ChatHostHandle {
@@ -171,6 +174,8 @@ impl ChatHostHandle {
         let id = NEXT_SINK.with(|next| next.replace(next.get() + 1));
         WAKES.with(|wakes| wakes.borrow_mut().insert(id, Box::new(wake)));
         let (outputs, receiver) = mpsc::channel();
+        let holds_unrecorded_send = Arc::new(AtomicBool::new(false));
+        let oversized = Arc::new(AtomicBool::new(false));
         submit(Some(HostCommand::Attach {
             endpoint: transport::config_endpoint(&config),
             identity,
@@ -181,6 +186,8 @@ impl ChatHostHandle {
                 last_revision: 0,
                 paused: false,
                 focused: false,
+                holds_unrecorded_send: holds_unrecorded_send.clone(),
+                oversized: oversized.clone(),
             },
         }));
         submit(Some(HostCommand::Call {
@@ -193,7 +200,19 @@ impl ChatHostHandle {
             key,
             id,
             outputs: receiver,
+            holds_unrecorded_send,
+            oversized,
         }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn holds_unrecorded_send(&self) -> bool {
+        self.holds_unrecorded_send.load(Ordering::Acquire)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn is_oversized(&self) -> bool {
+        self.oversized.load(Ordering::Acquire)
     }
 
     /// The chat's retention key, which names it as the chat on screen (`read_aloud.rs`).
