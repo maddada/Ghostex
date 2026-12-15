@@ -385,6 +385,11 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-thumb>.gx-pill-x:hover{background:rgba(0,0,0,.82);color:#fff}
 .gx-tally{position:fixed;right:max(var(--gx-gutter,16px),env(safe-area-inset-right,0px));bottom:max(var(--gx-gutter,16px),env(safe-area-inset-bottom,0px));left:auto;max-width:calc(100% - 2*max(var(--gx-gutter,16px),env(safe-area-inset-right,0px)));overflow:hidden;text-overflow:ellipsis;z-index:20;box-sizing:border-box;padding:3px 10px;border-radius:999px;border:1px solid var(--gx-card-border);background:var(--gx-card);color:var(--gx-muted);font:500 12px/18px var(--font-sans);font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);pointer-events:none}
 .gx-tally.gx-all{color:var(--success)}
+/* The count lives in the send bar (`.gx-send-count`, CDXC:SessionChat 2026-12-15 DECISION in kit/setup.js); the pill is only the list bar's invisible anchor. */
+.gx-tally{visibility:hidden!important}
+.gx-send-count{flex:none;font-size:12.5px;color:var(--gx-muted);white-space:nowrap}
+.gx-send-count:empty{display:none}
+.gx-send-count.gx-all{color:var(--success)}
 .gx-tally-room{display:block;height:calc(var(--gx-gutter,16px) + 34px)}
 /* A title too long for its narrow card beside the Picked button (wider than Pick, and shown from the start since recommended choices open picked, 2026-11-28) breaks inside a word rather than pushing the button past the card's edge; a title that fits lays out as before. */
 .gx-has-pick{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
