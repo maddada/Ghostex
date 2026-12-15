@@ -650,6 +650,8 @@ pub(crate) struct CoordinatorBoardView {
     /// Catch up's Keep open pin is on: a click on the dimmed window around its card leaves it
     /// open (inbox_catch_up.rs `catch_up_controls`). Kept across runs while the chat lives.
     pub(super) catch_up_keep_open: bool,
+    /// The Catch up card (by its row key) whose Details fold is open.
+    pub(super) catch_up_details: Option<String>,
     /// Where Catch up's ⋯ button was last drawn, which its menu lines up with.
     pub(super) catch_up_more: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Clears the panel when its window is closed from outside (the main window going away).

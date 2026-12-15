@@ -63,6 +63,7 @@ mod delivery_card;
 pub(crate) mod dictation;
 mod disclosure_body;
 mod dock_ask_modal;
+mod dock_row_card;
 mod draft_project_picker;
 pub(crate) mod edit_shortcuts;
 mod error_card;

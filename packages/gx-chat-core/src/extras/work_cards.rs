@@ -2038,11 +2038,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
     let statuses: Vec<Value> = statuses.into_iter().map(|(_, row)| row).collect();
-    let page_statuses: Vec<Value> = statuses
-        .iter()
-        .filter(|row| !text(row, "pageId").is_empty())
-        .cloned()
-        .collect();
+    // What Catch up goes through after the pings: everything under Finished, pages and to-do
+    // style statuses alike (`inbox_catch_up::caught_up_statuses`).
+    let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
     if rows.is_empty()
         && statuses.is_empty()
         && recent_rows.is_empty()
@@ -2170,9 +2168,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // renderer from before it draws nothing for it.
         "statuses": super::inbox_statuses::section(state, &statuses),
         // The header's Catch up button, and the run while it is open (`inbox_catch_up`).
-        // Catch up goes through the statuses that are pages; a to-do style one is read in place.
-        "catchUpButton": super::inbox_catch_up::button(&rows, &page_statuses),
-        "catchUp": super::inbox_catch_up::value(state, context, &rows, &page_statuses),
+        "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
+        "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
         // How many pings count: the header's pink number on a chat with no board, less the

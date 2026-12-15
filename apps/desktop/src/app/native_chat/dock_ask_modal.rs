@@ -32,7 +32,7 @@
 //! User, of the dock's question pop-up drawn as a near-opaque black panel: "make this more transparent like we did for other parts of the app pls it's not good now. the rename one is good example". Under window glass the panel takes the Rename dialog's material: its window blurs what is behind it and it paints only the app's frosted fill (`ChatAppearance::menu_surface`, the same `frosted_menu_fill` the form dialogs use) over that blur, in dark and light. It no longer paints the opaque page-top colour with the wallpaper and tint over it, which hid the blur. Glass off keeps the solid page colour.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths, row_mark};
+use super::work_cards::OPENED_ROW_GAP;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::window::page_band_geometry::{CONTROL_INSET, TOP_BAND_HEIGHT};
@@ -53,7 +53,7 @@ use std::rc::Rc;
 pub(super) const THEN_CLOSE: &str = "dockAskModalThen";
 
 /// The panel's width, and the height it opens at before it has measured its text.
-const PANEL_WIDTH: f32 = 680.0;
+pub(super) const PANEL_WIDTH: f32 = 680.0;
 const PANEL_OPEN_HEIGHT: f32 = 420.0;
 /// The shortest it fits itself to, and the most of the main window's height it takes.
 const PANEL_MIN_HEIGHT: f32 = 200.0;
@@ -945,10 +945,6 @@ impl NativeChatView {
             return self.recent_answer_panel(&row, p, measured, cx);
         }
         let s = p.scale;
-        let key = text(&row, "key");
-        let (icon, color) = super::work_cards::dock_row_mark(&row, p);
-        let body = p.strengthened(p.prose);
-        let busy = row["busy"] == true;
         let title = text(&row, "title");
         let age = text(&row, "age");
         let controls = ControlGlass::for_theme(p.light);
@@ -970,325 +966,13 @@ impl NativeChatView {
             }),
         );
         let band = self.panel_band(age.to_string(), Some(more.into_any_element()), p, cx);
-        // The title under the band, whole.
-        let title_size = PROSE_SIZE + 2.0;
-        let title_line = PROSE_LINE_HEIGHT + 3.0;
-        let head = div()
-            .flex()
-            .flex_shrink_0()
-            .items_start()
-            .gap(px(10.0 * s))
-            .px(px(PANEL_PAD_X * s))
-            .pb(px(10.0 * s))
-            .child(
-                div()
-                    .h(px(title_line * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
-            )
-            .child(
-                div()
-                    .id("dock-ask-title")
-                    .role(gpui::Role::Heading)
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(self.text_view_look(
-                        format!("dock-ask-title:{key}"),
-                        title_markdown(&title, &row["titleRuns"]),
-                        &Value::Null,
-                        p,
-                        super::rich_markdown::TextLook {
-                            color: body,
-                            semibold: false,
-                            size: title_size,
-                            line_height: title_line,
-                            arrow: true,
-                            quiet_links: true,
-                        },
-                        cx,
-                    )),
-            )
-            // CDXC:Coordinators 2026-12-15 DECISION:
-            // User (Q1636) picked "Posted by title, Details as icon" for the floating card: the
-            // availability chip follows the title, and Details is an icon button in the foot
-            // beside Seen and Reply that opens the details under the text.
-            .when(!text(&row, "availability").is_empty(), |head| {
-                head.child(
-                    div()
-                        .h(px(title_line * s))
-                        .flex()
-                        .items_center()
-                        .flex_shrink_0()
-                        .child(Self::status_availability_badge(
-                            &text(&row, "availability"),
-                            p,
-                        )),
-                )
-            })
-            .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu));
-
-        // The text: the work it belongs to, the whole description, where it stands. It scrolls
-        // when the panel is shorter than it.
-        let (thread_chips, other_chips): (Vec<Value>, Vec<Value>) = if !row["waitedBy"].is_array() {
-            row["chips"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .partition(|chip| chip["kind"] == "thread")
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let mut column = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(2.0 * s))
-            .text_size(px(PROSE_SIZE * s))
-            .line_height(px(PROSE_LINE_HEIGHT * s));
-        let mut has_text = false;
-        if row["waitedBy"].is_array() {
-            // An ask's own item, then the other items that wait on its answer: one line. With item
-            // pills in the foot, only its other parts (the steps) are left here.
-            let parts: Vec<AnyElement> = self
-                .item_line(&key, &row, p, cx)
-                .into_iter()
-                .map(|part| self.closes_panel(part, cx))
-                .collect();
-            if !parts.is_empty() {
-                has_text = true;
-                column = column.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(px(6.0 * s))
-                        .line_height(px(20.0 * s))
-                        .children(parts),
-                );
-            }
-        } else {
-            let chips: Vec<AnyElement> = other_chips
-                .iter()
-                .enumerate()
-                .map(|(index, chip)| {
-                    let part = self.work_card_part(chip, &format!("dock-ask:{key}:{index}"), p, cx);
-                    self.closes_panel(part, cx)
-                })
-                .collect();
-            if !chips.is_empty() {
-                has_text = true;
-                column = column.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(px(14.0 * s))
-                        .gap_y(px(2.0 * s))
-                        .children(chips),
-                );
-            }
-        }
-        let body_lead = if has_text { OPENED_ROW_GAP - 2.0 } else { 0.0 };
-        let detail = text(&row, "body");
-        let mut first_body = true;
-        // An approval's path and command, drawn as its row draws them (their hidden characters
-        // marked, the start and end of a long one, a click copies it), never as Markdown: a
-        // command's own backticks closed the code block it was written in and the rest of it was
-        // drawn as live text here (CDXC:SessionChat 2026-11-29 in gx-chat-core
-        // extras/dock_approvals.rs).
-        let approval_command = (row["commandLines"] == true)
-            .then(|| self.approval_command_column(&format!("dock-ask:{key}"), &row, false, p, cx))
-            .flatten();
-        let has_approval_command = approval_command.is_some();
-        if let Some(block) = approval_command {
-            column = column.child(div().w_full().min_w_0().mt(px(body_lead * s)).child(block));
-            first_body = false;
-        }
-        if !detail.is_empty() {
-            let body_lead = if has_approval_command { 8.0 } else { body_lead };
-            first_body = false;
-            column = column.child(div().mt(px(body_lead * s)).child(self.ask_markdown(
-                &format!("dock-ask:{key}"),
-                &detail,
-                p.card_muted,
-                PROSE_SIZE,
-                PROSE_LINE_HEIGHT,
-                p,
-                cx,
-            )));
-        }
-        let details_body = text(&row, "detailsBody");
-        if !details_body.is_empty() && self.board.dock_modal_details_open {
-            column = column.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(self.status_details_box(&key, &details_body, p, cx)),
-            );
-            first_body = false;
-        }
-        for (index, line) in row["detail"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|line| !line.is_empty())
-            .enumerate()
-        {
-            column = column.child(
-                div()
-                    .min_w_0()
-                    .when(first_body, |line| line.mt(px(body_lead * s)))
-                    .child(self.text_view_look(
-                        format!("dock-ask-detail:{key}:{index}"),
-                        title_markdown(line, &Value::Null),
-                        &Value::Null,
-                        p,
-                        super::rich_markdown::TextLook {
-                            color: p.card_muted,
-                            semibold: false,
-                            size: PROSE_SIZE,
-                            line_height: PROSE_LINE_HEIGHT,
-                            arrow: true,
-                            quiet_links: false,
-                        },
-                        cx,
-                    )),
-            );
-            first_body = false;
-        }
-        // The approval's command is already above; its copy chip would show it twice.
-        let command_strip = (!has_approval_command)
-            .then(|| self.needs_you_command_strip(&key, &row, false, false, p, cx))
-            .flatten();
-        let has_command_strip = command_strip.is_some();
-        if let Some(strip) = command_strip {
-            column = column.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(strip),
-            );
-            first_body = false;
-        }
-        let has_body = has_text || !first_body || has_command_strip;
-
-        // The foot: item pills and threads at the left, the answers (never folded: the panel has
-        // room to wrap them) and Reply after a divider at the right; Open / Reply for a row that
-        // asks with no answers. Reply stays out of `closes_panel`: its box opens over the panel,
-        // which closes once the reply is taken.
-        let answers: Vec<Value> = row["buttons"].as_array().cloned().unwrap_or_default();
-        let action = answers.is_empty() && row["needs"] == true;
-        let reply_answer = ((!answers.is_empty() || (action && row["open"].is_object()))
-            && row["reply"].is_object())
-        .then(|| Self::reply_answer(&row["reply"], &text(&row, "replied"), busy));
-        let mut buttons: Vec<AnyElement> =
-            if action && !row["open"].is_object() && row["reply"].is_object() {
-                // A question with no preset answers: its Reply as the same icon button.
-                vec![self.dock_reply_icon(
-                    &format!("dock-ask:{key}"),
-                    &Self::reply_answer(&row["reply"], &text(&row, "replied"), busy),
-                    busy,
-                    p,
-                    cx,
-                )]
-            } else if action {
-                let opens = row["open"].is_object();
-                self.work_row_action(&key, &row, p, cx)
-                    .into_iter()
-                    .map(|button| {
-                        if opens {
-                            self.closes_panel(button, cx)
-                        } else {
-                            button
-                        }
-                    })
-                    .collect()
-            } else {
-                // A pick-several ask's Choices only opens its menu, so the panel stays; its Send
-                // closes the panel (work_actions.rs `send_ask_picks`).
-                let multiple = super::work_actions::answers_multiple(&answers);
-                self.work_answer_buttons(&format!("dock-ask:{key}"), &answers, busy, p, cx)
-                    .into_iter()
-                    .map(|button| {
-                        if multiple {
-                            button
-                        } else {
-                            self.closes_panel(button, cx)
-                        }
-                    })
-                    .collect()
-            };
-        if let Some(answer) = &reply_answer {
-            if !buttons.is_empty() {
-                buttons.push(answers_divider(p));
-            }
-            // CDXC:Coordinators 2026-12-15 DECISION:
-            // User, of the floating card's foot: "let's make the reply button an icon button with
-            // tooltip instead of the word Reply to save space". Its row's Reply icon (`dock_reply_icon`).
-            buttons.push(self.dock_reply_icon(&format!("dock-ask:{key}"), answer, busy, p, cx));
-        }
-        let pills: Vec<Value> = row["itemPills"].as_array().cloned().unwrap_or_default();
-        let mut lead: Vec<AnyElement> = self
-            .item_pill_elements(
-                &format!("dock-ask:{key}"),
-                &pills,
-                pill_fit(pill_widths(&pills, p, cx), PANEL_WIDTH / 2.0),
-                p,
-                cx,
-            )
-            .into_iter()
-            .map(|pill| self.closes_panel(pill, cx))
-            .collect();
-        lead.extend(thread_chips.iter().enumerate().map(|(index, chip)| {
-            let logo = self.work_thread_logo(chip, &format!("dock-ask:{key}:t{index}"), p, cx);
-            self.closes_panel(logo, cx)
-        }));
-        if row["suggestion"].is_null() && row["statusAction"].is_object() {
-            if let Some(action_btn) = self.status_action_button(
-                &format!("dock-ask:{key}:action"),
-                &row["statusAction"],
-                p,
-                cx,
-            ) {
-                lead.push(action_btn);
-            }
-        }
-        // A coordinator's suggestion: Not now at the left, Reply and Do it at the right
-        // (suggestion_card.rs).
-        if row["suggestion"].is_object() {
-            (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
-        }
-        if !text(&row, "detailsBody").is_empty() {
-            let open = self.board.dock_modal_details_open;
-            let details = self
-                .tone_square_icon_button(
-                    gpui::SharedString::from(format!("status-details-toggle:{key}")),
-                    if open { "Hide details" } else { "Details" },
-                    super::work_actions::DETAILS_ICON,
-                    false,
-                    p,
-                )
-                .aria_expanded(open)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.board.dock_modal_details_open = !this.board.dock_modal_details_open;
-                    cx.notify();
-                }))
-                .into_any_element();
-            buttons.insert(0, details);
-        }
+        let super::dock_row_card::RowCardParts {
+            head,
+            column,
+            has_body,
+            lead,
+            buttons,
+        } = self.dock_row_card_parts(&row, super::dock_row_card::RowCardLook::PANEL, p, cx);
         let has_foot = !buttons.is_empty() || !lead.is_empty();
         // Seen, a divider and Reply, or a couple of answers: never wrapped.
         let few_buttons = buttons.len() <= 4;
