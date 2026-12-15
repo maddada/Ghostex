@@ -450,13 +450,33 @@ impl ChatOptionMenuPanel {
             .resize(traits.len(), gpui::Pixels::default());
         let per_line = button_lines(traits.len()).1.max(1);
         for (line, settings) in traits.chunks(per_line).enumerate() {
-            let compact = compact_buttons(settings, appearance, window);
+            // CDXC:ModelPicker 2026-12-15 DECISION:
+            // User (Q1634, Q1635) picked Option A ("Adaptive labeled row") for the bottom
+            // reasoning/controls tray: 1 control draws as a full-width labeled menu row, 2 controls
+            // draw as two equal framed cells with short label + value, and 3+ controls keep the
+            // compact centered icon + value bar. Tooltips never repeat a visible label.
+            let is_single = settings.len() == 1;
+            let is_dual = settings.len() == 2;
+            let labeled = is_single || is_dual;
+            let compact = if labeled {
+                vec![false; settings.len()]
+            } else {
+                compact_buttons(settings, appearance, window)
+            };
             let mut buttons = div().flex().gap(px(BUTTON_GAP * scale));
             for (offset, setting) in settings.iter().enumerate() {
                 let index = line * per_line + offset;
                 let icon_only = compact[offset];
                 let disabled = setting["disabled"] == true || view["disabled"] == true;
                 let label = setting["label"].as_str().unwrap_or_default().to_owned();
+                let short_label = match setting["icon"].as_str() {
+                    Some("reasoning") => "Reasoning".to_string(),
+                    Some("context") => "Context".to_string(),
+                    Some("fast") => "Fast".to_string(),
+                    Some("plan") => "Plan".to_string(),
+                    Some("account") => "Account".to_string(),
+                    _ => label.clone(),
+                };
                 let value = setting["valueLabel"]
                     .as_str()
                     .unwrap_or_default()
@@ -474,6 +494,11 @@ impl ChatOptionMenuPanel {
                     .and_then(super::keys::button_letter);
                 let shaking = setting["id"] == "effort" && shake != 0.0;
                 let switch = matches!(setting["icon"].as_str(), Some("fast" | "plan"));
+                let opens_flyout = !switch
+                    && setting["toggle"].is_null()
+                    && setting["choices"]
+                        .as_array()
+                        .is_some_and(|choices| !choices.is_empty());
                 let on = switch
                     && setting["choices"].as_array().is_some_and(|choices| {
                         choices
@@ -488,25 +513,29 @@ impl ChatOptionMenuPanel {
                     palette.text
                 };
                 let lit = open == Some(index) || active == rows + index;
-                // The value stays in the accessible name; the tooltip of a lettered button names
-                // only the button, with its key as a key cap (CDXC:SessionChat 2026-12-12 below).
+                // The value stays in the accessible name; tooltips never repeat a visible label.
                 let spoken = match (value.is_empty(), letter) {
                     (true, _) => label.clone(),
                     (false, Some(letter)) => format!("{label}: {value}, shortcut {letter}"),
                     (false, None) => format!("{label}: {value}"),
                 };
-                let tooltip = if value.is_empty() || (letter.is_some() && !icon_only) {
-                    label.clone()
-                } else {
-                    format!("{label}: {value}")
-                };
                 // The core's note (Codex keeps Fast for new sessions) is a corner ⓘ on the icon and
                 // a line in the tooltip, so the row gets no wider.
                 let hint = setting["hint"].as_str().map(str::to_owned);
-                let tooltip = match &hint {
-                    Some(hint) => format!("{tooltip}\n{hint}"),
-                    None => tooltip,
+                let tooltip_text = if labeled {
+                    hint.clone().unwrap_or_default()
+                } else {
+                    let base = if value.is_empty() || (letter.is_some() && !icon_only) {
+                        label.clone()
+                    } else {
+                        format!("{label}: {value}")
+                    };
+                    match &hint {
+                        Some(hint) => format!("{base}\n{hint}"),
+                        None => base,
+                    }
                 };
+                let show_tooltip = !tooltip_text.is_empty() || letter.is_some();
                 let wraps = hint.is_some();
                 // CDXC:SessionChat 2026-09-24 DECISION:
                 // Keep these values whole. The compact version uses the icon alone.
@@ -515,37 +544,116 @@ impl ChatOptionMenuPanel {
                     Some("reasoning" | "context" | "fast" | "plan")
                 );
                 let button_tops = tops.clone();
-                buttons = buttons.child(
-                    div()
-                        .id(("model-menu-setting", index))
-                        .on_prepaint(move |bounds, _, _| {
-                            button_tops.borrow_mut()[index] = bounds.top();
-                        })
-                        .role(gpui::Role::MenuItem)
-                        .aria_label(spoken)
-                        .aria_expanded(open == Some(index))
-                        .flex_auto()
-                        .map(|button| {
-                            if keeps_width {
-                                button.flex_shrink_0()
-                            } else {
-                                button.min_w_0()
-                            }
-                        })
-                        .h(px(TRAIT_ROW_HEIGHT * scale))
-                        .px(px(if icon_only { 2.5 } else { BUTTON_PADDING } * scale))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(VALUE_GAP * scale))
-                        .rounded(px(ITEM_RADIUS * scale))
-                        .text_size(px(12.0 * scale))
-                        .opacity(if disabled { 0.42 } else { 1.0 })
-                        .when(on, |button| button.bg(palette.on.opacity(0.14)))
-                        .when(lit, |button| button.bg(palette.ink(0.11)))
-                        .when(shaking, |button| button.relative().left(px(shake * scale)))
-                        // CDXC:SessionChat 2026-12-12 DECISION: User (W406, Q1466) picked "Key cap after the label" for the Reasoning, Context and Fast tooltips, noting "remove the word \": High\"": the tooltip names the button ("Reasoning") with its hotkey as the app's key cap on the right, and no value, which the button already shows.
-                        .tooltip(move |window, cx| {
+                let icon_size = if is_dual { 13.0 } else { ICON_SIZE } * scale;
+                let render_icon = || {
+                    icon.map(|path| {
+                        div()
+                            .relative()
+                            .flex_shrink_0()
+                            .child(
+                                svg()
+                                    .path(path)
+                                    .size(px(icon_size))
+                                    .text_color(if on { palette.on } else { palette.muted })
+                                    .when(switch && !on, |icon| icon.opacity(0.6)),
+                            )
+                            .when(on && icon_only, |icon| {
+                                icon.child(
+                                    svg()
+                                        .absolute()
+                                        .right(px(-5.0 * scale))
+                                        .bottom(px(-5.0 * scale))
+                                        .path("titlebar/check.svg")
+                                        .size(px(9.0 * scale))
+                                        .text_color(palette.on),
+                                )
+                            })
+                            // CDXC:SessionChat 2026-12-12 DECISION: User (W406, on the R / C / F circles): "don't show the R letter on the button itself please just show it in the tooltip when hovering. and remove empty space between icon and text". The buttons draw no hotkey letter and keep only the usual gap between icon and value; the letter is named in the button's tooltip only.
+                            .when(hint.is_some(), |icon| {
+                                icon.child(
+                                    svg()
+                                        .absolute()
+                                        .right(px(-6.0 * scale))
+                                        .top(px(-5.0 * scale))
+                                        .path("titlebar/info-circle.svg")
+                                        .size(px(9.0 * scale))
+                                        .text_color(palette.muted),
+                                )
+                            })
+                    })
+                };
+                let dual_bg = if on {
+                    palette.on.opacity(0.14)
+                } else if lit {
+                    palette.ink(0.11)
+                } else {
+                    palette.ink(0.045)
+                };
+                let dual_border = if on {
+                    palette.on.opacity(0.28)
+                } else if lit {
+                    palette.ink(0.14)
+                } else {
+                    palette.ink(0.09)
+                };
+                let base = div()
+                    .id(("model-menu-setting", index))
+                    .on_prepaint(move |bounds, _, _| {
+                        button_tops.borrow_mut()[index] = bounds.top();
+                    })
+                    .role(gpui::Role::MenuItem)
+                    .aria_label(spoken)
+                    .aria_expanded(open == Some(index))
+                    .h(px(TRAIT_ROW_HEIGHT * scale))
+                    .flex()
+                    .items_center()
+                    .rounded(px(ITEM_RADIUS * scale))
+                    .opacity(if disabled { 0.42 } else { 1.0 })
+                    .when(is_dual, |button| {
+                        button
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(7.0 * scale))
+                            .justify_between()
+                            .gap(px(4.0 * scale))
+                            .text_size(px(11.5 * scale))
+                            .border_1()
+                            .border_color(dual_border)
+                            .bg(dual_bg)
+                    })
+                    .when(is_single, |button| {
+                        button
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(8.0 * scale))
+                            .justify_between()
+                            .gap(px(8.0 * scale))
+                            .text_size(px(12.0 * scale))
+                            .when(on, |button| button.bg(palette.on.opacity(0.14)))
+                            .when(lit, |button| button.bg(palette.ink(0.11)))
+                    })
+                    .when(!labeled, |button| {
+                        button
+                            .flex_auto()
+                            .map(|button| {
+                                if keeps_width {
+                                    button.flex_shrink_0()
+                                } else {
+                                    button.min_w_0()
+                                }
+                            })
+                            .px(px(if icon_only { 2.5 } else { BUTTON_PADDING } * scale))
+                            .justify_center()
+                            .gap(px(VALUE_GAP * scale))
+                            .text_size(px(12.0 * scale))
+                            .when(on, |button| button.bg(palette.on.opacity(0.14)))
+                            .when(lit, |button| button.bg(palette.ink(0.11)))
+                    })
+                    .when(shaking, |button| button.relative().left(px(shake * scale)))
+                    // CDXC:SessionChat 2026-12-12 DECISION: User (W406, Q1466) picked "Key cap after the label" for the Reasoning, Context and Fast tooltips, noting "remove the word \": High\"": the tooltip names the button ("Reasoning") with its hotkey as the app's key cap on the right, and no value, which the button already shows. When the label is already visible (1-2 controls), only the hotkey cap or hint shows.
+                    .when(show_tooltip, |button| {
+                        let tooltip = tooltip_text.clone();
+                        button.tooltip(move |window, cx| {
                             let keys = letter.unwrap_or_default();
                             if wraps {
                                 // The picker is its own small window, so a long note wraps inside it.
@@ -564,71 +672,106 @@ impl ChatOptionMenuPanel {
                                     .build(window, cx)
                             }
                         })
-                        .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                            if let Some(state) = panel.model_menu.as_mut()
-                                && state.active != rows + index
-                            {
-                                state.active = rows + index;
-                                cx.notify();
-                            }
-                        }))
-                        .on_click(cx.listener(move |panel, _, window, cx| {
-                            panel.activate_model_button(index, false, window, cx)
-                        }))
-                        // Right-click takes the other scope from a click's, where the agent can.
-                        .on_mouse_down(
-                            gpui::MouseButton::Right,
-                            cx.listener(move |panel, _, window, cx| {
-                                panel.activate_model_button(index, true, window, cx)
-                            }),
-                        )
-                        .map(|button| match icon {
-                            Some(path) => button.child(
-                                div()
-                                    .relative()
-                                    .flex_shrink_0()
-                                    .child(
-                                        svg()
-                                            .path(path)
-                                            .size(px(ICON_SIZE * scale))
-                                            .text_color(if on { palette.on } else { palette.muted })
-                                            .when(switch && !on, |icon| icon.opacity(0.6)),
-                                    )
-                                    .when(on && icon_only, |icon| {
-                                        icon.child(
-                                            svg()
-                                                .absolute()
-                                                .right(px(-5.0 * scale))
-                                                .bottom(px(-5.0 * scale))
-                                                .path("titlebar/check.svg")
-                                                .size(px(9.0 * scale))
-                                                .text_color(palette.on),
-                                        )
-                                    })
-                                    // CDXC:SessionChat 2026-12-12 DECISION: User (W406, on the R / C / F circles): "don't show the R letter on the button itself please just show it in the tooltip when hovering. and remove empty space between icon and text". The buttons draw no hotkey letter and keep only the usual gap between icon and value; the letter is named in the button's tooltip only.
-                                    .when(hint.is_some(), |icon| {
-                                        icon.child(
-                                            svg()
-                                                .absolute()
-                                                .right(px(-6.0 * scale))
-                                                .top(px(-5.0 * scale))
-                                                .path("titlebar/info-circle.svg")
-                                                .size(px(9.0 * scale))
-                                                .text_color(palette.muted),
-                                        )
-                                    }),
-                            ),
-                            None => button.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(palette.muted)
-                                    .child(label.clone()),
-                            ),
-                        })
-                        .when(!icon_only && !value.is_empty(), |button| {
-                            button.child(div().min_w_0().truncate().text_color(tone).child(value))
+                    })
+                    .on_mouse_move(cx.listener(move |panel, _, _, cx| {
+                        if let Some(state) = panel.model_menu.as_mut()
+                            && state.active != rows + index
+                        {
+                            state.active = rows + index;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |panel, _, window, cx| {
+                        panel.activate_model_button(index, false, window, cx)
+                    }))
+                    // Right-click takes the other scope from a click's, where the agent can.
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |panel, _, window, cx| {
+                            panel.activate_model_button(index, true, window, cx)
                         }),
-                );
+                    );
+                let button = if is_single {
+                    let mut left = div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0 * scale));
+                    if let Some(icon_el) = render_icon() {
+                        left = left.child(icon_el);
+                    }
+                    left = left.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if on { palette.on } else { palette.muted })
+                            .child(label.clone()),
+                    );
+                    let mut right = div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0 * scale));
+                    if !value.is_empty() {
+                        right = right.child(
+                            div()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(tone)
+                                .child(value),
+                        );
+                    }
+                    if opens_flyout && !disabled {
+                        right = right.child(
+                            svg()
+                                .path("titlebar/chevron-right.svg")
+                                .size(px(12.0 * scale))
+                                .flex_shrink_0()
+                                .text_color(palette.muted),
+                        );
+                    }
+                    base.child(left).child(right)
+                } else if is_dual {
+                    let mut left = div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0 * scale));
+                    if let Some(icon_el) = render_icon() {
+                        left = left.child(icon_el);
+                    }
+                    left = left.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(if on { palette.on } else { palette.muted })
+                            .child(short_label),
+                    );
+                    base.child(left).when(!value.is_empty(), |button| {
+                        button.child(
+                            div()
+                                .flex_shrink_0()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(tone)
+                                .child(value),
+                        )
+                    })
+                } else {
+                    base.map(|button| match render_icon() {
+                        Some(icon_el) => button.child(icon_el),
+                        None => button.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(palette.muted)
+                                .child(label.clone()),
+                        ),
+                    })
+                    .when(!icon_only && !value.is_empty(), |button| {
+                        button.child(div().min_w_0().truncate().text_color(tone).child(value))
+                    })
+                };
+                buttons = buttons.child(button);
             }
             tray = tray.child(buttons);
         }
