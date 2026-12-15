@@ -166,6 +166,7 @@ impl SessionChatCompactingPublisher {
         if !matches!(changed, Ok(1)) {
             return changed.is_ok();
         }
+        crate::domain::note_sessions_written();
         self.broadcast_session_delta(&db, &repository, project_id, session_id);
         true
     }
@@ -214,6 +215,7 @@ impl SessionChatCompactingPublisher {
         if !matches!(changed, Ok(1)) {
             return changed.is_ok();
         }
+        crate::domain::note_sessions_written();
         self.broadcast_session_delta(&db, &repository, project_id, session_id);
         true
     }

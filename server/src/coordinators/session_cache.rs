@@ -40,6 +40,11 @@ struct PersistentEntry {
     /// column hash and parsed session JSON.
     value: Option<(u64, Arc<Value>)>,
     last_tick: u64,
+    /// True iff this entry was verified against the stored `PersistentDbCache` baseline stamps.
+    /// Cleared whenever stamps change so unqueried entries (e.g. skipped resolved rows) are never
+    /// promoted to a new baseline without SQLite hash verification, while still retaining their
+    /// cached `(hash, Arc<Value>)` for hash reuse once verified.
+    verified_at_baseline: bool,
 }
 
 struct PersistentDbCache {
@@ -105,7 +110,7 @@ impl<'a> TickSessionCache<'a> {
         let sessions_write_gen = crate::domain::sessions_write_generation();
         let presentation_rev_gen = crate::presentation::presentation_revision_write_generation();
 
-        let (db_unchanged, tick_seq, persistent) = if can_persist {
+        let (db_unchanged, tick_seq, mut persistent) = if can_persist {
             if let Ok(mut caches) = persistent_caches().lock() {
                 if let Some(pos) = caches.iter().position(|entry| {
                     entry.db_path == db_path && entry.server_id == repository.server_id
@@ -124,6 +129,11 @@ impl<'a> TickSessionCache<'a> {
         } else {
             (false, 1, HashMap::new())
         };
+        if !db_unchanged {
+            for entry in persistent.values_mut() {
+                entry.verified_at_baseline = false;
+            }
+        }
 
         Self {
             db,
@@ -148,6 +158,28 @@ impl<'a> TickSessionCache<'a> {
         }
     }
 
+    /// Checks whether a stored row exists for `(projectId, sessionId)` without requiring JSON
+    /// hydration to succeed (e.g. lead-session panel gate).
+    pub(crate) fn exists(&mut self, key: &SessionKey) -> bool {
+        match self.tick_memo.get(key) {
+            Some(SessionLookup::Present { .. }) => return true,
+            Some(SessionLookup::Absent) => return false,
+            Some(SessionLookup::Error) | None => {}
+        }
+        if self.db_unchanged {
+            if let Some(entry) = self.persistent.get_mut(key) {
+                if entry.verified_at_baseline {
+                    entry.last_tick = self.tick_seq;
+                    return entry.value.is_some();
+                }
+            }
+        }
+        self.db
+            .prepare_cached("SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
+            .and_then(|mut statement| statement.exists([&key.0, &key.1]))
+            .unwrap_or(false)
+    }
+
     /// Reads `(projectId, sessionId)` along with its stored-row column hash, reusing both the
     /// per-tick memo and cross-tick row-hash cache so unchanged rows are never re-parsed.
     pub(crate) fn get_with_hash(&mut self, key: &SessionKey) -> SessionLookup {
@@ -156,16 +188,18 @@ impl<'a> TickSessionCache<'a> {
         }
         if self.db_unchanged {
             if let Some(entry) = self.persistent.get_mut(key) {
-                entry.last_tick = self.tick_seq;
-                let lookup = match &entry.value {
-                    Some((hash, session)) => SessionLookup::Present {
-                        hash: *hash,
-                        session: Some(Arc::clone(session)),
-                    },
-                    None => SessionLookup::Absent,
-                };
-                self.tick_memo.insert(key.clone(), lookup.clone());
-                return lookup;
+                if entry.verified_at_baseline {
+                    entry.last_tick = self.tick_seq;
+                    let lookup = match &entry.value {
+                        Some((hash, session)) => SessionLookup::Present {
+                            hash: *hash,
+                            session: Some(Arc::clone(session)),
+                        },
+                        None => SessionLookup::Absent,
+                    };
+                    self.tick_memo.insert(key.clone(), lookup.clone());
+                    return lookup;
+                }
             }
         }
 
@@ -178,6 +212,9 @@ impl<'a> TickSessionCache<'a> {
             .db
             .prepare_cached("SELECT * FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
         else {
+            if let Some(entry) = self.persistent.get_mut(key) {
+                entry.verified_at_baseline = false;
+            }
             return SessionLookup::Error;
         };
 
@@ -204,7 +241,12 @@ impl<'a> TickSessionCache<'a> {
             .optional();
 
         let lookup = match read {
-            Err(_) => SessionLookup::Error,
+            Err(_) => {
+                if let Some(entry) = self.persistent.get_mut(key) {
+                    entry.verified_at_baseline = false;
+                }
+                SessionLookup::Error
+            }
             Ok(None) => {
                 if self.can_persist {
                     self.persistent.insert(
@@ -212,6 +254,7 @@ impl<'a> TickSessionCache<'a> {
                         PersistentEntry {
                             value: None,
                             last_tick: self.tick_seq,
+                            verified_at_baseline: true,
                         },
                     );
                 }
@@ -222,6 +265,7 @@ impl<'a> TickSessionCache<'a> {
                 // calling `session_from_row`.
                 if let Some(entry) = self.persistent.get_mut(key) {
                     entry.last_tick = self.tick_seq;
+                    entry.verified_at_baseline = true;
                     let session = entry.value.as_ref().map(|(_, session)| Arc::clone(session));
                     SessionLookup::Present { hash, session }
                 } else {
@@ -239,6 +283,7 @@ impl<'a> TickSessionCache<'a> {
                             PersistentEntry {
                                 value: Some((hash, Arc::clone(session))),
                                 last_tick: self.tick_seq,
+                                verified_at_baseline: true,
                             },
                         );
                     } else {
@@ -263,6 +308,9 @@ impl<'a> TickSessionCache<'a> {
         self.tick_memo.remove(key);
         self.persistent.remove(key);
         self.db_unchanged = false;
+        for entry in self.persistent.values_mut() {
+            entry.verified_at_baseline = false;
+        }
     }
 
     /// Invalidates every memoized key after a multi-session mid-tick mutation (e.g. v1->v2 upgrade).

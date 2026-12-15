@@ -22,6 +22,7 @@ pub fn carry_coordinator_to_restored_session(
     if from == to {
         return Ok(());
     }
+    let _threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
     let transaction =
         Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(sql_error)?;
     let timestamp = now_iso();
@@ -35,7 +36,7 @@ pub fn carry_coordinator_to_restored_session(
             params![from.0, from.1, to.0, to.1, timestamp],
         )
         .map_err(sql_error)?;
-    let moved_coord_threads = transaction
+    transaction
         .execute(
             r#"
             UPDATE coordinator_threads SET coordinatorProjectId = ?3, coordinatorSessionId = ?4
@@ -44,7 +45,7 @@ pub fn carry_coordinator_to_restored_session(
             params![from.0, from.1, to.0, to.1],
         )
         .map_err(sql_error)?;
-    let moved_self_threads = transaction
+    transaction
         .execute(
             r#"
             UPDATE coordinator_threads SET projectId = ?3, sessionId = ?4, updatedAt = ?5
@@ -95,8 +96,5 @@ pub fn carry_coordinator_to_restored_session(
         )
         .map_err(sql_error)?;
     transaction.commit().map_err(sql_error)?;
-    if moved_coord_threads > 0 || moved_self_threads > 0 {
-        super::records::note_coordinator_threads_written();
-    }
     Ok(())
 }

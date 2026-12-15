@@ -464,6 +464,7 @@ fn create_chief_session(
     let create_params = create_agent_session_params_for_project(db, &project, &params)?;
     // Publish the pinned record and role only with a successful work transfer.
     let sql = |e: rusqlite::Error| DomainStateError::corrupt_state(e.to_string());
+    let _threads_guard = previous.map(|_| crate::coordinators::CoordinatorThreadsWriteGuard::new());
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(sql)?;
     if read_record(db).map(|r| r.key()).as_ref() != previous {
@@ -531,6 +532,7 @@ fn create_chief_session(
     )?;
     super::record::store_record(db, &record)?;
     super::record::commit_pin(tx, &state.paths, record.key())?;
+    drop(_threads_guard);
     crate::session_chat_opencode::queue_start_model(db, &project, &session);
     if let Some(family) = crate::agents::session_agent_family_id(&project, &session) {
         // The record is written: a failed skill install or queue is the role's problem to report,
@@ -609,7 +611,10 @@ pub(super) fn move_coordinator(
         code: "internalError",
         message: format!("SQLite Ghostex AI error: {error}"),
     };
-    let transaction = if db.is_autocommit() {
+    let own_transaction = db.is_autocommit();
+    let _threads_guard =
+        own_transaction.then(crate::coordinators::CoordinatorThreadsWriteGuard::new);
+    let transaction = if own_transaction {
         Some(
             rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
                 .map_err(sql)?,
@@ -639,9 +644,6 @@ pub(super) fn move_coordinator(
             params,
         )
         .map_err(sql)?;
-        if table == "coordinator_threads" {
-            crate::coordinators::note_coordinator_threads_written();
-        }
     }
     // The timer and composer must remain in the same chat.
     db.execute(

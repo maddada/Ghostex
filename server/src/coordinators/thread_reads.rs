@@ -29,7 +29,8 @@ use std::{
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::records::{
-    coordinator_threads_write_generation, sql_error, thread_from_row, THREAD_COLUMNS,
+    coordinator_threads_active_writers, coordinator_threads_write_generation, sql_error,
+    thread_from_row, THREAD_COLUMNS,
 };
 use super::{SessionKey, ThreadRecord};
 use crate::domain::DomainStateError;
@@ -130,8 +131,9 @@ pub(crate) fn read_all_threads(db: &Connection) -> Result<AllThreads, DomainStat
         .path()
         .filter(|path| !path.is_empty())
         .map(str::to_string);
+    let active_before = coordinator_threads_active_writers();
     let write_gen = coordinator_threads_write_generation();
-    if let (Some(database), true) = (database.as_deref(), db.is_autocommit()) {
+    if let (Some(database), true, 0) = (database.as_deref(), db.is_autocommit(), active_before) {
         if let Ok(caches) = all_threads_cache().lock() {
             if let Some(entry) = caches.iter().find(|entry| {
                 entry.database == database
@@ -168,8 +170,15 @@ pub(crate) fn read_all_threads(db: &Connection) -> Result<AllThreads, DomainStat
     };
     let (resolved, all_resolved_settled) = read_resolved_threads(db)?;
     drop(snapshot);
-    if let (Some(database), true, true) = (database, db.is_autocommit(), all_resolved_settled) {
-        if coordinator_threads_write_generation() == write_gen {
+    if let (Some(database), true, true, 0) = (
+        database,
+        db.is_autocommit(),
+        all_resolved_settled,
+        active_before,
+    ) {
+        if coordinator_threads_active_writers() == 0
+            && coordinator_threads_write_generation() == write_gen
+        {
             if let Ok(mut caches) = all_threads_cache().lock() {
                 caches.retain(|entry| entry.database != database);
                 while caches.len() >= MAX_DATABASES {

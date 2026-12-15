@@ -341,15 +341,10 @@ fn refresh_fleet_status(
             if skip_idle_capture {
                 None
             } else {
-                if is_idle_claude {
-                    loop_state
-                        .idle_claude_captures
-                        .insert(key.clone(), Instant::now());
-                }
                 if db.is_none() {
                     db = open_gxserver_database(&state.paths).ok();
                 }
-                db.as_ref().and_then(|conn| {
+                let capture = db.as_ref().and_then(|conn| {
                     let repository = DomainRepository::new(conn, state.metadata.server_id.as_str());
                     crate::zmx::read_zmx_session_history_capture(
                         &repository,
@@ -358,7 +353,17 @@ fn refresh_fleet_status(
                     )
                     .ok()
                     .filter(|capture| !capture.truncated)
-                })
+                });
+                if is_idle_claude {
+                    if capture.is_some() {
+                        loop_state
+                            .idle_claude_captures
+                            .insert(key.clone(), Instant::now());
+                    } else {
+                        loop_state.idle_claude_captures.remove(&key);
+                    }
+                }
+                capture
             }
         } else {
             None

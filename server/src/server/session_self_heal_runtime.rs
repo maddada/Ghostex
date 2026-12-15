@@ -33,6 +33,7 @@ struct SelfHealTickCache {
     running_index_stamp: (i64, Option<String>),
     candidates: Vec<CachedHealCandidate>,
     by_key: HashMap<SessionKey, usize>,
+    pending_gave_up: Vec<(SessionKey, GiveUpReason)>,
     had_active_heal_notice: bool,
     initialized: bool,
 }
@@ -50,6 +51,7 @@ impl SelfHealTickCache {
             running_index_stamp: (0, None),
             candidates: Vec::new(),
             by_key: HashMap::new(),
+            pending_gave_up: Vec::new(),
             had_active_heal_notice: false,
             initialized: false,
         }
@@ -710,25 +712,30 @@ fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
     };
 
     let outcome = heal::observe(sightings, now);
-    if !outcome.gave_up.is_empty() {
+    cache.pending_gave_up.extend(outcome.gave_up);
+    if !cache.pending_gave_up.is_empty() {
         if db.is_none() {
             db = open_gxserver_database(&state.paths).ok();
         }
         if let Some(conn) = db.as_ref() {
-            for (key, reason) in outcome.gave_up {
+            for (key, reason) in std::mem::take(&mut cache.pending_gave_up) {
                 gave_up(state, conn, &key, &reason);
             }
         }
     }
     let gave_up_now = heal::gave_up_sessions();
     if !gave_up_now.is_empty() || cache.had_active_heal_notice {
-        cache.had_active_heal_notice = !gave_up_now.is_empty();
+        if !gave_up_now.is_empty() {
+            cache.had_active_heal_notice = true;
+        }
         if db.is_none() {
             db = open_gxserver_database(&state.paths).ok();
         }
         if let Some(conn) = db.as_ref() {
+            let has_active = !gave_up_now.is_empty();
             let repository = DomainRepository::new(conn, state.metadata.server_id.as_str());
             publish_attention(state, conn, &repository, gave_up_now);
+            cache.had_active_heal_notice = has_active;
         }
     }
     outcome.heals

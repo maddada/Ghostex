@@ -131,7 +131,6 @@ pub fn clear_threads_closed_with_coordinator_except(
         }
         return Ok(());
     }
-    let mut changed_any = false;
     for thread in list_threads_for(db, &coordinator.0, &coordinator.1)? {
         if thread.closed_with_coordinator_at.is_none() || retain.contains(&thread.key()) {
             continue;
@@ -147,11 +146,8 @@ pub fn clear_threads_closed_with_coordinator_except(
             )
             .map_err(sql_error)?;
         if changed > 0 {
-            changed_any = true;
+            super::records::note_coordinator_threads_written();
         }
-    }
-    if changed_any {
-        super::records::note_coordinator_threads_written();
     }
     Ok(())
 }

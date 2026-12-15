@@ -1,7 +1,7 @@
 //! The `coordinators` and `coordinator_threads` rows (migration 0041).
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -13,13 +13,57 @@ use crate::domain::DomainStateError;
 
 static COORDINATOR_THREADS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
 
+/// Number of active/uncommitted writers to `coordinator_threads` (tracked via pooled connection
+/// `update_hook` + `Drop`/`rollback_hook` and [`CoordinatorThreadsWriteGuard`] for explicit
+/// transactions). While non-zero, thread snapshot caches bypass both fast-path reads and cache
+/// admission so another WAL connection can never cache pre-commit rows under a post-write gen.
+static COORDINATOR_THREADS_ACTIVE_WRITERS: AtomicUsize = AtomicUsize::new(0);
+
 /// Monotonic in-process generation bumped whenever `coordinator_threads` is written.
 pub fn coordinator_threads_write_generation() -> u64 {
     COORDINATOR_THREADS_WRITE_GEN.load(Ordering::Acquire)
 }
 
+pub(crate) fn coordinator_threads_active_writers() -> usize {
+    COORDINATOR_THREADS_ACTIVE_WRITERS.load(Ordering::Acquire)
+}
+
+pub fn note_coordinator_threads_write_started() {
+    COORDINATOR_THREADS_ACTIVE_WRITERS.fetch_add(1, Ordering::AcqRel);
+    COORDINATOR_THREADS_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+pub fn note_coordinator_threads_write_finished() {
+    COORDINATOR_THREADS_WRITE_GEN.fetch_add(1, Ordering::Release);
+    COORDINATOR_THREADS_ACTIVE_WRITERS.fetch_sub(1, Ordering::AcqRel);
+}
+
 pub fn note_coordinator_threads_written() {
-    COORDINATOR_THREADS_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+    COORDINATOR_THREADS_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+/// RAII guard for multi-statement transactions that write `coordinator_threads`: keeps
+/// `COORDINATOR_THREADS_ACTIVE_WRITERS` non-zero until dropped strictly after `commit()` (or
+/// rollback), guaranteeing no concurrent WAL reader caches pre-commit thread rows.
+pub struct CoordinatorThreadsWriteGuard;
+
+impl CoordinatorThreadsWriteGuard {
+    pub fn new() -> Self {
+        note_coordinator_threads_write_started();
+        Self
+    }
+}
+
+impl Default for CoordinatorThreadsWriteGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for CoordinatorThreadsWriteGuard {
+    fn drop(&mut self) {
+        note_coordinator_threads_write_finished();
+    }
 }
 
 /// Lightweight coordinator identity and its session's stored `lifecycleState` (`None` if missing).
@@ -373,8 +417,9 @@ pub fn list_open_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainSta
         .path()
         .filter(|path| !path.is_empty())
         .map(str::to_string);
+    let active_before = coordinator_threads_active_writers();
     let write_gen = coordinator_threads_write_generation();
-    if let (Some(database), true) = (database.as_deref(), db.is_autocommit()) {
+    if let (Some(database), true, 0) = (database.as_deref(), db.is_autocommit(), active_before) {
         if let Ok(caches) = open_threads_cache().lock() {
             if let Some(entry) = caches.iter().find(|entry| {
                 entry.database == database
@@ -395,8 +440,10 @@ pub fn list_open_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainSta
         .map_err(sql_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(sql_error)?;
-    if let (Some(database), true) = (database, db.is_autocommit()) {
-        if coordinator_threads_write_generation() == write_gen {
+    if let (Some(database), true, 0) = (database, db.is_autocommit(), active_before) {
+        if coordinator_threads_active_writers() == 0
+            && coordinator_threads_write_generation() == write_gen
+        {
             if let Ok(mut caches) = open_threads_cache().lock() {
                 caches.retain(|entry| entry.database != database);
                 while caches.len() >= OPEN_THREADS_CACHE_MAX_DATABASES {

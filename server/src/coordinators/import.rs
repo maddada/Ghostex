@@ -109,6 +109,7 @@ pub(crate) fn run_coordinator_import(
     options: &ImportOptions,
 ) -> Result<(Value, Option<OldCoordinatorNote>, Vec<MovedRemoteThread>), DomainStateError> {
     if !options.dry_run && db.is_autocommit() {
+        let _threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
         return super::playbook::in_write_transaction(db, |db| {
             run_coordinator_import(state, db, repository, source_key, dest_key, options)
         });
@@ -1400,7 +1401,9 @@ fn transfer_thread_owner(
         ));
     }
     if server.is_none() {
-        super::records::note_coordinator_threads_written();
+        if db.is_autocommit() {
+            super::records::note_coordinator_threads_written();
+        }
         // Invalidate even an unactivated reservation. A remote thread can
         // share the same project and session IDs with a local one.
         crate::coordinators::task_wait::cancel(&thread.0, &thread.1);

@@ -993,8 +993,9 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let mut sessions = coordinators::TickSessionCache::new(&db, &repository);
-    let mut coordinator_keys =
-        coordinators::list_coordinator_keys_with_lifecycle(&db).unwrap_or_default();
+    let Ok(mut coordinator_keys) = coordinators::list_coordinator_keys_with_lifecycle(&db) else {
+        return TickOutput::default();
+    };
     // CDXC:Coordinators 2026-11-10 WHY: supervision watches only open threads, so only those are
     // read (51 of 1,104 rows here, instead of 3.9 MB of text); the panels below read the resolved
     // ones from memory (coordinators/thread_reads.rs).
@@ -1042,22 +1043,26 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             .into_iter()
             .map(|(_, followup)| followup)
             .collect();
+    let mut coordinator_keys_valid = true;
     if !output.conversion_followups.is_empty() {
         sessions.invalidate_all();
-        coordinator_keys =
-            coordinators::list_coordinator_keys_with_lifecycle(&db).unwrap_or_default();
+        match coordinators::list_coordinator_keys_with_lifecycle(&db) {
+            Ok(reloaded) => coordinator_keys = reloaded,
+            Err(_) => coordinator_keys_valid = false,
+        }
     }
+    let coordinators_slice = coordinator_keys_valid.then_some(coordinator_keys.as_slice());
     // Coordinators on an older minor get its "What changed" note once idle (version_upgrades.rs).
     output.version_notes = crate::coordinators::due_version_notes_with_sessions(
         &db,
-        Some(&coordinator_keys),
+        coordinators_slice,
         &mut sessions,
     );
     // Active coordinator pipeline sweep (W181, Q1119 `unowned-pipeline-wake`): wake idle v2
     // coordinators when an open Outcome Item sits unowned for >=2m or a `--until` date is due.
     output.active_sends.extend(take_pending_active_sends());
     let sweep_now = now_ms();
-    if active_pipeline_sweep_due(sweep_now) {
+    if coordinator_keys_valid && active_pipeline_sweep_due(sweep_now) {
         output.active_sends.extend(collect_active_pipeline_wakes(
             state,
             &db,
@@ -1073,7 +1078,7 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
         crate::coordinators::refresh_coordinator_panels_tick_with_sessions(
             &db,
             &repository,
-            Some(&coordinator_keys),
+            coordinators_slice,
             &mut sessions,
         )
     {

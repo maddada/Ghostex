@@ -1195,33 +1195,35 @@ pub fn refresh_coordinator_panels_tick_with_sessions(
     sessions: &mut TickSessionCache<'_>,
 ) -> Vec<SessionKey> {
     if let Some(db_path) = db.path().filter(|path| !path.is_empty()) {
-        let now_inst = std::time::Instant::now();
-        let db_stamp = crate::presentation::DbFileStamp::read(db_path);
-        let work_items_gen = super::work::work_items_write_generation();
-        let live_gen = super::live::live_generation();
-        let dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
-        let threads_write_gen = coordinator_threads_write_generation();
-        let sessions_write_gen = crate::domain::sessions_write_generation();
-        let rollout_gen = super::v2_rollout::rollout_write_generation();
-        if let Ok(log) = rebuild_log().lock() {
-            if let Some(skip) = log.skip_state.as_ref() {
-                if now_inst < skip.next_expiry
-                    && skip.db_path == db_path
-                    && skip.work_items_gen == work_items_gen
-                    && skip.live_gen == live_gen
-                    && skip.dirty_gen == dirty_gen
-                    && skip.threads_write_gen == threads_write_gen
-                    && skip.sessions_write_gen == sessions_write_gen
-                    && skip.rollout_gen == rollout_gen
-                {
-                    if skip.db_stamp == db_stamp {
-                        return Vec::new();
-                    }
-                    let rev = crate::presentation::read_presentation_revision(db).unwrap_or(-1);
-                    if rev == skip.presentation_revision
-                        && read_remote_thread_stamp(db) == skip.remote_thread_stamp
+        if super::records::coordinator_threads_active_writers() == 0 {
+            let now_inst = std::time::Instant::now();
+            let db_stamp = crate::presentation::DbFileStamp::read(db_path);
+            let work_items_gen = super::work::work_items_write_generation();
+            let live_gen = super::live::live_generation();
+            let dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
+            let threads_write_gen = coordinator_threads_write_generation();
+            let sessions_write_gen = crate::domain::sessions_write_generation();
+            let rollout_gen = super::v2_rollout::rollout_write_generation();
+            if let Ok(log) = rebuild_log().lock() {
+                if let Some(skip) = log.skip_state.as_ref() {
+                    if now_inst < skip.next_expiry
+                        && skip.db_path == db_path
+                        && skip.work_items_gen == work_items_gen
+                        && skip.live_gen == live_gen
+                        && skip.dirty_gen == dirty_gen
+                        && skip.threads_write_gen == threads_write_gen
+                        && skip.sessions_write_gen == sessions_write_gen
+                        && skip.rollout_gen == rollout_gen
                     {
-                        return Vec::new();
+                        if skip.db_stamp == db_stamp {
+                            return Vec::new();
+                        }
+                        let rev = crate::presentation::read_presentation_revision(db).unwrap_or(-1);
+                        if rev == skip.presentation_revision
+                            && read_remote_thread_stamp(db) == skip.remote_thread_stamp
+                        {
+                            return Vec::new();
+                        }
                     }
                 }
             }
@@ -1293,12 +1295,16 @@ fn refresh_coordinator_panels_inner(
     let pre_work_gen = super::work::work_items_write_generation();
     let pre_live_gen = super::live::live_generation();
     let pre_dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
+    let pre_threads_active = super::records::coordinator_threads_active_writers();
     let pre_threads_write_gen = coordinator_threads_write_generation();
     let pre_sessions_write_gen = crate::domain::sessions_write_generation();
     let pre_rollout_gen = super::v2_rollout::rollout_write_generation();
     let pre_remote_stamp = read_remote_thread_stamp(db);
     let (changed, next_expiry) = rebuild_coordinator_panels(db, repository, coordinators, sessions);
     log.skip_state = next_expiry.and_then(|expiry| {
+        if pre_threads_active != 0 || super::records::coordinator_threads_active_writers() != 0 {
+            return None;
+        }
         let db_path = pre_db_path?;
         let db_stamp = pre_db_stamp?;
         Some(PanelTickSkipState {
@@ -1408,11 +1414,11 @@ fn rebuild_coordinator_panels(
         let coord_session = if coordinator.lifecycle_state.as_deref() == Some("stopped") {
             None
         } else {
-            let session = sessions.get(&key);
-            if session.is_none() {
-                continue;
+            match sessions.get_with_hash(&key) {
+                SessionLookup::Present { session, .. } => session,
+                SessionLookup::Absent => continue,
+                SessionLookup::Error => None,
             }
-            session
         };
         // The coordinator's own turns, for which of its items it is on (turns.rs).
         if let Some(started) = coord_session.as_deref().and_then(|session| {
@@ -1753,7 +1759,7 @@ fn rebuild_coordinator_panels(
         links_by_lead.entry(lead_key).or_default().push(link);
     }
     for (lead_key, links) in links_by_lead {
-        if sessions.get(&lead_key).is_none() {
+        if !sessions.exists(&lead_key) {
             continue;
         }
         let mut lead_rows = Vec::with_capacity(links.len());

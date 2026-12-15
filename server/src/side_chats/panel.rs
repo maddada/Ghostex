@@ -30,6 +30,13 @@ struct SideChatScanStamp {
     sessions_write_gen: u64,
     presentation_rev_gen: u64,
     has_working_side_chat: bool,
+    has_provisional_title: bool,
+}
+
+struct SideChatScan {
+    by_parent: HashMap<SessionKey, Vec<Value>>,
+    parents: HashMap<SessionKey, Value>,
+    has_provisional_title: bool,
 }
 
 fn cache() -> &'static Mutex<Cache> {
@@ -65,26 +72,30 @@ fn build_row(session: &Value, generated_at: &str) -> Value {
     row
 }
 
-/// Every side chat on this computer, by its main session, oldest first.
+/// Every side chat on this computer, by its main session, oldest first. Returns `Err` when
+/// SQLite fails to read side chats or their parents so callers preserve the last good panels.
 fn side_chats_by_parent(
     db: &Connection,
     repository: &DomainRepository<'_>,
-) -> (HashMap<SessionKey, Vec<Value>>, HashMap<SessionKey, Value>) {
+) -> Result<SideChatScan, ()> {
     let generated_at = now_iso();
+    let scan_now_ms = crate::presentation::now_ms();
     let mut by_parent: HashMap<SessionKey, Vec<Value>> = HashMap::new();
     let mut parents: HashMap<SessionKey, Value> = HashMap::new();
-    let mut parent_titles: HashMap<SessionKey, String> = HashMap::new();
+    let mut parent_titles: HashMap<SessionKey, (String, bool)> = HashMap::new();
+    let mut has_provisional_title = false;
     // The partial `idx_sessions_side_chats` (migration 0064) serves this only while its `WHERE`
     // matches this one word for word; without it every tick reads every session's JSON.
-    let Ok(mut statement) = db.prepare_cached(&format!(
-        "SELECT * FROM sessions WHERE instr(runtimeSettingsJson, '\"{PARENT_KEY}\"') > 0 ORDER BY createdAt"
-    )) else {
-        return (by_parent, parents);
-    };
-    let Ok(rows) = statement.query_map([], crate::domain::session_row_from_sql) else {
-        return (by_parent, parents);
-    };
-    for row in rows.flatten() {
+    let mut statement = db
+        .prepare_cached(&format!(
+            "SELECT * FROM sessions WHERE instr(runtimeSettingsJson, '\"{PARENT_KEY}\"') > 0 ORDER BY createdAt"
+        ))
+        .map_err(|_| ())?;
+    let rows = statement
+        .query_map([], crate::domain::session_row_from_sql)
+        .map_err(|_| ())?;
+    for row in rows {
+        let row = row.map_err(|_| ())?;
         let Ok(session) = crate::domain::session_from_row(&repository.server_id, row) else {
             continue;
         };
@@ -95,17 +106,31 @@ fn side_chats_by_parent(
             continue;
         };
         let parent_key = (project_id.to_string(), parent.clone());
-        let parent_title = parent_titles
-            .entry(parent_key.clone())
-            .or_insert_with(|| {
-                repository
+        let (parent_title, parent_provisional) =
+            if let Some(cached) = parent_titles.get(&parent_key) {
+                cached.clone()
+            } else {
+                let parent_session = repository
                     .get_session(project_id, &parent)
-                    .ok()
-                    .flatten()
-                    .map(|session| crate::coordinators::session_title_of(&session))
-                    .unwrap_or_default()
-            })
-            .clone();
+                    .map_err(|_| ())?;
+                let provisional = parent_session.as_ref().is_some_and(|parent_session| {
+                    crate::presentation::pending_session_rename_title(parent_session, scan_now_ms)
+                        .is_some()
+                });
+                let title = parent_session
+                    .as_ref()
+                    .map(crate::coordinators::session_title_of)
+                    .unwrap_or_default();
+                parent_titles.insert(parent_key.clone(), (title.clone(), provisional));
+                (title, provisional)
+            };
+        if parent_provisional
+            || (super::side_chat_title(&session).is_none()
+                && crate::presentation::pending_session_rename_title(&session, scan_now_ms)
+                    .is_some())
+        {
+            has_provisional_title = true;
+        }
         if let Some(session_id) = session.get("sessionId").and_then(Value::as_str) {
             parents.insert(
                 (project_id.to_string(), session_id.to_string()),
@@ -117,7 +142,11 @@ fn side_chats_by_parent(
             .or_default()
             .push(build_row(&session, &generated_at));
     }
-    (by_parent, parents)
+    Ok(SideChatScan {
+        by_parent,
+        parents,
+        has_provisional_title,
+    })
 }
 
 /// Rebuilds every main session's side chat list and every side chat's main session, and returns
@@ -141,6 +170,7 @@ pub(crate) fn refresh_side_chat_panels(
         if let Ok(cache) = cache().lock() {
             if let Some(last) = cache.last_scan.as_ref() {
                 if !last.has_working_side_chat
+                    && !last.has_provisional_title
                     && last.db_path == db_path
                     && &last.db_stamp == db_stamp
                     && last.sessions_write_gen == sessions_write_gen
@@ -151,7 +181,14 @@ pub(crate) fn refresh_side_chat_panels(
             }
         }
     }
-    let (built, parents) = side_chats_by_parent(db, repository);
+    let Ok(SideChatScan {
+        by_parent: built,
+        parents,
+        has_provisional_title,
+    }) = side_chats_by_parent(db, repository)
+    else {
+        return Vec::new();
+    };
     let has_working_side_chat = built.values().any(|rows| {
         rows.iter()
             .any(|row| row.get("working").and_then(Value::as_bool) == Some(true))
@@ -166,6 +203,7 @@ pub(crate) fn refresh_side_chat_panels(
             sessions_write_gen,
             presentation_rev_gen,
             has_working_side_chat,
+            has_provisional_title,
         });
     } else {
         cache.last_scan = None;
