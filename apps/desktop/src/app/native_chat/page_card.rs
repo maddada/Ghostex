@@ -618,10 +618,17 @@ impl NativeChatView {
                     .when(collapsible, |this| {
                         let key = key.to_string();
                         let fold_key = collapse_btn_key.clone();
-                        this.child(collapse_button(&key, fold_key, p, cx))
+                        this.child(collapse_button(
+                            &key,
+                            fold_key,
+                            self.current_disclosure_row(),
+                            p,
+                            cx,
+                        ))
                     }),
             );
         let bar: AnyElement = if collapsible {
+            let disclosure_row = self.current_disclosure_row();
             bar.id(SharedString::from(format!("visual-page-bar:{key}")))
                 .role(gpui::Role::Button)
                 .aria_label("Collapse page preview")
@@ -629,7 +636,7 @@ impl NativeChatView {
                 .hover(move |style| style.bg(bar_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_disclosure(&collapse_key, cx);
+                    this.toggle_disclosure(&collapse_key, disclosure_row, cx);
                 }))
                 .into_any_element()
         } else {
@@ -1000,9 +1007,12 @@ impl NativeChatView {
             p,
         )
         .aria_label(expand_aria)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.toggle_disclosure(&fold_key, cx);
-        }))
+        .on_click({
+            let row = self.current_disclosure_row();
+            cx.listener(move |this, _, _, cx| {
+                this.toggle_disclosure(&fold_key, row, cx);
+            })
+        })
         .when(!menu_rows.is_empty(), |this| {
             this.on_mouse_down(
                 gpui::MouseButton::Right,
@@ -1023,6 +1033,7 @@ impl NativeChatView {
 fn collapse_button(
     key: &str,
     fold_key: String,
+    row: Option<super::row_details::RowRef>,
     p: &ChatAppearance,
     cx: &Context<NativeChatView>,
 ) -> AnyElement {
@@ -1051,7 +1062,7 @@ fn collapse_button(
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.toggle_disclosure(&fold_key, cx);
+            this.toggle_disclosure(&fold_key, row, cx);
         }))
         .into_any_element()
 }

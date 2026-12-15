@@ -555,11 +555,17 @@ impl NativeChatView {
                         let turn_id = turn.clone();
                         let has_deferred = deferred.as_ref().is_some_and(Value::is_object);
                         let in_subagent = self.in_subagent;
+                        let disclosure_row = self.current_disclosure_row();
                         row.chat_cursor_pointer()
                             .map(|header| super::cards::header_corners(header, p))
                             .hover(|style| style.bg(card_hover_fill(p)))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.anchor_disclosure_toggle(&id, !expanded);
+                                this.anchor_disclosure_toggle(
+                                    &id,
+                                    !expanded,
+                                    disclosure_row
+                                        .map(super::disclosure_anchor::DisclosureScope::Row),
+                                );
                                 if expanded {
                                     this.expanded.remove(&id);
                                     this.collapsed.insert(id.clone());

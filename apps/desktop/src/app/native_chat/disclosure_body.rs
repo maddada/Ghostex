@@ -80,12 +80,14 @@ const RAIL_GROUP: &str = "native-chat-disclosure-rail";
 /// heading toggles; pressing the rail closes it and records the close against
 /// verbose mode's default, which is inert for the rows that default to closed.
 /// `label` is React's `aria-label` for that rail.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn disclosure_body(
     p: &ChatAppearance,
     rail: DisclosureRail,
     gap: f32,
     key: String,
     label: impl Into<SharedString>,
+    row: Option<super::row_details::RowRef>,
     children: impl IntoIterator<Item = AnyElement>,
     cx: &Context<NativeChatView>,
 ) -> AnyElement {
@@ -115,7 +117,7 @@ pub(super) fn disclosure_body(
                         .group_hover(RAIL_GROUP, |style| style.bg(p.foreground)),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_marker_disclosure(key.clone(), true, cx);
+                    this.toggle_marker_disclosure(key.clone(), true, row, cx);
                     cx.stop_propagation();
                 })),
         )
@@ -157,8 +159,9 @@ impl NativeChatView {
         cx: &Context<NativeChatView>,
     ) -> AnyElement {
         let close_key = key.to_string();
+        let row = self.current_disclosure_row();
         let close: FoldClose = std::rc::Rc::new(move |this, cx| {
-            this.toggle_marker_disclosure(close_key.clone(), true, cx)
+            this.toggle_marker_disclosure(close_key.clone(), true, row, cx)
         });
         self.card_fold_body_with(key, body, close, p, cx)
     }
@@ -339,6 +342,7 @@ impl NativeChatView {
         let out_key = key.clone();
         let out_part = part;
         let click_key = key;
+        let disclosure_row = self.current_disclosure_row();
         div()
             .flex()
             .min_w_0()
@@ -372,7 +376,12 @@ impl NativeChatView {
                         cx.listener(move |this, _, _, cx| {
                             if this.closing_rail.release_other_part(&up_key, &up_part) {
                                 this.closing_rail.clear_key(&up_key);
-                                this.toggle_marker_disclosure(up_key.clone(), true, cx);
+                                this.toggle_marker_disclosure(
+                                    up_key.clone(),
+                                    true,
+                                    disclosure_row,
+                                    cx,
+                                );
                                 cx.stop_propagation();
                             }
                         }),
@@ -392,7 +401,7 @@ impl NativeChatView {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.closing_rail.clear_key(&click_key);
-                        this.toggle_marker_disclosure(click_key.clone(), true, cx);
+                        this.toggle_marker_disclosure(click_key.clone(), true, disclosure_row, cx);
                         cx.stop_propagation();
                     })),
             )

@@ -37,10 +37,17 @@ pub(super) struct QuietLines {
 
 impl QuietLines {
     fn of(snapshot: &Value) -> Self {
-        let lines: Vec<QuietStretch> =
-            serde_json::from_value(snapshot["quietView"]["stretches"].clone()).unwrap_or_default();
-        let answers: Vec<QuietAnswers> =
-            serde_json::from_value(snapshot["quietView"]["answers"].clone()).unwrap_or_default();
+        let quiet_view = &snapshot["quietView"];
+        let lines: Vec<QuietStretch> = quiet_view
+            .get("stretches")
+            .filter(|value| value.is_array())
+            .and_then(|value| serde::Deserialize::deserialize(value).ok())
+            .unwrap_or_default();
+        let answers: Vec<QuietAnswers> = quiet_view
+            .get("answers")
+            .filter(|value| value.is_array())
+            .and_then(|value| serde::Deserialize::deserialize(value).ok())
+            .unwrap_or_default();
         let answers = answers
             .into_iter()
             .map(|card| (card.id.clone(), card))
@@ -417,7 +424,7 @@ impl NativeChatView {
                 .is_some_and(|same| same.iter().any(|other| *other == line))
         };
         let count = self.list.item_count();
-        let mut rows: Option<std::ops::Range<usize>> = None;
+        let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
         for line in old
             .iter()
             .filter(|line| missing_from(&new_by_key, line))
@@ -428,17 +435,39 @@ impl NativeChatView {
                 continue;
             };
             let after = index(line, "after");
-            let start = line_start.min(after.unwrap_or(line_start));
-            let end = line_end.max(after.map_or(0, |after| after + 1));
-            let span = start.min(count)..end.min(count);
-            rows = match rows {
-                Some(rows) => Some(rows.start.min(span.start)..rows.end.max(span.end)),
-                None => Some(span),
-            };
+            let start = line_start.min(after.unwrap_or(line_start)).min(count);
+            let end = line_end.max(after.map_or(0, |after| after + 1)).min(count);
+            if start < end {
+                spans.push(start..end);
+            }
         }
-        if let Some(rows) = rows.filter(|rows| !rows.is_empty()) {
-            self.list.remeasure_items(rows);
+        if spans.is_empty() {
+            return;
         }
+        spans.sort_unstable_by_key(|span| (span.start, span.end));
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(spans.len());
+        for span in spans {
+            if let Some(prev) = merged.last_mut()
+                && span.start <= prev.end
+            {
+                prev.end = prev.end.max(span.end);
+            } else {
+                merged.push(span);
+            }
+        }
+        for span in merged {
+            self.list.remeasure_items(span);
+        }
+    }
+
+    /// The main-list row span of quiet stretch `key` (`start..end`, including any `after` row),
+    /// or `None` when `key` is not a quiet stretch in the current snapshot.
+    pub(super) fn quiet_stretch_span(&self, key: &str) -> Option<std::ops::Range<usize>> {
+        let lines = self.quiet_lines();
+        let line = lines.lines.iter().find(|line| line.key == key)?;
+        let start = line.start.min(line.after.unwrap_or(line.start));
+        let end = line.end.max(line.after.map_or(0, |after| after + 1));
+        (start < end).then_some(start..end)
     }
 
     /// Whether a work item line under a reply moved into a quiet line.

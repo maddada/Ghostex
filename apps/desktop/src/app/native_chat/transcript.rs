@@ -1,4 +1,6 @@
+use super::disclosure_anchor::DisclosureScope;
 use super::disclosure_body::{DisclosureRail, disclosure_body};
+use super::row_details::RowRef;
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use ghostex_gx_chat_core::TranscriptItem;
@@ -35,10 +37,11 @@ impl NativeChatView {
         &mut self,
         id: String,
         expanded: bool,
+        row: Option<RowRef>,
         cx: &mut Context<Self>,
     ) {
         self.closing_rail.clear_key(&id);
-        self.anchor_disclosure_toggle(&id, !expanded);
+        self.anchor_disclosure_toggle(&id, !expanded, row.map(DisclosureScope::Row));
         if expanded {
             self.expanded.remove(&id);
             self.collapsed.insert(id);
@@ -51,8 +54,17 @@ impl NativeChatView {
     }
 
     /// Flip a row that defaults to closed, and remeasure the list its height changed.
-    pub(super) fn toggle_disclosure(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.anchor_disclosure_toggle(id, !self.expanded.contains(id));
+    pub(super) fn toggle_disclosure(
+        &mut self,
+        id: &str,
+        row: Option<RowRef>,
+        cx: &mut Context<Self>,
+    ) {
+        self.anchor_disclosure_toggle(
+            id,
+            !self.expanded.contains(id),
+            row.map(DisclosureScope::Row),
+        );
         if self.expanded.contains(id) {
             self.expanded.remove(id);
         } else {
@@ -513,10 +525,13 @@ impl NativeChatView {
                     .size(px(14.0 * s))
                     .text_color(p.primary),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(id.clone(), expanded, cx);
-                cx.stop_propagation();
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(id.clone(), expanded, row, cx);
+                    cx.stop_propagation();
+                })
+            })
             .into_any_element()
     }
 
@@ -562,20 +577,23 @@ impl NativeChatView {
                     ),
             )
             .child(div().flex_1().min_w_0().child(self.find_label(&id, label)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.anchor_disclosure_toggle(&id, !expanded);
-                if expanded {
-                    this.expanded.remove(&id);
-                    this.collapsed.insert(id.clone());
-                } else {
-                    this.collapsed.remove(&id);
-                    this.expanded.insert(id.clone());
-                    if let Some(action) = &action {
-                        this.invoke(action.clone(), cx);
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.anchor_disclosure_toggle(&id, !expanded, row.map(DisclosureScope::Row));
+                    if expanded {
+                        this.expanded.remove(&id);
+                        this.collapsed.insert(id.clone());
+                    } else {
+                        this.collapsed.remove(&id);
+                        this.expanded.insert(id.clone());
+                        if let Some(action) = &action {
+                            this.invoke(action.clone(), cx);
+                        }
                     }
-                }
-                cx.notify();
-            }))
+                    cx.notify();
+                })
+            })
             .into_any_element()
     }
 
@@ -941,6 +959,7 @@ impl NativeChatView {
                             8.0,
                             key.clone(),
                             "Collapse thinking",
+                            self.current_disclosure_row(),
                             detail_rows,
                             cx,
                         );
@@ -1026,6 +1045,7 @@ impl NativeChatView {
                 // selected text from counting as a click on the row.
                 row = row.child(if tools {
                     let toggle_key = key.clone();
+                    let disclosure_row = self.current_disclosure_row();
                     heading
                         .id(gpui::SharedString::from(format!("tools-heading:{id}")))
                         .rounded(px(4.0 * s))
@@ -1034,7 +1054,12 @@ impl NativeChatView {
                         .hover(|style| style.bg(p.foreground.opacity(0.05)))
                         .on_click(cx.listener(move |this, event, window, cx| {
                             if super::row_click::acts_on_row(event, window, cx) {
-                                this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx);
+                                this.toggle_marker_disclosure(
+                                    toggle_key.clone(),
+                                    expanded,
+                                    disclosure_row,
+                                    cx,
+                                );
                             }
                         }))
                         .into_any_element()
@@ -1051,6 +1076,7 @@ impl NativeChatView {
                                 8.0,
                                 key.clone(),
                                 "Collapse tool calls",
+                                self.current_disclosure_row(),
                                 work,
                                 cx,
                             );
@@ -1290,15 +1316,22 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.anchor_disclosure_toggle(&toggle_key, !expanded);
-                if expanded {
-                    this.expanded.remove(&toggle_key);
-                } else {
-                    this.expanded.insert(toggle_key.clone());
-                }
-                cx.notify();
-            }));
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.anchor_disclosure_toggle(
+                        &toggle_key,
+                        !expanded,
+                        row.map(DisclosureScope::Row),
+                    );
+                    if expanded {
+                        this.expanded.remove(&toggle_key);
+                    } else {
+                        this.expanded.insert(toggle_key.clone());
+                    }
+                    cx.notify();
+                })
+            });
         let column = div()
             .max_w(relative(0.8))
             .min_w_0()

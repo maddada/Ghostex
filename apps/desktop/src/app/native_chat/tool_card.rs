@@ -378,9 +378,12 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+                })
+            })
             .child(tile)
             .child(
                 div()
@@ -585,9 +588,12 @@ impl NativeChatView {
             .min_w_0()
             .chat_cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+                })
+            })
             .child(stack)
             .child(title_element)
             .child(div().flex_1())
@@ -788,10 +794,11 @@ impl NativeChatView {
             .min_w_0()
             .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
             .when(has_detail, |this| {
+                let row = self.current_disclosure_row();
                 this.chat_cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
+                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
                     }))
             })
             .child(tool_icon(entry, ROW_ICON, false, p))

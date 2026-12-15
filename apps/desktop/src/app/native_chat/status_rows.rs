@@ -192,17 +192,24 @@ impl NativeChatView {
                     .min_w_0()
                     .chat_cursor_pointer()
                     .child(rows)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.anchor_disclosure_toggle(&toggle_key, !expanded);
-                        if expanded {
-                            this.expanded.remove(&toggle_key);
-                            this.collapsed.insert(toggle_key.clone());
-                        } else {
-                            this.collapsed.remove(&toggle_key);
-                            this.expanded.insert(toggle_key.clone());
-                        }
-                        cx.notify();
-                    })),
+                    .on_click({
+                        let row = self.current_disclosure_row();
+                        cx.listener(move |this, _, _, cx| {
+                            this.anchor_disclosure_toggle(
+                                &toggle_key,
+                                !expanded,
+                                row.map(super::disclosure_anchor::DisclosureScope::Row),
+                            );
+                            if expanded {
+                                this.expanded.remove(&toggle_key);
+                                this.collapsed.insert(toggle_key.clone());
+                            } else {
+                                this.collapsed.remove(&toggle_key);
+                                this.expanded.insert(toggle_key.clone());
+                            }
+                            cx.notify();
+                        })
+                    }),
             )
             .when(expanded || motion.is_some(), |column| {
                 let detail_view: AnyElement = if is_delivery {

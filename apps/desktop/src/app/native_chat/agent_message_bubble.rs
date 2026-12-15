@@ -76,6 +76,7 @@ impl NativeChatView {
         };
         let more = long.then(|| {
             let toggle_key = key.to_string();
+            let row = self.current_disclosure_row();
             div()
                 .id(SharedString::from(format!("{key}:more")))
                 .mt(px(6.0 * s))
@@ -87,7 +88,7 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .child(if expanded { "Show less" } else { "Show more" })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
+                    this.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
                 }))
         });
         let bubble = div()

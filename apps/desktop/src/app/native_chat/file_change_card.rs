@@ -451,9 +451,10 @@ impl NativeChatView {
         } else {
             Some(("titlebar/check.svg", p.success()))
         };
+        let disclosure_row = self.current_disclosure_row();
         let trigger = trigger
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx);
+                view.toggle_marker_disclosure(toggle_key.clone(), expanded, disclosure_row, cx);
             }))
             .when(added + removed > 0, |this| {
                 this.child(counts(added, removed, &palette, s))
@@ -521,6 +522,7 @@ impl NativeChatView {
                 2.0,
                 key.to_string(),
                 "Collapse edited files",
+                disclosure_row,
                 entry_rows,
                 cx,
             );
@@ -621,9 +623,12 @@ impl NativeChatView {
             .when(failed, |this| this.bg(p.error().opacity(0.06)))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.03)))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx);
-            }))
+            .on_click({
+                let disclosure_row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, disclosure_row, cx);
+                })
+            })
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -705,6 +710,7 @@ impl NativeChatView {
             4.0,
             key.clone(),
             format!("Collapse {filename}"),
+            self.current_disclosure_row(),
             [framed],
             cx,
         );
@@ -878,9 +884,12 @@ impl NativeChatView {
             .border_color(palette.hairline)
             .chat_cursor_pointer()
             .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx);
-            }))
+            .on_click({
+                let disclosure_row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, disclosure_row, cx);
+                })
+            })
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -1157,9 +1166,12 @@ impl NativeChatView {
                             text(file, "showAllLabel")
                         },
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_disclosure(&toggle_all, cx);
-                    })),
+                    .on_click({
+                        let disclosure_row = self.current_disclosure_row();
+                        cx.listener(move |view, _, _, cx| {
+                            view.toggle_disclosure(&toggle_all, disclosure_row, cx);
+                        })
+                    }),
                 )
             })
             .child(div().flex_1())

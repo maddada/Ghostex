@@ -1826,18 +1826,15 @@ impl NativeChatView {
         // remeasure keeps their heights as hints, so the frames after it read the same scroll
         // position either way.
         let drawn = Arc::clone(&self.snapshot);
-        let row_details_before = self.row_details.clone();
+        let mut row_details_before: Option<Value> = None;
         let had_items = !self.items.is_empty();
         let mut changed = false;
         let mut saw_drained = false;
-        let mut row_details_updated = false;
         for output in outputs {
             match output {
                 ChatRuntimeOutput::Drained(output) => {
                     saw_drained = true;
-                    let (frame_changed, details_changed) = self.apply_output(output, cx);
-                    changed |= frame_changed;
-                    row_details_updated |= details_changed;
+                    changed |= self.apply_output(output, &mut row_details_before, cx);
                 }
                 ChatRuntimeOutput::Error(error) => {
                     self.error = Some(error);
@@ -1850,7 +1847,7 @@ impl NativeChatView {
             // against the settled items instead of rescanning on every intermediate frame.
             self.note_send_progress();
         }
-        if row_details_updated {
+        if let Some(row_details_before) = row_details_before {
             let subagent_open = self.snapshot["subagent"].is_object();
             self.detail_rows.borrow().remeasure_changed_details(
                 &row_details_before,
@@ -1859,6 +1856,7 @@ impl NativeChatView {
                 &self.subagent_list,
                 subagent_open,
             );
+            drop_off_main_thread(row_details_before, cx);
         }
         let immediate = (!had_items && !self.items.is_empty())
             || (!Arc::ptr_eq(&drawn, &self.snapshot)
@@ -1926,16 +1924,20 @@ impl NativeChatView {
         cx.notify();
     }
 
-    /// Applies one drained frame; returns `(changed, row_details_updated)` so `pump` asks for a
-    /// redraw and remeasures changed detail rows at most once per batch.
-    fn apply_output(&mut self, output: DrainedFrame, cx: &mut Context<Self>) -> (bool, bool) {
+    /// Applies one drained frame; returns whether anything changed and lazily captures the
+    /// pre-batch `row_details` via `std::mem::replace` only when `rowDetails` actually mutates.
+    fn apply_output(
+        &mut self,
+        output: DrainedFrame,
+        row_details_before: &mut Option<Value>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let DrainedFrame {
             envelope: mut output,
             items_splice,
             subagent_splice,
         } = output;
         let mut changed = false;
-        let mut row_details_updated = false;
         if let Some(splice) = items_splice {
             // Measured from the layout before these rows (scroll_bottom.rs).
             self.follow_tail_if_near_end();
@@ -1974,8 +1976,12 @@ impl NativeChatView {
             .and_then(|output| output.remove("rowDetails"))
         {
             if self.row_details != details {
-                self.row_details = details;
-                row_details_updated = true;
+                let previous = std::mem::replace(&mut self.row_details, details);
+                if row_details_before.is_none() {
+                    *row_details_before = Some(previous);
+                } else {
+                    drop_off_main_thread(previous, cx);
+                }
                 changed = true;
             }
         }
@@ -2210,7 +2216,7 @@ impl NativeChatView {
             self.pending_suggestion_pick = false;
             self.send_after_suggestion_pick = None;
         }
-        (changed, row_details_updated)
+        changed
     }
 
     fn rpc(&mut self, request: Value, cx: &mut Context<Self>) {

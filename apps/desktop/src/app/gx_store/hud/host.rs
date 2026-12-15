@@ -258,6 +258,11 @@ impl GhostexGpuiApp {
     /// not move returns at once.
     pub(crate) fn gx_store_hud_settings_changed(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store.sidebar_list.forget_settings();
+        #[cfg(not(ghostex_web))]
+        {
+            self.gx_store_sync_remote_clients(true, cx);
+            self.gx_store_poll_menu_host(true, cx);
+        }
         self.gx_store_hud_sources_changed(cx);
         self.gx_store_update_sidebar_list(cx);
         self.gx_store_indicators_settings_changed(cx);

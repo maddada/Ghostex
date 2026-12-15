@@ -139,6 +139,7 @@ impl NativeChatView {
         }
         let body = div().mt(px(-6.0 * s)).child(rows).into_any_element();
         let toggle_key = fold_key.clone();
+        let disclosure_row = self.current_disclosure_row();
         let head = single_line_press_head(
             single_line_ask_head(title, detail, Vec::new(), p),
             SharedString::from(format!("question-receipt-head:{key}")),
@@ -151,7 +152,7 @@ impl NativeChatView {
             p,
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.toggle_marker_disclosure(toggle_key.clone(), open, cx)
+            this.toggle_marker_disclosure(toggle_key.clone(), open, disclosure_row, cx)
         }))
         .into_any_element();
         let has_rows = total > 0 || !text(exchange, "fallbackText").is_empty();
@@ -164,7 +165,7 @@ impl NativeChatView {
                 frame: motion,
             }),
             std::rc::Rc::new(move |this, cx| {
-                this.toggle_marker_disclosure(close_key.clone(), true, cx)
+                this.toggle_marker_disclosure(close_key.clone(), true, disclosure_row, cx)
             }),
             p,
             cx,

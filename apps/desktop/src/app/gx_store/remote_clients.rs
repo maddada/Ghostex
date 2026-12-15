@@ -38,7 +38,7 @@ use crate::app::helpers::{
 /// `general/sidebar.rs`).
 const MARK_THIS_COMPUTER_SETTING: &str = "markComputerYouAreOn";
 
-const TABS_MAX_AGE: Duration = Duration::from_millis(1000);
+const TABS_MAX_AGE: Duration = Duration::from_secs(10);
 /// Delay before a client whose thread ended on its own is replaced (the last entry repeats), the
 /// same ladder the local client uses.
 const CLIENT_RESTART_BACKOFF_MS: [u64; 5] = [1000, 5000, 15000, 30000, 60000];
@@ -374,6 +374,7 @@ impl GhostexGpuiApp {
                 })
             })
             .collect();
+        let unloaded_any = !forget.is_empty();
         for machine in forget {
             self.gx_store.remote.counters.unloads += 1;
             if let Some(machine_id) = machine.remote_id() {
@@ -384,6 +385,9 @@ impl GhostexGpuiApp {
                 .core
                 .handle(Event::MachineUnloaded { machine }, super::host::now_ms());
             self.gx_store.sidebar_list.note_changes(&output.changes);
+        }
+        if unloaded_any {
+            self.gx_store_sync_armed_actions_clock(cx);
         }
         // A machine this run has not streamed to draws its LAST SEEN rows, faded, instead of an
         // empty tab (the user decision on `seed_last_seen`). Asked once per machine per run, and
