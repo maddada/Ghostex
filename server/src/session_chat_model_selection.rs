@@ -935,15 +935,45 @@ fn unconfirmed_attempts() -> &'static Mutex<HashMap<String, u32>> {
 }
 
 /// Counts an unconfirmed attempt and answers whether the pick has now used them all.
-fn unconfirmed_attempts_exhausted(selection_id: &str, error: &DomainStateError) -> bool {
+///
+/// CDXC:SessionChat 2026-12-15 WHY: GitHub #1596's log showed six timeouts with no way to tell
+/// which belonged to which try or pick. Each unconfirmed try now logs its number with the pick it
+/// belongs to (`sessionChatModelSelectionUnconfirmed` in gxserver.jsonl), next to the picker's own
+/// step and screen lines.
+fn unconfirmed_attempts_exhausted(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    pending: &PendingModelSelection,
+    error: &DomainStateError,
+) -> bool {
     let Ok(mut attempts) = unconfirmed_attempts().lock() else {
         return false;
     };
     if error.code != "timeout" {
         return false;
     }
-    let count = attempts.entry(selection_id.to_string()).or_insert(0);
+    let count = attempts.entry(pending.id.clone()).or_insert(0);
     *count += 1;
+    let _ = state.logger.log(crate::logging::GxserverLogInput {
+        level: crate::logging::LogLevel::Warn,
+        event: "sessionChatModelSelectionUnconfirmed".into(),
+        server_id: Some(state.metadata.server_id.clone()),
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(error.message.clone()),
+        details: Some(json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "selectionId": pending.id,
+            "model": pending.model,
+            "effort": pending.effort,
+            "scope": pending.scope,
+            "attempt": *count,
+            "maxAttempts": MAX_UNCONFIRMED_ATTEMPTS,
+        })),
+    });
     *count >= MAX_UNCONFIRMED_ATTEMPTS
 }
 
@@ -1123,7 +1153,7 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                 busy_retry(&pending.id, error, now_ms, waiting)
             });
             let result = result.map_err(|error| {
-                if unconfirmed_attempts_exhausted(&pending.id, &error) {
+                if unconfirmed_attempts_exhausted(&state, &project, &session, &pending, &error) {
                     crate::session_chat_codex_picker::unsupported_selection(format!(
                         "The agent never confirmed this change after {MAX_UNCONFIRMED_ATTEMPTS} tries, so Ghostex stopped retrying it. {}",
                         error.message
