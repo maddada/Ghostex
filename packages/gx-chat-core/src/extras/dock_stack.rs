@@ -247,7 +247,11 @@ pub fn keys(state: &ChatState, context: &crate::state::ChatContext) -> Vec<Strin
     if crate::session::computer::notice(state, context).is_some() {
         keys.push("computer".to_string());
     }
-    if crate::menus::picker::hold_card::model_change_failed(state) {
+    // The row is drawn only where the model menu exists (`model_hold_card`), so its key is
+    // recorded only then: a collapse before the menu arrives must not mark the row seen.
+    if state.pickers.model_menu_context.is_some()
+        && crate::menus::picker::hold_card::model_change_failed(state)
+    {
         keys.push("model-hold".to_string());
     }
     let collab = crate::extras::collab::project(state);
