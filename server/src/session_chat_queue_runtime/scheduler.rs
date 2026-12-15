@@ -975,10 +975,18 @@ impl SessionChatQueueRuntime {
             {
                 (self.compacting_refresher)(project_id, session_id, composer_agent.as_deref());
             }
+            // CDXC:SessionChat 2026-12-15 WHY: GitHub #1629: a signed-out Claude ends the turn with
+            // "Not logged in · Please run /login" and rings attention, so a message sent next said
+            // "Needs your answer" though no question was asked; it waits for the sign-in.
+            let sign_in = (!prompt_waits)
+                .then(|| (self.notice_reader)(project_id, session_id))
+                .flatten()
+                .filter(|notice| notice.sign_in_error())
+                .and_then(|notice| sign_in_wait(repository, &session, &notice));
             let reason = if working {
                 WaitReason::Working
             } else {
-                WaitReason::Answer
+                sign_in.unwrap_or(WaitReason::Answer)
             };
             return hold(head, reason);
         }
@@ -1028,9 +1036,9 @@ impl SessionChatQueueRuntime {
         prompt sent meanwhile survives.
         */
         if let Some(notice) = (self.notice_reader)(project_id, session_id) {
-            if crate::accounts::recovery::holds_queue(repository, &session, &notice) {
+            if let Some(reason) = sign_in_wait(repository, &session, &notice) {
                 self.reset_gate(key);
-                return hold(head, WaitReason::AccountRecovery);
+                return hold(head, reason);
             }
             // An agent that could not start on an account without a saved login: the row waits
             // behind the card and goes out once the user's fix starts the agent (CDXC:SessionChat
@@ -1357,6 +1365,26 @@ fn startup_notice_wait(
         Some(WaitReason::Answer)
     } else {
         None
+    }
+}
+
+/// What a row waits for while the agent's account has to be ready again, or `None`. A chat on the
+/// computer's own login has no account to recover: it waits for the sign-in (CDXC:AgentProviders
+/// 2026-12-15 in session_chat_own_login.rs).
+fn sign_in_wait(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    notice: &crate::session_chat_notice::SessionChatTerminalNotice,
+) -> Option<WaitReason> {
+    if !crate::accounts::recovery::holds_queue(repository, session, notice) {
+        return None;
+    }
+    if notice.sign_in_error()
+        && crate::session_chat_own_login::uses_own_claude_login(repository, session)
+    {
+        Some(WaitReason::MissingLogin)
+    } else {
+        Some(WaitReason::AccountRecovery)
     }
 }
 

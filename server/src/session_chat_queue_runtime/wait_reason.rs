@@ -160,6 +160,14 @@ impl WaitReason {
         }
     }
 
+    /// CDXC:SessionChat 2026-12-15 WHY: GitHub #1629: a Claude chat lost its sign-in and the
+    /// user's long message waited two days with nothing on screen saying so. A wait on a sign-in or
+    /// on the account is never a turn ending normally, so the row says so as soon as it waits,
+    /// instead of after [`WAIT_REASON_SHOWN_AFTER_MS`].
+    pub(super) fn shown_at_once(&self) -> bool {
+        matches!(self, Self::MissingLogin | Self::AccountRecovery)
+    }
+
     /// Part of the input-box ladder, whose clock must survive the send path's retry spacing.
     pub(super) fn is_input_box(&self) -> bool {
         matches!(
@@ -219,9 +227,11 @@ impl HeadWait {
             wait.watchdog_logged = false;
             wait.stuck_reported = false;
         }
-        (now.signed_duration_since(wait.first_seen)
-            .num_milliseconds()
-            >= WAIT_REASON_SHOWN_AFTER_MS)
+        (reason.shown_at_once()
+            || now
+                .signed_duration_since(wait.first_seen)
+                .num_milliseconds()
+                >= WAIT_REASON_SHOWN_AFTER_MS)
             .then(|| reason.text())
     }
 
