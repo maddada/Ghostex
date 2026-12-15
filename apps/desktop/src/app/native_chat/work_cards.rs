@@ -363,9 +363,13 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
     if row["page"] == true && status == "needs" {
         return ("titlebar/file.svg", color);
     }
-    // A to-do style status: the to-do's checkbox, gray as the Statuses section's marks are.
-    if row["note"] == true {
-        return (super::inbox_statuses::NOTE_ICON, p.card_muted);
+    // A status: the same mark and colour as its Inbox row (inbox_statuses.rs `status_row_mark`).
+    if kind == "status" {
+        return super::inbox_statuses::status_row_mark(
+            row,
+            super::inbox_statuses::status_row_in_finished(row),
+            p,
+        );
     }
     // A question form that needs him: the visuals list's checklist (questions_list.rs
     // `kind_icon`), in the same pink.
@@ -384,6 +388,35 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
     if status == "needs" {
         return ("titlebar/help-circle.svg", color);
     }
+    (icon, color)
+}
+
+/// A dock row's mark as its row draws it, shared by the row and the card it opens so the two
+/// always match: `row_mark`, a thread's agent logo, and a Recent row's gray.
+///
+/// CDXC:Coordinators 2026-12-15 DECISION:
+/// User (Q1606), after the Finished card's gray checkbox was made green: "do same for pink and red
+/// etc icons inside the floating cards of the other statuses". A row and its card take their mark
+/// from here.
+pub(super) fn dock_row_mark(row: &Value, p: &ChatAppearance) -> (gpui::SharedString, gpui::Hsla) {
+    let (icon, color) = row_mark(row, p);
+    // A thread (only a Work panel card, `BoardRow::dock`) is marked by its agent's logo, as
+    // the panel's agent button and the Moving list's Who are.
+    let agent = text(row, "agentIcon");
+    let (icon, color): (gpui::SharedString, gpui::Hsla) =
+        if text(row, "kind") == "thread" && !agent.is_empty() {
+            (
+                format!("agent-icons/{agent}.svg").into(),
+                super::new_session_welcome::brand_logo_color(&agent, p),
+            )
+        } else {
+            (icon.into(), color)
+        };
+    let color = if row[RECENT_ROW_FLAG] == true {
+        p.card_muted
+    } else {
+        color
+    };
     (icon, color)
 }
 
@@ -1427,7 +1460,7 @@ impl NativeChatView {
                 let clickable = row["showInChat"].is_object()
                     || row["open"].is_object()
                     || row["readOnly"].is_object();
-                let (icon_path, icon_color) = super::recent_panel::recent_mark(row);
+                let (icon_path, icon_color) = super::recent_panel::recent_row_mark(row, p);
                 // Its ⋯ over the age on hover and its right-click menu: Mark as unread and the
                 // row's other actions (`row_menu`), as an open row's.
                 let hover = gpui::SharedString::from(format!("dock-recent-hover:{key}:{idx}"));
@@ -2236,24 +2269,7 @@ impl NativeChatView {
         // empty intermediate modal (gx-chat-core `details_fields`, Q4477). The Inbox bar's
         // blocked chip opens a row the same way (inbox_blocked.rs).
         let opens_directly = super::inbox_blocked::dock_row_opens_directly(row);
-        let (icon, color) = row_mark(row, p);
-        // A thread (only a Work panel card, `BoardRow::dock`) is marked by its agent's logo, as
-        // the panel's agent button and the Moving list's Who are.
-        let agent = text(row, "agentIcon");
-        let (icon, color): (gpui::SharedString, gpui::Hsla) =
-            if text(row, "kind") == "thread" && !agent.is_empty() {
-                (
-                    format!("agent-icons/{agent}.svg").into(),
-                    super::new_session_welcome::brand_logo_color(&agent, p),
-                )
-            } else {
-                (icon.into(), color)
-            };
-        let color = if row[RECENT_ROW_FLAG] == true {
-            p.card_muted
-        } else {
-            color
-        };
+        let (icon, color) = dock_row_mark(row, p);
         // An answered approval's row says so quietly for its few seconds (gx-chat-core
         // extras/dock_approvals.rs).
         let settled = row["settled"] == true;
@@ -5195,7 +5211,7 @@ pub(super) fn dock_header_end(
 /// CDXC:Coordinators 2026-12-14 DECISION: User: "color icons under Recent as gray please" (they were green); Finished's row icons take its count's green instead (inbox_statuses.rs).
 const RECENT_ROW_FLAG: &str = "__recentRow";
 
-fn recent_row_look(row: &Value) -> Value {
+pub(super) fn recent_row_look(row: &Value) -> Value {
     let mut row = row.clone();
     if let Some(map) = row.as_object_mut() {
         map.insert(RECENT_ROW_FLAG.to_string(), Value::Bool(true));

@@ -148,12 +148,6 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
-    if !text(row, "availability").is_empty() {
-        body_unscaled += 28.0;
-    }
-    if !text(row, "detailsBody").is_empty() {
-        body_unscaled += 24.0;
-    }
     for line in row["detail"]
         .as_array()
         .into_iter()
@@ -422,6 +416,16 @@ impl NativeChatView {
         // Snoozed and Recent drawer rows open it too (with legacy "done" fallback), and the
         // Statuses section's to-do style statuses (inbox_statuses.rs).
         let dock = &self.snapshot["workDock"];
+        let recent = dock["recent"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["key"].as_str() == Some(key));
+        // A finished row under Recent is drawn gray (work_cards.rs `recent_row_look`), and its
+        // card takes the same mark (`dock_row_mark`).
+        if let Some(row) = recent.filter(|row| text(row, "kind") == "finished") {
+            return Some(super::work_cards::recent_row_look(row));
+        }
         ["rows", "snoozed", "recent", "done"]
             .into_iter()
             .flat_map(|list| dock[list].as_array().into_iter().flatten())
@@ -942,7 +946,7 @@ impl NativeChatView {
         }
         let s = p.scale;
         let key = text(&row, "key");
-        let (icon, color) = row_mark(&row, p);
+        let (icon, color) = super::work_cards::dock_row_mark(&row, p);
         let body = p.strengthened(p.prose);
         let busy = row["busy"] == true;
         let title = text(&row, "title");
@@ -988,7 +992,7 @@ impl NativeChatView {
                 div()
                     .id("dock-ask-title")
                     .role(gpui::Role::Heading)
-                    .flex_1()
+                    .flex_shrink(1.0)
                     .min_w_0()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(self.text_view_look(
@@ -1007,6 +1011,23 @@ impl NativeChatView {
                         cx,
                     )),
             )
+            // CDXC:Coordinators 2026-12-15 DECISION:
+            // User (Q1636) picked "Posted by title, Details as icon" for the floating card: the
+            // availability chip follows the title, and Details is an icon button in the foot
+            // beside Seen and Reply that opens the details under the text.
+            .when(!text(&row, "availability").is_empty(), |head| {
+                head.child(
+                    div()
+                        .h(px(title_line * s))
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .child(Self::status_availability_badge(
+                            &text(&row, "availability"),
+                            p,
+                        )),
+                )
+            })
             .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu));
 
         // The text: the work it belongs to, the whole description, where it stands. It scrolls
@@ -1105,23 +1126,14 @@ impl NativeChatView {
                 cx,
             )));
         }
-        let availability = text(&row, "availability");
-        if !availability.is_empty() {
-            column = column.child(
-                div()
-                    .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(Self::status_availability_badge(&availability, p)),
-            );
-            first_body = false;
-        }
         let details_body = text(&row, "detailsBody");
-        if !details_body.is_empty() {
+        if !details_body.is_empty() && self.board.dock_modal_details_open {
             column = column.child(
                 div()
                     .w_full()
                     .min_w_0()
                     .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(self.status_details_fold(&key, &details_body, p, cx)),
+                    .child(self.status_details_box(&key, &details_body, p, cx)),
             );
             first_body = false;
         }
@@ -1181,44 +1193,51 @@ impl NativeChatView {
         let reply_answer = ((!answers.is_empty() || (action && row["open"].is_object()))
             && row["reply"].is_object())
         .then(|| Self::reply_answer(&row["reply"], &text(&row, "replied"), busy));
-        let mut buttons: Vec<AnyElement> = if action {
-            let opens = row["open"].is_object();
-            self.work_row_action(&key, &row, p, cx)
-                .into_iter()
-                .map(|button| {
-                    if opens {
-                        self.closes_panel(button, cx)
-                    } else {
-                        button
-                    }
-                })
-                .collect()
-        } else {
-            // A pick-several ask's Choices only opens its menu, so the panel stays; its Send
-            // closes the panel (work_actions.rs `send_ask_picks`).
-            let multiple = super::work_actions::answers_multiple(&answers);
-            self.work_answer_buttons(&format!("dock-ask:{key}"), &answers, busy, p, cx)
-                .into_iter()
-                .map(|button| {
-                    if multiple {
-                        button
-                    } else {
-                        self.closes_panel(button, cx)
-                    }
-                })
-                .collect()
-        };
+        let mut buttons: Vec<AnyElement> =
+            if action && !row["open"].is_object() && row["reply"].is_object() {
+                // A question with no preset answers: its Reply as the same icon button.
+                vec![self.dock_reply_icon(
+                    &format!("dock-ask:{key}"),
+                    &Self::reply_answer(&row["reply"], &text(&row, "replied"), busy),
+                    busy,
+                    p,
+                    cx,
+                )]
+            } else if action {
+                let opens = row["open"].is_object();
+                self.work_row_action(&key, &row, p, cx)
+                    .into_iter()
+                    .map(|button| {
+                        if opens {
+                            self.closes_panel(button, cx)
+                        } else {
+                            button
+                        }
+                    })
+                    .collect()
+            } else {
+                // A pick-several ask's Choices only opens its menu, so the panel stays; its Send
+                // closes the panel (work_actions.rs `send_ask_picks`).
+                let multiple = super::work_actions::answers_multiple(&answers);
+                self.work_answer_buttons(&format!("dock-ask:{key}"), &answers, busy, p, cx)
+                    .into_iter()
+                    .map(|button| {
+                        if multiple {
+                            button
+                        } else {
+                            self.closes_panel(button, cx)
+                        }
+                    })
+                    .collect()
+            };
         if let Some(answer) = &reply_answer {
             if !buttons.is_empty() {
                 buttons.push(answers_divider(p));
             }
-            buttons.extend(self.work_answer_buttons(
-                &format!("dock-ask:{key}:reply"),
-                std::slice::from_ref(answer),
-                busy,
-                p,
-                cx,
-            ));
+            // CDXC:Coordinators 2026-12-15 DECISION:
+            // User, of the floating card's foot: "let's make the reply button an icon button with
+            // tooltip instead of the word Reply to save space". Its row's Reply icon (`dock_reply_icon`).
+            buttons.push(self.dock_reply_icon(&format!("dock-ask:{key}"), answer, busy, p, cx));
         }
         let pills: Vec<Value> = row["itemPills"].as_array().cloned().unwrap_or_default();
         let mut lead: Vec<AnyElement> = self
@@ -1251,7 +1270,28 @@ impl NativeChatView {
         if row["suggestion"].is_object() {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
         }
+        if !text(&row, "detailsBody").is_empty() {
+            let open = self.board.dock_modal_details_open;
+            let details = self
+                .tone_square_icon_button(
+                    gpui::SharedString::from(format!("status-details-toggle:{key}")),
+                    if open { "Hide details" } else { "Details" },
+                    super::work_actions::DETAILS_ICON,
+                    false,
+                    p,
+                )
+                .aria_expanded(open)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.board.dock_modal_details_open = !this.board.dock_modal_details_open;
+                    cx.notify();
+                }))
+                .into_any_element();
+            buttons.insert(0, details);
+        }
         let has_foot = !buttons.is_empty() || !lead.is_empty();
+        // Seen, a divider and Reply, or a couple of answers: never wrapped.
+        let few_buttons = buttons.len() <= 4;
         let foot = has_foot.then(|| {
             div()
                 .flex()
@@ -1264,9 +1304,15 @@ impl NativeChatView {
                 .border_color(p.foreground.opacity(0.08))
                 .text_size(px(PROSE_SIZE * s))
                 .line_height(px(PROSE_LINE_HEIGHT * s))
+                // CDXC:Coordinators 2026-12-15 DECISION:
+                // User: "please make these 2 avoid each other in the floating card here so the right
+                // side ones don't get wrapped". The left side gives way (cut at its edge); a foot of
+                // only a few buttons keeps them on one line, and only a long list of answers wraps.
                 .child(
                     div()
-                        .flex_shrink_0()
+                        .flex_shrink(1.0)
+                        .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .items_center()
                         .gap(px(6.0 * s))
@@ -1275,9 +1321,9 @@ impl NativeChatView {
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .when(few_buttons, |side| side.flex_shrink_0())
+                        .when(!few_buttons, |side| side.min_w_0().flex_wrap())
                         .flex()
-                        .flex_wrap()
                         .justify_end()
                         .items_center()
                         .gap(px(6.0 * s))
@@ -1392,6 +1438,36 @@ impl NativeChatView {
             .into_any_element()
     }
 
+    /// The opened Details of a Done status card (its foot's Details icon opens it).
+    pub(super) fn status_details_box(
+        &self,
+        key: &str,
+        details: &str,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        div()
+            .w_full()
+            .min_w_0()
+            .px(px(10.0 * s))
+            .py(px(8.0 * s))
+            .rounded(px(8.0 * s))
+            .bg(p.foreground.opacity(0.04))
+            .border_1()
+            .border_color(p.foreground.opacity(0.08))
+            .child(self.ask_markdown(
+                &format!("status-details:{key}"),
+                details,
+                p.muted,
+                12.5,
+                18.0,
+                p,
+                cx,
+            ))
+            .into_any_element()
+    }
+
     /// Collapsed Details disclosure holding PR links, commit hashes, work IDs, and internal
     /// `--note` bookkeeping on a Done status card (Q1089 `action-plus-details`).
     pub(super) fn status_details_fold(
@@ -1493,14 +1569,17 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
-        let menu_rows: Vec<Value> = if action["page"] == true {
+        // A Live page adds Open in Side Panel before the core's `menu`; a web link has the
+        // core's Open in Default Browser alone.
+        let side_panel = if action["page"] == true {
             super::page_card::side_panel_row(&text(action, "url"))
-                .into_iter()
-                .chain(action["menu"].as_array().into_iter().flatten().cloned())
-                .collect()
         } else {
-            Vec::new()
+            None
         };
+        let menu_rows: Vec<Value> = side_panel
+            .into_iter()
+            .chain(action["menu"].as_array().into_iter().flatten().cloned())
+            .collect();
         Some(
             div()
                 .id(gpui::SharedString::from(id.to_string()))

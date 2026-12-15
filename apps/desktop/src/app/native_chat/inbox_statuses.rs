@@ -79,6 +79,41 @@ fn statuses_kind(id: &str) -> StatusesKind {
     }
 }
 
+/// A status row's mark and colour, shared by its Inbox row and its opened card so the two always
+/// match: a to-do style status the to-do's checkbox (a suggestion the bulb), a page the file, in
+/// Finished's green when the row sits under Finished, else gray.
+///
+/// CDXC:Coordinators 2026-12-15 DECISION:
+/// User, of an opened Finished card whose mark was gray: "should be green like the inbox item so
+/// i can associate it's the same one". The row and the card take their mark from here.
+pub(super) fn status_row_mark(
+    row: &Value,
+    in_finished: bool,
+    p: &ChatAppearance,
+) -> (&'static str, gpui::Hsla) {
+    let icon = if row["note"] == true {
+        if text(row, "noteKind") == "suggestion" {
+            SUGGESTION_ICON
+        } else {
+            NOTE_ICON
+        }
+    } else {
+        STATUS_ICON
+    };
+    // User: "color icons under finished with green pls": Finished's rows take its count's green.
+    let color = if in_finished {
+        super::work_cards::status_look("finished", p).1
+    } else {
+        p.card_muted
+    };
+    (icon, color)
+}
+
+/// Whether a status row sits under Finished (gx-chat-core `inbox_statuses::kind_of`).
+pub(super) fn status_row_in_finished(row: &Value) -> bool {
+    !(row["note"] == true && text(row, "noteKind") == "suggestion")
+}
+
 impl NativeChatView {
     /// Statuses split by kind (Suggestions and Finished; the user's W243 and W261 decisions in
     /// gx-chat-core `inbox_statuses::KINDS`), each its own section; a core from before the split
@@ -378,26 +413,14 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
-            .child(
+            .child({
+                let (icon, color) = status_row_mark(row, green_icon, p);
                 svg()
-                    .path(if note {
-                        if text(row, "noteKind") == "suggestion" {
-                            SUGGESTION_ICON
-                        } else {
-                            NOTE_ICON
-                        }
-                    } else {
-                        STATUS_ICON
-                    })
+                    .path(icon)
                     .flex_shrink_0()
                     .size(px(13.0 * s))
-                    // User: "color icons under finished with green pls": Finished's rows take its count's green.
-                    .text_color(if green_icon {
-                        super::work_cards::status_look("finished", p).1
-                    } else {
-                        p.card_muted
-                    }),
-            )
+                    .text_color(color)
+            })
             .child(
                 div()
                     .id(gpui::SharedString::from(format!("dock-status-title:{key}")))
