@@ -207,7 +207,9 @@ pub(crate) fn provider(project: &Value, session: &Value) -> Option<Provider> {
 /// CDXC:Coordinators 2026-11-22 DECISION: like `switch-account`, a manual-only account is refused
 /// unless `user_named` says the user named it (`start-thread --account <n> --user-named`, the
 /// create's `accountUserNamed`), so a coordinator can't start threads on the user's manual-only
-/// account on its own (cli.rs `resolve_ready_account`).
+/// account on its own (cli.rs `resolve_ready_account`). Since 2026-12-15 start-thread passes it
+/// for a coordinator's own Manual (rigid) account (CDXC:AgentProviders 2026-12-15 in
+/// ghostex_cli/coordinator/thread_account.rs `coordinator_rigid`).
 pub(crate) fn requested_account(
     db: &Connection,
     agent_id: &str,
@@ -781,7 +783,7 @@ pub(crate) fn validate_identity(
 /// CDXC:AgentProviders 2026-09-19 DECISION:
 /// User: "I literally didn't touch the default in the session or in settings" and the session still did not switch accounts at a limit. A session follows the provider's continuation defaults from Settings > Accounts as they are now, unless it has its own Customize settings. This supersedes the 2026-09-05 copy saved at launch (`accountPolicyDefault`), which forks, restored sessions, CLIs adopted from a terminal, and agent re-detection never received or lost, leaving them off while Settings said on.
 /// The Continue automatically rule `session` follows: its own override, else the provider's. A
-/// session on an account set to Only when I pick it waits at a limit instead of moving
+/// session on an account set to Manual (rigid) waits at a limit instead of moving
 /// (`SavedAccount::keeps_its_sessions`, CDXC:AgentProviders 2026-12-15 in model.rs).
 pub(crate) fn effective_policy(registry: &Registry, provider: Provider, session: &Value) -> Policy {
     let mut policy: Policy = session

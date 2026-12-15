@@ -33,8 +33,9 @@ pub const MAX_SKILLS_BYTES: u64 = 8 * 1024 * 1024;
 
 // --- Accounts ---------------------------------------------------------------------------------
 
-/// The Use this account rule a saved account (`SavedAccount` as JSON) syncs: `automatic` or
-/// `manual` (Only when I pick it). Turned off (`userDisabled`) is this computer's own and never
+/// The Use this account rule a saved account (`SavedAccount` as JSON) syncs: `automatic`,
+/// `manual` (Manual (flexible)) or `rigid` (Manual (rigid), CDXC:AgentProviders 2026-12-15 on
+/// server accounts/model.rs `keeps_its_sessions`). Turned off (`userDisabled`) is this computer's own and never
 /// syncs. A rule a refusal set here gives way to the one the user had (`disabled.wasEligible`).
 ///
 /// CDXC:SettingsSync 2026-12-15 DECISION:
@@ -47,7 +48,13 @@ fn account_pick(saved: &Value) -> Option<&'static str> {
             let refused_here = saved.get("disabled").is_some_and(|value| !value.is_null());
             (!refused_here).then(|| saved.get("eligible").and_then(Value::as_bool) == Some(true))
         })?;
-    Some(if eligible { "automatic" } else { "manual" })
+    Some(if eligible {
+        "automatic"
+    } else if saved.get("rigid").and_then(Value::as_bool) == Some(true) {
+        "rigid"
+    } else {
+        "manual"
+    })
 }
 
 /// The rule a synced entry asks for: its `pick`, else an older computer's `use` unless that is
@@ -57,7 +64,7 @@ fn entry_pick(value: &Value) -> Option<&str> {
         "" => text(value, "use"),
         pick => pick,
     };
-    matches!(pick, "automatic" | "manual").then_some(pick)
+    matches!(pick, "automatic" | "manual" | "rigid").then_some(pick)
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -153,6 +160,17 @@ pub fn apply_synced_account(
     let refused_here = account
         .get("disabled")
         .is_some_and(|value| !value.is_null());
+    match rule {
+        Some("rigid") => {
+            account.insert("rigid".to_string(), json!(true));
+        }
+        // An older Ghostex knows no rigid and calls it manual: that keeps it.
+        Some("manual") if text(value, "pick").is_empty() => {}
+        Some(_) => {
+            account.remove("rigid");
+        }
+        None => {}
+    }
     let mut set = |key: &str, next: Value| {
         account.insert(key.to_string(), next);
     };
@@ -512,7 +530,7 @@ mod tests {
         assert_eq!(accounts[0]["eligible"], false);
         // Once the refusal clears it takes the rule picked meanwhile.
         assert_eq!(accounts[0]["disabled"]["wasEligible"], true);
-        // Nor does that refusal turn the account to Only when I pick it elsewhere.
+        // Nor does that refusal turn the account to Manual elsewhere.
         assert_eq!(
             account_sync_value(&refused, None, Some(&value))["pick"],
             "automatic"

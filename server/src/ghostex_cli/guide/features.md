@@ -4432,10 +4432,14 @@ offers **Add another** and **Done**. Every task
 (adding an account, a sign-in, an account's details) takes the whole page, with
 **Back to accounts** above it. **Manage** on an account opens its details: its
 usage bars and reset times, **Edit name & badge**, **Use this account** (Automatically: Ghostex may start sessions on
-it and move sessions to it at a limit; Only when I pick it: automatic switching
-skips it, and a chat on it stays on it: at a limit it waits for the reset, and
-when its login stops working the chat says so instead of moving; Paused) and
-Show usage in the sidebar. **Edit name & badge** opens
+it and move sessions to it at a limit; Manual (flexible): Ghostex never picks it
+by itself, but a chat on it moves to an Automatically account at a limit or when
+its login stops working; Manual (rigid): Ghostex never picks it by itself either,
+and a chat on it stays on it: at a limit it waits for the reset and says so, and
+when its login stops working the chat shows a card instead of moving. A
+coordinator on a Manual (rigid) account starts its workers of the same agent on
+that account, unless it names another account; workers on a different agent pick
+as usual. Paused) and Show usage in the sidebar. **Edit name & badge** opens
 both fields under the header with the name selected. The session badge shows
 up to two letters or numbers on session icons. Choose **Done** to close the
 fields. To change the order, open **Advanced**, choose another login for the
@@ -4479,7 +4483,7 @@ A sleeping or restored chat moves to another account when it wakes
 (your account for new sessions when it works, otherwise an account set to
 Automatically with the most room) and carries on the same conversation; with no
 account to move to, the wake says the account is turned off. Set it back to
-Automatically or Only when I pick it to resume with its previous sidebar setting. This is separate from
+Automatically or Manual to resume with its previous sidebar setting. This is separate from
 "Subscription access disabled", which Ghostex sets on its own when Claude
 refuses an account.
 Reconnect is one click: your browser opens on the provider's sign-in page with
@@ -4839,15 +4843,16 @@ it the next time it is used) is not a login problem: the account stays usable,
 its row says so without a Reconnect button, and a usage reading from the last
 ten minutes still counts for automatic switching.
 A newly added account starts set to Use this account Automatically; set it to
-Only when I pick it in Settings > Accounts to keep that account out of automatic
-switching.
+Manual (flexible) or Manual (rigid) in Settings > Accounts to keep that account
+out of automatic switching.
 When Claude says "Your organization has disabled Claude subscription access",
 or "Claude Code can't use your Claude subscription" (a payment past due or a plan
 that ended), that account cannot be used right now: Ghostex never retries on it
-but sets it to Only when I pick it (the account shows "Subscription access
+but takes it out of automatic switching (the account shows "Subscription access
 disabled" with the reason), and the next message you send to a session on it
 first moves the session to the best account set to Automatically, resuming the
-same conversation. When the rules say Switch accounts or Wait for reset, Ghostex
+same conversation; a chat on a Manual (rigid) account stays on it and its card
+says why. When the rules say Switch accounts or Wait for reset, Ghostex
 moves the session by itself and continues the message that failed. With no other
 account to move to, the chat shows one card asking you to renew the plan or add
 another account. Set it back to Automatically, reconnect the account, or pick it

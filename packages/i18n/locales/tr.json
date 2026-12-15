@@ -6112,5 +6112,10 @@
  "Zoom In": "Yakınlaştır",
  "Zoom Out": "Uzaklaştır",
  "Zoom in": "Yakınlaştır",
- "Zoom out": "Uzaklaştır"
+ "Zoom out": "Uzaklaştır",
+ "Manual (flexible)": "Manuel (esnek)",
+ "Only used when you choose it. At a limit, its chats move to an Automatically account.": "Yalnızca siz seçtiğinizde kullanılır. Sınıra ulaşınca sohbetleri Otomatik bir hesaba geçer.",
+ "Only used when you choose it. Its chats never move to another account, and a coordinator's workers use it too.": "Yalnızca siz seçtiğinizde kullanılır. Sohbetleri asla başka bir hesaba geçmez ve bir koordinatörün çalışanları da onu kullanır.",
+ "Only used when you pick it, and its chats stay on it.": "Yalnızca siz seçtiğinizde kullanılır ve sohbetleri onda kalır.",
+ "Manual (rigid)": "Manuel (sabit)"
 }

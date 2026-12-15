@@ -562,7 +562,7 @@ pub(crate) fn recover(
         })
     };
     let pname = provider_name(provider);
-    // An account set to Only when I pick it keeps its sessions (`SavedAccount::keeps_its_sessions`).
+    // An account set to Manual (rigid) keeps its sessions (`SavedAccount::keeps_its_sessions`).
     if registry
         .accounts
         .iter()
@@ -574,7 +574,7 @@ pub(crate) fn recover(
             repo,
             &session,
             attention(&format!(
-                "{pname} is signed out on this account. It is set to Only when I pick it, so this chat stays on it. Sign in again on the card or switch this chat to another account."
+                "{pname} is signed out on this account. It is set to Manual (rigid), so this chat stays on it. Sign in again on the card or switch this chat to another account."
             )),
         )?;
         return Ok(true);

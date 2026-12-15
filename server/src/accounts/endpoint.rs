@@ -47,6 +47,17 @@ pub(crate) fn account_id(account: &DiscoveredAccount) -> String {
 ///
 /// CDXC:AgentProviders 2026-11-03 DECISION:
 /// User: "when i add an acconut in ghostex make it appear in sidebar enabled by default". A new account starts with `show_in_titlebar: true`, so its usage shows in the sidebar's account strip at once; accounts already saved keep the choice they have, including one the user hid.
+/// Manual (rigid) or Manual (flexible) from a Settings save's `rigid`, which only a Manual account
+/// keeps. A client from before 2026-12-15 sends none: an account it sets to Automatically stops
+/// being rigid, and one it leaves Manual keeps what it was.
+fn set_rigid(account: &mut SavedAccount, params: &Map<String, Value>) {
+    if account.eligible {
+        account.rigid = false;
+    } else if let Some(rigid) = params.get("rigid").and_then(Value::as_bool) {
+        account.rigid = rigid;
+    }
+}
+
 pub(crate) fn new_saved_account(found: &DiscoveredAccount) -> SavedAccount {
     SavedAccount {
         id: account_id(found),
@@ -61,6 +72,7 @@ pub(crate) fn new_saved_account(found: &DiscoveredAccount) -> SavedAccount {
         shared_history: true,
         disabled: None,
         user_disabled: false,
+        rigid: false,
         login_expired_at: None,
         login_confirmed_at: None,
         synced: None,
@@ -316,6 +328,7 @@ pub(super) fn dispatch_checked(
                 if eligible {
                     account.disabled = None;
                 }
+                set_rigid(account, params);
             }
             store::write(&db, &registry)?;
             meters_changed(state);
@@ -516,8 +529,8 @@ pub(super) fn dispatch_checked(
                 // Signed in here again: its warning speaks again when it next signs out.
                 saved.sign_in_ignored = false;
                 // Signing in again is the user saying the login works now.
-                if saved.disabled.take().is_some() {
-                    saved.eligible = true;
+                if let Some(disabled) = saved.disabled.take() {
+                    saved.eligible = disabled.was_eligible.unwrap_or(true);
                 }
             }
             if !reconnecting {
@@ -607,6 +620,7 @@ pub(super) fn dispatch_checked(
             if eligible {
                 account.disabled = None;
             }
+            set_rigid(account, params);
             store::write(&db, &registry)?;
             // Sessions carry only the name and color; an indicator or switching edit leaves them alone.
             let sessions = if renamed {
@@ -925,8 +939,9 @@ pub(super) fn dispatch_checked(
                         .iter_mut()
                         .find(|a| a.id == chosen && a.disabled.is_some())
                     {
-                        account.disabled = None;
-                        account.eligible = true;
+                        if let Some(disabled) = account.disabled.take() {
+                            account.eligible = disabled.was_eligible.unwrap_or(true);
+                        }
                         store::write(&db, &registry)?;
                     }
                     let selected = get_session(&repository, params)?;

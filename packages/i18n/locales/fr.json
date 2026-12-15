@@ -6013,5 +6013,10 @@
  "Zoom In": "Zoom avant",
  "Zoom Out": "Zoom arrière",
  "Zoom in": "Zoom avant",
- "Zoom out": "Zoom arrière"
+ "Zoom out": "Zoom arrière",
+ "Manual (flexible)": "Manuel (souple)",
+ "Only used when you choose it. At a limit, its chats move to an Automatically account.": "Utilisé seulement quand vous le choisissez. À une limite, ses discussions passent sur un compte Automatique.",
+ "Only used when you choose it. Its chats never move to another account, and a coordinator's workers use it too.": "Utilisé seulement quand vous le choisissez. Ses discussions ne passent jamais sur un autre compte, et les agents d'un coordinateur l'utilisent aussi.",
+ "Only used when you pick it, and its chats stay on it.": "Utilisé seulement quand vous le choisissez, et ses discussions y restent.",
+ "Manual (rigid)": "Manuel (fixe)"
 }
