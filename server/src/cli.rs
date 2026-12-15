@@ -220,7 +220,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 25] = [
+const ENDPOINT_CAPABILITIES: [&str; 26] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -292,6 +292,9 @@ const ENDPOINT_CAPABILITIES: [&str; 25] = [
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
     "remoteScreenSwitch",
+    // The `noProjectChatsFolder` setting (CDXC:Projects 2026-12-15 in no_project/project.rs): the
+    // phone shows No project chats start in only for a computer that starts those chats there.
+    "noProjectChatsFolder",
 ];
 
 /// `gxserver endpoint` (`ghostex server endpoint`): the running daemon's local port and bearer token
@@ -1388,6 +1391,8 @@ mod tests {
                 Value::from("shareLinks"),
                 Value::from("browserLinks"),
                 Value::from("remoteScreen"),
+                Value::from("remoteScreenSwitch"),
+                Value::from("noProjectChatsFolder"),
                 #[cfg(unix)]
                 Value::from("terminalPause"),
             ]

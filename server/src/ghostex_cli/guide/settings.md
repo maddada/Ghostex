@@ -931,6 +931,9 @@ How to use this file:
 ### New projects
 
 - **Default projects folder** `defaultProjectsFolder` (text, default (empty)): Folder that holds your projects, like ~/dev. Add Project opens here, and its New project makes new projects here. Left blank, Add Project suggests the folder that holds the selected project (else ~/dev) and saves the folder your first new project is made in.
+### No project
+
+- **No project chats start in** `noProjectChatsFolder` (text, default (empty)): Folder new No project chats start in, so the files they make stay together, like ~/Scratch. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.
 ### Files
 
 - **Docs folders** `docsFolders` (Settings UI row without a settings key; use `ghostex settings open`): Comma-separated project-relative folders to scan recursively in the Files view.

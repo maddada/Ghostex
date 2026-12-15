@@ -167,20 +167,62 @@ fn is_home_create(
             })
 }
 
-/// A create in No project without a folder of its own starts in the home folder. Set on the create
-/// itself (not only on the stored row) so the launch plan's secret-folder guard sees ~
-/// (agents/launch_plan.rs reads the create's `cwd` before the project's folder).
+/// The setting that names the folder No project chats start in (Settings > Projects > No project).
+pub(crate) const NO_PROJECT_CHATS_FOLDER_SETTING: &str = "noProjectChatsFolder";
+
+/// A create in No project without a folder of its own starts in the folder Settings names, else
+/// the home folder. Set on the create itself (not only on the stored row) so the launch plan's
+/// secret-folder guard sees ~ (agents/launch_plan.rs reads the create's `cwd` before the project's
+/// folder).
+///
+/// CDXC:Projects 2026-12-15 DECISION:
+/// GitHub #1610: a "No project chats start in" folder (`noProjectChatsFolder`, Settings > Projects on the desktop and Settings > Chat on the phone), so files a one-off chat writes land together in a folder the user picks instead of the home folder. Blank keeps the home folder. Applies to new chats only; a chat already started keeps its folder. A missing folder is made; when it can't be made the chat starts in the home folder and the log says why.
 pub(crate) fn place_home_cwd(project: &Value, params: &mut Map<String, Value>) {
     let has_cwd = params
         .get("cwd")
         .and_then(Value::as_str)
         .is_some_and(|cwd| !cwd.trim().is_empty());
     if !has_cwd && is_no_project_project(project) {
+        let configured = crate::shared_settings_file::read_shared_settings(
+            &crate::paths::get_gxserver_paths(None),
+        )
+        .and_then(|settings| {
+            settings
+                .get(NO_PROJECT_CHATS_FOLDER_SETTING)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        let folder = chats_folder(configured.as_deref());
         params.insert(
             "cwd".to_string(),
-            json!(crate::resume_lookup::home_dir()
-                .to_string_lossy()
-                .to_string()),
+            json!(folder.to_string_lossy().to_string()),
         );
+    }
+}
+
+/// The folder a new No project chat starts in for the setting's value: the home folder while it
+/// is blank, else the folder it names (`~` is the home folder), made when it is missing.
+fn chats_folder(configured: Option<&str>) -> PathBuf {
+    let home = crate::resume_lookup::home_dir();
+    let configured = configured.map(str::trim).unwrap_or_default();
+    if configured.is_empty() {
+        return home;
+    }
+    let folder = crate::resume_lookup::expand_home(configured);
+    if !folder.is_absolute() {
+        eprintln!(
+            "Ghostex started a No project chat in the home folder: the No project chats folder \"{configured}\" is not a full path."
+        );
+        return home;
+    }
+    match std::fs::create_dir_all(&folder) {
+        Ok(()) => folder,
+        Err(error) => {
+            eprintln!(
+                "Ghostex started a No project chat in the home folder: could not make the No project chats folder {}: {error}",
+                folder.display()
+            );
+            home
+        }
     }
 }

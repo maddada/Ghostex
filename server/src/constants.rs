@@ -134,6 +134,8 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     // so the CLI may retry a write while gxserver is busy (CDXC:Cli 2026-12-08 in
     // server/server/request_once.rs). Must equal `request_once::REQUEST_ONCE_CAPABILITY`.
     "requestOnce",
+    // The `noProjectChatsFolder` setting (CDXC:Projects 2026-12-15 in no_project/project.rs).
+    "noProjectChatsFolder",
 ];
 
 pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
