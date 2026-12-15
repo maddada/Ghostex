@@ -1289,7 +1289,7 @@ impl NativeChatView {
                 // only a few buttons keeps them on one line, and only a long list of answers wraps.
                 .child(
                     div()
-                        .flex_shrink()
+                        .flex_shrink(1.0)
                         .min_w_0()
                         .overflow_hidden()
                         .flex()
