@@ -236,7 +236,7 @@ fn notes(state: &ChatState) -> Vec<Value> {
 }
 
 /// A status card's one footer link (`statusAction`): a pull request, issue, commit or other web
-/// link opens in the default browser; a Live page (`…/visual/<id>`) opens where Settings > Chat >
+/// link opens in Ghostex's browser (the default browser on right-click); a Live page (`…/visual/<id>`) opens where Settings > Chat >
 /// Open Live pages in says (the popup by default; the phone's own page viewer), with
 /// `page: true` and a `menu` the renderers show on right-click (desktop, which adds its own Open
 /// in Side Panel first) or long press (phone).
@@ -248,11 +248,20 @@ fn status_action(label: &str, url: &str) -> Value {
         .split(['?', '#'])
         .next()
         .is_some_and(|path| path.contains("/visual/"));
+    // CDXC:Coordinators 2026-12-15 DECISION:
+    // User, of a Done card's "Open what was posted" that opened the system browser: "it should've
+    // opened in embedded unless i right click and select open external". A web link opens in
+    // Ghostex's browser as a chat link does; the system browser is only the right-click item.
     if !page {
         return json!({
             "label": label,
             "url": url,
-            "command": { "type": "openMarkdownLink", "href": url, "external": true },
+            "command": { "type": "openMarkdownLink", "href": url, "external": false },
+            "menu": [{
+                "label": "Open in Default Browser",
+                "iconPath": "titlebar/external-link.svg",
+                "command": { "type": "openMarkdownLink", "href": url, "external": true },
+            }],
         });
     }
     json!({

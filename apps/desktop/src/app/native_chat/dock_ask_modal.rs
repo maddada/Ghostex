@@ -1518,14 +1518,17 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
-        let menu_rows: Vec<Value> = if action["page"] == true {
+        // A Live page adds Open in Side Panel before the core's `menu`; a web link has the
+        // core's Open in Default Browser alone.
+        let side_panel = if action["page"] == true {
             super::page_card::side_panel_row(&text(action, "url"))
-                .into_iter()
-                .chain(action["menu"].as_array().into_iter().flatten().cloned())
-                .collect()
         } else {
-            Vec::new()
+            None
         };
+        let menu_rows: Vec<Value> = side_panel
+            .into_iter()
+            .chain(action["menu"].as_array().into_iter().flatten().cloned())
+            .collect();
         Some(
             div()
                 .id(gpui::SharedString::from(id.to_string()))
