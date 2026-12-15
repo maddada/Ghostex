@@ -46,6 +46,12 @@ pub(super) struct MenuHostCache {
     /// A forced storage refresh arrived while a read was already in flight, so one fresh read
     /// runs immediately after the in-flight read completes.
     pending_storage_read: bool,
+    /// Local `write_agent_choices` background tasks still in flight. While non-zero, reads from
+    /// disk may still see the pre-write pick and must not replace the already-noted choice.
+    pending_agent_choice_writes: usize,
+    /// A forced storage refresh ran while a local `write_agent_choices` was still in flight, so
+    /// one fresh read runs once the last local write lands to pick up changes from other windows.
+    pending_read_after_writes: bool,
     /// The first read has landed. Until then an install reads storage itself, once, so the first
     /// list shows the real agent picks instead of defaults for a second.
     seeded: bool,
@@ -77,6 +83,7 @@ impl MenuHostCache {
         keep_awake: Result<Option<i64>, &'static str>,
         choices: Result<AgentChoices, &'static str>,
         noted: u64,
+        write_in_flight: bool,
     ) {
         self.seeded = true;
         if let Ok(keep_awake) = keep_awake
@@ -86,8 +93,11 @@ impl MenuHostCache {
             self.generation += 1;
         }
         // The agent picks and the "Remember the picked agent" setting, so a header's logo follows
-        // a pick made in another window or a change of the setting.
-        if noted == self.noted
+        // a pick made in another window or a change of the setting. Never let a read that
+        // overlapped a pending local write restore the pre-write pick from disk.
+        if !write_in_flight
+            && self.pending_agent_choice_writes == 0
+            && noted == self.noted
             && let Ok(choices) = choices
             && self.agent_choices != choices
         {
@@ -118,7 +128,7 @@ impl GhostexGpuiApp {
         if !cache.seeded {
             let (keep_awake, choices) = read_menu_host_storage();
             let noted = cache.noted;
-            cache.apply_storage(keep_awake, choices, noted);
+            cache.apply_storage(keep_awake, choices, noted, false);
         }
         if cache
             .read_at
@@ -166,6 +176,10 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        let write_in_flight = cache.pending_agent_choice_writes > 0;
+        if force && write_in_flight {
+            cache.pending_read_after_writes = true;
+        }
         cache.reading = true;
         cache.pending_storage_read = false;
         cache.storage_read_at = Some(Instant::now());
@@ -179,7 +193,7 @@ impl GhostexGpuiApp {
                 let cache = &mut this.gx_store.menu_host;
                 cache.reading = false;
                 let rerun = std::mem::take(&mut cache.pending_storage_read);
-                cache.apply_storage(keep_awake, choices, noted);
+                cache.apply_storage(keep_awake, choices, noted, write_in_flight);
                 let generation = cache.generation;
                 if this.gx_store_sidebar_list_ready()
                     && this.gx_store.sidebar_list.installed_menu_host_generation()
@@ -193,6 +207,25 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// Marks that a local `write_agent_choices` background write has been scheduled, so reads
+    /// overlapping it cannot restore the pre-write pick from disk.
+    pub(super) fn gx_store_begin_agent_choices_write(&mut self) {
+        self.gx_store.menu_host.pending_agent_choice_writes += 1;
+    }
+
+    /// Completes a local `write_agent_choices` background write, invalidates any read that started
+    /// before the write landed, and runs a deferred forced refresh once no local writes remain.
+    pub(super) fn gx_store_finish_agent_choices_write(&mut self, cx: &mut gpui::Context<Self>) {
+        let cache = &mut self.gx_store.menu_host;
+        cache.pending_agent_choice_writes = cache.pending_agent_choice_writes.saturating_sub(1);
+        cache.noted += 1;
+        let rerun = cache.pending_agent_choice_writes == 0
+            && std::mem::take(&mut cache.pending_read_after_writes);
+        if rerun && self.gx_store_sidebar_list_ready() {
+            self.gx_store_refresh_menu_host_storage(true, cx);
+        }
     }
 
     /// The agent picks (last anywhere, per project, per Space) as the menus read them: re-read at

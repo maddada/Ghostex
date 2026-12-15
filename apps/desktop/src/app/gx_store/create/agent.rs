@@ -140,6 +140,8 @@ impl GhostexGpuiApp {
         let mut choices = super::super::read_agent_choices();
         choices.remember(agent_id, &place);
         self.note_primary_agent_launcher(agent_id, &choices);
+        #[cfg(not(ghostex_web))]
+        self.gx_store_begin_agent_choices_write();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             background
@@ -147,10 +149,14 @@ impl GhostexGpuiApp {
                 .await;
             // The launcher key is one of the menu host's two values; a launch is the write that
             // command names, so the next install re-reads it.
-            let _ = this.update(cx, |this, _| {
+            let _ = this.update(cx, |this, cx| {
                 this.gx_store_note_menu_host_write(
                     &json!({ "type": "projectAction", "action": "agent" }),
                 );
+                #[cfg(not(ghostex_web))]
+                this.gx_store_finish_agent_choices_write(cx);
+                #[cfg(ghostex_web)]
+                let _ = cx;
             });
         })
         .detach();
