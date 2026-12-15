@@ -54,8 +54,42 @@ pub(super) enum Choice {
         why: String,
         rule: Option<&'static str>,
     },
+    /// Start on the coordinator's own account (`number`): it is set to Manual (rigid).
+    Coordinator { number: String, why: String },
     /// Nothing to say: the agent has no saved accounts to choose from.
     Nothing,
+}
+
+/// The coordinator's own account, when its session (`reply`, `/api/agentAccounts` `session`) runs
+/// the thread's agent (`provider`) on an account set to Manual (rigid) that can start a session:
+/// the thread starts there instead of on the account with the most room.
+///
+/// CDXC:AgentProviders 2026-12-15 DECISION:
+/// User (W477): "when it's set on a coordinator then all sub agents of that coordinator use that acc by default (unless another is specified or another agent is used that doesn't have tht account like coordinator is claue with sp for example and i say use gemini worker then it's fine to use any gemini worker agent in that case)". So `--account` still wins, a thread on another agent picks as before, and a rigid account that is turned off, refused or signed out is not passed on (the thread could not start there). One out of usage is: the thread waits for its reset, as a rigid account's sessions do. Supersedes, for this case, the 2026-11-22 rule that a coordinator never starts threads on a manual account by itself (accounts/launch.rs `requested_account`).
+pub(super) fn coordinator_rigid(provider: &str, label: &str, reply: &Value) -> Option<Choice> {
+    let session = &reply["session"];
+    if session["provider"].as_str() != Some(provider) {
+        return None;
+    }
+    let id = session["accountId"].as_str()?;
+    let row = reply["accounts"]
+        .as_array()?
+        .iter()
+        .find(|row| row["id"].as_str() == Some(id))?;
+    if row["rigid"] != true
+        || row["userDisabled"] == true
+        || !row["disabledReason"].is_null()
+        || row["status"] == "loginRequired"
+    {
+        return None;
+    }
+    let number = row["selector"].as_str().filter(|n| !n.is_empty())?;
+    Some(Choice::Coordinator {
+        number: number.to_string(),
+        why: format!(
+            "the coordinator runs on {label} #{number}, set to Manual (rigid), so its threads of the same agent start there"
+        ),
+    })
 }
 
 /// One candidate account as the pick weighs it.
@@ -427,6 +461,9 @@ pub(super) fn receipt(choice: &Choice, cap: Option<f64>) -> Option<Value> {
             (json!({ "picked": format!("#{number}"), "why": why }), rule)
         }
         Choice::Left { why, rule } => (json!({ "picked": null, "why": why }), rule),
+        Choice::Coordinator { number, why } => {
+            (json!({ "picked": format!("#{number}"), "why": why }), &None)
+        }
         Choice::Nothing => return None,
     };
     // The user's Account for new sessions rule the choice followed, in Settings' words.

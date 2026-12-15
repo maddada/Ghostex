@@ -759,8 +759,10 @@ impl AccountsTab {
             Some("Paused")
         } else if account.eligible() {
             Some("Automatic")
+        } else if account.rigid() {
+            Some("Manual (rigid)")
         } else {
-            Some("Manual")
+            Some("Manual (flexible)")
         };
         let email = account.email();
         let subtitle = {
@@ -1012,6 +1014,8 @@ impl AccountsTab {
                     "{} Chats already open keep their accounts.",
                     if account.user_disabled() {
                         "Paused."
+                    } else if account.rigid() {
+                        "Only used when you pick it, and its chats stay on it."
                     } else if !account.eligible() {
                         "Only used when you pick it."
                     } else if account.show_in_titlebar() {

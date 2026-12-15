@@ -203,6 +203,12 @@ impl Account {
         self.raw["eligible"].as_bool() == Some(true)
     }
 
+    /// Manual (rigid): chats on it never move to another account (server/src/accounts/model.rs
+    /// `keeps_its_sessions`).
+    pub(crate) fn rigid(&self) -> bool {
+        !self.eligible() && self.raw["rigid"].as_bool() == Some(true)
+    }
+
     /// Why gxserver took this login out of automatic switching (server/src/accounts/disabled.rs).
     pub(crate) fn disabled_reason(&self) -> Option<String> {
         self.raw

@@ -272,7 +272,9 @@ THREADS
   needs signing in or is turned off is refused, with the accounts that would work. A
   manual-only account also needs --user-named, only when the user named it. A
   CLIProxyAPI hub's name or host (or `hub` when there is one) starts it On the hub.
-  Without --account, a Claude or Codex thread starts on that agent's usable account
+  Without --account, a thread of the same agent as a coordinator running on a Manual
+  (rigid) account starts on that account (the receipt says so).
+  Otherwise, without --account, a Claude or Codex thread starts on that agent's usable account
   (signed in, automatic, not at a limit) with the most room left: the fuller of
   its 5h and weekly windows decides, then the weekly one. That is when the
   user's Account for new sessions rule (Settings > Accounts) is Auto, Most

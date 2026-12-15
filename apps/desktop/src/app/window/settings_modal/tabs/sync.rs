@@ -600,7 +600,7 @@ fn describe(prefix: &str) -> &'static str {
             "Your own skills in ~/.agents/skills and the Ghostex skills you installed. Skills over 512 KB stay on each computer."
         }
         "accounts" => {
-            "Your Claude and Codex account list: names, numbers, Automatically or Only when I pick it, and the sidebar pins. Turning an account off and logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login."
+            "Your Claude and Codex account list: names, numbers, Automatically or Manual, and the sidebar pins. Turning an account off and logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login."
         }
         "sounds" => {
             "Completion and copy sounds, attention notifications and the finished-work border."

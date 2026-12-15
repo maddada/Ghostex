@@ -674,7 +674,7 @@ fn differs_from_shared(
                 choice != shared.low || (choice == "switch" && other(&note) != other(shared))
             }
         },
-        // Only Settings > Accounts' "Only when I pick it" enforces these, so a list is kept.
+        // Only Settings > Accounts' Manual modes enforce these, so a list is kept.
         "accounts threads never use" => !note.never_use.is_empty(),
         "computers threads may run on" => {
             let sorted = |list: &Option<Vec<String>>| {

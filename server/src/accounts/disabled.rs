@@ -35,12 +35,12 @@ impl Refusal {
         }
     }
 
-    /// The card shown on a session whose account is set to Only when I pick it: it stays on the
+    /// The card shown on a session whose account is set to Manual (rigid): it stays on the
     /// account (`SavedAccount::keeps_its_sessions`).
     fn stays_put(self) -> &'static str {
         match self {
-            Self::Organization => "This account's organization disabled Claude subscription access. It is set to Only when I pick it, so this chat stays on it. Switch this chat's account to continue.",
-            Self::Plan => "This account's Claude plan can't be used (a payment is past due or the plan ended). It is set to Only when I pick it, so this chat stays on it. Renew the plan or switch this chat's account.",
+            Self::Organization => "This account's organization disabled Claude subscription access. It is set to Manual (rigid), so this chat stays on it. Switch this chat's account to continue.",
+            Self::Plan => "This account's Claude plan can't be used (a payment is past due or the plan ended). It is set to Manual (rigid), so this chat stays on it. Renew the plan or switch this chat's account.",
         }
     }
 
@@ -319,7 +319,7 @@ fn log(state: &AppState, level: LogLevel, event: &str, details: Value) {
     });
 }
 
-/// The session's account `current` is set to Only when I pick it, so it is never replaced.
+/// The session's account `current` is set to Manual (rigid), so it is never replaced.
 fn keeps_its_sessions(registry: &Registry, current: Option<&str>) -> bool {
     current
         .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
