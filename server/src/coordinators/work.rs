@@ -26,6 +26,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
@@ -1169,6 +1170,8 @@ pub struct WorkContext<'a> {
     deliveries: ProjectDeliveries,
     /// Current clock used for due-date checks and 24h unanswered question escalation.
     now: DateTime<Utc>,
+    /// gxserver state directory used to inspect stored Live pages (title, answered/retired status).
+    gxserver_state_dir: Option<PathBuf>,
 }
 
 impl<'a> WorkContext<'a> {
@@ -1184,6 +1187,7 @@ impl<'a> WorkContext<'a> {
             published_tags: HashMap::new(),
             deliveries: ProjectDeliveries::new(),
             now: Utc::now(),
+            gxserver_state_dir: None,
         }
     }
 
@@ -1200,8 +1204,18 @@ impl<'a> WorkContext<'a> {
             self.published_tags =
                 crate::session_chat_open_questions::cached_published_page_tags(&key.0, &key.1);
             self.deliveries = project_deliveries(&key.0);
+            self.gxserver_state_dir = Some(crate::paths::get_gxserver_paths(None).root_dir);
         }
         self
+    }
+
+    fn root_dir(&self) -> Option<&Path> {
+        self.gxserver_state_dir.as_deref()
+    }
+
+    fn open_question_live_page_tag(&self, item: &WorkItem) -> Option<String> {
+        let dir = self.gxserver_state_dir.as_deref()?;
+        open_question_live_page_tag_on_item(dir, item, None)
     }
 
     /// When the event a wait names happened after the wait was set: its name and time.
@@ -2022,6 +2036,16 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
         if said_done(item) || finished_before_asks(item) {
             return ("finished", nobody());
         }
+        // CDXC:Coordinators 2026-12-15 FIX:
+        // Legacy ask-less `needs` items (e.g. W464/W470 set via `--status needs-you` while a
+        // worker's question Live page was already open in Inbox > Pings) wait quietly on the
+        // Live page instead of rendering a second Done/Reply Ping card on desktop, web, or
+        // 11.2.1+ phones.
+        if !item.asks.iter().any(WorkAsk::is_open)
+            && context.open_question_live_page_tag(item).is_some()
+        {
+            return ("waiting", you());
+        }
         return ("needs", you());
     }
     ("later", nobody())
@@ -2264,7 +2288,18 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         },
         "asks": item.asks.iter().map(ask_value).collect::<Vec<_>>(),
         "waits": if status != "dropped" && (status == "waiting" || item.status == "waiting") {
-            item.waits.iter().map(|wait| context.wait(wait)).collect::<Vec<_>>()
+            let mut waits: Vec<Value> = item.waits.iter().map(|wait| context.wait(wait)).collect();
+            if waits.is_empty() && status == "waiting" {
+                if let Some(tag) = context.open_question_live_page_tag(item) {
+                    waits.push(json!({
+                        "on": tag,
+                        "kind": "ask",
+                        "label": "your answer",
+                        "open": true,
+                    }));
+                }
+            }
+            waits
         } else {
             Vec::new()
         },
@@ -2367,12 +2402,18 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         out["askedBefore"] = json!(item.asked_before);
     }
     // All links (multi-link `linksJson` plus legacy single `link`): each a PR with checks, an
-    // issue, a ticket, or a file.
+    // issue, a ticket, a Live page titled from its record, or a file. On open items, omit
+    // already-answered or retired Live pages so multi-round tasks do not stack old page chips.
     let link_urls = super::work_requests::normalized_links(item);
     if !link_urls.is_empty() {
+        let hide_settled_pages = !matches!(status, "finished" | "dropped");
+        let root_dir = context.root_dir();
         let mut rendered_links = Vec::with_capacity(link_urls.len());
         let mut first_pr: Option<Value> = None;
         for url in &link_urls {
+            if hide_settled_pages && root_dir.is_some_and(|dir| is_settled_visual_link(dir, url)) {
+                continue;
+            }
             super::board::note_item_github_link(url);
             if let Some(pr) = super::board::item_pr(url) {
                 rendered_links.push(json!({
@@ -2386,10 +2427,12 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
                     first_pr = Some(pr);
                 }
             } else {
-                rendered_links.push(super::board::item_link(url));
+                rendered_links.push(super::board::item_link_in(url, root_dir));
             }
         }
-        out["links"] = json!(rendered_links);
+        if !rendered_links.is_empty() {
+            out["links"] = json!(rendered_links);
+        }
         if let Some(pr) = first_pr {
             out["pr"] = pr;
         }
@@ -3294,16 +3337,126 @@ pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkIt
 /// while idle, reported by `turn_problems`, `item list --check` and automatic `<ghostex-system>`
 /// notes) and `work["pendingPastePages"]` (published in the current working turn, shown in
 /// `ghostex coordinator status`). Older clients ignore these optional keys.
+/// True when `url` points at a `/visual/<id>` Live page that is already retired or answered.
+pub(crate) fn is_settled_visual_link(gxserver_state_dir: &Path, url: &str) -> bool {
+    crate::visual_pages::page_id_of(url).is_some_and(|id| {
+        crate::visual_pages::is_page_retired(gxserver_state_dir, &id)
+            || crate::visual_pages::page_answered(gxserver_state_dir, &id)
+    })
+}
+
+/// Active unanswered, non-retired question Live pages owned by a coordinator (from
+/// `session_chat_resources`), keyed by lowercase page ID and by originating worker thread.
+pub(crate) struct OpenQuestionLivePages {
+    pub(crate) page_tags: HashMap<String, String>,
+    pub(crate) thread_tags: HashMap<(String, String), String>,
+}
+
+/// Reads active unanswered, non-retired question Live pages for `key` from
+/// `session_chat_resources`.
+pub(crate) fn open_question_live_pages_for_coordinator(
+    gxserver_state_dir: &Path,
+    db: &Connection,
+    key: &SessionKey,
+) -> OpenQuestionLivePages {
+    let entries = crate::session_chat_resources::read_entries(db, &key.0, &key.1);
+    let mut page_tags: HashMap<String, String> = HashMap::new();
+    let mut thread_tags: HashMap<(String, String), String> = HashMap::new();
+    for entry in entries {
+        if entry.kind != "page"
+            || entry.status != "waiting"
+            || entry.awaits_seen
+            || entry.tags.is_empty()
+            || entry.id.trim().is_empty()
+        {
+            continue;
+        }
+        if crate::visual_pages::is_page_retired(gxserver_state_dir, &entry.id)
+            || crate::visual_pages::page_answered(gxserver_state_dir, &entry.id)
+        {
+            continue;
+        }
+        let Some(first_tag) = entry.tags.iter().find_map(|tag| question_tag(tag)) else {
+            continue;
+        };
+        page_tags.insert(entry.id.trim().to_ascii_lowercase(), first_tag.clone());
+        for thread_ref in [entry.from_thread.as_ref(), entry.thread.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let pid = thread_ref.project_id.trim();
+            let sid = thread_ref.session_id.trim();
+            if !pid.is_empty() && !sid.is_empty() {
+                thread_tags.insert((pid.to_string(), sid.to_string()), first_tag.clone());
+            }
+        }
+    }
+    OpenQuestionLivePages {
+        page_tags,
+        thread_tags,
+    }
+}
+
+/// Returns the first open `Q<n>` tag of an unanswered, non-retired question Live page linked on
+/// `item` (checked newest-first directly against stored page files, plus `coord_pages` when
+/// supplied) or published by one of `item`'s attached threads.
+pub(crate) fn open_question_live_page_tag_on_item(
+    gxserver_state_dir: &Path,
+    item: &WorkItem,
+    coord_pages: Option<&OpenQuestionLivePages>,
+) -> Option<String> {
+    let links = super::work_requests::normalized_links(item);
+    for url in links.iter().rev() {
+        let Some(page_id) = crate::visual_pages::page_id_of(url) else {
+            continue;
+        };
+        if crate::visual_pages::is_page_retired(gxserver_state_dir, &page_id)
+            || crate::visual_pages::page_answered(gxserver_state_dir, &page_id)
+        {
+            continue;
+        }
+        let lower = page_id.to_ascii_lowercase();
+        if let Some(tag) = coord_pages.and_then(|cp| cp.page_tags.get(&lower)) {
+            return Some(tag.clone());
+        }
+        let tags = crate::visual_pages::stored_page_tags(gxserver_state_dir, &page_id);
+        if let Some(tag) = tags.iter().find_map(|t| question_tag(t)) {
+            return Some(tag);
+        }
+    }
+    if let Some(cp) = coord_pages {
+        for thread in &item.threads {
+            if thread.server_id.is_empty() {
+                if let Some(tag) = cp
+                    .thread_tags
+                    .get(&(thread.project_id.clone(), thread.session_id.clone()))
+                {
+                    return Some(tag.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Attaches `url` (a Live page `/visual/<id>` address published directly by `worker`) to
 /// `worker`'s active open work item on `coordinator`, replacing any older `/visual/<old_id>` link
-/// listed in `replaced_ids` so `Done:` cards and work-item detail always carry the current Live
-/// page link without stale superseded URLs (CDXC:Coordinators 2026-12-09, W151 Q1059).
+/// listed in `replaced_ids` and pruning already-answered or retired Live pages so `Done:` cards
+/// and work-item detail never pile up superseded page URLs (CDXC:Coordinators 2026-12-09 W151
+/// Q1059; 2026-12-15 W464 fix). When the published page asks questions (`!awaits_seen` and
+/// non-empty `question_tags`), automatically moves an open `moving` (or ask-less `needs`) item to
+/// `waiting` on the page's first question tag so Active Pipeline never falsely wakes the
+/// coordinator and no duplicate Ping card is created.
+#[allow(clippy::too_many_arguments)]
 pub fn attach_page_link_to_thread_item(
+    gxserver_state_dir: &Path,
     db: &Connection,
     coordinator: &SessionKey,
     worker: &SessionKey,
     url: &str,
     replaced_ids: &[String],
+    question_tags: &[String],
+    awaits_seen: bool,
 ) -> bool {
     let url = url.trim();
     if url.is_empty() {
@@ -3354,7 +3507,11 @@ pub fn attach_page_link_to_thread_item(
     };
     let mut links: Vec<String> = super::work_requests::normalized_links(item)
         .into_iter()
-        .filter(|existing| !matches_replaced(existing))
+        .filter(|existing| {
+            existing.eq_ignore_ascii_case(url)
+                || (!matches_replaced(existing)
+                    && !is_settled_visual_link(gxserver_state_dir, existing))
+        })
         .collect();
     if !links
         .iter()
@@ -3363,12 +3520,77 @@ pub fn attach_page_link_to_thread_item(
         links.push(url.to_string());
     }
     let first_link = links.first().cloned().unwrap_or_default();
-    if item.links == links && item.link == first_link {
-        return false;
-    }
+    let links_changed = item.links != links || item.link != first_link;
     item.link = first_link;
     item.links = links;
-    item.updated_at = now_iso();
+
+    let now = now_iso();
+    let mut wait_changed = false;
+    let first_question_tag = (!awaits_seen)
+        .then(|| question_tags.iter().find_map(|tag| question_tag(tag)))
+        .flatten();
+    if let Some(tag) = first_question_tag {
+        let should_auto_wait = item.status == "moving"
+            || (item.status == "needs" && !item.asks.iter().any(WorkAsk::is_open));
+        if should_auto_wait {
+            item.status = "waiting".to_string();
+            item.reason.clear();
+            item.waits.retain(|w| !w.every.is_empty());
+            if !item.waits.iter().any(|w| w.on.eq_ignore_ascii_case(&tag)) {
+                item.waits.push(WorkWait {
+                    on: tag,
+                    until: String::new(),
+                    since: now.clone(),
+                    every: String::new(),
+                });
+            }
+            item.record("wait", "Waiting on your answer", &now);
+            wait_changed = true;
+        } else if item.status == "waiting" {
+            let published_tags = crate::session_chat_open_questions::cached_published_page_tags(
+                &coordinator.0,
+                &coordinator.1,
+            );
+            let chat_tags = crate::session_chat_open_questions::asked_question_tags(
+                &coordinator.0,
+                &coordinator.1,
+            );
+            let before_len = item.waits.len();
+            item.waits.retain(|w| {
+                if !w.every.is_empty() {
+                    return true;
+                }
+                let Some(existing_tag) = question_tag(&w.on) else {
+                    return true;
+                };
+                if existing_tag.eq_ignore_ascii_case(&tag) {
+                    return true;
+                }
+                published_tags.get(&existing_tag) != Some(&true)
+                    && chat_tags.get(&existing_tag) != Some(&true)
+            });
+            let added = if !item.waits.iter().any(|w| w.on.eq_ignore_ascii_case(&tag)) {
+                item.waits.push(WorkWait {
+                    on: tag,
+                    until: String::new(),
+                    since: now.clone(),
+                    every: String::new(),
+                });
+                true
+            } else {
+                false
+            };
+            if added || item.waits.len() != before_len {
+                item.record("wait", "Waiting on your answer", &now);
+                wait_changed = true;
+            }
+        }
+    }
+
+    if !links_changed && !wait_changed {
+        return false;
+    }
+    item.updated_at = now;
     write_work_item(db, coordinator, item).is_ok()
 }
 
@@ -3460,43 +3682,11 @@ pub fn recent_live_pages_summary(
 /// the user (`Q1096 fix-check-false-positives`). Older clients ignore the additive field.
 fn mark_items_with_open_live_pages(
     work: &mut Value,
-    gxserver_state_dir: &std::path::Path,
+    gxserver_state_dir: &Path,
     db: &Connection,
     key: &SessionKey,
 ) {
-    let entries = crate::session_chat_resources::read_entries(db, &key.0, &key.1);
-    let mut open_page_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut open_page_threads: std::collections::HashSet<(String, String)> =
-        std::collections::HashSet::new();
-    for entry in entries {
-        if entry.kind != "page"
-            || entry.status != "waiting"
-            || entry.awaits_seen
-            || entry.tags.is_empty()
-            || entry.id.trim().is_empty()
-        {
-            continue;
-        }
-        if crate::visual_pages::is_page_retired(gxserver_state_dir, &entry.id)
-            || crate::visual_pages::page_answered(gxserver_state_dir, &entry.id)
-        {
-            continue;
-        }
-        open_page_ids.insert(entry.id.trim().to_ascii_lowercase());
-        for thread_ref in [entry.from_thread.as_ref(), entry.thread.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            let pid = thread_ref.project_id.trim();
-            let sid = thread_ref.session_id.trim();
-            if !pid.is_empty() && !sid.is_empty() {
-                open_page_threads.insert((pid.to_string(), sid.to_string()));
-            }
-        }
-    }
-    if open_page_ids.is_empty() && open_page_threads.is_empty() {
-        return;
-    }
+    let open = open_question_live_pages_for_coordinator(gxserver_state_dir, db, key);
     let Some(items) = work.get_mut("items").and_then(Value::as_array_mut) else {
         return;
     };
@@ -3511,16 +3701,16 @@ fn mark_items_with_open_live_pages(
             .filter_map(|link| link.get("url").and_then(Value::as_str))
             .chain(row.get("link").and_then(Value::as_str))
             .any(|url| {
-                let lower = url
-                    .trim()
-                    .split(['?', '#'])
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches('/')
-                    .to_ascii_lowercase();
-                lower
-                    .rsplit_once("/visual/")
-                    .is_some_and(|(_, id)| open_page_ids.contains(id))
+                let Some(id) = crate::visual_pages::page_id_of(url) else {
+                    return false;
+                };
+                if crate::visual_pages::is_page_retired(gxserver_state_dir, &id)
+                    || crate::visual_pages::page_answered(gxserver_state_dir, &id)
+                {
+                    return false;
+                }
+                open.page_tags.contains_key(&id.to_ascii_lowercase())
+                    || !crate::visual_pages::stored_page_tags(gxserver_state_dir, &id).is_empty()
             });
         let thread_matches = !link_matches
             && row["threads"].as_array().into_iter().flatten().any(|t| {
@@ -3534,7 +3724,9 @@ fn mark_items_with_open_live_pages(
                     .unwrap_or_default();
                 !pid.is_empty()
                     && !sid.is_empty()
-                    && open_page_threads.contains(&(pid.to_string(), sid.to_string()))
+                    && open
+                        .thread_tags
+                        .contains_key(&(pid.to_string(), sid.to_string()))
             });
         if link_matches || thread_matches {
             row["openLivePage"] = json!(true);
@@ -4224,7 +4416,7 @@ pub fn handle_work_request(
             item.now = line;
             item.status = "moving".to_string();
         }
-        apply_edit(&mut item, params, &now)?;
+        apply_edit(&mut item, params, &now, None)?;
         if params.get("reminder").and_then(Value::as_bool) == Some(true) {
             item.status = "later".to_string();
             item.reason = "reminder".to_string();
@@ -5212,7 +5404,18 @@ pub fn handle_work_request(
                     }
                 }
             }
-            apply_edit(&mut item, params, &now)?;
+            let open_live_page_tag = if param_text(params, "status")
+                .and_then(|word| parse_status(&word))
+                .is_some_and(|(s, _)| s == "needs")
+                && !item.asks.iter().any(WorkAsk::is_open)
+            {
+                let root = crate::paths::get_gxserver_paths(None).root_dir;
+                let coord_pages = open_question_live_pages_for_coordinator(&root, db, key);
+                open_question_live_page_tag_on_item(&root, &item, Some(&coord_pages))
+            } else {
+                None
+            };
+            apply_edit(&mut item, params, &now, open_live_page_tag.as_deref())?;
             if params.get("reminder").and_then(Value::as_bool) == Some(true) {
                 if item.status != "later" || item.reason != "reminder" {
                     item.status = "later".to_string();
@@ -5612,6 +5815,7 @@ fn apply_edit(
     item: &mut WorkItem,
     params: &Map<String, Value>,
     at: &str,
+    open_live_page_tag: Option<&str>,
 ) -> Result<(), DomainStateError> {
     if let Some(word) = param_text(params, "status") {
         let (status, reason) = parse_status(&word).ok_or_else(|| {
@@ -5623,6 +5827,31 @@ fn apply_edit(
         if status == "blocked" && !item.asks.iter().any(|ask| ask.is_open() && ask.holds) {
             return Err(bad(format!(
                 "{} is not Blocked: Blocked means the user must act before it can go on. Ask them with `item ask {} \"<question>\" --holds`; work that is only quiet or waiting stays In progress (a thread that stopped is yours to heal) or Waiting (`item wait`).",
+                item.reference(),
+                item.reference()
+            )));
+        }
+        // CDXC:Coordinators 2026-12-15 DECISION:
+        // User, on a bare W464 Needs you card showing six raw hex Live page IDs and a stale
+        // status line with only Done/Reply while the Live page was already open in Inbox > Pings:
+        // "this notice that i receieved on ghostex pm v2 is SO BAD please fix so users don't get
+        // this again". Never allow an agent to flip an item to `--status needs-you` without an
+        // open ask (matching `--status blocked`): point to `item wait --on Q<n>` when a Live page
+        // already holds the question, or `item ask` for a real question.
+        if status == "needs"
+            && params.get("byUser").and_then(Value::as_bool) != Some(true)
+            && !item.asks.iter().any(WorkAsk::is_open)
+        {
+            if let Some(tag) = open_live_page_tag {
+                return Err(bad(format!(
+                    "{} already has an open Live page waiting on the user ({tag}). Wait on it with `ghostex coordinator item wait {} --on {tag}` instead of `--status needs-you` so the user does not get a second Inbox ping.",
+                    item.reference(),
+                    item.reference()
+                )));
+            }
+            return Err(bad(format!(
+                "{} cannot be set to Needs you without an open ask: a bare Needs you item puts an unactionable Done/Reply card in the user's Inbox. Ask a real question with `ghostex coordinator item ask {} \"<question>\" --detail \"...\" --answer ...`, or wait on an open Live page with `ghostex coordinator item wait {} --on Q<n>`.",
+                item.reference(),
                 item.reference(),
                 item.reference()
             )));

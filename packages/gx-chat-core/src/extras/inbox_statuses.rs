@@ -243,7 +243,7 @@ fn notes(state: &ChatState) -> Vec<Value> {
 ///
 /// CDXC:Coordinators 2026-12-12 DECISION:
 /// User, of a Done card's "Open Live page": "clicking this should please open is as pop up and i should be able to right click on this button to open it in the sidepanel and the default browser". Supersedes the card always sending its link to the default browser.
-fn status_action(label: &str, url: &str) -> Value {
+pub(super) fn status_action(label: &str, url: &str) -> Value {
     let page = url
         .split(['?', '#'])
         .next()
