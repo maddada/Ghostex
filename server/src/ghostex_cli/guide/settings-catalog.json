@@ -15530,6 +15530,18 @@
       "agentWritable": true
     },
     {
+      "key": "noProjectChatsFolder",
+      "title": "No project chats start in",
+      "subtitle": "Folder new No project chats start in, so the files they make stay together, like ~/Scratch. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "noProject",
+      "sectionTitle": "No project",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
       "key": "docsFolders",
       "title": "Docs folders",
       "subtitle": "Comma-separated project-relative folders to scan recursively in the Files view.",

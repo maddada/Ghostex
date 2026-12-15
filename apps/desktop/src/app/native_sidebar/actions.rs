@@ -39,6 +39,10 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "openAutopilotSettings" {
             #[cfg(not(ghostex_web))]
             self.open_gpui_settings_tab("autopilot", Some(window), cx);
+        } else if action.command["type"] == "openNoProjectSettings" {
+            // No project's Configure row (gx-core sidebar_menu/project.rs).
+            #[cfg(not(ghostex_web))]
+            self.open_gpui_settings_no_project(cx);
         } else if action.command["type"] == "openNotifications" {
             // The sidebar menu carries Notifications only while the bell is out of the row, so the
             // dropdown hangs from the menu button instead of the bell's last painted spot. The

@@ -6541,10 +6541,15 @@ drawn with its computer icon, this computer first.
 **No project** is one more project in your list, sorted, moved and hidden like
 the others, that holds every chat that doesn't belong to a project. Its chats
 work in your home folder (`~`), with your secret folders kept out of reach as
-for every agent Ghostex starts there (Settings > Agents > Home folder). It is
+for every agent Ghostex starts there (Settings > Agents > Home folder). To keep
+the files these chats make together, set **No project chats start in** under
+Settings > Projects > Global settings (on the phone, Settings > Chat, for each
+computer): new No project chats then start in that folder (made if it's
+missing), and chats you already started keep theirs. Blank means the home
+folder. It is
 made by Ghostex in its own empty folder, so it has no Git, branches or
 worktrees. It is always in the list, even with no chats; its header's menu is
-New Chat and Hide (on the phone, New Chat). Terminals and coordinators started in your home folder go there too.
+New Chat, Configure and Hide (on the phone, New Chat and Configure); Configure opens No project chats start in. Terminals and coordinators started in your home folder go there too.
 When you update, the chats, terminals and coordinators that were under Main Hub
 move into it once, with their history (a session that is running then moves at
 a later start, once it is idle; a coordinator is never moved during a turn).
@@ -6570,7 +6575,9 @@ chat in No project, `ghostex create-session --no-project` a terminal there,
 `ghostex agents create <agent> --no-project` and `ghostex coordinator
 start-thread --no-project` an agent or a coordinator's thread there, and
 `ghostex move-session-to-project <session> --to <project id, name or folder>`
-moves a chat out of No project.
+moves a chat out of No project. `ghostex settings set noProjectChatsFolder
+~/Scratch` sets the folder new No project chats start in (`""` puts back the
+home folder).
 
 ## Permissions (how agents ask before acting)
 
