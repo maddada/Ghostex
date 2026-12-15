@@ -753,18 +753,21 @@ pub(super) async fn route_sessions_http(
                     };
                     if !slim {
                         return Ok(SnapshotHttpResponse::Shared {
-                            snapshot: cached.snapshot(icon_refs),
+                            snapshot: if icon_refs {
+                                cached.http_icon_refs_snapshot()
+                            } else {
+                                cached.snapshot(false)
+                            },
                         });
                     }
-                    // For `slim: true` (CLI inventory style), start from `cached.snapshot(icon_refs)`
-                    // so `iconRefs: true` does not clone inline base64 icons or re-hash them, then
-                    // drop `iconsByRef` (CLI fetches icons by ref separately) plus `groups`/`tooltip`/`subtitle`.
-                    let mut snapshot = (*cached.snapshot(icon_refs)).clone();
-                    if icon_refs {
-                        if let Some(object) = snapshot.as_object_mut() {
-                            object.remove("iconsByRef");
-                        }
-                    }
+                    // For `slim: true` (CLI inventory style), start from `http_icon_refs_snapshot()`
+                    // when `iconRefs: true` so we never clone inline base64 icons or build/drop
+                    // `iconsByRef`, then drop `groups`/`tooltip`/`subtitle`.
+                    let snapshot = if icon_refs {
+                        (*cached.http_icon_refs_snapshot()).clone()
+                    } else {
+                        (*cached.snapshot(false)).clone()
+                    };
                     let mut result = json!({ "snapshot": snapshot });
                     slim_payloads::slim_presentation_snapshot(&mut result, true, false);
                     return Ok(SnapshotHttpResponse::Owned(result));

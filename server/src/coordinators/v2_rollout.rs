@@ -20,6 +20,7 @@
 //! older gxserver ignores it and a coordinator without one is on its generation's first release).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -220,6 +221,12 @@ pub(super) fn read_store(db: &Connection) -> RolloutStore {
     .unwrap_or_default()
 }
 
+static ROLLOUT_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn rollout_write_generation() -> u64 {
+    ROLLOUT_WRITE_GEN.load(Ordering::Acquire)
+}
+
 pub(super) fn write_store(db: &Connection, store: &RolloutStore) -> Result<(), DomainStateError> {
     let payload = serde_json::to_string(store).map_err(|error| DomainStateError {
         code: "internalError",
@@ -234,6 +241,7 @@ pub(super) fn write_store(db: &Connection, store: &RolloutStore) -> Result<(), D
         params![ROLLOUT_METADATA_KEY, payload, now_iso()],
     )
     .map_err(sql_error)?;
+    ROLLOUT_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
     Ok(())
 }
 
@@ -319,6 +327,16 @@ pub fn is_coordinator_v2(db: &Connection, key: &SessionKey) -> bool {
     coordinator_version(db, key) == CoordinatorVersion::V2
 }
 
+/// All coordinator keys currently stamped `"v2"`, read from `coordinatorV2Rollout` once.
+pub fn v2_coordinator_keys(db: &Connection) -> std::collections::HashSet<SessionKey> {
+    read_store(db)
+        .versions
+        .into_iter()
+        .filter(|(_, version)| version == "v2")
+        .filter_map(|(raw, _)| parse_map_key(&raw))
+        .collect()
+}
+
 /// Stamps a converted coordinator as `v2`, on the newest v2 release.
 pub fn mark_coordinator_v2(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
     stamp_coordinator(db, key, CoordinatorVersion::V2).map(|_| ())
@@ -340,6 +358,7 @@ pub fn stamp_coordinator(
         store.releases.insert(map_key(key), release.to_string());
         write_store(db, &store)
     })?;
+    ROLLOUT_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
     Ok(release)
 }
 
@@ -349,7 +368,14 @@ pub fn coordinator_release(db: &Connection, key: &SessionKey) -> Release {
     release_in(&read_store(db), key)
 }
 
-fn release_in(store: &RolloutStore, key: &SessionKey) -> Release {
+pub(super) fn version_in(store: &RolloutStore, key: &SessionKey) -> CoordinatorVersion {
+    match store.versions.get(&map_key(key)).map(String::as_str) {
+        Some("v2") => CoordinatorVersion::V2,
+        _ => CoordinatorVersion::V1,
+    }
+}
+
+pub(super) fn release_in(store: &RolloutStore, key: &SessionKey) -> Release {
     let key_str = map_key(key);
     let generation = match store.versions.get(&key_str).map(String::as_str) {
         Some("v2") => CoordinatorVersion::V2,
@@ -373,7 +399,9 @@ pub fn set_coordinator_release(
         let mut store = read_store(db);
         store.releases.insert(map_key(key), release.to_string());
         write_store(db, &store)
-    })
+    })?;
+    ROLLOUT_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+    Ok(())
 }
 
 /// Whether `key` is a v1 backup another coordinator was converted to v2 from.
@@ -541,44 +569,22 @@ pub fn coordinator_idle_state(
     }
 }
 
-/// Additive `v2Upgrade` summary attached to `coordinatorThreads` (`panel.rs`), read by desktop,
-/// GPUI web, and phone chat cores (`packages/gx-chat-core`).
-pub fn v2_upgrade_panel_value(
-    db: &Connection,
-    repository: &DomainRepository<'_>,
+fn build_v2_upgrade_panel_json(
+    store: &RolloutStore,
     key: &SessionKey,
+    version: CoordinatorVersion,
+    eligible: bool,
+    idle_info: CoordinatorIdleState,
 ) -> Value {
-    let store = read_store(db);
     let key_str = map_key(key);
-    let version = if store.versions.get(&key_str).map(String::as_str) == Some("v2") {
-        CoordinatorVersion::V2
-    } else {
-        CoordinatorVersion::V1
-    };
-    let chief = crate::chief::read_record(db).map(|record| record.key());
-    let regular = is_regular_open_coordinator(db, repository, key, chief.as_ref());
     let converted_to = store.converted_to.get(&key_str);
     let converted_from = store.converted_from.get(&key_str);
     let silenced = store.silenced.contains_key(&key_str);
     let queued_at = store.queued.get(&key_str).cloned();
-    let eligible = regular
-        && version == CoordinatorVersion::V1
-        && converted_to.is_none()
-        && upgrade_to_v2_offered();
-
-    let idle_info = if eligible {
-        coordinator_idle_state(db, repository, key)
-    } else {
-        CoordinatorIdleState {
-            idle: true,
-            busy_coordinator: false,
-            busy_threads: Vec::new(),
-        }
-    };
 
     let mut out = json!({
         "version": version.as_str(),
-        "release": release_in(&store, key).to_string(),
+        "release": release_in(store, key).to_string(),
         "eligible": eligible,
         "queued": queued_at.is_some() && eligible,
         "idle": idle_info.idle,
@@ -617,6 +623,127 @@ pub fn v2_upgrade_panel_value(
         });
     }
     out
+}
+
+/// Panel-rebuild variant of [`v2_upgrade_panel_value`] that reuses the already-loaded
+/// `RolloutStore`, `chief`, coordinator session, grouped threads, and per-tick session cache
+/// instead of re-reading SQLite per coordinator.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn v2_upgrade_panel_value_cached(
+    store: &RolloutStore,
+    chief: Option<&SessionKey>,
+    offered: bool,
+    key: &SessionKey,
+    coordinator_session: Option<&Value>,
+    local_threads: &[&Arc<super::records::ThreadRecord>],
+    remote_threads: &[&super::remote_threads::RemoteThreadRecord],
+    sessions: &mut super::session_cache::TickSessionCache<'_>,
+    now: &str,
+) -> Value {
+    let key_str = map_key(key);
+    let version = version_in(store, key);
+    let regular = chief != Some(key)
+        && coordinator_session.is_some_and(|session| {
+            effective_lifecycle_state(session) != "stopped"
+                && session.pointer("/runtimeSettings/gbot").is_none()
+        });
+    let eligible = regular
+        && version == CoordinatorVersion::V1
+        && !store.converted_to.contains_key(&key_str)
+        && offered;
+
+    let idle_info = if eligible {
+        let busy_coordinator =
+            coordinator_session.is_some_and(|session| coordinator_session_is_working(session, now));
+        let mut busy_threads = Vec::new();
+        for thread in local_threads {
+            if thread.is_resolved() {
+                continue;
+            }
+            let Some(session) = sessions.get(&thread.key()) else {
+                continue;
+            };
+            let state = classify_thread_session(
+                Some(&session),
+                ThreadProgress {
+                    resolved: false,
+                    has_run: thread.observed_working || thread.reported_at.is_some(),
+                },
+                now,
+                false,
+            );
+            if matches!(state, ThreadState::Working) {
+                busy_threads.push((
+                    thread.project_id.clone(),
+                    thread.session_id.clone(),
+                    session_title_of(&session),
+                ));
+            }
+        }
+        for thread in remote_threads {
+            if thread.resolved_at.is_some() {
+                continue;
+            }
+            if thread
+                .last_state
+                .as_deref()
+                .is_some_and(|state| state.trim().eq_ignore_ascii_case("working"))
+            {
+                let title = if thread.title.trim().is_empty() {
+                    thread.global_ref()
+                } else {
+                    let computer = crate::connected_computers::find(&thread.server_id)
+                        .map(|computer| computer.name)
+                        .unwrap_or_else(|| thread.server_id.clone());
+                    format!("{} (on {})", thread.title.trim(), computer)
+                };
+                busy_threads.push((thread.project_id.clone(), thread.session_id.clone(), title));
+            }
+        }
+        CoordinatorIdleState {
+            idle: !busy_coordinator && busy_threads.is_empty(),
+            busy_coordinator,
+            busy_threads,
+        }
+    } else {
+        CoordinatorIdleState {
+            idle: true,
+            busy_coordinator: false,
+            busy_threads: Vec::new(),
+        }
+    };
+
+    build_v2_upgrade_panel_json(store, key, version, eligible, idle_info)
+}
+
+/// Additive `v2Upgrade` summary attached to `coordinatorThreads` (`panel.rs`), read by desktop,
+/// GPUI web, and phone chat cores (`packages/gx-chat-core`).
+pub fn v2_upgrade_panel_value(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Value {
+    let store = read_store(db);
+    let key_str = map_key(key);
+    let version = version_in(&store, key);
+    let chief = crate::chief::read_record(db).map(|record| record.key());
+    let regular = is_regular_open_coordinator(db, repository, key, chief.as_ref());
+    let eligible = regular
+        && version == CoordinatorVersion::V1
+        && !store.converted_to.contains_key(&key_str)
+        && upgrade_to_v2_offered();
+
+    let idle_info = if eligible {
+        coordinator_idle_state(db, repository, key)
+    } else {
+        CoordinatorIdleState {
+            idle: true,
+            busy_coordinator: false,
+            busy_threads: Vec::new(),
+        }
+    };
+
+    build_v2_upgrade_panel_json(&store, key, version, eligible, idle_info)
 }
 
 pub fn queued_v2_upgrades(db: &Connection) -> Vec<SessionKey> {

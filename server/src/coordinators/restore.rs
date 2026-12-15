@@ -22,6 +22,7 @@ pub fn carry_coordinator_to_restored_session(
     if from == to {
         return Ok(());
     }
+    let _threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
     let transaction =
         Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(sql_error)?;
     let timestamp = now_iso();
@@ -94,5 +95,6 @@ pub fn carry_coordinator_to_restored_session(
             params![from.0, from.1, to.0, to.1, timestamp],
         )
         .map_err(sql_error)?;
-    transaction.commit().map_err(sql_error)
+    transaction.commit().map_err(sql_error)?;
+    Ok(())
 }

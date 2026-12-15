@@ -769,7 +769,7 @@ pub(crate) fn read_claude_background_tasks(
 
 pub(crate) fn read_claude_fleet(
     session: &Value,
-    screen: Option<&str>,
+    observation: crate::session_chat_fleet_progress::ScreenObservation<'_>,
 ) -> anyhow::Result<Option<SessionChatAgentFleet>> {
     if session.get("lifecycleState").and_then(Value::as_str) != Some("running") {
         return Ok(None);
@@ -913,7 +913,7 @@ pub(crate) fn read_claude_fleet(
             }
         })
         .collect::<Vec<_>>();
-    let agents = crate::session_chat_fleet_progress::reconcile(children, screen);
+    let agents = crate::session_chat_fleet_progress::reconcile(children, observation);
     Ok((!agents.is_empty()).then(|| SessionChatAgentFleet::new(agents)))
 }
 

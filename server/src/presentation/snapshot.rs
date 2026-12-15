@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -21,13 +22,13 @@ const MAX_CACHED_SNAPSHOT_DATABASES: usize = 4;
 type FileStamp = Option<(u128, u64)>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct DbFileStamp {
+pub(crate) struct DbFileStamp {
     db: FileStamp,
     wal: FileStamp,
 }
 
 impl DbFileStamp {
-    fn read(db_path: &str) -> Self {
+    pub(crate) fn read(db_path: &str) -> Self {
         let stamp = |path: &Path| -> FileStamp {
             let meta = std::fs::metadata(path).ok()?;
             let modified = meta
@@ -62,6 +63,7 @@ pub(crate) struct CachedPresentationSnapshot {
     snapshot: Arc<Value>,
     revision: i64,
     icon_refs_snapshot: OnceLock<Arc<Value>>,
+    icon_refs_http_snapshot: OnceLock<Arc<Value>>,
     ws_event_legacy: OnceLock<EventPayload>,
     ws_event_icon_refs: OnceLock<EventPayload>,
 }
@@ -76,6 +78,7 @@ impl CachedPresentationSnapshot {
             snapshot: Arc::new(snapshot),
             revision,
             icon_refs_snapshot: OnceLock::new(),
+            icon_refs_http_snapshot: OnceLock::new(),
             ws_event_legacy: OnceLock::new(),
             ws_event_icon_refs: OnceLock::new(),
         }
@@ -88,6 +91,17 @@ impl CachedPresentationSnapshot {
         Arc::clone(
             self.icon_refs_snapshot.get_or_init(|| {
                 Arc::new(crate::server::deduplicate_snapshot_icons(&self.snapshot))
+            }),
+        )
+    }
+
+    /// HTTP `/api/readPresentationSnapshot` view when `"iconRefs": true`: swaps
+    /// `discoveredIconDataUrl -> discoveredIconRef` and omits `iconsByRef` (only WS
+    /// `PresentationSnapshot` reads `iconsByRef`), served zero-clone for `!slim && iconRefs`.
+    pub(crate) fn http_icon_refs_snapshot(&self) -> Arc<Value> {
+        Arc::clone(
+            self.icon_refs_http_snapshot.get_or_init(|| {
+                Arc::new(crate::server::strip_snapshot_icons_to_refs(&self.snapshot))
             }),
         )
     }
@@ -726,6 +740,13 @@ pub fn build_presentation_session_delta(
     }))
 }
 
+static PRESENTATION_REVISION_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped on every `increment_presentation_revision` call.
+pub(crate) fn presentation_revision_write_generation() -> u64 {
+    PRESENTATION_REVISION_WRITE_GEN.load(Ordering::Acquire)
+}
+
 pub fn increment_presentation_revision(db: &Connection) -> Result<i64, DomainStateError> {
     /*
     Independent request connections must allocate distinct revisions. A single
@@ -755,6 +776,7 @@ pub fn increment_presentation_revision(db: &Connection) -> Result<i64, DomainSta
             code: "internalError",
             message: format!("SQLite presentation error: {error}"),
         })?;
+    PRESENTATION_REVISION_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
     invalidate_presentation_snapshot_cache(db);
     Ok(revision)
 }

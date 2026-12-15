@@ -332,6 +332,8 @@ impl CoordinatorCompactionTracker {
         state: &AppState,
         db: &rusqlite::Connection,
         repository: &DomainRepository<'_>,
+        coordinators: &[coordinators::CoordinatorKeyLifecycle],
+        sessions: &mut coordinators::TickSessionCache<'_>,
         transcript_gates: &mut HashMap<SessionKey, SessionChatTranscriptGate>,
         in_flight: &HashSet<SessionKey>,
         retry: &HashMap<SessionKey, FailureStreak>,
@@ -339,12 +341,9 @@ impl CoordinatorCompactionTracker {
         now: i64,
         now_iso: &str,
     ) -> Vec<CompactionStart> {
-        let Ok(coordinators) = coordinators::list_coordinators(db) else {
-            return Vec::new();
-        };
         let active_keys: HashSet<SessionKey> = coordinators
             .iter()
-            .map(coordinators::CoordinatorRecord::key)
+            .map(|coordinator| coordinator.key.clone())
             .collect();
         self.entries.retain(|key, _| active_keys.contains(key));
         sync_gate_pruned(&active_keys);
@@ -358,24 +357,28 @@ impl CoordinatorCompactionTracker {
         let mut starts = Vec::new();
 
         for record in coordinators {
-            let key = record.key();
-            let Some(session) = repository.get_session(&key.0, &key.1).ok().flatten() else {
-                self.release_without_compact(&key);
+            let key = &record.key;
+            if matches!(record.lifecycle_state.as_deref(), None | Some("stopped")) {
+                self.release_without_compact(key);
+                continue;
+            }
+            let Some(session) = sessions.get(key) else {
+                self.release_without_compact(key);
                 continue;
             };
             if effective_lifecycle_state(&session) != "running" {
-                self.release_without_compact(&key);
+                self.release_without_compact(key);
                 continue;
             }
 
             // Fast path when idle compaction is off: skip disk/statusline/transcript reads unless
             // an outside compaction is active or this coordinator is already tracked as compacting.
             let compacting_before_refresh = coordinator_is_compacting(&session);
-            let active_entry = self.entries.get(&key).is_some_and(|entry| {
+            let active_entry = self.entries.get(key).is_some_and(|entry| {
                 entry.holding || !matches!(entry.phase, CompactPhase::Idle { .. })
             });
             if !settings.idle_compaction && !compacting_before_refresh && !active_entry {
-                if let Some(entry) = self.entries.get_mut(&key) {
+                if let Some(entry) = self.entries.get_mut(key) {
                     if let CompactPhase::Idle {
                         ignore_external_until_cleared,
                         idle_since,
@@ -402,11 +405,8 @@ impl CoordinatorCompactionTracker {
                 );
             }
             let session = if matches!(entry.phase, CompactPhase::Compacting { .. }) {
-                repository
-                    .get_session(&key.0, &key.1)
-                    .ok()
-                    .flatten()
-                    .unwrap_or(session)
+                sessions.invalidate(key);
+                sessions.get(key).unwrap_or(session)
             } else {
                 session
             };
@@ -415,7 +415,7 @@ impl CoordinatorCompactionTracker {
 
             // Never hold while Idle (only Starting and Compacting hold reports).
             if entry.holding && matches!(entry.phase, CompactPhase::Idle { .. }) {
-                finish_release(&key, entry);
+                finish_release(key, entry);
             }
 
             match &mut entry.phase {
@@ -430,10 +430,10 @@ impl CoordinatorCompactionTracker {
                             failed_until: Some(now + compact_cooldown_ms()),
                             ignore_external_until_cleared: compacting_now,
                         };
-                        finish_release(&key, entry);
+                        finish_release(key, entry);
                     } else {
                         entry.holding = true;
-                        set_gate_holding(&key, true);
+                        set_gate_holding(key, true);
                     }
                 }
                 CompactPhase::Compacting {
@@ -463,13 +463,13 @@ impl CoordinatorCompactionTracker {
                             failed_until: Some(now + compact_cooldown_ms()),
                             ignore_external_until_cleared: compacting_now,
                         };
-                        finish_release(&key, entry);
-                        log_compact_finished(state, &key, before, tokens, queued_count, true);
+                        finish_release(key, entry);
+                        log_compact_finished(state, key, before, tokens, queued_count, true);
                         continue;
                     }
 
                     let idle_now =
-                        coordinator_is_idle(db, transcript_gates, &key, &session, now_iso);
+                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
                     let dropped = matches!(
                         (*before_tokens, tokens),
                         (Some(before), Some(after)) if after < before
@@ -478,7 +478,7 @@ impl CoordinatorCompactionTracker {
                         *saw_active = true;
                         *settled_idle_since = None;
                         entry.holding = true;
-                        set_gate_holding(&key, true);
+                        set_gate_holding(key, true);
                     } else {
                         let since = *settled_idle_since.get_or_insert(now);
                         let done = if *initiated_by_ghostex {
@@ -501,16 +501,16 @@ impl CoordinatorCompactionTracker {
                                 failed_until: None,
                                 ignore_external_until_cleared: false,
                             };
-                            finish_release(&key, entry);
+                            finish_release(key, entry);
                             if let Some(pinned) =
-                                coordinators::standing_rules::pinned_rules_block(db, &key)
+                                coordinators::standing_rules::pinned_rules_block(db, key)
                             {
-                                coordinators::record_coordinator_digest(db, &key, &pinned);
+                                coordinators::record_coordinator_digest(db, key, &pinned);
                             }
-                            log_compact_finished(state, &key, before, tokens, queued_count, false);
+                            log_compact_finished(state, key, before, tokens, queued_count, false);
                         } else {
                             entry.holding = true;
-                            set_gate_holding(&key, true);
+                            set_gate_holding(key, true);
                         }
                     }
                 }
@@ -539,7 +539,7 @@ impl CoordinatorCompactionTracker {
                                 settled_idle_since: None,
                             };
                             entry.holding = true;
-                            set_gate_holding(&key, true);
+                            set_gate_holding(key, true);
                         }
                         continue;
                     }
@@ -551,7 +551,7 @@ impl CoordinatorCompactionTracker {
                     }
 
                     let idle_now =
-                        coordinator_is_idle(db, transcript_gates, &key, &session, now_iso);
+                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
                     if !idle_now {
                         *idle_since = None;
                         *worked_since_compaction = true;
@@ -559,11 +559,11 @@ impl CoordinatorCompactionTracker {
                     }
 
                     // Cheap checks before reading context tokens from disk/statusline.
-                    let retry_waiting = retry.get(&key).is_some();
+                    let retry_waiting = retry.get(key).is_some();
                     let command = crate::carry_on_compaction::compact_command(&session);
                     if offline
                         || command.is_none()
-                        || in_flight.contains(&key)
+                        || in_flight.contains(key)
                         || retry_waiting
                         || failed_until.is_some_and(|until| now < until)
                         || crate::session_self_heal::daemon_lost(&key.0, &key.1)
@@ -607,9 +607,9 @@ impl CoordinatorCompactionTracker {
                             tokens: current_tokens,
                         };
                         entry.holding = true;
-                        set_gate_holding(&key, true);
+                        set_gate_holding(key, true);
                         starts.push(CompactionStart {
-                            coordinator: key,
+                            coordinator: key.clone(),
                             command,
                             tokens: current_tokens,
                             threshold: settings.min_tokens,

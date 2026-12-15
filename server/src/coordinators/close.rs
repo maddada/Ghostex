@@ -71,14 +71,18 @@ pub fn mark_thread_closed_with_coordinator(
     thread: &SessionKey,
 ) -> Result<(), DomainStateError> {
     let timestamp = now_iso();
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads SET closedWithCoordinatorAt = ?3, updatedAt = ?3
         WHERE projectId = ?1 AND sessionId = ?2
         "#,
-        params![thread.0, thread.1, timestamp],
-    )
-    .map_err(sql_error)?;
+            params![thread.0, thread.1, timestamp],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        super::records::note_coordinator_threads_written();
+    }
     Ok(())
 }
 
@@ -112,30 +116,38 @@ pub fn clear_threads_closed_with_coordinator_except(
     retain: &[SessionKey],
 ) -> Result<(), DomainStateError> {
     if retain.is_empty() {
-        db.execute(
-            r#"
+        let changed = db
+            .execute(
+                r#"
             UPDATE coordinator_threads SET closedWithCoordinatorAt = NULL
             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
               AND closedWithCoordinatorAt IS NOT NULL
             "#,
-            params![coordinator.0, coordinator.1],
-        )
-        .map_err(sql_error)?;
+                params![coordinator.0, coordinator.1],
+            )
+            .map_err(sql_error)?;
+        if changed > 0 {
+            super::records::note_coordinator_threads_written();
+        }
         return Ok(());
     }
     for thread in list_threads_for(db, &coordinator.0, &coordinator.1)? {
         if thread.closed_with_coordinator_at.is_none() || retain.contains(&thread.key()) {
             continue;
         }
-        db.execute(
-            r#"
+        let changed = db
+            .execute(
+                r#"
             UPDATE coordinator_threads SET closedWithCoordinatorAt = NULL
             WHERE projectId = ?1 AND sessionId = ?2
               AND closedWithCoordinatorAt IS NOT NULL
             "#,
-            params![thread.project_id, thread.session_id],
-        )
-        .map_err(sql_error)?;
+                params![thread.project_id, thread.session_id],
+            )
+            .map_err(sql_error)?;
+        if changed > 0 {
+            super::records::note_coordinator_threads_written();
+        }
     }
     Ok(())
 }

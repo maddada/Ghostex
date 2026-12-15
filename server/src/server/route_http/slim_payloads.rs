@@ -83,6 +83,57 @@ pub(super) fn slim_presentation_snapshot(response: &mut Value, slim: bool, icon_
     }
 }
 
+/// Builds a copy of a presentation snapshot with `discoveredIconDataUrl` replaced by
+/// `discoveredIconRef` (dropping empty or non-text values) and WITHOUT an `iconsByRef` map.
+///
+/// Used by HTTP `/api/readPresentationSnapshot` when `"iconRefs": true`: HTTP callers fetch icons
+/// separately by ref and never read `iconsByRef`, unlike WebSocket `subscribePresentation`
+/// (`deduplicate_snapshot_icons`). Copies every project field except `discoveredIconDataUrl` so
+/// inline base64 data URLs are neither cloned nor shipped on HTTP responses.
+pub(crate) fn strip_snapshot_icons_to_refs(snapshot: &Value) -> Value {
+    let Some(root) = snapshot.as_object() else {
+        return snapshot.clone();
+    };
+    let mut out = Map::with_capacity(root.len());
+    for (key, value) in root {
+        if key == "iconsByRef" {
+            continue;
+        }
+        if key == "projects" {
+            if let Some(projects) = value.as_array() {
+                let mut next_projects = Vec::with_capacity(projects.len());
+                for project in projects {
+                    if let Some(obj) = project.as_object() {
+                        let mut next_obj = Map::with_capacity(obj.len());
+                        let mut icon_ref: Option<String> = None;
+                        for (pk, pv) in obj {
+                            if pk == "discoveredIconDataUrl" {
+                                if let Some(data_url) = pv.as_str().filter(|t| !t.is_empty()) {
+                                    icon_ref =
+                                        Some(crate::project_icon::icon_content_ref(data_url));
+                                }
+                                continue;
+                            }
+                            next_obj.insert(pk.clone(), pv.clone());
+                        }
+                        if let Some(icon_ref) = icon_ref {
+                            next_obj
+                                .insert("discoveredIconRef".to_string(), Value::String(icon_ref));
+                        }
+                        next_projects.push(Value::Object(next_obj));
+                    } else {
+                        next_projects.push(project.clone());
+                    }
+                }
+                out.insert(key.clone(), Value::Array(next_projects));
+                continue;
+            }
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    Value::Object(out)
+}
+
 /// Builds a copy of a presentation snapshot with `discoveredIconDataUrl` deduplicated into a
 /// top-level `iconsByRef` map and replaced on each project by `discoveredIconRef`.
 ///
