@@ -28,6 +28,16 @@ use crate::state::{ChatContext, ChatState};
 /// `terminalNotice` is the folded value plus the decorations the card draws, added onto the
 /// original object so a field this build does not model still reaches the renderer.
 pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
+    document_with(state, context, into, &mut None);
+}
+
+/// [`document`], reusing `kept_async` for `asyncQuestions` while its inputs hold.
+pub fn document_with(
+    state: &ChatState,
+    context: &ChatContext,
+    into: &mut Document,
+    kept_async: &mut Option<async_controller::KeptAsyncQuestions>,
+) {
     let questions = &state.questions;
     let prompt = InteractivePrompt::parse(state.session.prompt.as_ref());
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
@@ -197,12 +207,14 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         .into_iter()
         .collect();
 
-    into.async_questions = async_controller::project(
+    into.async_questions = async_controller::project_kept(
         &questions.async_questions,
         &state.messages.composed,
+        state.messages.compose_generation,
         gates::async_questions_can_send(state, prompt.as_ref(), notice.as_ref()),
         gates::working(state),
         &state.session.retired_async_question_ids,
+        kept_async,
     );
 }
 

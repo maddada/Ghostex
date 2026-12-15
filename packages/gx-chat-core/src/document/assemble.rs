@@ -27,6 +27,7 @@ pub struct AssembleCache {
     board: Option<crate::extras::coordinator_board::KeptBoard>,
     dock: Option<crate::extras::work_cards::KeptDock>,
     question_list: Option<crate::questions::open_questions::KeptList>,
+    turns: Option<crate::extras::work_cards::KeptTurns>,
     work: Option<crate::extras::work_cards::KeptWork>,
     work_ask_tags: Option<(
         crate::questions::forms::CardTags,
@@ -35,6 +36,8 @@ pub struct AssembleCache {
     question_states: Option<crate::document::SharedValue>,
     model_menu: Option<crate::menus::picker::document::KeptModelMenu>,
     quiet: Option<crate::transcript::quiet_view::KeptQuiet>,
+    transcript: Option<crate::transcript::document::KeptTranscript>,
+    async_questions: Option<crate::questions::async_controller::KeptAsyncQuestions>,
 }
 
 /// [`assemble`], reusing what `cache` kept: the same document, built once per change of inputs.
@@ -45,8 +48,8 @@ pub fn assemble_with(
 ) -> Document {
     let mut document = Document::default();
     session::document(state, context, &mut document);
-    transcript::document(state, context, &mut document);
-    questions::document(state, context, &mut document);
+    transcript::document_with(state, context, &mut document, &mut cache.transcript);
+    questions::document_with(state, context, &mut document, &mut cache.async_questions);
     // A failed message carries its own card, so the notice that stood for it is not drawn too
     // (CDXC:SessionChat 2026-11-13 in composer/delivery_card.rs).
     let (delivery_cards, taken_over) = crate::composer::delivery_card::project(state);
@@ -57,9 +60,10 @@ pub fn assemble_with(
     document.delivery_cards = delivery_cards;
     document.question_forms = crate::questions::forms::project_kept(state, &mut cache.forms);
     // One walk of the chat for everything built from its turns (`work_cards::turns`).
-    let turns = crate::extras::work_cards::turns_for_work(state);
+    let turns = crate::extras::work_cards::turns_for_work_kept(state, &mut cache.turns);
+    let turns_slice = turns.as_deref().map_or(&[][..], Vec::as_slice);
     let (work_cards, open_asks) =
-        crate::extras::work_cards::project_kept(state, context, &mut cache.work, &turns);
+        crate::extras::work_cards::project_kept(state, context, &mut cache.work, turns_slice);
     document.open_questions = crate::questions::open_questions::project_with(
         state,
         context,
@@ -67,7 +71,8 @@ pub fn assemble_with(
         &open_asks,
     );
     document.work_cards = ghostex_gx_protocol::Tri::Value(work_cards);
-    let work_dock = crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, &turns);
+    let work_dock =
+        crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, turns_slice);
     document.work_dock = ghostex_gx_protocol::Tri::Value(work_dock.clone());
     document.work_asks_settled =
         ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::settled_asks(state, context));
@@ -81,7 +86,7 @@ pub fn assemble_with(
         state,
         context,
         &mut cache.board,
-        &turns,
+        turns_slice,
         Some(&work_dock),
     );
     extras::document_with_board(state, context, &mut document, board);
