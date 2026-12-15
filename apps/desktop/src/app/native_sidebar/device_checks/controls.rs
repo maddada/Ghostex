@@ -7,7 +7,7 @@ use crate::app::window::settings_modal::{
     DevicesPage, GpuiSettingsModalWindow, SettingsOpenRequest, model::SettingsTabId,
     palette::SettingsPalette, store::SettingsStore, tabs::remote::RemoteTab,
 };
-use gpui::Entity;
+use gpui::{AnimationExt as _, Entity};
 
 #[derive(Default)]
 pub(super) struct Controls {
@@ -149,7 +149,7 @@ impl GhostexGpuiApp {
         }
         let title = match section.as_deref() {
             _ if editing => "Edit computer",
-            _ if searching => "Matching controls",
+            _ if searching => "Search results",
             Some("remoteScreen") => "Remote screen",
             Some("currentMachine") => "This computer",
             Some("tailscale") => "Tailscale",
@@ -206,8 +206,29 @@ impl GhostexGpuiApp {
         let view = c.view.clone()?;
         // A shortcut's own name is already the selected tab. Only search,
         // editing and the full list need a word after Remote.
-        let crumb = (!TABS.iter().any(|(label, _)| *label == c.title)).then(|| c.title.clone());
-        let tab = c.tab;
+        let mut crumb = (!TABS.iter().any(|(label, _)| *label == c.title)).then(|| c.title.clone());
+        let mut tab = c.tab;
+        // CDXC:RemoteMachines 2026-12-15 DECISION:
+        // The user found "Matching controls" unclear and picked option A (Q1573): a search whose matches are all on one tab shows that tab selected with no extra words, and the matches flash once so the eye finds them; matches on several tabs read "Search results", each block under its tab's name (tabs/remote/mod.rs). Supersedes the "Matching controls" crumb.
+        let searched = c.store.as_ref().and_then(|store| {
+            crate::app::window::settings_modal::tabs::remote::search_tab_keys(store.read(cx))
+        });
+        let mut flash = None;
+        match searched.as_deref() {
+            Some([only]) => {
+                crumb = None;
+                tab = Some(*only);
+                let (flashed, count) = &mut self.native_sidebar.checks.search_flash;
+                if *flashed != Some(*only) {
+                    *flashed = Some(*only);
+                    *count += 1;
+                }
+                flash = Some(*count);
+            }
+            Some(_) => self.native_sidebar.checks.search_flash.0 = None,
+            None => self.native_sidebar.checks.search_flash.0 = None,
+        }
+        let ink = titlebar_active_text_color();
         let compact = window.viewport_size().width < px(1150.);
         Some(
             v_flex()
@@ -226,7 +247,23 @@ impl GhostexGpuiApp {
                         .w_full()
                         .rounded(px(12.))
                         .bg(card_fill())
-                        .child(view),
+                        .child(view)
+                        .children(flash.map(|count| {
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(px(12.))
+                                .border_2()
+                                .border_color(ink.opacity(0.7))
+                                .bg(ink.opacity(0.06))
+                                .with_animation(
+                                    gpui::ElementId::Name(
+                                        format!("devices-search-flash-{count}").into(),
+                                    ),
+                                    gpui::Animation::new(std::time::Duration::from_millis(1100)),
+                                    |flash, delta| flash.opacity(1.0 - delta),
+                                )
+                        })),
                 )
                 .into_any_element(),
         )
