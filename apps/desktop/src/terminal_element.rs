@@ -4781,14 +4781,16 @@ fn broadcast_row_masks(
     let in_block: Vec<bool> = rows
         .iter()
         .map(|row| {
-            let body = inside;
+            let end = row_contains(row, "-----END");
             if row_contains(row, "PRIVATE KEY-----") && row_contains(row, "BEGIN") {
-                inside = true;
-            } else if row_contains(row, "-----END") {
-                inside = false;
+                // A block on one line is the detector's; only an open header starts one here.
+                inside = !end;
                 return false;
             }
-            body
+            // Only base64 body lines are the key: any other line (the END line, code or prose that
+            // names the markers) ends the block, so it can't blank the rest of the screen.
+            inside = inside && !end && row_is_base64(row);
+            inside
         })
         .collect();
     if *key_block_rows != in_block {
@@ -4864,6 +4866,19 @@ fn broadcast_row_masks(
         start = end + 1;
     }
     masks
+}
+
+/// Whether `row` reads as a line of a PEM block's body: base64 characters only, and some.
+fn row_is_base64(row: &SnapshotRow) -> bool {
+    let mut any = false;
+    for cell in &row.cells {
+        match cell.base {
+            ' ' => {}
+            c if c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=') => any = true,
+            _ => return false,
+        }
+    }
+    any
 }
 
 /// Whether `row`'s characters hold `needle` (ASCII), without building the row's text.

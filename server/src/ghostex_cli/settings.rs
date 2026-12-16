@@ -160,6 +160,15 @@ pub(super) fn read_settings_file() -> CliResult<Map<String, Value>> {
     ghostex_settings_catalog::permission_level::migrate_permission_level(&mut object);
     // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
     ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
+    // What gxserver holds while the app's file doesn't say it yet (held_settings.rs: the sign-ins
+    // choice, the outside-chats switch, Broadcast mode and its marker), as gxserver reads them, so
+    // a write held with the app closed confirms and `ghostex broadcast status` tells the truth.
+    let paths = crate::paths::get_gxserver_paths(None);
+    if let Ok(Some(Value::Object(held))) =
+        crate::held_settings::with_held(&paths, Some(Value::Object(object.clone())))
+    {
+        object = held;
+    }
     Ok(object)
 }
 

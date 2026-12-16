@@ -438,10 +438,10 @@ pub(crate) fn handle_read_http(
 /// Whether Broadcast mode is on (`screenshotMode`, synced to every computer and the phone).
 ///
 /// CDXC:ScreenshotMode 2026-12-16 WHY: a page's picture was taken from the page unmasked, so while Broadcast mode is on no client gets one to draw and none is stored. Answering here covers the phone and the GPUI web build too, not only the desktop's own card (apps/desktop/src/app/native_chat/page_card.rs `page_thumbnail`).
+/// Broadcast mode, with what gxserver holds over the file (a switch synced in while the app is
+/// closed), as every gxserver reader takes it.
 fn broadcasting(state: &AppState) -> bool {
-    crate::shared_settings_file::read_shared_settings_arc(&state.paths)
-        .and_then(|settings| settings.get("screenshotMode").and_then(Value::as_bool))
-        .unwrap_or(false)
+    crate::session_chat_notice::screenshot_mode_on_at(&state.paths)
 }
 
 /// The read's answer for page `id` (`handle_read_http`).

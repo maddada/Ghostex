@@ -278,6 +278,8 @@ pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Va
     let repaired = !read.problems.is_empty() || (newest.is_some() && newest != state.repair_seen);
     state.repair_seen = newest;
     let mut settings = read.object;
+    // The app's file caught up with a held Broadcast mode switch in this read.
+    let mut switch_caught_up = false;
     for key in HELD_KEYS {
         let in_file = settings.as_ref().and_then(|file| file.get(key)).cloned();
         // Compared with a missing setting and its default as one (`saved_value`).
@@ -300,6 +302,20 @@ pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Va
         let held = state.holds.get(key).cloned();
         let value = match held {
             Some(hold) if saved == saved_value(key, Some(&hold.value)) => {
+                state.holds.remove(key);
+                switch_caught_up |= key == crate::session_chat_notice::BROADCAST_MODE_SETTING;
+                in_file
+            }
+            // CDXC:ScreenshotMode 2026-12-16 WHY: the app saves its whole file at once, so once it
+            // says the held switch the app has written it since the hold began, and its marker is
+            // the app's own: a marker cleared there (Broadcast mode taken over by hand before the
+            // synced value arrived) must not be put back, or the end of a phone recording would
+            // turn off a switch the user turned on. The switch is held before the marker
+            // (HELD_KEYS order).
+            Some(_)
+                if switch_caught_up
+                    && key == crate::session_chat_notice::BROADCAST_MODE_AUTO_SETTING =>
+            {
                 state.holds.remove(key);
                 in_file
             }

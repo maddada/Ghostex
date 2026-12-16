@@ -20,8 +20,10 @@ const STOP: &str = "window.__gxBroadcastMask&&window.__gxBroadcastMask.stop();";
 thread_local! {
     /// The Browser tabs whose page runs the mask now.
     static MASKED_TABS: RefCell<HashSet<BrowserTabId>> = RefCell::new(HashSet::new());
-    /// The private values' generation the masked pages were last given.
-    static MASKED_VALUES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The private values' generation each app window last gave its masked pages (each window
+    /// has its own Browser tabs).
+    static MASKED_VALUES: RefCell<std::collections::HashMap<gpui::EntityId, u64>> =
+        RefCell::new(std::collections::HashMap::new());
 }
 
 /// The values the script masks besides its own rules: every private value Ghostex registered
@@ -114,7 +116,10 @@ impl GhostexGpuiApp {
     /// (the script's `update`), so a value registered after the page was masked is caught too.
     pub(crate) fn refresh_browser_page_mask_values(&mut self, cx: &mut gpui::Context<Self>) {
         let generation = ghostex_gx_chat_core::screen_mask::known_values_generation();
-        if MASKED_VALUES.with(|seen| seen.replace(generation)) == generation {
+        let entity = cx.entity_id();
+        if MASKED_VALUES.with(|seen| seen.borrow_mut().insert(entity, generation))
+            == Some(generation)
+        {
             return;
         }
         let masked: HashSet<BrowserTabId> = MASKED_TABS.with(|masked| masked.borrow().clone());

@@ -22,9 +22,18 @@ pub fn mask_model(model: &mut Value) {
     mask_value(model, None, &[]);
 }
 
+/// The keys of the work cards and the dock that an action uses as they are: a command (run, pasted
+/// or copied; the renderers mask it where they draw it), a mention and a reference (put in the
+/// chat box as a link).
+pub const WORK_ACTION_KEYS: &[&str] = &["command", "mention", "reference"];
+
 /// [`mask_model`], leaving the values under `keep` as they are (a form's typed drafts and notes,
-/// which seed the fields whose text is sent).
-fn mask_model_keeping(model: &mut Value, keep: &[&str]) {
+/// which seed the fields whose text is sent; a work card's [`WORK_ACTION_KEYS`]).
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: these are kept only in the parts whose actions use them.
+/// Kept everywhere, a shell card's command and a file-change card's folder (drawn, never run)
+/// showed in full.
+pub fn mask_model_keeping(model: &mut Value, keep: &[&str]) {
     mask_value(model, None, keep);
 }
 
@@ -93,24 +102,38 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
             mask_model(value);
         }
     }
-    mask_typed(&mut document.open_questions);
-    mask_typed(&mut document.working_strip);
-    mask_typed(&mut document.terminal_tail);
+    // Fields the renderers act on, not words they draw: which question is newest, where a jump
+    // lands, the picked filter, the strip's phase and the tail's readiness. A private value that
+    // happens to match one would otherwise change what they mean.
+    mask_typed_keeping(
+        &mut document.open_questions,
+        &["newest", "target", "question", "filter"],
+    );
+    mask_typed_keeping(&mut document.working_strip, &["phase"]);
+    mask_typed_keeping(&mut document.terminal_tail, &["readiness"]);
     if let Some(quiet) = document.quiet_view.as_mut() {
         mask_typed(quiet);
     }
     if let Some(desk) = document.gbot_desk.as_mut() {
-        mask_typed(desk);
+        // Its folder is what Open its folder opens; the button draws no path.
+        mask_typed_keeping(desk, &["folder", "face", "colorHex"]);
     }
 }
 
 /// Masks a typed document part through its own wire shape. The masked words are strings in place
 /// of strings, so the shape always reads back; ids, kinds and states are kept keys.
 fn mask_typed<T: serde::Serialize + serde::de::DeserializeOwned>(part: &mut T) {
+    mask_typed_keeping(part, &[]);
+}
+
+fn mask_typed_keeping<T: serde::Serialize + serde::de::DeserializeOwned>(
+    part: &mut T,
+    keep: &[&str],
+) {
     let Ok(mut value) = serde_json::to_value(&*part) else {
         return;
     };
-    mask_model(&mut value);
+    mask_value(&mut value, None, keep);
     if let Ok(masked) = serde_json::from_value(value) {
         *part = masked;
     }
@@ -147,10 +170,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
     }
 }
 
-/// Keys whose strings are not drawn as words, or are what an action uses: ids, copy text, paths,
-/// links, kinds and styles, and a command (run, pasted or copied as it is; the renderers mask it
-/// where they draw it), a mention or a reference (put in the chat box as a link), and a folder
-/// opened by a button.
+/// Keys whose strings are not drawn as words: ids, copy text, paths, links, kinds and styles.
 fn kept_key(key: &str) -> bool {
     key == "id"
         || key.ends_with("Id")
@@ -159,10 +179,6 @@ fn kept_key(key: &str) -> bool {
         || matches!(
             key,
             "path"
-                | "command"
-                | "mention"
-                | "reference"
-                | "folder"
                 | "filePath"
                 | "absolutePath"
                 | "url"

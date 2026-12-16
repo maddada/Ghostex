@@ -93,13 +93,19 @@ pub(super) fn with_engine<T>(
 
 /// Hands settings-file values sync brought to the running desktop app, which saves them as a
 /// Settings edit would (CDXC:SettingsSync 2026-11-06 in categories.rs). Without the app nothing is
-/// saved; the next round asks again.
+/// saved; the next round asks again. The settings gxserver applies itself ([`GXSERVER_APPLIES`]) are
+/// saved or held here first, still under [`with_engine`]'s lock.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: they used to be held by the task that hands the patch to
+/// the app, after the lock was let go and only once the app turned out to be closed. Two rounds
+/// close together (Broadcast mode on from the phone, then off) could then finish in the wrong
+/// order: the late hold of the first value was read by the next round as a new edit made here
+/// and sent out everywhere. Held under the lock, the next round sees it; one queue hands the
+/// patches to the app in the order the rounds made them.
 fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) {
     if patch.is_empty() {
         return;
     }
-    let hub = state.event_hub.clone();
-    let paths = state.paths.clone();
     // CDXC:SettingsSync 2026-11-12 WHY: a desktop app older than the sidebar's list settings
     // refuses a whole patch that carries one, so the lists travel in patches of their own and the
     // rest still lands there. The two data-access settings travel alone for the same reason.
@@ -109,32 +115,50 @@ fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) 
     let (lists, values): (Vec<(String, Value)>, Vec<(String, Value)>) =
         patch.into_iter().partition(|(_, value)| value.is_array());
     let own: serde_json::Map<String, Value> = own.into_iter().collect();
+    if !own.is_empty() {
+        // Saved to the file where gxserver owns it, else held until the app's file says it.
+        if let Err(error) = crate::headless_settings::save_synced_data_access(&state.paths, &own) {
+            crate::shared_settings_file::log_problems(&state.paths, &[error]);
+        }
+    }
     let patches: Vec<serde_json::Map<String, Value>> = values
         .chunks(ghostex_gx_core::SETTINGS_PATCH_MAX_KEYS)
         .chain(lists.chunks(1))
         .map(|chunk| chunk.iter().cloned().collect())
         .chain((!own.is_empty()).then_some(own))
         .collect();
-    tokio::spawn(async move {
-        for patch in patches {
-            let applies_here = patch
-                .keys()
-                .all(|key| GXSERVER_APPLIES.contains(&key.as_str()));
-            let mut payload = serde_json::Map::new();
-            payload.insert("patch".to_string(), Value::Object(patch.clone()));
-            payload.insert("source".to_string(), json!("settingsSync"));
-            let sent = hub
-                .dispatch_renderer_command("updateSettingsPatch".to_string(), payload, 10_000)
-                .await;
-            if applies_here && sent.is_err_and(|error| error.code == "dependencyUnavailable") {
-                let paths = paths.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::headless_settings::save_synced_data_access(&paths, &patch)
-                })
-                .await;
+    let _ = app_patch_queue(state).send(patches);
+}
+
+/// One task hands the patches to the app, in the order they were made.
+fn app_patch_queue(
+    state: &AppState,
+) -> &'static tokio::sync::mpsc::UnboundedSender<Vec<serde_json::Map<String, Value>>> {
+    static QUEUE: OnceLock<
+        tokio::sync::mpsc::UnboundedSender<Vec<serde_json::Map<String, Value>>>,
+    > = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (send, mut receive) =
+            tokio::sync::mpsc::unbounded_channel::<Vec<serde_json::Map<String, Value>>>();
+        let hub = state.event_hub.clone();
+        tokio::spawn(async move {
+            while let Some(patches) = receive.recv().await {
+                for patch in patches {
+                    let mut payload = serde_json::Map::new();
+                    payload.insert("patch".to_string(), Value::Object(patch));
+                    payload.insert("source".to_string(), json!("settingsSync"));
+                    let _ = hub
+                        .dispatch_renderer_command(
+                            "updateSettingsPatch".to_string(),
+                            payload,
+                            10_000,
+                        )
+                        .await;
+                }
             }
-        }
-    });
+        });
+        send
+    })
 }
 
 /// Settings gxserver holds itself when no desktop app is open to take them (held_settings.rs), so

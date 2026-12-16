@@ -96,12 +96,14 @@
     }
   }
 
-  function maskNode(node) {
+  // `editors` collects the editors met, each checked once after the walk (a large editor has
+  // thousands of text nodes, and checking it per node read its whole text each time).
+  function maskNode(node, editors) {
     if (node.nodeType !== 3 || !node.nodeValue || !node.parentNode) return;
     if (SKIP[node.parentNode.nodeName]) return;
     // An editor's text is what the page sends or saves: never rewritten, drawn as dots instead.
     var editor = editorOf(node);
-    if (editor) { maskEditor(editor); return; }
+    if (editor) { if (editors) editors.add(editor); else maskEditor(editor); return; }
     var held = originals.get(node);
     var source = held && node.nodeValue === held.masked ? held.text : node.nodeValue;
     var masked = mask(source);
@@ -131,9 +133,16 @@
     }
   }
 
-  function walk(root) {
+  function walk(root, editors) {
     if (!root) return;
-    if (root.nodeType === 3) { maskNode(root); return; }
+    var own = !editors;
+    editors = editors || new Set();
+    walkInto(root, editors);
+    if (own) editors.forEach(maskEditor);
+  }
+
+  function walkInto(root, editors) {
+    if (root.nodeType === 3) { maskNode(root, editors); return; }
     if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
     if (root.nodeType === 1 && (root.nodeName === 'INPUT' || root.nodeName === 'TEXTAREA')) {
       maskField(root);
@@ -141,7 +150,7 @@
     }
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     var node;
-    while ((node = walker.nextNode())) maskNode(node);
+    while ((node = walker.nextNode())) maskNode(node, editors);
     if (root.querySelectorAll) {
       root.querySelectorAll('input, textarea').forEach(maskField);
     }
@@ -149,10 +158,12 @@
 
   var observer = new MutationObserver(function (records) {
     if (writing) return;
+    var editors = new Set();
     records.forEach(function (record) {
-      if (record.type === 'characterData') maskNode(record.target);
-      record.addedNodes && record.addedNodes.forEach(walk);
+      if (record.type === 'characterData') maskNode(record.target, editors);
+      record.addedNodes && record.addedNodes.forEach(function (node) { walk(node, editors); });
     });
+    editors.forEach(maskEditor);
   });
   var onInput = function (event) {
     var editor = event.target && editorOf(event.target);

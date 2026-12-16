@@ -4437,7 +4437,10 @@ pub fn dock_kept(
     // Broadcast mode: the cards' words are masked as they are built (document/assemble.rs drops
     // the kept cards when the switch flips).
     if crate::transcript::screen_mask::mask_key(state).is_some() {
-        crate::transcript::screen_mask::mask_model(&mut dock);
+        crate::transcript::screen_mask::mask_model_keeping(
+            &mut dock,
+            crate::transcript::screen_mask::WORK_ACTION_KEYS,
+        );
     }
     let shared = crate::document::SharedValue::from(dock);
     *kept = Some((
@@ -4470,7 +4473,10 @@ pub fn project_kept(
     let (mut cards, asks) = project_with(state, context, turns);
     let changes_at = ages_change_at(state, &cards, now_ms);
     if crate::transcript::screen_mask::mask_key(state).is_some() {
-        crate::transcript::screen_mask::mask_model(&mut cards);
+        crate::transcript::screen_mask::mask_model_keeping(
+            &mut cards,
+            crate::transcript::screen_mask::WORK_ACTION_KEYS,
+        );
     }
     let value = (crate::document::SharedValue::from(cards), asks);
     *kept = Some((WorkInputs::of(state), now_ms, changes_at, value.clone()));
