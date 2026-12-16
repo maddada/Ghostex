@@ -8370,6 +8370,11 @@ agents, a connection from either side is enough.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.
+  Settings > Devices does the same for any two computers this one is
+  connected to: select one, choose Connect to…, Review the other, then
+  Link these computers. It shows the words to compare and follows the link
+  until both ways stand; a computer this one isn't connected to right now
+  is named, to reconnect it first.
   Each computer approves letting the other's agents in, so the other computer
   asks first and then the one you ran it on asks to be linked back; when the
   Ghostex app you approve the first ask in also owns the computer you ran it

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 mod controls;
 mod evidence;
+mod link_pair;
 mod look;
 mod removal;
 mod selected;
@@ -43,6 +44,8 @@ pub(crate) struct Checks {
     all: bool,
     connect_from: Option<String>,
     pair: Option<(String, String)>,
+    /// A link this page started between the computers of a pair (link_pair.rs).
+    link: Option<link_pair::LinkJob>,
     scroll: gpui::ScrollHandle,
     /// Opening Devices reads the saved computers first, then checks them quietly.
     quiet_followup: bool,
