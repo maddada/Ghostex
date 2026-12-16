@@ -381,7 +381,7 @@ How to use this file:
 - **Terminal font size** `terminalFontSize` (number default 13): The terminal text size in points, when Scale areas separately is on. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13.
 - **Sidebar width on double-click** `sidebarDefaultWidthPx` (number 150 to 520 default 275) [power user flag]: Width restored when double-clicking the sidebar resize handle.
 - **Commands pane height on double-click** `commandsPanelDefaultHeightPx` (number 40 to 600 default 200) [power user flag]: Height used when opening the command pane and when double-clicking its top resize rail.
-- **Display scale** `linuxDisplayScale` (one of auto | 100 | 125 | 150 | 175 | 200 | 250 | 300; default auto): Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale; pick a fixed one if Ghostex gets it wrong. UI Scale applies on top. Takes effect when Ghostex restarts. Default: Automatic. Option labels: auto = Automatic, 100 = 100%, 125 = 125%, 150 = 150%, 175 = 175%, 200 = 200%, 250 = 250%, 300 = 300%.
+- **Display scale** `linuxDisplayScale` (one of auto | 100 | 125 | 150 | 175 | 200 | 250 | 300; default auto): Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). UI Scale applies on top. Default: Automatic. Option labels: auto = Automatic, 100 = 100%, 125 = 125%, 150 = 150%, 175 = 175%, 200 = 200%, 250 = 250%, 300 = 300%.
 ## Window & Layout (tab `windowLayout`)
 
 ### Interface

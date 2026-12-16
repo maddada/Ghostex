@@ -32,6 +32,8 @@ mod heap_counter;
 mod host_name;
 mod hotkey_label;
 #[cfg(target_os = "linux")]
+mod linux_display_scale_watch;
+#[cfg(target_os = "linux")]
 mod linux_hyprland;
 #[cfg(any(target_os = "linux", test))]
 mod linux_updater;
@@ -492,6 +494,9 @@ fn main() {
         cef::register_windows_shutdown(cx);
         #[cfg(target_os = "linux")]
         cef::register_linux_quit_detach(cx);
+        // While Display scale is Automatic, follow the desktop's scale live (#1735).
+        #[cfg(target_os = "linux")]
+        linux_display_scale_watch::start(cx);
         gpui_component::init(cx);
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);

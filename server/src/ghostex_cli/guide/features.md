@@ -11662,8 +11662,11 @@ On Linux, the whole app first takes its size from your desktop's display scale
 (GNOME, KDE, Hyprland and COSMIC included), so the header, menus, dialogs and web
 pages match your other apps, and UI Scale applies on top. Display scale,
 last under More size options (Linux only), shows the scale Ghostex found and lets
-you pick a fixed one from 100% to 300% if it gets it wrong; it takes effect when
-Ghostex restarts. The first time Ghostex finds a display scale above 100% on
+you pick a fixed one from 100% to 300% if it gets it wrong; a fixed one takes
+effect when Ghostex restarts. On Automatic, Ghostex follows a scale change while it
+runs: a new primary screen or a changed scale on GNOME, KDE, COSMIC and Xfce, and on
+Hyprland the scale of the screen its window moves to. Web pages keep the scale they
+started with until Ghostex restarts, unless Windowless web views is on. The first time Ghostex finds a display scale above 100% on
 COSMIC while UI Scale is raised, it offers once to set UI Scale back
 to 100%.
 Settings: `interfaceScalePercent`, `interfaceScaleAreasSeparately`, `linuxDisplayScale`, `agentManagerZoomPercent`, `sessionChatZoomPercent`, `filesZoomPercent`, `terminalFontSize`.

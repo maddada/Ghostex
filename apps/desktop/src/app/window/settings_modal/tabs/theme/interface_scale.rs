@@ -219,7 +219,7 @@ fn display_scale_field(
         )
     };
     description.push_str(
-        " This sizes the whole app, including the header, menus, dialogs and web pages; UI Scale applies on top. Takes effect when Ghostex restarts.",
+        " This sizes the whole app, including the header, menus, dialogs and web pages; UI Scale applies on top. Automatic follows your desktop when its scale changes; a fixed scale takes effect when Ghostex restarts.",
     );
     let options: Vec<SettingOption> = LINUX_DISPLAY_SCALE_OPTIONS
         .iter()
