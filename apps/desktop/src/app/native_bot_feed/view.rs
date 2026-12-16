@@ -823,7 +823,7 @@ impl NativeBotFeedView {
                     .truncate()
                     .when(unread > 0, |name| name.font_weight(FontWeight::SEMIBOLD))
                     .when(unread == 0 && !selected, |name| name.text_color(p.muted))
-                    .child(slug.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(slug.clone())),
             )
             .when_some(detail, |row, detail| {
                 row.child(
@@ -831,7 +831,7 @@ impl NativeBotFeedView {
                         .flex_shrink_0()
                         .text_size(px(11.0))
                         .text_color(p.muted)
-                        .child(detail),
+                        .child(crate::app::screenshot_mode::masked_string(detail)),
                 )
             })
             .when(unread > 0, |row| row.child(unread_pill(p, unread)))
@@ -1056,12 +1056,16 @@ impl NativeBotFeedView {
             .gap(px(10.0))
             .border_b_1()
             .border_color(p.border)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                crate::app::screenshot_mode::masked_string(format!("# {slug}")),
+            ))
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("# {slug}")),
+                    .min_w_0()
+                    .truncate()
+                    .text_color(p.muted)
+                    .child(crate::app::screenshot_mode::masked_string(detail)),
             )
-            .child(div().min_w_0().truncate().text_color(p.muted).child(detail))
             .into_any_element()
     }
 
@@ -1107,21 +1111,28 @@ impl NativeBotFeedView {
                 let channel = &self.channels[entry.channel];
                 let job = &self.jobs()[entry.job];
                 let run = &job.runs[entry.run];
+                let (shown, real) = crate::app::screenshot_mode::masked_markdown(&run.body);
                 let meta =
                     |text: SharedString| div().text_size(px(12.0)).text_color(p.muted).child(text);
                 let header = h_flex()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(job.bot_name.clone()),
-                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                        crate::app::screenshot_mode::masked_string(job.bot_name.clone()),
+                    ))
                     .when(self.selected.is_none(), |header| {
-                        header.child(meta(format!("#{}", self.labels[entry.channel].slug).into()))
+                        header.child(meta(
+                            crate::app::screenshot_mode::masked_string(format!(
+                                "#{}",
+                                self.labels[entry.channel].slug
+                            ))
+                            .into(),
+                        ))
                     })
                     // A group says which of its jobs ran.
                     .when(channel.kind == FeedChannelKind::Group, |header| {
-                        header.child(meta(job.name.clone().into()))
+                        header.child(meta(
+                            crate::app::screenshot_mode::masked_string(job.name.clone()).into(),
+                        ))
                     })
                     .child(meta(run_clock(&run.run_at).to_string().into()))
                     .when(run.failed, |header| {
@@ -1145,19 +1156,36 @@ impl NativeBotFeedView {
                         !run.body.is_empty(),
                         |column| {
                             column.child(
-                                TextView::markdown(run.id.clone(), run.body.clone())
+                                TextView::markdown(run.id.clone(), shown.clone())
                                     .min_w_0()
                                     .max_w(gpui::relative(1.0))
                                     // Cron output is agent-written, so only web links open, and
-                                    // only on a primary click.
-                                    .on_link_click(|href, event, _, _| {
-                                        if event.standard_click() {
-                                            let _ = gpui_open_external_http_url(href);
+                                    // only on a primary click. Broadcast mode draws it masked
+                                    // (`masked_markdown`); a link opens and copies its real address.
+                                    .on_link_click({
+                                        let (shown, real) = (shown.clone(), real.clone());
+                                        move |href, event, _, _| {
+                                            if event.standard_click() {
+                                                let href = crate::app::screenshot_mode::real_href(
+                                                    &shown,
+                                                    real.as_deref(),
+                                                    href,
+                                                );
+                                                let _ = gpui_open_external_http_url(&href);
+                                            }
                                         }
                                     })
-                                    .on_link_secondary_click(
-                                        crate::app::link_menu::text_view_link_menu(),
-                                    )
+                                    .on_link_secondary_click({
+                                        let menu = crate::app::link_menu::text_view_link_menu();
+                                        move |href, modifiers, window, cx| {
+                                            let href = crate::app::screenshot_mode::real_href(
+                                                &shown,
+                                                real.as_deref(),
+                                                href,
+                                            );
+                                            menu(&href, modifiers, window, cx)
+                                        }
+                                    })
                                     .selectable(true)
                                     .style(self.style.markdown.clone())
                                     .text_size(px(14.0))
@@ -1299,7 +1327,7 @@ impl Render for NativeBotFeedView {
                     p,
                     ICON_ALERT,
                     "The feed could not be read",
-                    error.clone(),
+                    crate::app::screenshot_mode::masked_string(error.clone()),
                     None,
                 ))
                 .into_any_element(),
