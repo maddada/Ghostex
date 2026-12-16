@@ -640,12 +640,27 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             }
             _ => None,
         };
-        // A link with a report marker forwards only a finished turn whose final message starts
-        // with it; any other settles here as if reported, waking nobody (CDXC:LeadLinks
-        // 2026-12-16 in agents/lead_links/mod.rs). Questions, quiet stretches and closes still go.
-        if let (Some(LeadReport::Finished { message, reply_at }), Some(marker)) =
-            (&report, link.report_marker.as_deref())
+        // A link with a report marker forwards only finished turns whose final message starts
+        // with it (earlier unreported turns included, unmarked ones dropped); with none left the
+        // report settles here as if sent, waking nobody (CDXC:LeadLinks 2026-12-16 in
+        // agents/lead_links/mod.rs). Questions, quiet stretches and closes still go.
+        let mut report = report;
+        if let (
+            Some(LeadReport::Finished {
+                message,
+                reply_at,
+                earlier,
+            }),
+            Some(marker),
+        ) = (&mut report, link.report_marker.as_deref())
         {
+            earlier.retain(|turn| starts_with_marker(turn, marker));
+            if !starts_with_marker(message, marker) {
+                // The newest marked earlier turn stands in for an unmarked final message.
+                if let Some(newest) = earlier.pop() {
+                    *message = newest;
+                }
+            }
             if !starts_with_marker(message, marker) {
                 let _ = settle_finished(&db, &key, Some(*reply_at));
                 memory.idle_since.remove(&key);
