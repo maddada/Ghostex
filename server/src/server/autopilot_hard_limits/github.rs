@@ -145,8 +145,17 @@ pub(super) fn gh(command: &Command, index: usize, any: bool, found: &mut Found) 
             found.wait(leave, Unread::Gh);
             continue;
         }
+        // CDXC:Autopilot 2026-12-16 WHY: `gh release list` and `gh release view` only look, yet every `gh release` counted as finishing a release, so a read-only thread could not list releases (GitHub #1701). Only those two, written out, are no release; any other command word, one the shell fills in, or none at all still is.
         if group.text == "release" && !any {
-            found.limits.add(Limit::FinishRelease);
+            let looks = |at: usize| {
+                names.get(at).is_some_and(|name| {
+                    !name.word.expands && matches!(name.word.text.as_str(), "list" | "view")
+                })
+            };
+            let commands: Vec<usize> = candidates(&names, group_at + 1).collect();
+            if commands.is_empty() || !commands.iter().all(|at| looks(*at)) {
+                found.limits.add(Limit::FinishRelease);
+            }
         }
         if group.text == "api" && !any {
             let api = after

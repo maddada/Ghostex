@@ -30,6 +30,11 @@ pub enum Outcome {
     /// It held everything while this computer was offline, or carried on once it was back (a
     /// line about the computer, not a session: CDXC:OfflineHold in network_status).
     Waited,
+    /// Its answer was for a card that was already answered, closed or replaced when it arrived,
+    /// so the answer path sent nothing. Not a failure: the work went on without it.
+    ///
+    /// CDXC:Autopilot 2026-12-16 WHY: These were logged as failures, 286 in two days in one project (GitHub #1701), mostly approvals a permission rule or the user had answered in the same moment. The answer is bound to its card (`toolUseId`, `promptTool`, `noticeDetectedAt`) and refused for any other, so nothing reaches a newer card; only the log was wrong. An older gxserver reading the log skips these lines.
+    Stale,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +162,7 @@ pub fn summary(paths: &GxserverPaths, since_ms: i64) -> Value {
     json!({
         "actions": count(Outcome::Done),
         "failed": count(Outcome::Failed),
+        "stale": count(Outcome::Stale),
         "parkedCount": count(Outcome::Parked),
         "keptMoving": moved.len(),
         "parked": parked,
