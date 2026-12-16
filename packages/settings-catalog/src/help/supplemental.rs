@@ -823,7 +823,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "sizeZoom",
         section_title: "Size & Zoom",
         title: "Display scale",
-        subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale; pick a fixed one if Ghostex gets it wrong. UI Scale applies on top. Takes effect when Ghostex restarts. Default: Automatic.",
+        subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). UI Scale applies on top. Default: Automatic.",
         options: crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS,
         user_only: false,
     },
