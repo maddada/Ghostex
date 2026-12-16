@@ -2,7 +2,7 @@
 //! what a cleanup freed (the bell only, written read).
 //!
 //! CDXC:Storage 2026-12-16 DECISION:
-//! User (Q6 "phone shows only the low-space notice"): when this computer's home disk drops under 20 GB free (the same reading and limit as the Resources warning, computer_load.rs), and `storageLowSpaceWarning` is on (the default), one notice per computer per day reaches the desktop's bell and the phone ("Arch is low on space" · "12 GB free. Storage shows what fills it."); a newer one replaces an unread older one. What a cleanup freed is a quiet bell row the phone doesn't show.
+//! User (Q6 "phone shows only the low-space notice"): when this computer's home disk drops under 20 GB free (the same reading and limit as the Resources warning, computer_load.rs), and `storageLowSpaceWarning` is on (the default), one notice per computer per day reaches the desktop's bell and the phone ("Arch is low on space" · "12 GB free. Storage shows what fills it."); a newer one replaces an unread older one. What a cleanup freed is a quiet bell row the phone doesn't show. User (Q1747, "Start the fix agent"): when the disk is low, the one notice is the computer-load notice (server/src/computer_load/notice.rs), once per episode, whose click starts an agent that frees up space; this daily notice stays quiet while that episode has been told, and `storageLowSpaceWarning` turns both off.
 //! SEE-ALSO: server/src/notification_feed/store.rs (`STORAGE_NOTIFICATION_SESSION_PREFIX`, why these rows look like account rows), server/src/push/message.rs (`AlertKind::LowDisk`).
 
 use std::sync::Arc;
@@ -94,7 +94,7 @@ fn check_low_space(state: &AppState) {
     if free >= crate::computer_load::LOW_DISK_BYTES {
         return;
     }
-    // CDXC:Storage 2026-12-16 WHY: the computer-load notice (server/src/computer_load/notice.rs) already tells this disk episode once, with a click that starts a fix session; a second "low on space" notice in the bell and on the phone would tell the same thing twice.
+    // The computer-load notice already told this disk episode (Q1747 in the comment at the top).
     if crate::computer_load::disk_episode_told() {
         return;
     }
