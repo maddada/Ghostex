@@ -469,6 +469,42 @@ async fn answer_session_chat_prompt(
             Err(error) => domain_error_response(endpoint_path, request_id, error),
         };
     }
+    // The stopped-threads card's Automatically continue next time (W541): the Settings >
+    // Coordinators switch, saved the way every settings write is, then the card redrawn.
+    if kind == crate::coordinators::AUTO_CONTINUE_WORKERS_ANSWER {
+        let checked = params.get("checked").and_then(Value::as_bool) == Some(true);
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            crate::coordinators::CONTINUE_WORKERS_AFTER_RESTART_SETTING.to_string(),
+            json!(checked),
+        );
+        let mut payload = serde_json::Map::new();
+        payload.insert("patch".to_string(), Value::Object(patch));
+        payload.insert("source".to_string(), json!("chat:autoContinueWorkers"));
+        let saved = crate::server::save_settings_patch(state, payload, 10_000).await;
+        let agent = session_chat_agent_for_session(&target.session);
+        schedule_session_chat_option_redetect(
+            state,
+            &target.project_id,
+            &target.session_id,
+            agent.as_deref(),
+        );
+        return match saved {
+            Ok(_) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "queued": false })),
+            ),
+            Err(failure) => domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "internalError",
+                    message: failure.message,
+                },
+            ),
+        };
+    }
     // The every-account-full card's Sign in opens Settings > Accounts in the app that drew it
     // (gx-chat-core questions/account_wait.rs); an app that predates it sends it here instead.
     if kind == "accountSignIn" {

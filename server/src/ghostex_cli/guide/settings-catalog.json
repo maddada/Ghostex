@@ -11694,6 +11694,18 @@
       "agentWritable": true
     },
     {
+      "key": "coordinatorContinueWorkersAfterRestart",
+      "title": "Continue worker threads after Ghostex closes",
+      "subtitle": "Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "orchestratorPlaybook",
       "title": "Customize coordinator",
       "subtitle": "Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.",
