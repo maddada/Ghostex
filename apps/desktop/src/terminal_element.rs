@@ -4788,8 +4788,18 @@ fn broadcast_row_masks(
                 return false;
             }
             // Only base64 body lines are the key: any other line (the END line, code or prose that
-            // names the markers) ends the block, so it can't blank the rest of the screen.
-            inside = inside && !end && row_is_base64(row);
+            // names the markers) ends the block, so it can't blank the rest of the screen. An
+            // encrypted key's `Proc-Type:` and `DEK-Info:` lines and the blank line after them
+            // keep it open (the header lines masked too).
+            if !inside || end {
+                inside = false;
+                return false;
+            }
+            if row_is_blank(row) {
+                return false;
+            }
+            let header = row_contains(row, "Proc-Type:") || row_contains(row, "DEK-Info:");
+            inside = header || row_is_base64(row);
             inside
         })
         .collect();
@@ -4866,6 +4876,11 @@ fn broadcast_row_masks(
         start = end + 1;
     }
     masks
+}
+
+/// Whether `row` holds nothing but spaces.
+fn row_is_blank(row: &SnapshotRow) -> bool {
+    row.cells.iter().all(|cell| matches!(cell.base, ' ' | '\0'))
 }
 
 /// Whether `row` reads as a line of a PEM block's body: base64 characters only, and some.

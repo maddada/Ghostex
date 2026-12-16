@@ -101,7 +101,8 @@ pub(super) fn with_engine<T>(
 /// close together (Broadcast mode on from the phone, then off) could then finish in the wrong
 /// order: the late hold of the first value was read by the next round as a new edit made here
 /// and sent out everywhere. Held under the lock, the next round sees it; one queue hands the
-/// patches to the app in the order the rounds made them.
+/// patches to the app in the order the rounds made them, and a hold ends as soon as an open app
+/// has taken its patch (held_settings.rs `release`), so an open app's own file counts as before.
 fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) {
     if patch.is_empty() {
         return;
@@ -141,19 +142,33 @@ fn app_patch_queue(
         let (send, mut receive) =
             tokio::sync::mpsc::unbounded_channel::<Vec<serde_json::Map<String, Value>>>();
         let hub = state.event_hub.clone();
+        let paths = state.paths.clone();
         tokio::spawn(async move {
             while let Some(patches) = receive.recv().await {
                 for patch in patches {
                     let mut payload = serde_json::Map::new();
-                    payload.insert("patch".to_string(), Value::Object(patch));
+                    payload.insert("patch".to_string(), Value::Object(patch.clone()));
                     payload.insert("source".to_string(), json!("settingsSync"));
-                    let _ = hub
+                    let taken = hub
                         .dispatch_renderer_command(
                             "updateSettingsPatch".to_string(),
                             payload,
                             10_000,
                         )
+                        .await
+                        .is_ok();
+                    // The open app saved it: its file counts from now on (held_settings.rs `release`).
+                    if taken
+                        && patch
+                            .keys()
+                            .any(|key| GXSERVER_APPLIES.contains(&key.as_str()))
+                    {
+                        let paths = paths.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            crate::held_settings::release(&paths, &patch)
+                        })
                         .await;
+                    }
                 }
             }
         });

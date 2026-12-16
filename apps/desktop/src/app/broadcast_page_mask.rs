@@ -19,7 +19,10 @@ const STOP: &str = "window.__gxBroadcastMask&&window.__gxBroadcastMask.stop();";
 
 thread_local! {
     /// The Browser tabs whose page runs the mask now.
-    static MASKED_TABS: RefCell<HashSet<BrowserTabId>> = RefCell::new(HashSet::new());
+    /// Per app window: each window has its own Browser tabs and keeps only its own here, so one
+    /// window's pass never forgets (and never stops) another window's masked pages.
+    static MASKED_TABS: RefCell<std::collections::HashMap<gpui::EntityId, HashSet<BrowserTabId>>> =
+        RefCell::new(std::collections::HashMap::new());
     /// The private values' generation each app window last gave its masked pages (each window
     /// has its own Browser tabs).
     static MASKED_VALUES: RefCell<std::collections::HashMap<gpui::EntityId, u64>> =
@@ -89,8 +92,10 @@ impl GhostexGpuiApp {
         let on = broadcast_cover_on();
         let pages = self.broadcast_browser_pages();
         let script = on.then(mask_script);
+        let entity = cx.entity_id();
         MASKED_TABS.with(|masked| {
-            let mut masked = masked.borrow_mut();
+            let mut all = masked.borrow_mut();
+            let masked = all.entry(entity).or_default();
             let live: HashSet<BrowserTabId> = pages.iter().map(|(tab_id, ..)| *tab_id).collect();
             masked.retain(|tab_id| live.contains(tab_id));
             for (tab_id, surface, local) in pages {
@@ -122,7 +127,8 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let masked: HashSet<BrowserTabId> = MASKED_TABS.with(|masked| masked.borrow().clone());
+        let masked: HashSet<BrowserTabId> =
+            MASKED_TABS.with(|masked| masked.borrow().get(&entity).cloned().unwrap_or_default());
         if masked.is_empty() {
             return;
         }
@@ -151,8 +157,10 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        let entity = cx.entity_id();
         MASKED_TABS.with(|masked| {
-            let mut masked = masked.borrow_mut();
+            let mut all = masked.borrow_mut();
+            let masked = all.entry(entity).or_default();
             if local {
                 // A page that moved to this computer: its earlier mask (if any) is stopped.
                 if masked.remove(&tab_id) {

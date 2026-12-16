@@ -22,10 +22,18 @@ pub fn mask_model(model: &mut Value) {
     mask_value(model, None, &[]);
 }
 
-/// The keys of the work cards and the dock that an action uses as they are: a command (run, pasted
-/// or copied; the renderers mask it where they draw it), a mention and a reference (put in the
-/// chat box as a link).
-pub const WORK_ACTION_KEYS: &[&str] = &["command", "mention", "reference"];
+/// The keys of the work cards and the dock that an action uses as they are: a mention and a
+/// reference (put in the chat box as a link).
+pub const WORK_ACTION_KEYS: &[&str] = &["mention", "reference"];
+
+/// Where the real text of a masked `command` goes, for Copy and Paste.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: a command is drawn in many places (a work card's strip, the
+/// Recent drawer's handled approvals, a running command's line, an approval row), so it is masked
+/// like any drawn text. Keeping it real for the Copy button left those draws unmasked on every
+/// client; the real text rides beside it instead, as a `copy*` key (never masked), and only while
+/// the mask changed it. The Run button never reads either: it sends its own action.
+pub const COPY_COMMAND_KEY: &str = "copyCommand";
 
 /// [`mask_model`], leaving the values under `keep` as they are (a form's typed drafts and notes,
 /// which seed the fields whose text is sent; a work card's [`WORK_ACTION_KEYS`]).
@@ -155,6 +163,14 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
             }
         }
         Value::Object(entries) => {
+            if let Some(Value::String(command)) = entries.get("command") {
+                if !keep.contains(&"command") && !entries.contains_key(COPY_COMMAND_KEY) {
+                    if let std::borrow::Cow::Owned(_) = mask_text(command) {
+                        let real = Value::String(command.clone());
+                        entries.insert(COPY_COMMAND_KEY.to_string(), real);
+                    }
+                }
+            }
             for (name, entry) in entries.iter_mut() {
                 // An action's payload is sent back to the core or the host, never drawn.
                 if entry.is_object() && matches!(name.as_str(), "command" | "action" | "payload") {

@@ -260,6 +260,34 @@ pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<
     Ok(())
 }
 
+/// Ends the holds `patch` delivered: the running app took the patch and saved it, so its file is
+/// the truth from here on, and a change made in the app right after (Broadcast mode turned off by
+/// hand) must not read as the file not having caught up. A hold of a newer value (a later round's)
+/// is left for its own delivery.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: synced values gxserver applies are held as soon as a round
+/// takes them, under the sync lock (settings_sync/engine.rs), so the next round sees them whether or
+/// not the app is open. With the app open a hold now lives only until the app takes the patch, a
+/// few milliseconds, which keeps the behaviour from before: an open app's file is what counts.
+pub(crate) fn release(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<(), String> {
+    let _one_at_a_time = one_at_a_time(paths).map_err(|error| error.to_string())?;
+    let mut state = load(paths);
+    let before = state.clone();
+    for key in HELD_KEYS {
+        if state
+            .holds
+            .get(key)
+            .is_some_and(|hold| patch.get(key) == Some(&hold.value))
+        {
+            state.holds.remove(key);
+        }
+    }
+    if state != before {
+        store(paths, &state)?;
+    }
+    Ok(())
+}
+
 /// The settings file as gxserver reads it: the held values over the file's, after ending the holds
 /// the file has caught up with and holding the last answers again when the file was repaired. An
 /// error means the file couldn't be read; the caller keeps what it read last.

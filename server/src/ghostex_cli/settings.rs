@@ -704,10 +704,9 @@ pub(super) fn apply_setting(
     let mut confirmed = false;
     while started.elapsed() < SETTINGS_WRITE_CONFIRM_TIMEOUT {
         let latest = read_settings_file()?;
-        if latest
-            .get(&entry.key)
-            .is_some_and(|saved| values_equal(saved, &value))
-        {
+        // The value as it reads, its default when the file leaves it out: a setting set back to
+        // its default may be left out (gxserver ends a hold whose value is the file's default).
+        if values_equal(&current_value(entry, &latest).0, &value) {
             confirmed = true;
             break;
         }
