@@ -112,6 +112,7 @@ fn the_report_is_the_reply_to_the_leads_own_message_never_a_later_user_turn() {
         at: Some(at),
         hand_back: false,
         wake_up: false,
+        work: false,
     };
     let owed = 10_000;
     let lead_message = from(lead_ref, "Check the signing setup.");
@@ -174,6 +175,7 @@ fn a_long_lead_turn_is_found_and_notices_stop_once_the_user_types() {
         at: Some(at),
         hand_back: false,
         wake_up: false,
+        work: false,
     };
     // The lead's message, then a turn of 500 rows of the agent's own (the watcher reads back in
     // pages until it reaches the message, lead_runtime.rs `lead_turn_rows`).

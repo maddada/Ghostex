@@ -259,6 +259,23 @@ pub fn mark_lead_continuation(
     Ok(())
 }
 
+/// The lead sent again after the reply its last report quoted (`lead_message_after_report`): the
+/// turn that message started is owed, from `owed_since`, unless something is owed already or
+/// another report went out since.
+pub fn mark_lead_message_owed(
+    db: &Connection,
+    linked: &SessionKey,
+    reported_owed_since: &str,
+    owed_since: &str,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE lead_links SET owedSince = ?4, updatedAt = ?5 WHERE projectId = ?1 AND sessionId = ?2 AND owedSince IS NULL AND reportedOwedSince = ?3",
+        params![linked.0, linked.1, reported_owed_since, owed_since, now_iso()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 pub fn set_link_observed_working(
     db: &Connection,
     linked: &SessionKey,
