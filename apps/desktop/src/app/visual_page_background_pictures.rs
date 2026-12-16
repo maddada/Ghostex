@@ -453,27 +453,32 @@ async fn load_and_picture(
             gpui::point(px(0.0), px(0.0)),
             gpui::size(px(viewport.0), px(viewport.1)),
         );
-        let surface = CefSurface::try_new(
-            "ghostex-gpui-visual-page-picture".to_string(),
-            parent,
-            page_url,
-            VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-            0x0000_0000,
-            false,
-            background,
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(page_loaded),
-            None,
-            Some((frame, window.scale_factor())),
-            cx,
-        )?;
+        // Made without bringing the main window forward, which would hide the Live page window
+        // the reader just opened (CDXC:FocusRouting 2026-12-16 on `create_without_activating_window`).
+        let scale_factor = window.scale_factor();
+        let surface = cef::create_without_activating_window(|| {
+            CefSurface::try_new(
+                "ghostex-gpui-visual-page-picture".to_string(),
+                parent,
+                page_url,
+                VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
+                0x0000_0000,
+                false,
+                background,
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(page_loaded),
+                None,
+                Some((frame, scale_factor)),
+                cx,
+            )
+        })?;
         surface
             .read(cx)
             .set_background_bounds(frame, window.scale_factor());

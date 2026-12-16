@@ -39,7 +39,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, USER_DEFAULT_SCREEN_DPI,
     WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
     WM_NCDESTROY, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
 };
 
 const PUMP_WINDOW_CLASS_NAME: &str = "GhostexGpuiCefMessagePump";
@@ -425,6 +425,12 @@ pub(super) fn child_window_info(
         cef::WindowInfo::default().set_as_child(cef::sys::HWND(parent_native_view.cast()), bounds);
     window_info.runtime_style = cef::RuntimeStyle::ALLOY;
     window_info
+}
+
+/// A browser made in the background (`create_without_activating_window`): CEF creates its window
+/// without activating it, so the window it lives in never comes forward.
+pub(super) fn never_activate_on_creation(window_info: &mut cef::WindowInfo) {
+    window_info.ex_style |= WS_EX_NOACTIVATE;
 }
 
 /// The handle a windowless page names as its parent (CEF's own menus and dialogs).
