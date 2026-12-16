@@ -1110,7 +1110,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         }
         /*
         CDXC:VoiceMode 2026-10-20 WHY:
-        The voice agent's keys are secrets kept on this computer: any client may ask which providers have one (the phone shows whether voice works), only this computer's clients may set one. Forgetting the remembered conversation is allowed from the phone, which shows it too.
+        The voice agent's keys are secrets kept on this computer: any client may ask which providers have one (the phone shows whether voice works). Forgetting the remembered conversation is allowed from the phone, which shows it too.
+        CDXC:VoiceMode 2026-12-17 DECISION: GitHub #1740: a computer that runs gxserver only has no Settings of its own, so its key (or "Use my ChatGPT sign-in") is given from the phone's Settings › Voice or from another computer's Settings › Voice Agent with it picked. `/api/setVoiceAgentKey` stays off the remote listener and the connected-computer list: the phone and the desktop's tunnel reach it on the local listener; the key is sent once, checked with the provider there and sealed on that computer, never sent back.
         */
         "/api/readVoiceAgent" | "/api/forgetVoiceAgentMemory" | "/api/setVoiceAgentSettings" => {
             remote_allowed(path)

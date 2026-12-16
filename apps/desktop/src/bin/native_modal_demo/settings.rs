@@ -422,6 +422,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 // This computer's Dictation under the machine picker stories.
                 let voice_story = if host_state == "machines-dictation-open" {
                     "dictation"
+                } else if host_state.starts_with("machines-voice-agent") {
+                    "voice-agent"
                 } else {
                     host_state.as_str()
                 };
@@ -476,6 +478,20 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         let result = background
                             .spawn(async move { settings_machines::forward_memory(true, &params) })
                             .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
+                if settings_machines::forwards_voice_agent(&host_state, &path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result =
+                            background
+                                .spawn(async move {
+                                    settings_machines::forward_voice_agent(&path, &params)
+                                })
+                                .await;
                         let _ = cx.update(|cx| reply(result, cx));
                     })
                     .detach();

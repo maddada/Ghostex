@@ -1,5 +1,5 @@
 //! `/api/setVoiceAgentSettings`: the voice picker and speed buttons of a voice screen on another
-//! device (the phone) save the computer's `voiceAgentXaiVoice` / `voiceAgentOpenaiVoice`,
+//! device (the phone) save the computer's `voiceAgentProvider`, `voiceAgentXaiVoice` / `voiceAgentOpenaiVoice`,
 //! `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`,
 //! `voiceAgentTurnWords` (`call_language.rs`) and the six read-out settings (`readOut`,
 //! `read_out.rs`), which only the user's own devices may send (`voice_read_out_refused` in
@@ -28,7 +28,8 @@ fn bad_request(endpoint_path: String, request_id: String, message: String) -> Ro
     )
 }
 
-/// `{provider?, voice?, speed?}`: `voice` is one of `provider`'s voices (the selected provider
+/// `{selectedProvider?, provider?, voice?, speed?}`: `selectedProvider` (`xai` or `openai`) is the
+/// provider calls use; `voice` is one of `provider`'s voices (the selected provider
 /// when omitted), `speed` one of 1, 1.2, 1.4, 1.6, 1.8, 2, `callMode` `regular` or
 /// `pushToTalk` (switches the running calls at once, too), `waitForReply` true or false (read when
 /// a call starts, keys.rs), `language` `device` or a supported code, and `turnWordsLanguage` with
@@ -60,6 +61,18 @@ pub(crate) async fn handle_set_voice_agent_settings_http(
         None => keys::selected_provider(&state.paths),
     };
     let mut patch = Map::new();
+    // Which provider calls use (`voiceAgentProvider`), so a computer without the app can be
+    // switched from another device (`providerChoice` in `/api/readVoiceAgent`).
+    if let Some(selected) = params.get("selectedProvider") {
+        let Some(selected) = selected.as_str().and_then(Provider::from_id) else {
+            return bad_request(
+                endpoint_path,
+                request_id,
+                "selectedProvider must be xai or openai.".to_string(),
+            );
+        };
+        patch.insert(keys::PROVIDER_SETTING.to_string(), json!(selected.id()));
+    }
     if let Some(voice) = params.get("voice").and_then(Value::as_str) {
         let voice = voice.trim().to_ascii_lowercase();
         if !provider.voices().contains(&voice.as_str()) {
@@ -193,7 +206,7 @@ pub(crate) async fn handle_set_voice_agent_settings_http(
         return bad_request(
             endpoint_path,
             request_id,
-            "Send a voice, a speed, a callMode, waitForReply, language, turnWords or readOut."
+            "Send selectedProvider, a voice, a speed, a callMode, waitForReply, language, turnWords or readOut."
                 .to_string(),
         );
     }

@@ -8,7 +8,7 @@
 //! CDXC:VoiceMode 2026-11-25 DECISION:
 //! User: the turn words are set per language, several for each ("mehrere Wörter festlegen können pro Sprache"); English defaults to "reply", "over" and "go ahead", German to "fertig" and "antworte", and a language without its own words uses the English ones (`call_language.rs`). The intro now names the call's own words, so its request reads "Please say "reply", "over" or "go ahead" after you finish speaking so I can reply to you." with the defaults, and a call in another language says the intro in that language, keeping the words as they are.
 //!
-//! CDXC:VoiceMode 2026-11-25 WHY: the intro's fixed text stays English and the model says it in the call's language, rather than a translation table here: a table would need a reviewed translation for each of the 15 languages, and the model already answers in the call's language.
+//! CDXC:VoiceMode 2026-11-25 WHY: the intro's fixed text stays English and the model says it in the call's language, rather than a translation table here: a table would need a reviewed translation for each of the languages, and the model already answers in the call's language.
 //!
 //! CDXC:VoiceMode 2026-11-27 WHY: a call in another language gets the intro line without double quotes around it, so only the turn words stand in quotes. With the whole line quoted, "say this in <language>" and "keep the words in double quotes exactly as they are" asked for opposite things; a German call that opened with the English intro and read the German turn words inside it points to that.
 

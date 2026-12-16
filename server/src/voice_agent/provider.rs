@@ -303,7 +303,8 @@ pub(super) fn xai_keyterms(keyterms: &[String]) -> Vec<&str> {
 /// sends none, as every call did before the setting.
 pub(super) fn xai_language_hint(language: &str) -> Option<&str> {
     match language {
-        "en" | "es" | "pt" | "ar" => None,
+        // Polish is not in xAI's table (CDXC:VoiceMode 2026-12-17 in call_language.rs).
+        "en" | "es" | "pt" | "ar" | "pl" => None,
         _ => Some(language),
     }
 }

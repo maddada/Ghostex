@@ -1,4 +1,4 @@
-//! Settings > Agents (its CLIs and session resume hooks), Settings > Integrations, Settings > Accounts, Settings > Dictation and Settings > Extensions with a remote machine
+//! Settings > Agents (its CLIs and session resume hooks), Settings > Integrations, Settings > Accounts, Settings > Dictation, Settings > Voice Agent and Settings > Extensions with a remote machine
 //! picked: their gxserver calls go to that machine's gxserver through its tunnel instead of this
 //! computer's.
 //!
@@ -46,6 +46,22 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
         // models and clean-up (server/src/voice_agent/speech/http.rs). Keys never cross.
         "/api/readDictateSettings" | "/api/deleteOldSpeechModels" => &[],
         "/api/setDictateSettings" => &["patch"],
+        // Settings › Voice Agent or Dictation with a remote machine picked: that computer's voice
+        // agent settings, its key (pasted once, sealed there; GitHub #1740) and its memory.
+        "/api/readVoiceAgent" | "/api/forgetVoiceAgentMemory" => &[],
+        "/api/setVoiceAgentKey" => &["provider", "apiKey", "chatgptSignIn"],
+        "/api/setVoiceAgentSettings" => &[
+            "selectedProvider",
+            "provider",
+            "voice",
+            "speed",
+            "callMode",
+            "waitForReply",
+            "language",
+            "turnWordsLanguage",
+            "turnWords",
+            "readOut",
+        ],
         // Settings › Accounts with a remote machine picked: that computer's saved accounts, their
         // sign-ins and settings (tabs/accounts/client.rs). Usage-only sign-ins stay local.
         "/api/agentAccounts" => &[
@@ -175,6 +191,9 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                         "input" | "url" | "clientKey" | "managementKey" | "state"
                     ) {
                     2048
+                } else if path == "/api/setVoiceAgentKey" && key == "apiKey" {
+                    // gxserver's own bound (voice_agent/http.rs); a ChatGPT token is ~1,700.
+                    8192
                 } else {
                     200
                 };
@@ -186,11 +205,16 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                         && key == "on")
                     || (path == "/api/cliproxyHubSetup" && key == "connectHere")
                     || (accounts && ACCOUNT_SWITCHES.contains(&key.as_str()))
+                    || (path == "/api/setVoiceAgentKey" && key == "chatgptSignIn")
+                    || (path == "/api/setVoiceAgentSettings" && key == "waitForReply")
             }
             // Dictate's settings patch; gxserver checks every field and the overall size above
             // keeps it bounded.
+            // The voice agent's speed.
+            Value::Number(_) => path == "/api/setVoiceAgentSettings" && key == "speed",
             Value::Object(_) => {
                 (path == "/api/setDictateSettings" && key == "patch")
+                    || (path == "/api/setVoiceAgentSettings" && key == "readOut")
                     || (accounts && key == "policy")
             }
             // The hook calls' agent ids, each one a short id.
@@ -200,6 +224,11 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                     && items
                         .iter()
                         .all(|item| item.as_str().is_some_and(|id| id.chars().count() <= 64)))
+                    // A language's turn words (gxserver checks 1 to 8, each up to 40 characters).
+                    || (path == "/api/setVoiceAgentSettings"
+                        && key == "turnWords"
+                        && items.len() <= 8
+                        && items.iter().all(|item| item.as_str().is_some_and(|word| word.chars().count() <= 40)))
                     // The Codex sessions a sign-in sleeps first: each `{projectId, sessionId}`.
                     || (accounts
                         && key == "sleepSessions"
@@ -398,8 +427,20 @@ mod tests {
             Some(json!({}))
         );
         assert_eq!(
-            settings_remote_params("/api/setVoiceAgentKey", &json!({ "apiKey": "x" })),
-            None
+            settings_remote_params(
+                "/api/setVoiceAgentKey",
+                &json!({ "provider": "openai", "apiKey": "sk-x", "extra": "y" })
+            ),
+            Some(json!({ "provider": "openai", "apiKey": "sk-x" }))
+        );
+        assert_eq!(
+            settings_remote_params(
+                "/api/setVoiceAgentSettings",
+                &json!({ "selectedProvider": "openai", "speed": 1.2, "readOut": { "code": "omit" }, "x": 1 })
+            ),
+            Some(
+                json!({ "selectedProvider": "openai", "speed": 1.2, "readOut": { "code": "omit" } })
+            )
         );
     }
 

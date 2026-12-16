@@ -20,13 +20,13 @@ pub(super) const DEFAULT_LANGUAGE: &str = "en";
 /// The languages a call can speak, in the order the pickers list them, as ISO 639-1 codes: xAI's
 /// documented list for its realtime voice model, kept where OpenAI's speech-output list has them too.
 ///
-/// CDXC:VoiceMode 2026-11-26 DECISION: User: keep the 15 languages, with OpenAI's speech-output list as the named substitute source.
+/// CDXC:VoiceMode 2026-12-17 DECISION: User (Q1756, GitHub #1740): "Polish for both providers". Polish joins the list although xAI's table doesn't name it (xAI says its model also converses in other languages "with varying degrees of accuracy"); an xAI call in Polish sends no language hint (`xai_language_hint`) and relies on the instructions. Supersedes the 2026-11-26 decision to keep the 15 languages, with OpenAI's speech-output list still the named substitute source.
 /// CDXC:VoiceMode 2026-11-25 WHY: the sources, read on 2026-11-25:
 /// - xAI documents the languages of its realtime voice model, https://docs.x.ai/developers/model-capabilities/audio/speech-to-speech, "Supported Languages": English, Arabic (three regional variants), Bengali, Chinese (Simplified), French, German, Hindi, Indonesian, Italian, Japanese, Korean, Portuguese (Brazil, Portugal), Russian, Spanish (Mexico, Spain), Turkish, Vietnamese.
 /// - OpenAI publishes no language list for GPT Realtime (https://developers.openai.com/api/docs/models/gpt-realtime-2.1 has none). Its speech-output list stands in for it: https://developers.openai.com/api/docs/guides/text-to-speech, "Supported languages" (the Whisper languages), which has every xAI language above except Bengali.
 /// So the list is not a documented intersection of what both realtime models support: OpenAI's side is a substitute source, and how well GPT Realtime speaks each language is not established here.
-pub(super) const LANGUAGES: [&str; 15] = [
-    "en", "de", "fr", "es", "it", "pt", "ru", "zh", "ja", "ko", "ar", "hi", "tr", "vi", "id",
+pub(super) const LANGUAGES: [&str; 16] = [
+    "en", "de", "fr", "es", "it", "pt", "ru", "zh", "ja", "ko", "ar", "hi", "tr", "vi", "id", "pl",
 ];
 
 /// The turn words a language has until the user sets their own.
