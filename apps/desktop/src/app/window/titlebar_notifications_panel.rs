@@ -789,6 +789,8 @@ impl GpuiTitlebarReadingPanel {
         let keyboard_selected = matches!(&self.state,
             GpuiTitlebarReadingPanelState::Notifications { keyboard_key: Some(id), .. } if *id == key);
         let security = item.kind == crate::notification_feed::GpuiNotificationFeedKind::Security;
+        let computer_load =
+            item.kind == crate::notification_feed::GpuiNotificationFeedKind::ComputerLoad;
         let device_id = security
             && item.subtitle.len() == 32
             && item.subtitle.bytes().all(|c| c.is_ascii_hexdigit());
@@ -963,7 +965,12 @@ impl GpuiTitlebarReadingPanel {
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .line_height(px(17.0))
-                            .text_color(chrome_ink().opacity(0.62)),
+                            .text_color(chrome_ink().opacity(0.62))
+                            // With no disclosure row under it, the body keeps clear of the check
+                            // button in the corner.
+                            .when(computer_load, |body| {
+                                body.mr(px(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
+                            }),
                         )
                     })
                     .when(item.remove_device.is_some(), |this| {
@@ -976,62 +983,66 @@ impl GpuiTitlebarReadingPanel {
                             }),
                         ))
                     })
-                    .child(
-                        h_flex()
-                            .id(format!("notification-details-{key}"))
-                            .role(gpui::Role::Button)
-                            .aria_label(disclosure.clone())
-                            .aria_expanded(expanded)
-                            .focusable()
-                            .tab_stop(true)
-                            .rounded(px(4.0))
-                            .when(keyboard_selected, |button| {
-                                button.bg(chrome_ink().opacity(0.16))
-                            })
-                            .hover(|style| style.bg(chrome_ink().opacity(0.08)))
-                            .mr(px(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
-                            .min_w_0()
-                            .min_h(px(20.0))
-                            .gap(px(4.0))
-                            .cursor_pointer()
-                            .text_size(px(11.0))
-                            .line_height(px(16.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if unread {
-                                if CHROME_LIGHT_APPEARANCE
-                                    .load(std::sync::atomic::Ordering::Relaxed)
-                                {
-                                    rgb(accent_text_light)
+                    // A computer's low memory or disk row says everything in its title and body; a
+                    // disclosure would only repeat "Ghostex".
+                    .when(!computer_load, |this| {
+                        this.child(
+                            h_flex()
+                                .id(format!("notification-details-{key}"))
+                                .role(gpui::Role::Button)
+                                .aria_label(disclosure.clone())
+                                .aria_expanded(expanded)
+                                .focusable()
+                                .tab_stop(true)
+                                .rounded(px(4.0))
+                                .when(keyboard_selected, |button| {
+                                    button.bg(chrome_ink().opacity(0.16))
+                                })
+                                .hover(|style| style.bg(chrome_ink().opacity(0.08)))
+                                .mr(px(NOTIFICATION_CARD_CHECK_SIZE + 6.0))
+                                .min_w_0()
+                                .min_h(px(20.0))
+                                .gap(px(4.0))
+                                .cursor_pointer()
+                                .text_size(px(11.0))
+                                .line_height(px(16.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if unread {
+                                    if CHROME_LIGHT_APPEARANCE
+                                        .load(std::sync::atomic::Ordering::Relaxed)
+                                    {
+                                        rgb(accent_text_light)
+                                    } else {
+                                        rgb(accent).opacity(0.85)
+                                    }
                                 } else {
-                                    rgb(accent).opacity(0.85)
-                                }
-                            } else {
-                                chrome_ink().opacity(0.65)
-                            })
-                            .child(titlebar_svg_icon(
-                                if expanded {
-                                    "titlebar/chevron-down.svg"
-                                } else {
-                                    "titlebar/chevron-right.svg"
-                                },
-                                12.0,
-                                chrome_ink().opacity(0.72).into(),
-                            ))
-                            .child(
-                                Self::notification_field(
-                                    format!("notification-target-{field_id}"),
-                                    disclosure,
-                                    expanded,
-                                    1,
+                                    chrome_ink().opacity(0.65)
+                                })
+                                .child(titlebar_svg_icon(
+                                    if expanded {
+                                        "titlebar/chevron-down.svg"
+                                    } else {
+                                        "titlebar/chevron-right.svg"
+                                    },
+                                    12.0,
+                                    chrome_ink().opacity(0.72).into(),
+                                ))
+                                .child(
+                                    Self::notification_field(
+                                        format!("notification-target-{field_id}"),
+                                        disclosure,
+                                        expanded,
+                                        1,
+                                    )
+                                    .flex_1(),
                                 )
-                                .flex_1(),
-                            )
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_notification_details(index, &key, cx);
-                            })),
-                    )
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_notification_details(index, &key, cx);
+                                })),
+                        )
+                    })
                     .when(expanded && device_id, |this| {
                         this.child(
                             div()

@@ -57,6 +57,11 @@ pub(crate) enum AlertKind {
     /// phone's Error switch, as `failed`, so phones of every version show it; its tap carries
     /// `ghostex://storage`, a link phones ignore, so it opens no session.
     LowDisk,
+    /// This computer is running low on disk or memory (server/src/computer_load/notice.rs): the
+    /// phone's Error switch, as `failed`, so phones of every version show it; the title names the
+    /// computer and a tap opens `ghostex://computer-load` (`url`), which a phone that does not
+    /// know it ignores.
+    ComputerLoad,
 }
 
 impl AlertKind {
@@ -74,6 +79,7 @@ impl AlertKind {
             | Self::OutOfMemory
             | Self::UsageLow
             | Self::LowDisk => "failed",
+            Self::ComputerLoad => "failed",
             Self::Security | Self::ApprovalWaiting => "security",
             Self::ThreadReport => "threadReport",
         }
@@ -94,6 +100,7 @@ impl AlertKind {
             Self::OutOfMemory => "Stopped to free memory",
             Self::UsageLow => "Running low: sign in to another account on your computer",
             Self::LowDisk => "Under 20 GB free. Storage on your computer shows what fills it.",
+            Self::ComputerLoad => "Tap to have an agent free up room",
         }
     }
 
@@ -114,6 +121,7 @@ impl AlertKind {
             | Self::OutOfMemory
             | Self::UsageLow
             | Self::LowDisk => kinds.error,
+            Self::ComputerLoad => kinds.error,
             // CDXC:Security 2026-11-08 WHY: the point of the notice is that the owner sees every sensitive action at once, so no per-kind switch turns it off.
             Self::Security | Self::ApprovalWaiting => true,
             // A phone older than the choices never asked for thread reports.
@@ -147,6 +155,7 @@ impl AlertKind {
             | Self::OutOfMemory
             | Self::UsageLow
             | Self::LowDisk => alerts.errors,
+            Self::ComputerLoad => alerts.errors,
             Self::ThreadReport => alerts.thread_reports,
             Self::Security | Self::ApprovalWaiting => match alerts.approvals_choice() {
                 AlertChoice::Off => AlertChoice::Silent,

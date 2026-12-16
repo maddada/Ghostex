@@ -8037,11 +8037,25 @@ agents, a connection from either side is enough.
   computer) first. It works from this computer to a remote one, back, and
   between two remote ones. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
-  computer's own sessions. When this computer is low on memory (memory
+  computer's own sessions. When a computer is low on memory (memory
   pressure at the system's warning level) or has under 20 GB of disk free, a
-  chip in the sidebar's top row says so ("Memory low", "Disk almost full"),
-  with the reason on hover; click it to open Resources. It goes by itself once
-  there is room again.
+  notice at the bottom of the sidebar says so and names that computer ("Disk
+  almost full on M7-Desktop", "Memory low on …"), one per computer; it goes by
+  itself once there is room again. That computer also sends one notification
+  to the bell and to your paired phones each time it runs low. Clicking the
+  notice or the notification starts a new No project session on that
+  computer with a message typed but not sent, asking the agent to free up
+  room: it does the clearly safe cleanups itself (caches and build outputs
+  that come back on their own, the trash, leftover dev servers agents
+  started) and puts everything it is not sure about on a Live page, with
+  sizes and how to remove each, for you to choose. Read it, change it if you
+  like, and press Enter. Clicking again opens that same session instead of
+  starting another. To hide the notice, click its ×, or mark its bell row read
+  or dismiss it: it stays hidden on every device until that computer has room
+  again, and comes back only if it runs low again later. Turning off "Warn
+  when a computer is low on space" (Settings > Extensions > Storage,
+  `storageLowSpaceWarning`) stops the disk notification; the sidebar notice
+  still shows.
 - **One sidebar, shared projects (yes, the default)**: with Separate by
   machine off (Settings > Sidebar, `sidebarSeparateByMachine`, off
   by default) every connected computer's projects and sessions are in one
@@ -11830,7 +11844,7 @@ Ghostex can run by itself, each off until you turn it on: **Auto clean worktrees
 (merged worktrees, and unmerged ones unused for 14, 30, 60 or 90 days, their unsaved
 work saved to a hidden git commit first), **Clear build output in idle worktrees**,
 **Remove leftover test copies** and **Clear agent temp folders**; **Warn when a computer is
-low on space** (on by default) shows a notice under 20 GB free, on the phone too; and
+low on space** (on by default) sends the low-disk notification under 20 GB free, on the phone too; and
 **Clean up now…** lists what the switched-on cleanups would remove before it removes
 anything. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
 `cleanUpMergedThreads`, `storageWorktreeIdleDays`, `storageClearBuildOutput`,

@@ -601,6 +601,7 @@ pub async fn run_gxserver_foreground(
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());
+    crate::computer_load::start(state.clone());
     crate::accounts::claude_swap_switch::start(state.clone());
     crate::accounts::usage_only::retire_usage_accounts(&state);
     // The sealed copies of the plain-text tokens (crate::sealed_copy), remade on their own thread:

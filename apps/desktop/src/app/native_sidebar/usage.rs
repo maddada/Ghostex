@@ -520,6 +520,8 @@ impl GhostexGpuiApp {
             )
             // Report a bug or send feedback, until its × hides it (feedback_bar.rs).
             .children(self.render_native_sidebar_feedback_bar(appearance, cx))
+            // A computer short of memory or disk, one row each (bottom_rows.rs).
+            .children(self.render_native_sidebar_computer_load_rows(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))
             // Where the account tiles were, while screenshot mode hides them.
             .children(self.render_native_sidebar_screenshot_chip(appearance, cx))

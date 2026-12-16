@@ -56,7 +56,7 @@ fn warn() -> Section {
         vec![row(
             "storageLowSpaceWarning",
             "Warn when a computer is low on space",
-            "Under 20 GB free, a notice names the computer and opens Storage.",
+            "Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.",
         )],
     )
 }

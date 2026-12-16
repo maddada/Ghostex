@@ -1207,7 +1207,7 @@ How to use this file:
 - **Clear agent temp folders** `storageClearAgentTemp` (boolean, default false): Temp folders of chats that ended more than 7 days ago. Never a folder of a chat that is still open.
 ### Warn
 
-- **Warn when a computer is low on space** `storageLowSpaceWarning` (boolean, default true): Under 20 GB free, a notice names the computer and opens Storage.
+- **Warn when a computer is low on space** `storageLowSpaceWarning` (boolean, default true): Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.
 ## Hotkeys (tab `hotkeys`)
 
 ### Projects

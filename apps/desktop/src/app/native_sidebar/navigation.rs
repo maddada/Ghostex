@@ -470,13 +470,6 @@ impl GhostexGpuiApp {
             // The negative margin cancels the row gap this zero-width spacer adds, so the buttons
             // right of it keep their even slots.
             .when(toggle_here, |row| row.child(div().flex_1().mr(px(-gap))))
-            // The slow computer warning, left of the buttons (app/computer_load_warning.rs).
-            .when_some(
-                crate::app::computer_load_warning::current(),
-                |row, warning| {
-                    row.child(self.render_computer_load_chip(warning, appearance, scale, cx))
-                },
-            )
             .children(extension_modes.iter().map(|button| {
                 self.render_native_sidebar_extension_mode_button(button, appearance, cx)
             }))
