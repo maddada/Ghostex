@@ -932,7 +932,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   (the question's `name`, title or tag) and `data-choice` (the choice's
   value, label or letter), for example
   `<section data-question="Q1" data-choice="tabs"><h3>A. Tabs</h3>…</section>`
-  (as in the example above). The kit puts a Pick button by that title, shows
+  (as in the example above). The kit puts a Pick button by that title (or,
+  when a short eyebrow line such as `<div class="gx-eyebrow">1 · High</div>`
+  sits right above the title, at the right end of that eyebrow), shows
   the variant picked there and in the question (clicking either clears both).
   It adds no note box under the mockup (the reader's notes go in the
   question's own note box), so never tell the reader they can write a note
