@@ -35,7 +35,7 @@ fn body_card(p: &AutomatePalette, body: String) -> AnyElement {
         .text_size(px(14.0))
         .line_height(px(22.0))
         .text_color(p.foreground.opacity(0.9))
-        .child(body)
+        .child(crate::app::screenshot_mode::masked_string(body))
         .into_any_element()
 }
 
