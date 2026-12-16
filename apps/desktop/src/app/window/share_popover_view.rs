@@ -772,7 +772,9 @@ fn guest_row<V: 'static>(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.ink(0.94))
                         .truncate()
-                        .child(guest.name.clone()),
+                        .child(crate::app::screenshot_mode::masked_string(
+                            guest.name.clone(),
+                        )),
                 )
                 .child(
                     div()
@@ -858,7 +860,12 @@ fn invite_card<V: 'static>(
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink(0.96))
-                    .child(digit.to_string())
+                    // Dots in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    .child(if crate::app::screenshot_mode::screenshot_mode_on() {
+                        "•".to_string()
+                    } else {
+                        digit.to_string()
+                    })
                     .into_any_element(),
             );
             out
@@ -1031,8 +1038,11 @@ fn invite_row<V: 'static>(
 }
 
 /// The link as the popover shows it: without `https://` (Copy copies it whole).
+/// The link without its scheme; in Broadcast mode only its site (`broadcast_link`): anyone
+/// holding the link and code can join.
 fn shown_link(link: &str) -> String {
-    link.trim_start_matches("https://")
+    broadcast_link(link)
+        .trim_start_matches("https://")
         .trim_start_matches("http://")
         .to_string()
 }
@@ -1611,5 +1621,29 @@ pub(crate) fn stage_from_read(
         Stage::ConfirmStop(live)
     } else {
         Stage::Live(live)
+    }
+}
+
+/// A share link as Broadcast mode lets the screen show it: anyone holding the link can open the
+/// chat, so only its site stays readable (CDXC:ScreenshotMode 2026-12-16 in
+/// app/screenshot_mode.rs). Copy link still copies the whole link.
+pub(crate) fn broadcast_link(url: &str) -> String {
+    if !crate::app::screenshot_mode::screenshot_mode_on() {
+        return url.to_string();
+    }
+    let after_scheme = url.find("://").map(|index| index + 3).unwrap_or(0);
+    let site_end = url[after_scheme..]
+        .find(['/', '?', '#'])
+        .map(|index| after_scheme + index)
+        .unwrap_or(url.len());
+    format!("{}/••••••••", &url[..site_end])
+}
+
+/// A share passcode or join code as Broadcast mode lets the screen show it: dots.
+pub(crate) fn broadcast_code(code: &str) -> String {
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        "••••••".to_string()
+    } else {
+        code.to_string()
     }
 }

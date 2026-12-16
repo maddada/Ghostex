@@ -184,22 +184,25 @@ impl AutopilotTab {
                 };
                 let detail = v_flex()
                     .gap(px(2.0))
-                    .child(div().child(text(entry, "saw")))
+                    // Broadcast mode masks what Autopilot saw and did (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    .child(div().child(crate::app::screenshot_mode::masked_string(
+                        text(entry, "saw").to_string(),
+                    )))
+                    .child(div().text_color(palette.foreground).child(
+                        crate::app::screenshot_mode::masked_string(text(entry, "did").to_string()),
+                    ))
                     .child(
-                        div()
-                            .text_color(palette.foreground)
-                            .child(text(entry, "did")),
-                    )
-                    .child(div().child(format!(
-                        "{} · {}",
-                        text(entry, "project"),
-                        when(entry["at"].as_str())
-                    )));
+                        div().child(crate::app::screenshot_mode::masked_string(format!(
+                            "{} · {}",
+                            text(entry, "project"),
+                            when(entry["at"].as_str())
+                        ))),
+                    );
                 settings_list_item(
                     &palette,
                     Some(status),
                     None,
-                    text(entry, "title"),
+                    crate::app::screenshot_mode::masked_string(text(entry, "title").to_string()),
                     Some(detail.into_any_element()),
                     None,
                 )

@@ -38,6 +38,8 @@ const HERE_KEPT_FOR: Duration = Duration::from_secs(30);
 static HERE_CACHE: Mutex<Option<HereCache>> = Mutex::new(None);
 
 struct HereCache {
+    /// Broadcast mode as the cached words were masked under.
+    broadcast: bool,
     /// The gxserver it was read for, so two in one process (tests) never share it.
     state_dir: std::path::PathBuf,
     changes: u64,
@@ -110,6 +112,15 @@ pub(super) fn grouped(rows: &[Value]) -> Grouped {
     let mut working = 0_u32;
     let mut needs_you = 0_u32;
     let mut projects: Vec<(String, String, Vec<(TrayState, Value)>)> = Vec::new();
+    // Broadcast mode masks the menu's words (tray/broadcast.rs).
+    let broadcast = super::broadcast::broadcast_on();
+    let shown = |text: &str| {
+        if broadcast {
+            super::broadcast::masked(text)
+        } else {
+            text.to_string()
+        }
+    };
     for row in rows {
         let Some(row_state) = tray_state(row) else {
             continue;
@@ -127,8 +138,8 @@ pub(super) fn grouped(rows: &[Value]) -> Grouped {
         let title = [text(row, "displayTitle"), text(row, "title")]
             .into_iter()
             .find(|title| !title.is_empty())
-            .unwrap_or("Untitled session")
-            .to_string();
+            .unwrap_or("Untitled session");
+        let title = shown(title);
         let session = json!({
             "projectId": project_id,
             "sessionId": session_id,
@@ -141,8 +152,8 @@ pub(super) fn grouped(rows: &[Value]) -> Grouped {
                 let name = [text(row, "projectName"), text(row, "groupTitle")]
                     .into_iter()
                     .find(|name| !name.is_empty())
-                    .unwrap_or("Project")
-                    .to_string();
+                    .unwrap_or("Project");
+                let name = shown(name);
                 projects.push((project_id, name, vec![(row_state, session)]));
             }
         }
@@ -227,6 +238,8 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
         "projects": here.projects,
         "computers": computers,
         "startServerAtLogin": start_at_login,
+        // The tray's Broadcast mode row and icon (tray/broadcast.rs).
+        "broadcastMode": super::broadcast::broadcast_on(),
         "update": available_update(state).await,
     }))
 }
@@ -236,9 +249,11 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
 fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
     // Read before the sessions are, so a change during the read is grouped again next time.
     let changes = state.event_hub.tray_change_count();
+    let broadcast = super::broadcast::broadcast_on();
     if let Ok(cache) = HERE_CACHE.lock() {
         if let Some(kept) = cache.as_ref().filter(|kept| {
             kept.changes == changes
+                && kept.broadcast == broadcast
                 && kept.read_at.elapsed() < HERE_KEPT_FOR
                 && kept.state_dir == state.paths.app_state_dir
         }) {
@@ -262,6 +277,7 @@ fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
         *cache = Some(HereCache {
             state_dir: state.paths.app_state_dir.clone(),
             changes,
+            broadcast,
             read_at: Instant::now(),
             here: here.clone(),
         });

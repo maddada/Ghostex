@@ -446,6 +446,8 @@ pub(crate) struct NativeChatView {
     /// The draft's markdown references, and the draft they were parsed from.
     pub(super) composer_references: Vec<super::composer_references::ComposerReference>,
     pub(super) composer_reference_draft: Option<String>,
+    /// The screen mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) composer_reference_mask: Option<u64>,
     /// The chat box's code panels and code colours (`composer_code.rs`).
     pub(super) composer_code: super::composer_code::ComposerCode,
     pub(super) composer_reference_click: u64,
@@ -1043,6 +1045,7 @@ impl NativeChatView {
             input_caret: None,
             composer_references: Vec::new(),
             composer_reference_draft: None,
+            composer_reference_mask: None,
             composer_code: Default::default(),
             composer_reference_click: 0,
             composer_reference_task: None,

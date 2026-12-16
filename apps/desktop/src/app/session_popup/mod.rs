@@ -619,7 +619,8 @@ impl GhostexGpuiApp {
             let observed = app.clone();
             let on_close = app.downgrade();
             let opened = cx.open_window(options, move |window, cx| {
-                window.set_window_title(&title);
+                // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
                 let root = cx.new(|cx| SessionPopupRoot::new(observed, id, window, cx));
                 // The window's own close button puts its sessions back in their panes.
                 let window_id = window.window_handle().window_id();

@@ -782,7 +782,13 @@ pub(crate) fn modal_text_area_with_paste(
 /// drawing of them on the computer, for the Connect a phone window, the approval notice and the
 /// waiting row in Settings > Devices (CDXC:RemotePairing 2026-11-10 in
 /// window/connect_device_modal.rs). `compact` is the Settings row's smaller size.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory lists the three pairing words among
+/// what leaks on a stream, and OrcDev's answer for seeing a hidden value is "Turn Broadcast mode
+/// off. No hover or click reveal.", so while it is on each box shows dots; to compare the words,
+/// the user turns Broadcast mode off.
 pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -> AnyElement {
+    let hidden = crate::app::screenshot_mode::screenshot_mode_on();
     let (height, size, line) = if compact {
         (40.0, 17.0, 22.0)
     } else {
@@ -809,7 +815,11 @@ pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(p.foreground))
                 .overflow_hidden()
-                .child(word.clone())
+                .child(if hidden {
+                    "•••••".to_string()
+                } else {
+                    word.clone()
+                })
         }))
         .into_any_element()
 }

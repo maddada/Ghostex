@@ -12,6 +12,8 @@
 // edit is the `pub(crate) ` prefix each moved method needs to stay callable
 // from its siblings.
 pub(crate) mod actions;
+pub(crate) mod broadcast_cover;
+pub(crate) mod broadcast_known_values;
 pub(crate) mod consts;
 pub(crate) mod context_menu;
 pub(crate) mod core;

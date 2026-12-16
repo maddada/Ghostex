@@ -1003,11 +1003,16 @@ impl GpuiConnectDeviceWindow {
         // door call), so a code this app may not show yet doesn't hold up the box.
         let can_join = self.stage == Stage::Ready;
         let own_code: AnyElement = if ready {
-            let text = self
+            let mut text = self
                 .code
                 .as_ref()
                 .map(|code| code.text.clone())
                 .unwrap_or_default();
+            // The code is this computer's pairing secret: Broadcast mode shows none of it, and
+            // Copy still copies it (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+            if crate::app::screenshot_mode::screenshot_mode_on() {
+                text = "••••••••".to_string();
+            }
             v_flex()
                 .w_full()
                 .gap(px(6.0))

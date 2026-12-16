@@ -103,11 +103,21 @@ impl GhostexGpuiApp {
                 }
             }
         }
+        crate::app::screenshot_mode::settle_auto_marker(
+            &previous_settings_object,
+            &mut settings_object,
+            source,
+        );
+        let broadcast_turned_on =
+            crate::app::screenshot_mode::turned_on(&previous_settings_object, &settings_object);
         let Ok(write_result) =
             shared_settings::write_shared_sidebar_settings_object(settings_object)
         else {
             return;
         };
+        if broadcast_turned_on {
+            self.show_broadcast_mode_on_toast(cx);
+        }
         #[cfg(not(ghostex_web))]
         if source == "settings:control" {
             let effective_native = |obj: &serde_json::Map<String, serde_json::Value>,

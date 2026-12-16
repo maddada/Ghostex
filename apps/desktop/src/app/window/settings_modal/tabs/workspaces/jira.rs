@@ -153,6 +153,20 @@ impl WorkspacesTab {
                 .unwrap_or_default()
         };
         let (saved_site, saved_email) = (saved_text("site"), saved_text("email"));
+        // CDXC:ScreenshotMode 2026-12-16 WHY: the Jira site, email and account name are private
+        // on a stream. They are registered for the mask everywhere, the status line is masked,
+        // and since a text box cannot draw a masked copy while it edits, the Site and Email boxes
+        // are left out while Broadcast mode is on (in app/screenshot_mode.rs).
+        let account_name = saved_text("accountName");
+        crate::app::broadcast_known_values::contribute(
+            "jira",
+            crate::app::broadcast_known_values::values([
+                saved_site.as_str(),
+                saved_email.as_str(),
+                account_name.as_str(),
+            ]),
+        );
+        let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
         const TOKEN_HELP: &str = "Make a token at id.atlassian.com → Security → API tokens.";
         let status = if saving {
             "Checking the sign-in with Jira…".to_string()
@@ -163,7 +177,9 @@ impl WorkspacesTab {
             } else {
                 account
             };
-            format!("Saved · {who} @ {saved_site}. Paste a new token to change it.")
+            crate::app::screenshot_mode::masked_string(format!(
+                "Saved · {who} @ {saved_site}. Paste a new token to change it."
+            ))
         } else {
             format!("Not set. Jira Cloud only. {TOKEN_HELP}")
         };
@@ -244,8 +260,7 @@ impl WorkspacesTab {
             ));
         let control = v_flex()
             .gap(px(6.0))
-            .child(site)
-            .child(email)
+            .when(!broadcast, |control| control.child(site).child(email))
             .child(token)
             .child(buttons);
         setting_row(

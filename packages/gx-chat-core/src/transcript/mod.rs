@@ -71,6 +71,7 @@ pub mod routine_cards;
 pub mod rows;
 pub mod run_command;
 pub mod script_loops;
+pub mod screen_mask;
 pub mod search_results;
 pub mod sent_message;
 pub mod sent_message_script;

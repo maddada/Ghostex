@@ -99,6 +99,11 @@ pub(crate) fn picture_opened_page(
     let Some(page_id) = served_page_id(url, port) else {
         return;
     };
+    // No picture is taken while Broadcast mode is on (CDXC:ScreenshotMode 2026-12-16 in
+    // native_chat/page_card.rs `page_thumbnail`).
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return;
+    }
     if CAPTURING.swap(true, Ordering::AcqRel) {
         return;
     }

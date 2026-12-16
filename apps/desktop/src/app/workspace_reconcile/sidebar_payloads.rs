@@ -181,9 +181,18 @@ impl GhostexGpuiApp {
 
     pub(crate) fn deliver_gpui_macos_session_attention_notification(
         &mut self,
-        candidate: GpuiSessionAttentionNotificationCandidate,
+        mut candidate: GpuiSessionAttentionNotificationCandidate,
         cx: &mut gpui::Context<Self>,
     ) {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: a system banner shows over every app and in the
+        // system's notification list, where the screen mask cannot reach, and its title and
+        // text are agent-written. In Broadcast mode it says only that an agent needs you; a
+        // click still opens the right chat (the session id is kept).
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            candidate.title = "Ghostex".to_string();
+            candidate.subtitle = None;
+            candidate.body = ghostex_i18n::tr("An agent needs you.").to_string();
+        }
         // Linux banners go through GPUI so their click comes back (gpui_show_linux_session_attention_notification).
         #[cfg(target_os = "linux")]
         gpui_show_linux_session_attention_notification(candidate, cx);

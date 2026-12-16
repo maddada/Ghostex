@@ -560,8 +560,22 @@ impl GpuiBrowserHistoryModalWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *p;
-        let title = entry.title.trim();
-        let url = entry.url.trim();
+        /*
+        CDXC:ScreenshotMode 2026-12-16 WHY: while Broadcast mode is on, the cards and their hover
+        show the site only and a masked title, never the full URL (the plan's change to Browser
+        history's full URLs, 2026-09-09), since a URL carries paths, ids and secret parameters.
+        Search still matches the real text.
+        */
+        let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+        let (title, url) = if broadcast {
+            (
+                crate::app::screenshot_mode::masked_string(entry.title.trim()),
+                crate::app::broadcast_cover::site_of_url(entry.url.trim()),
+            )
+        } else {
+            (entry.title.trim().to_string(), entry.url.trim().to_string())
+        };
+        let (title, url) = (title.as_str(), url.as_str());
         let heading = if title.is_empty() { url } else { title };
         let second_line = (!title.is_empty() && title != url).then(|| url.to_string());
         let mut tooltip = vec![heading.to_string()];

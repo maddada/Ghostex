@@ -515,6 +515,11 @@ pub(crate) fn account_display_text(value: &str) -> String {
     if !hidden {
         return value.to_string();
     }
+    // Broadcast mode also hides keys, hosts and the other private values an account error can
+    // hold (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return crate::app::screenshot_mode::masked_string(value);
+    }
     value
         .split_inclusive(char::is_whitespace)
         .map(|part| {

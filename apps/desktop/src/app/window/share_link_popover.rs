@@ -740,7 +740,9 @@ impl Render for ShareLinkPopoverWindow {
                                                 .font_family(MODAL_MONO_FONT)
                                                 .text_size(px(12.0))
                                                 .text_color(hsla(p.foreground))
-                                                .child(url),
+                                                .child(super::share_popover_view::broadcast_link(
+                                                    &url,
+                                                )),
                                         ),
                                 )
                                 .child({
@@ -822,7 +824,7 @@ impl Render for ShareLinkPopoverWindow {
                                         .text_size(px(14.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(hsla(p.foreground))
-                                        .child(code),
+                                        .child(super::share_popover_view::broadcast_code(&code)),
                                 ),
                         )
                         .child(
@@ -1004,9 +1006,13 @@ pub(crate) fn share_link_created(
     };
     let passcode = reply["share"]["passcode"].as_str().map(str::to_string);
     let toast_id = format!("share-link-ready:{}", action.id);
+    // Broadcast mode drops the passcode from the toast (the plan's inventory: the toast read
+    // "Passcode 123456"); Copy passcode in the popover still has it.
     let description = match passcode {
-        Some(passcode) => format!("{}. Passcode {passcode}.", action.subject),
-        None => format!("{}.", action.subject),
+        Some(passcode) if !crate::app::screenshot_mode::screenshot_mode_on() => {
+            format!("{}. Passcode {passcode}.", action.subject)
+        }
+        _ => format!("{}.", action.subject),
     };
     // An id of its own: the toast's button removes the ready toast after `run`.
     let copy_toast_id = format!("share-link-copied:{}", action.id);

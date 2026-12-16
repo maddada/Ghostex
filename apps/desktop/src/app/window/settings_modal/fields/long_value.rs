@@ -86,11 +86,19 @@ pub(crate) fn short_path(path: &str) -> String {
 }
 
 /// `element` with the full value in a hover tooltip.
+///
+/// CDXC:ScreenshotMode 2026-12-16 DECISION: OrcDev, "Seeing a hidden value: Turn Broadcast mode
+/// off. No hover or click reveal." So in Broadcast mode the tooltip shows the value masked (paths
+/// lose the home folder, hosts and keys show dots), never the value a masked row hides.
 pub(crate) fn full_value_tooltip<E: StatefulInteractiveElement>(
     element: E,
     full: impl Into<SharedString>,
 ) -> E {
     let full: SharedString = full.into();
+    let full: SharedString = match crate::app::screenshot_mode::mask_for_screen(&full) {
+        std::borrow::Cow::Borrowed(_) => full,
+        std::borrow::Cow::Owned(masked) => masked.into(),
+    };
     element.tooltip(move |window, cx| {
         gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)
     })

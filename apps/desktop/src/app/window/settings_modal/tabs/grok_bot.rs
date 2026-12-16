@@ -168,6 +168,20 @@ fn ago(at_ms: i64) -> String {
 /// The address without its secret-looking tail: host and path start, and the last four
 /// characters (`api2.cursor.sh/automations/webhook/…k3f9`).
 fn short_url(url: &str) -> String {
+    // Broadcast mode shows only the site: the address is how a note reaches the bot
+    // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+    let site_only;
+    let url = if crate::app::screenshot_mode::screenshot_mode_on() {
+        let after_scheme = url.find("://").map(|index| index + 3).unwrap_or(0);
+        let site_end = url[after_scheme..]
+            .find(['/', '?', '#'])
+            .map(|index| after_scheme + index)
+            .unwrap_or(url.len());
+        site_only = format!("{}/••••••••", &url[..site_end]);
+        site_only.as_str()
+    } else {
+        url
+    };
     let bare = url
         .trim_start_matches("https://")
         .trim_start_matches("http://");

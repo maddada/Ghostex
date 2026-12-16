@@ -99,6 +99,10 @@ fn sidebar_tooltip_sized(
 ///
 /// CDXC:Tooltips 2026-10-29 DECISION: a one-line text that fits the bubble is the app's plain tooltip (`titlebar_tooltip`, the user's "please apply 2nd one everywhere that makes sense"), so a sidebar button reads exactly like a header button, its shortcut in key caps; it is frosted by the same tooltip host. Several lines, or a line too long for 320px, keep this bubble, which cuts each line short instead of wrapping.
 pub(crate) fn sidebar_style_tooltip(text: String, window: &mut Window, cx: &mut App) -> AnyView {
+    // CDXC:ScreenshotMode 2026-12-16 DECISION: OrcDev, "No hover or click reveal": every sidebar
+    // tooltip (project paths, links, computer tiles, session details) shows its text masked in
+    // Broadcast mode (app/screenshot_mode.rs).
+    let text = crate::app::screenshot_mode::masked_string(text);
     if !text.trim().contains('\n') && text_width(window, text.trim(), 12.5) <= SINGLE_LINE_MAX {
         return crate::app::helpers::titlebar_tooltip(text.trim().to_owned(), window, cx);
     }

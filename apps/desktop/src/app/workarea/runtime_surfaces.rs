@@ -117,6 +117,8 @@ impl GhostexGpuiApp {
             && !self.browser_tab_drag_active
             && !self.command_tab_drag_active
             && !self.workspace_tab_drag_active
+            // Broadcast mode covers the page until it is allowed (app/broadcast_cover.rs).
+            && !self.workarea_slot_broadcast_covered(slot_key)
     }
 
     pub(crate) fn project_workarea_runtime_cef_surface_should_be_visible(

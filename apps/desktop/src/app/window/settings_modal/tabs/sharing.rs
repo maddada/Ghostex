@@ -403,7 +403,12 @@ impl SharingTab {
             let url = share["url"].as_str().unwrap_or_default().to_string();
             let passcode_on = share["passcodeRequired"].as_bool().unwrap_or(false);
             let passcode_note = if passcode_on {
-                match share["passcode"].as_str() {
+                // Broadcast mode shows no passcode (CDXC:ScreenshotMode 2026-12-16 in
+                // app/screenshot_mode.rs).
+                match share["passcode"]
+                    .as_str()
+                    .filter(|_| !crate::app::screenshot_mode::screenshot_mode_on())
+                {
                     Some(code) => format!("Passcode {code} \u{b7} "),
                     None => "Passcode on \u{b7} ".to_string(),
                 }

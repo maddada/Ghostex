@@ -796,8 +796,8 @@ impl AccountsTab {
         self.pane.clone().filter(exists)
     }
 
-    /// CDXC:Settings 2026-12-12 DECISION: the approved Privacy page shows Screenshot privacy (named Screen sharing until 2026-12-14, Q1563)
-    /// directly below What Ghostex reads, superseding the 2026-11-27 power-user fold here.
+    /// CDXC:Settings 2026-12-12 DECISION: the approved Privacy page shows this section directly below What Ghostex reads, superseding the 2026-11-27 power-user fold here.
+    /// It was named Screen sharing until 2026-12-14 (Q1563), then Screenshot privacy; since 2026-12-16 it is Broadcast privacy, as OrcDev grew Screenshot mode into Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
     fn render_screen_sharing_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
         let (hide_switch, screenshot_mode, values) = {
@@ -827,13 +827,13 @@ impl AccountsTab {
                 },
                 cx,
             ),
-            // CDXC:ScreenshotMode 2026-11-20 DECISION in app/screenshot_mode.rs.
+            // CDXC:ScreenshotMode 2026-12-16 DECISION in app/screenshot_mode.rs.
             toggle_field_with(
                 &p,
                 "screenshot-mode",
-                RowSpec::new("Screenshot mode")
+                RowSpec::new("Broadcast mode")
                     .hint(
-                        "Hide names and addresses on this computer. This also hides sidebar meters and other workspaces.",
+                        "Hide emails, keys, IPs, hosts, account names and your home folder on screen, and cover web pages until you allow them. Syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.",
                     )
                     .keyed(&values, "screenshotMode"),
                 screenshot_mode,
@@ -851,7 +851,7 @@ impl AccountsTab {
                 cx,
             ),
         ];
-        settings_section(&p, "Screenshot privacy", None, None, rows)
+        settings_section(&p, "Broadcast privacy", None, None, rows)
             .map(IntoElement::into_any_element)
     }
 
@@ -1007,6 +1007,8 @@ impl Render for AccountsTab {
                     "what ghostex reads",
                     "sign-ins",
                     "screenshot privacy",
+                    "broadcast",
+                    "stream",
                 ]
                 .iter()
                 .any(|word| query.contains(word))

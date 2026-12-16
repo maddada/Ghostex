@@ -453,6 +453,7 @@ How to use this file:
 - **settingsModalNavigation** `settingsModalNavigation` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **projectWebsiteViews** `projectWebsiteViews` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **appIconSourceId** `appIconSourceId` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
+- **screenshotModeAuto** `screenshotModeAuto` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **sidebarRailPins** `sidebarRailPins` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **nativeModeIntro** `nativeModeIntro` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **unifiedProjectOrder** `unifiedProjectOrder` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
@@ -493,10 +494,10 @@ How to use this file:
 
 - **Claude and Codex sign-ins** `agentSignIns` (structured value; change it in Settings, not with `ghostex settings set`): Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, switch accounts at a limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.
 - **Read chats from outside Ghostex** `readChatsOutsideGhostex` (boolean, default true) [not agent-writable]: Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.
-### Screenshot privacy
+### Broadcast privacy
 
 - **Hide emails** `hideAccountEmails` (boolean, default false) [not agent-writable]: Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy.
-- **Screenshot mode** `screenshotMode` (boolean, default false): Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen sharing. A Screenshot mode chip shows while it is on. This setting stays on this computer. Find it in Accounts > Privacy.
+- **Broadcast mode** `screenshotMode` (boolean, default false): Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on, and it turns on by itself while Ghostex shares this computer's screen or your phone records its screen. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.
 ## Coordinators (tab `coordinators`)
 
 ### Thread models

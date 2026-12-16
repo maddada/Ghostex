@@ -252,7 +252,7 @@ impl GhostexGpuiApp {
             .and_then(|id| model.and_then(|model| model.tab(id)))
             .map(|tab| tab.display_title())
             .unwrap_or_else(|| "Page".to_string());
-        window.set_window_title(&title);
+        window.set_window_title(&crate::app::screenshot_mode::masked_string(title));
         let mut strip = h_flex()
             .flex_1()
             .min_w_0()
@@ -333,9 +333,19 @@ impl GhostexGpuiApp {
                 .children(buttons)
                 .children(self.popped_out_window_caption(window, cx)),
         );
-        let surface = selected.and_then(page);
-        let asleep = selected.is_some() && surface.is_none();
-        let body = if asleep && on_screen {
+        // Broadcast mode covers the selected page until its tab is allowed (app/broadcast_cover.rs).
+        let covered = selected
+            .filter(|tab_id| crate::app::broadcast_cover::browser_tab_covered_in(model, *tab_id));
+        let surface = selected.filter(|_| covered.is_none()).and_then(page);
+        let asleep = selected.is_some() && surface.is_none() && covered.is_none();
+        let body = if let Some(tab_id) = covered {
+            popped_out_body_frame("browser-tab-window-body")
+                .child(self.render_broadcast_cover(
+                    crate::app::broadcast_cover::CoverKey::BrowserTab(tab_id),
+                    cx,
+                ))
+                .into_any_element()
+        } else if asleep && on_screen {
             let tab_id = selected.unwrap_or(BrowserTabId(0));
             let tab = self.browser_tabs.tab(tab_id);
             let favicon = crate::app::helpers::browser_favicon_element(
@@ -343,7 +353,9 @@ impl GhostexGpuiApp {
                 tab.and_then(|tab| tab.runtime_favicon_image.as_ref()),
                 tab.and_then(|tab| tab.runtime_favicon_fetch.as_ref()),
             );
-            let title = tab.map(|tab| tab.display_title()).unwrap_or_default();
+            let title = tab
+                .map(|tab| crate::app::screenshot_mode::masked_string(tab.display_title()))
+                .unwrap_or_default();
             popped_out_body_frame("browser-tab-window-body")
                 .cursor_pointer()
                 .on_mouse_down(
@@ -597,7 +609,9 @@ impl GhostexGpuiApp {
                     } else {
                         titlebar_project_text_color()
                     })
-                    .child(tab.display_title()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        tab.display_title(),
+                    )),
             )
     }
 
@@ -611,7 +625,7 @@ impl GhostexGpuiApp {
         let title = self
             .browser_tabs
             .tab(tab_id)
-            .map(|tab| tab.display_title())
+            .map(|tab| crate::app::screenshot_mode::masked_string(tab.display_title()))
             .unwrap_or_default();
         let project = self.side_panel_project_id().unwrap_or_default().to_string();
         div()

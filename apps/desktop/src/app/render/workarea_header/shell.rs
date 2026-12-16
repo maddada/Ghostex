@@ -205,6 +205,7 @@ impl GhostexGpuiApp {
                     .flex_shrink(1.0)
                     .min_w_0()
                     .justify_end()
+                    .children(self.render_workarea_header_broadcast_pill(compact, cx))
                     .child(self.render_workarea_header_actions(compact, window, cx)),
             )
     }

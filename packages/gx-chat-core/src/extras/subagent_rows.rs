@@ -44,6 +44,7 @@ fn scope<'a>(
     working: bool,
     working_directory: Option<&'a str>,
     line_breaks: AgentLineBreaks,
+    screen_mask: Option<u64>,
 ) -> ProjectionScope<'a> {
     ProjectionScope {
         messages,
@@ -82,6 +83,7 @@ fn scope<'a>(
         quiet_expand_last: false,
         coordinator: false,
         server_answered_pages: None,
+        screen_mask,
         resource_index: None,
     }
 }
@@ -148,6 +150,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         answered_page_ids: Default::default(),
         // A subagent's viewer has no bar of its own to share a turn's time with.
         worked_line_shown: false,
+        screen_mask: crate::transcript::screen_mask::mask_key(state),
     };
     if state.extras.subagent.view.projection_inputs.as_ref() == Some(&inputs) {
         return;
@@ -163,6 +166,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
                 working,
                 view.working_directory.as_deref(),
                 line_breaks,
+                crate::transcript::screen_mask::mask_key(state),
             ),
             context,
             &mut cache,
@@ -220,7 +224,10 @@ pub fn row_detail(state: &ChatState, kind: &str, message_id: &str, index: usize)
 fn row_details(state: &ChatState, _context: &ChatContext) -> crate::document::RowDetails {
     let mut details = crate::document::RowDetails::new();
     for open in &state.transcript_view.open_rows {
-        if let Some(detail) = row_detail(state, &open.kind, &open.message_id, open.index) {
+        if let Some(mut detail) = row_detail(state, &open.kind, &open.message_id, open.index) {
+            if crate::transcript::screen_mask::mask_key(state).is_some() {
+                crate::transcript::screen_mask::mask_model(&mut detail);
+            }
             details.insert(open.key.clone(), detail);
         }
     }
@@ -256,6 +263,7 @@ pub fn advance(state: &mut ChatState, context: &ChatContext) -> bool {
             state.extras.subagent.working,
             view.working_directory.as_deref(),
             crate::transcript::presentation::line_breaks(state),
+            crate::transcript::screen_mask::mask_key(state),
         );
         for message in &batch {
             crate::transcript::presentation::project_cached(&mut cache, &scope, context, message);

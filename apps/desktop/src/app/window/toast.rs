@@ -1017,21 +1017,31 @@ impl GpuiAppToastWindow {
                     .line_height(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.title)
-                    .child(toast.title.clone()),
+                    // Broadcast mode masks what toasts say; Copy details keeps the real text
+                    // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    .child(crate::app::screenshot_mode::masked_string(
+                        toast.title.to_string(),
+                    )),
             )
-            .when_some(toast.description.clone(), |column, description| {
-                column.child(
-                    div()
-                        .w_full()
-                        .text_size(px(12.0))
-                        .line_height(px(GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT))
-                        .text_color(colors.description)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(description),
-                )
-            });
+            .when_some(
+                toast
+                    .description
+                    .clone()
+                    .map(|text| crate::app::screenshot_mode::masked_string(text)),
+                |column, description| {
+                    column.child(
+                        div()
+                            .w_full()
+                            .text_size(px(12.0))
+                            .line_height(px(GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT))
+                            .text_color(colors.description)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(description),
+                    )
+                },
+            );
 
         // CDXC:SwitchRequests 2026-11-26 DECISION: User (Q5021 = B, Q5022 = A, #762): an
         // agent's page open gets "Always" after Open: it opens the page as Open does and turns
@@ -1508,7 +1518,8 @@ impl Render for GpuiAppToastWindow {
                 let toast_id = toast.id.clone();
                 let hover_toast_id = toast.id.clone();
                 let show_close_button = hovered_toast_id.as_deref() == Some(toast.id.as_str());
-                let description = toast.description.clone();
+                // Masked in Broadcast mode, as `render_body` does; Copy details keeps the real text.
+                let description = toast.description.clone().map(|text| crate::app::screenshot_mode::masked_string(text));
                 let colors = GpuiAppToastColors::resolve(toast.level, glass, light);
                 let card_frames = card_frames.clone();
                 // Windows clips the window to its region, so a shown × joins it (see
@@ -1633,7 +1644,9 @@ impl Render for GpuiAppToastWindow {
                                                             ))
                                                             .font_weight(FontWeight::SEMIBOLD)
                                                             .text_color(colors.title)
-                                                            .child(toast.title.clone()),
+                                                            .child(crate::app::screenshot_mode::masked_string(
+                                                                toast.title.to_string(),
+                                                            )),
                                                     )
                                                     .when_some(
                                                         description,

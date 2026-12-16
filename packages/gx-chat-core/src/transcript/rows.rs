@@ -53,7 +53,11 @@ pub fn row_details(state: &ChatState, context: &ChatContext) -> RowDetails {
                         open.index,
                     )
                 });
-        if let Some(detail) = detail {
+        if let Some(mut detail) = detail {
+            // An opened row's output and diff lines are words on screen like the row itself.
+            if crate::transcript::screen_mask::mask_key(state).is_some() {
+                crate::transcript::screen_mask::mask_model(&mut detail);
+            }
             details.insert(open.key.clone(), detail);
         }
     }
@@ -110,9 +114,20 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         session_directory_revision: state.transcript_view.session_directory_revision,
         agent_message_deliveries: state.session.agent_message_deliveries.clone(),
         worked_line_shown: worked_line_shown(state, context),
+        screen_mask: crate::transcript::screen_mask::mask_key(state),
     };
     if state.transcript_view.projection_inputs.as_ref() == Some(&inputs) {
         return;
+    }
+    // Broadcast mode turned on or off (or new private values while on): the settled turns and
+    // every kept row were built under the other mask.
+    if state
+        .transcript_view
+        .projection_inputs
+        .as_ref()
+        .is_some_and(|previous| previous.screen_mask != inputs.screen_mask)
+    {
+        state.transcript_view.invalidate();
     }
     // Built against the state's OWN cache, so every message this pass projects is kept for the
     // next one; `presentation::build` works on a copy and is for the pure readers.

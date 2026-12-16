@@ -568,6 +568,7 @@ impl GhostexGpuiApp {
         self.browser_tabs
             .active_tab_for_pane(pane_id)
             .filter(|tab| tab.state == BrowserTabState::Loaded)
+            .filter(|tab| !self.browser_tab_broadcast_covered(tab.id))
             .and_then(|tab| self.browser_surfaces.get(&tab.id).cloned())
     }
 
@@ -591,6 +592,10 @@ impl GhostexGpuiApp {
         let tab_id = self.browser_tabs.active_loaded_tab_id_for_leaf(leaf)?;
         // A tab out in its own window draws its page there (side_panel_window/tab_window.rs).
         if self.browser_tab_popped_out(tab_id) {
+            return None;
+        }
+        // Broadcast mode covers the page until its tab is allowed (app/broadcast_cover.rs).
+        if self.browser_tab_broadcast_covered(tab_id) {
             return None;
         }
         self.browser_surfaces.get(&tab_id).cloned()

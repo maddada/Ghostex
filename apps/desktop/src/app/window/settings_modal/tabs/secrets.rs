@@ -81,6 +81,8 @@ pub(crate) struct SecretsTab {
     check_busy: bool,
     /// The last check: whether it read the reference, and what to say.
     check_note: Option<(bool, String)>,
+    /// Whether the reference box shows dots for Broadcast mode (`check_row`).
+    reference_masked: bool,
 }
 
 impl SettingsPage for SecretsTab {
@@ -130,6 +132,7 @@ impl SecretsTab {
             reference: input("op://vault/item/field", window, cx),
             check_busy: false,
             check_note: None,
+            reference_masked: false,
         };
         tab.read(cx);
         tab
@@ -282,7 +285,17 @@ impl SecretsTab {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
-        for provider in self.providers.clone().unwrap_or_default() {
+        let providers = self.providers.clone().unwrap_or_default();
+        // The 1Password accounts are registered for Broadcast mode's mask everywhere
+        // (app/broadcast_known_values.rs), and masked here (CDXC:ScreenshotMode 2026-12-16 in
+        // app/screenshot_mode.rs).
+        crate::app::broadcast_known_values::contribute(
+            "onePassword",
+            crate::app::broadcast_known_values::values(
+                providers.iter().map(|provider| provider.account.as_str()),
+            ),
+        );
+        for provider in providers {
             let (status, detail) = match provider.status.as_str() {
                 "ready" => (ListItemStatus::Success, "Signed in on this computer"),
                 "accountMissing" => (
@@ -299,10 +312,11 @@ impl SecretsTab {
                 ),
                 _ => (ListItemStatus::Neutral, ""),
             };
+            let account = crate::app::screenshot_mode::masked_string(provider.account.clone());
             let detail = if detail.is_empty() {
-                provider.account.clone()
+                account
             } else {
-                format!("{} · {detail}", provider.account)
+                format!("{account} · {detail}")
             };
             let id = provider.id.clone();
             let controls = settings_icon_button(
@@ -492,6 +506,16 @@ impl SecretsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: an `op://vault/item/field` reference names the
+        // user's vault and item, and a text box cannot draw a masked copy, so in Broadcast mode
+        // the box shows dots the way a password box does and still takes typing and pasting; the
+        // check's note is masked too (in app/screenshot_mode.rs).
+        let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+        if self.reference_masked != broadcast {
+            self.reference_masked = broadcast;
+            self.reference
+                .update(cx, |input, cx| input.set_masked(broadcast, window, cx));
+        }
         let providers = self.providers.clone().unwrap_or_default();
         let readable: Vec<ProviderRow> = providers
             .into_iter()
@@ -521,6 +545,7 @@ impl SecretsTab {
                 cx,
             ));
         }
+        let reference = self.reference.read(cx).value().trim().to_string();
         let note = match (&self.check_note, self.check_busy) {
             (_, true) => Some((
                 true,
@@ -552,7 +577,13 @@ impl SecretsTab {
                     div()
                         .text_size(px(12.5))
                         .text_color(hsla(if ok { p.muted } else { p.destructive }))
-                        .child(note),
+                        .child(match reference.as_str() {
+                            _ if !broadcast => note,
+                            "" => crate::app::screenshot_mode::masked_string(note),
+                            reference => crate::app::screenshot_mode::masked_string(
+                                note.replace(reference, "••••••••"),
+                            ),
+                        }),
                 )
             })
             .into_any_element();

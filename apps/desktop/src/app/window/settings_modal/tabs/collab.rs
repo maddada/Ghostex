@@ -600,8 +600,15 @@ impl CollabTab {
                     &palette,
                     Some(*status),
                     None,
-                    title.clone(),
-                    Some(div().child(detail.clone()).into_any_element()),
+                    // Broadcast mode masks guest names and messages (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    crate::app::screenshot_mode::masked_string(title.to_string()),
+                    Some(
+                        div()
+                            .child(crate::app::screenshot_mode::masked_string(
+                                detail.to_string(),
+                            ))
+                            .into_any_element(),
+                    ),
                     None,
                 )
             },

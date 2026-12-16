@@ -60,7 +60,10 @@ fn themed_thumbnail_webp_path(
     visual_pages_dir(gxserver_state_dir).join(format!("{id}.{theme}.webp"))
 }
 
-fn existing_fallback_thumbnail_path(gxserver_state_dir: &Path, id: &str) -> Option<std::path::PathBuf> {
+fn existing_fallback_thumbnail_path(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<std::path::PathBuf> {
     let webp = thumbnail_webp_path(gxserver_state_dir, id);
     if webp.is_file() {
         return Some(webp);
@@ -240,6 +243,13 @@ pub(crate) fn handle_store_http(
             "storeVisualPageThumbnail requires pageId.",
         );
     };
+    if broadcasting(state) {
+        return bad_request(
+            endpoint_path,
+            request_id,
+            "Broadcast mode is on, so pages are not pictured.",
+        );
+    }
     let Some(png) = params
         .get("png")
         .and_then(Value::as_str)
@@ -407,12 +417,31 @@ pub(crate) fn handle_read_http(
     let with_picture = params.get("withPicture").and_then(Value::as_bool) != Some(false);
     let accept_webp = params.get("acceptWebp").and_then(Value::as_bool) == Some(true);
     let theme = theme_param(&params);
-    let result = picture_state(&state.paths.root_dir, &id, with_picture, theme, accept_webp);
+    let mut result = picture_state(&state.paths.root_dir, &id, with_picture, theme, accept_webp);
+    if broadcasting(state) {
+        // Stale with no picture, so every client's card asks again on its waits and gets the
+        // picture back soon after Broadcast mode turns off.
+        result["png"] = Value::Null;
+        result["format"] = Value::Null;
+        result["backgroundPicture"] = json!(false);
+        if result["gone"] != json!(true) {
+            result["stale"] = json!(true);
+        }
+    }
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
         rpc_success(request_id, result),
     )
+}
+
+/// Whether Broadcast mode is on (`screenshotMode`, synced to every computer and the phone).
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: a page's picture was taken from the page unmasked, so while Broadcast mode is on no client gets one to draw and none is stored. Answering here covers the phone and the GPUI web build too, not only the desktop's own card (apps/desktop/src/app/native_chat/page_card.rs `page_thumbnail`).
+fn broadcasting(state: &AppState) -> bool {
+    crate::shared_settings_file::read_shared_settings_arc(&state.paths)
+        .and_then(|settings| settings.get("screenshotMode").and_then(Value::as_bool))
+        .unwrap_or(false)
 }
 
 /// The read's answer for page `id` (`handle_read_http`).

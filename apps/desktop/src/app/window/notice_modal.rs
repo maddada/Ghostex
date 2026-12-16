@@ -375,7 +375,9 @@ impl GpuiNoticeModalWindow {
                                     crate::app::window::native_modal_kit::UI_TEXT_TITLE,
                                     20.0,
                                     p.foreground,
-                                    item.title.clone(),
+                                    // Broadcast mode masks the notice; Copy details keeps the real
+                                    // text (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                                    crate::app::screenshot_mode::masked_string(item.title.clone()),
                                 )
                                 .flex_1()
                                 .min_w_0()
@@ -383,11 +385,14 @@ impl GpuiNoticeModalWindow {
                             )
                             .children(count),
                     )
-                    .children(
-                        item.message
-                            .clone()
-                            .map(|message| Self::text(13.0, 20.0, p.muted, message)),
-                    ),
+                    .children(item.message.clone().map(|message| {
+                        Self::text(
+                            13.0,
+                            20.0,
+                            p.muted,
+                            crate::app::screenshot_mode::masked_string(message),
+                        )
+                    })),
             )
             .into_any_element()
     }

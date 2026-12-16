@@ -701,7 +701,10 @@ fn list_title(
         .min_w_0()
         .whitespace_normal()
         .text_color(body)
-        .child(text(row, "title"))
+        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        .child(crate::app::screenshot_mode::masked_string(text(
+            row, "title",
+        )))
         .when(clickable, |title| {
             title.child(super::inter_agent_message::session_name_underline(
                 format!("work-moving-underline:{key}:{index}"),
@@ -2223,7 +2226,13 @@ impl NativeChatView {
             p.strengthened(p.prose)
         };
         let busy = row["busy"] == true;
-        let title = text(row, "title");
+        // CDXC:ScreenshotMode 2026-12-16 WHY: Inbox and Needs you rows show agent-written titles;
+        // Broadcast mode masks them, and a title the mask changed is drawn plain, without its
+        // marked runs, whose places no longer line up (in app/screenshot_mode.rs).
+        let raw_title = text(row, "title");
+        let shown_title = crate::app::screenshot_mode::mask_for_screen(&raw_title);
+        let title_masked = matches!(shown_title, std::borrow::Cow::Owned(_));
+        let title: &str = &shown_title;
         let age = text(row, "age");
         // The answers, the look every place shares (work_actions.rs); a row with none shows what
         // it asks for in their place (Open or Reply).
@@ -2495,7 +2504,8 @@ impl NativeChatView {
                 )
                 .child(answered_by)
         });
-        let title_child = if super::approval_text::has_spans(&row["titleDisplay"]) {
+        let title_child = if !title_masked && super::approval_text::has_spans(&row["titleDisplay"])
+        {
             div()
                 .flex_1()
                 .min_w_0()
@@ -2512,7 +2522,11 @@ impl NativeChatView {
             div().flex_1().min_w_0().child(self.ask_title_weighted(
                 &key,
                 &title,
-                &row["titleRuns"],
+                if title_masked {
+                    &Value::Null
+                } else {
+                    &row["titleRuns"]
+                },
                 !wrap,
                 FontWeight::NORMAL,
                 title_color,
@@ -2620,7 +2634,7 @@ impl NativeChatView {
                 .truncate()
                 .text_size(px(PROSE_SIZE * 0.93 * s))
                 .text_color(p.card_muted)
-                .child(preview.to_string())
+                .child(crate::app::screenshot_mode::masked_string(preview))
         });
         // An approval's answers go under its command, so what they approve is read first.
         let after_command = if row["commandLines"] == true

@@ -101,6 +101,9 @@ impl GhostexGpuiApp {
             // After a relaunch the page sleeps until clicked, like every web view
             // (CDXC:Browser 2026-09-19).
             self.render_project_editor_sleeping_placeholder(mode, cx)
+        } else if self.workarea_slot_broadcast_covered(slot_key) {
+            // Broadcast mode covers the site until it is allowed (app/broadcast_cover.rs).
+            self.render_broadcast_cover(crate::app::broadcast_cover::CoverKey::Extension(id), cx)
         } else if let Some(surface) = self.project_workarea_runtime_cef_surface_for_render(slot_key)
         {
             let page = self.render_project_workarea_runtime_cef_surface(slot_key, surface, cx);

@@ -238,6 +238,13 @@ impl NativeChatView {
         light: bool,
         cx: &Context<Self>,
     ) -> Option<(Arc<gpui::Image>, bool)> {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: a card's picture was taken from the page unmasked
+        // and is stored on gxserver, so while Broadcast mode is on no picture is drawn (or asked
+        // for) and none is taken (app/visual_page_thumbnails.rs); the card shows as it does
+        // before its first picture, and its pictures come back when Broadcast mode turns off.
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return None;
+        }
         let key = (page_id.to_string(), answered, light);
         let mut entries = self.visual.page_thumbnails.entries.borrow_mut();
         // Keep the same-theme preview in place during the post-answer refresh.

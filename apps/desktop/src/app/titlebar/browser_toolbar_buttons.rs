@@ -58,6 +58,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let address_value = self.browser_tabs.address_value_for_pane(pane_id);
+        // While Broadcast mode covers the tab's page its address shows the site only, as a label
+        // that can't be opened (app/broadcast_cover.rs).
+        let covered = self
+            .browser_tabs
+            .active_tab_for_pane(pane_id)
+            .is_some_and(|tab| self.browser_tab_broadcast_covered(tab.id));
+        let covered_site =
+            covered.then(|| crate::app::broadcast_cover::site_of_url(&address_value));
         let address_input = self
             .browser_address_inputs
             .get(&pane_id)
@@ -128,23 +136,35 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .h(px(BROWSER_ADDRESS_HEIGHT))
                     .overflow_hidden()
-                    .child(
-                        Input::new(&address_input)
-                            // Keep Input's right-click caret/selection handling; an empty
-                            // native menu lets the parent show the shared GPUI popup on release.
-                            .context_menu(|menu, _, _| menu)
-                            .with_size(ComponentSize::XSmall)
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .w_full()
-                            .px(px(0.0))
-                            .py(px(0.0))
+                    .when_some(covered_site, |this, site| {
+                        this.flex()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
-                            .line_height(px(BROWSER_ADDRESS_HEIGHT))
-                            .text_color(browser_toolbar_text_color()),
-                    ),
+                            .text_color(browser_toolbar_text_color())
+                            .child(site)
+                    })
+                    .when(!covered, |this| {
+                        this.child(
+                            Input::new(&address_input)
+                                // Keep Input's right-click caret/selection handling; an empty
+                                // native menu lets the parent show the shared GPUI popup on release.
+                                .context_menu(|menu, _, _| menu)
+                                .with_size(ComponentSize::XSmall)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .w_full()
+                                .px(px(0.0))
+                                .py(px(0.0))
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .line_height(px(BROWSER_ADDRESS_HEIGHT))
+                                .text_color(browser_toolbar_text_color()),
+                        )
+                    }),
             )
             .into_any_element()
     }

@@ -206,6 +206,7 @@ fn build_after(
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
         coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
+        screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),
     };
 

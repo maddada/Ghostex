@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 
 mod math;
+mod screen_mask;
 
 use ghostex_gx_chat_json::JsonChatCore;
 
@@ -336,4 +337,38 @@ pub unsafe extern "C" fn gx_typeset_math(
 #[no_mangle]
 pub extern "C" fn gx_session_menu_layout() -> *const u8 {
     finish(ghostex_gx_core::session_menu_layout::layout_json().to_string())
+}
+
+/// Broadcast mode's screen mask for the phone's own screens (`screen_mask::mask`): `{"texts":
+/// [..], "style"?: "fixed"|"cells"}` in, `{"ok": {"texts": [..], "spans": [[{"start", "end",
+/// "keep", "kind"}]]}}` out, offsets in UTF-16 code units.
+///
+/// # Safety
+/// The arguments range must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_screen_mask(
+    arguments_ptr: *const u8,
+    arguments_len: usize,
+) -> *const u8 {
+    let Some(arguments) = text(arguments_ptr, arguments_len) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(screen_mask::mask(arguments))
+}
+
+/// The private values the phone knows (account emails and names, hosts, user names, pairing
+/// codes), which the mask hides wherever they show, the chat included (`screen_mask::known`):
+/// `{"values": [{"text", "kind"?: "value"|"homeFolder"}]}` in, `{"ok": {"generation"}}` out.
+///
+/// # Safety
+/// The arguments range must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_set_known_values(
+    arguments_ptr: *const u8,
+    arguments_len: usize,
+) -> *const u8 {
+    let Some(arguments) = text(arguments_ptr, arguments_len) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(screen_mask::known(arguments))
 }

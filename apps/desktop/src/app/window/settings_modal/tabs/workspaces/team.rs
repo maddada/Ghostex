@@ -550,6 +550,27 @@ impl WorkspacesTab {
             .pointer("/team/members")
             .and_then(Value::as_array)
             .map(Vec::len);
+        // CDXC:ScreenshotMode 2026-12-16 WHY: the team's and its members' names are private on a
+        // stream. They are registered for the mask everywhere else, and this line names neither
+        // the team nor this member while Broadcast mode is on (in app/screenshot_mode.rs).
+        let member_names: Vec<String> = connection
+            .pointer("/team/members")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|member| member.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+            .chain([member.clone(), team_name.clone()])
+            .collect();
+        crate::app::broadcast_known_values::contribute(
+            "team",
+            crate::app::broadcast_known_values::values(member_names.iter().map(String::as_str)),
+        );
+        let (team_name, member) = if crate::app::screenshot_mode::screenshot_mode_on() {
+            (String::new(), String::new())
+        } else {
+            (team_name, member)
+        };
         let mut status = format!(
             "{} · {} ({})",
             if team_name.is_empty() {

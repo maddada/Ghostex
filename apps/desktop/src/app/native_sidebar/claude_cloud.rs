@@ -47,9 +47,22 @@ fn cloud_tooltip(cloud: &Value) -> String {
         },
     };
     let mut lines = vec![place];
-    if let Some(account) = text("accountName") {
+    // CDXC:ScreenshotMode 2026-12-16 WHY: this line named the account and its email even with
+    // Hide emails on (a gap the Broadcast mode plan found). Hide emails masks the email here as
+    // everywhere else, and Broadcast mode names no account at all.
+    if let Some(account) =
+        text("accountName").filter(|_| !crate::app::screenshot_mode::screenshot_mode_on())
+    {
+        let shown = |value: &str| {
+            if crate::app::screenshot_mode::account_emails_hidden() {
+                ghostex_gx_core::mask_account_text(value)
+            } else {
+                value.to_owned()
+            }
+        };
+        let account = shown(account);
         lines.push(match text("accountEmail") {
-            Some(email) => format!("Account: {account} ({email})"),
+            Some(email) => format!("Account: {account} ({})", shown(email)),
             None => format!("Account: {account}"),
         });
     }

@@ -776,6 +776,7 @@ impl RemoteTab {
                                 if access.ssh.enabled {
                                     this.ssh_attempt = None;
                                 }
+                                tailscale::contribute_known_values(&access);
                                 this.access = Some(access);
                                 this.paired_devices = Some(devices);
                                 this.pending_devices = pending.unwrap_or_default();

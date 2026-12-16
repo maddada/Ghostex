@@ -123,6 +123,14 @@ pub fn run(hello: &Hello, action: &Action) {
                 .status()
                 .is_ok_and(|status| status.success())
         }),
+        // Through the app, as `ghostex broadcast` saves settings with it.
+        Action::Broadcast(on) => with_app_open(hello, Duration::from_secs(30), || {
+            quiet_command(&hello.ghostex)
+                .args(["broadcast", if *on { "on" } else { "off" }])
+                .stdout(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        }),
         Action::Restart => detached(&hello.gxserver, &["restart"]).is_ok(),
         Action::Stop => call(hello, "/api/control/stop", json!({})).is_ok(),
     };

@@ -537,11 +537,12 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("openGhostexHelp")), ("kind", J::Str("openGhostexHelp"))]),
     },
     // CDXC:ScreenshotMode 2026-11-20 DECISION in apps/desktop/src/app/screenshot_mode.rs: the
-    // command palette turns screenshot mode on and off; no key until the user picks one.
+    // command palette turns Broadcast mode (Screenshot mode's new name) on and off; no key until
+    // the user picks one. The id keeps its first name so a key someone picked still works.
     HotkeyDefinition {
         id: "toggleScreenshotMode",
-        title: "Toggle Screenshot Mode",
-        description: "Hide account names and emails, the account tiles and your other workspaces for screenshots, or show them again.",
+        title: "Toggle Broadcast Mode",
+        description: "Hide emails, keys, IPs, hosts, account names and web pages on screen while you stream or record, or show them again.",
         default_key: "",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

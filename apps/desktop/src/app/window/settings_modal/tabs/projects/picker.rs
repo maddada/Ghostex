@@ -67,7 +67,9 @@ fn line_with_path(id: SharedString, text: String, full: &str, color: gpui::Rgba)
             .whitespace_nowrap()
             .text_ellipsis()
             .text_color(hsla(color))
-            .child(text),
+            // A project's name can be its folder's, which holds the user name: masked in
+            // Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+            .child(crate::app::screenshot_mode::masked_string(text)),
         full.to_string(),
     )
     .into_any_element()

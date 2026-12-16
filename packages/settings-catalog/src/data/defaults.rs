@@ -435,9 +435,11 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("hideLastActiveTimeOnSessionCards", J::Bool(false)),
     ("highlightPendingQuestions", J::Bool(false)),
     ("hideAccountEmails", J::Bool(false)),
-    // CDXC:ScreenshotMode 2026-11-20 DECISION in apps/desktop/src/app/screenshot_mode.rs: off by
-    // default, and in no Settings > Sync category, so it stays on this computer.
+    // CDXC:ScreenshotMode 2026-12-16 DECISION in apps/desktop/src/app/screenshot_mode.rs: Broadcast
+    // mode (the key keeps its first name), off by default and synced everywhere; the marker is ""
+    // unless Broadcast mode turned itself on, and then names what turned it on.
     ("screenshotMode", J::Bool(false)),
+    ("screenshotModeAuto", J::Str("")),
     // CDXC:AgentDataAccess 2026-11-29 DECISION in server/src/agent_data_access.rs: the sign-ins
     // choice (`{}` until someone picks Allow or Don't allow, then `{choice, computer, at}`) and the
     // Read chats from outside Ghostex switch, on by default; both sync to every computer.

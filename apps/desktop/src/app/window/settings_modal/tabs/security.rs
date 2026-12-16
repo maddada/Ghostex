@@ -381,11 +381,20 @@ impl SecurityTab {
                         &palette,
                         Some(status),
                         None,
-                        entry["summary"]
-                            .as_str()
-                            .unwrap_or("Sensitive action")
-                            .to_string(),
-                        Some(div().child(entry_detail(entry)).into_any_element()),
+                        // Broadcast mode masks hosts, devices and codes in the log (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                        crate::app::screenshot_mode::masked_string(
+                            entry["summary"]
+                                .as_str()
+                                .unwrap_or("Sensitive action")
+                                .to_string(),
+                        ),
+                        Some(
+                            div()
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    entry_detail(entry).to_string(),
+                                ))
+                                .into_any_element(),
+                        ),
                         None,
                     )
                 }

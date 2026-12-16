@@ -50,8 +50,63 @@ fn byte_offset(boundaries: &[(usize, usize)], utf16: usize) -> Option<usize> {
         .map(|index| boundaries[index].1)
 }
 
-/// Parse the draft's references directly from the shared core parser without a JSON round-trip.
+/// The kind of a Broadcast mode mask over a key, email or other private value in a chat box.
+pub(super) const BROADCAST_MASK_KIND: &str = "broadcastMask";
+
+/// `Some` while Broadcast mode masks the chat boxes, with the private values' generation, so the
+/// draft's masks are found again when either changes.
+pub(super) fn mask_key() -> Option<u64> {
+    crate::app::screenshot_mode::screenshot_mode_on()
+        .then(ghostex_gx_chat_core::screen_mask::known_values_generation)
+}
+
+/// Parse the draft's references directly from the shared core parser without a JSON round-trip,
+/// with Broadcast mode's masks over what must not show (`broadcast_masks`).
 pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
+    let mut references = parse_draft_references(draft);
+    if mask_key().is_some() {
+        broadcast_masks(draft, &mut references);
+    }
+    references
+}
+
+/// A Broadcast mode mask over each key, email, IP or private value in the draft that no pill
+/// already stands for.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY:
+/// A key pasted into the chat box on stream must not show, but it is still sent as typed (Broadcast mode is display only). The mask is an inline replacement like a pill: the buffer keeps the text, the caret steps over the mask as one piece and Delete removes it whole, and unlike a pill a double click never opens it (OrcDev: "Seeing a hidden value: Turn Broadcast mode off. No hover or click reveal."). It has no tooltip, so a hover shows nothing either.
+fn broadcast_masks(draft: &str, references: &mut Vec<ComposerReference>) {
+    use ghostex_gx_chat_core::screen_mask::{MaskStyle, apply_spans, screen_spans};
+    let spans = screen_spans(draft);
+    if spans.is_empty() {
+        return;
+    }
+    for span in spans {
+        if references
+            .iter()
+            .any(|reference| reference.range.start < span.end && span.start < reference.range.end)
+        {
+            continue;
+        }
+        let local = ghostex_gx_chat_core::screen_mask::MaskSpan {
+            start: 0,
+            end: span.end - span.start,
+            ..span
+        };
+        let pill = apply_spans(&draft[span.start..span.end], &[local], MaskStyle::Fixed);
+        references.push(ComposerReference {
+            range: span.start..span.end,
+            kind: BROADCAST_MASK_KIND.to_owned(),
+            label: String::new(),
+            path: String::new(),
+            pill,
+            revealed: false,
+        });
+    }
+    references.sort_by_key(|reference| reference.range.start);
+}
+
+fn parse_draft_references(draft: &str) -> Vec<ComposerReference> {
     let rows = ghostex_gx_chat_core::composer::queries::composer_references(draft);
     if rows.is_empty() {
         return Vec::new();
@@ -145,6 +200,13 @@ pub(super) fn replacements(
             if is_stand_in_kind(&reference.kind) {
                 return Some(stand_in_replacement(reference, appearance, font_px));
             }
+            if reference.kind == BROADCAST_MASK_KIND {
+                return Some(
+                    InlineReplacement::new(reference.range.clone(), reference.pill.clone())
+                        .color(appearance.muted)
+                        .pointer(false),
+                );
+            }
             let color = markdown_links::composer_color(&reference.kind, appearance)?;
             // A mention of another session (gx-chat-core `session_mentions.rs`) leads with that
             // session's agent logo, as its pill does in the transcript.
@@ -204,7 +266,9 @@ pub(super) fn replacements(
                     // User: hovering a composer pill shows the path, URL, or whatever else it
                     // points at, because the pill hides the markdown destination. React shows the
                     // same thing from `session-chat-lexical-input.tsx`.
-                    .tooltip(if reference.kind == "sideChat" {
+                    // CDXC:ScreenshotMode 2026-12-16 WHY: while broadcasting the hover shows them
+                    // masked (the Broadcast mode plan's decisions on record).
+                    .tooltip(crate::app::screenshot_mode::masked_string(if reference.kind == "sideChat" {
                         "Side chat: sent to the agent as a side question (/btw). Click to remove."
                             .to_string()
                     } else if reference.kind == "comment" {
@@ -279,7 +343,7 @@ pub(super) fn replacements(
                         )
                     } else {
                         reference.path.clone()
-                    }),
+                    })),
             )
         })
         .collect()
@@ -412,10 +476,13 @@ impl NativeChatView {
         appearance: &ChatAppearance,
         cx: &mut Context<Self>,
     ) {
-        if self.composer_reference_draft.as_deref() != Some(self.draft.as_str()) {
+        if self.composer_reference_draft.as_deref() != Some(self.draft.as_str())
+            || self.composer_reference_mask != mask_key()
+        {
             let draft = self.draft.clone();
             self.composer_references = parse_draft(&draft);
             self.composer_reference_draft = Some(draft);
+            self.composer_reference_mask = mask_key();
             self.composer_stand_ins_state = None;
             // Editing the draft moves every reference, so a click that has not opened yet no
             // longer refers to what the user pressed.
@@ -522,8 +589,9 @@ impl NativeChatView {
         else {
             return false;
         };
-        // An upload's stand-in has nothing to open yet, and is never expanded into its source.
-        if is_stand_in_kind(&reference.kind) {
+        // An upload's stand-in has nothing to open yet, and is never expanded into its source; a
+        // Broadcast mode mask never opens either (`broadcast_masks`).
+        if is_stand_in_kind(&reference.kind) || reference.kind == BROADCAST_MASK_KIND {
             return true;
         }
         // The Side Chat pill has nothing to open; a click takes it off, as the tooltip says.

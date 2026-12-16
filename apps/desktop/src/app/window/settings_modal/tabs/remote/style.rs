@@ -164,6 +164,18 @@ pub(super) fn section_label(t: &RemoteTokens, label: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// `text` as Broadcast mode lets the screen show it: the Devices page's rows carry hosts, users,
+/// addresses, pairing addresses and client keys, so every line its text helpers draw goes through
+/// the screen mask (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs). Copy buttons keep
+/// the real value.
+pub(super) fn on_screen(text: impl Into<SharedString>) -> SharedString {
+    let text = text.into();
+    match crate::app::screenshot_mode::mask_for_screen(&text) {
+        std::borrow::Cow::Borrowed(_) => text,
+        std::borrow::Cow::Owned(masked) => masked.into(),
+    }
+}
+
 /// `.settings-management-detail`: 13px muted, one line with an ellipsis unless `wrap`.
 pub(super) fn detail(t: &RemoteTokens, text: impl Into<SharedString>, wrap: bool) -> gpui::Div {
     div()
@@ -174,7 +186,7 @@ pub(super) fn detail(t: &RemoteTokens, text: impl Into<SharedString>, wrap: bool
         .when(!wrap, |this| {
             this.overflow_hidden().whitespace_nowrap().text_ellipsis()
         })
-        .child(text.into())
+        .child(on_screen(text))
 }
 
 /// `animate-spin` / `.settings-remote-spinner` on the Tabler loader.
@@ -518,7 +530,7 @@ pub(super) fn error_line(t: &RemoteTokens, message: impl Into<SharedString>) -> 
                 .mt(px(1.0))
                 .child(settings_icon(ICON_ALERT, 16.0, t.failed)),
         )
-        .child(div().flex_1().min_w_0().child(message.into()))
+        .child(div().flex_1().min_w_0().child(on_screen(message)))
         .into_any_element()
 }
 
@@ -527,7 +539,7 @@ pub(super) fn strong(t: &RemoteTokens, text: impl Into<SharedString>) -> gpui::D
     div()
         .text_color(hsla(t.foreground))
         .font_weight(FontWeight::MEDIUM)
-        .child(text.into())
+        .child(on_screen(text))
 }
 
 /// The chevron of a disclosure (`IconChevronDown` open, `IconChevronRight` closed).
