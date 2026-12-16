@@ -47,14 +47,12 @@ impl RemoteBrowserTunnel {
     /// computer's gxserver, tried first, so the tunnel keeps working after the window that started
     /// it closes. SSH tunnels own their transport and ignore this.
     pub(crate) fn use_gxserver_route(&self, target: &GpuiRemoteGxserverRequestTarget) {
-        const MOST_ROUTES: usize = 8;
         let BrowserTransport::Gxserver { routes } = &self.transport else {
             return;
         };
         if let Ok(mut routes) = routes.lock() {
             routes.retain(|route| route.local_port != target.local_port);
             routes.insert(0, target.clone());
-            routes.truncate(MOST_ROUTES);
         }
     }
 }
