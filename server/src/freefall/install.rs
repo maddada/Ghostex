@@ -36,15 +36,15 @@ pub(super) const VERSION_LABEL: &str = "0.1.0 (73a42cc)";
 #[cfg(target_os = "linux")]
 pub(super) const REPOSITORY: &str = "https://github.com/maddada/freefall";
 #[cfg(target_os = "linux")]
-pub(super) const PINNED_COMMIT: &str = "70052c03188f6b49086ed3a06b0df11eb53b0bee";
+pub(super) const PINNED_COMMIT: &str = "2dc2c811022d58f9a8530c3f122ba46d33f9a73f";
 #[cfg(target_os = "linux")]
-pub(super) const VERSION_LABEL: &str = "0.2.0 for Linux (70052c0)";
+pub(super) const VERSION_LABEL: &str = "0.2.0 for Linux (2dc2c81)";
 /// The fork's static x86_64 `freefall-linux` built from `PINNED_COMMIT`, and its SHA-256.
 #[cfg(target_os = "linux")]
-const LINUX_CLIENT_URL: &str = "https://github.com/maddada/freefall/releases/download/ghostex-linux-70052c0/freefall-linux-x86_64";
+const LINUX_CLIENT_URL: &str = "https://github.com/maddada/freefall/releases/download/ghostex-linux-2dc2c81/freefall-linux-x86_64";
 #[cfg(target_os = "linux")]
 const LINUX_CLIENT_SHA256: &str =
-    "5efc1571bfc40a6df659b61dccd73cd62ada7ee5201e70a0b3882cb3b341670d";
+    "4d390ca77ad533d09b12c37cece876a7b57b801278583140a54a2e4b531b43f6";
 
 #[cfg(not(target_os = "linux"))]
 const DRIVER_PACKAGE: &str = include_str!("driver/Package.swift");
