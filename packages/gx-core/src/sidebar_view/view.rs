@@ -1125,6 +1125,9 @@ pub struct SessionRow {
     pub machine_name: Option<String>,
     /// That machine's short name (`machine_short_names.rs`), which the badge draws.
     pub machine_short_name: Option<String>,
+    /// The project a coordinator's thread runs in, when the list draws it under a coordinator of
+    /// another project (`thread_fold.rs`): the row's project line.
+    pub thread_project: Option<String>,
     /// The worktree the session runs in, when its parent project's group lists it
     /// (`worktree_fold.rs`); `None` everywhere else, a worktree's own group included.
     pub worktree: Option<RowWorktree>,

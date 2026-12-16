@@ -51,6 +51,38 @@ fn published_links() -> &'static Mutex<HashMap<(String, String), String>> {
     PUBLISHED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Whether a session's checkout `cwd` is a worktree of its own rather than its project's main
+/// folder: a worktree project, or a session folder apart from the project's path.
+///
+/// CDXC:SessionLinks 2026-12-16 WHY:
+/// Issue #1696: a thread worked on branch X in its project's main folder and opened MR !1632; after the merge a new session in that folder switched to branch Y, and it and the project's coordinator both kept showing !1632 under Merged / Closed. An earlier branch's PR was kept for any session that was the only open one in its folder at some pass, so whichever session sat alone in the shared main folder while it was on X collected X's MR for good. The guide promises earlier branches' PRs only "when it has a worktree of its own", so only a worktree keeps them, and a session in the project's main folder drops the ones it collected (`forget_earlier_branch_links`).
+fn has_own_checkout(project: &Value, cwd: &str) -> bool {
+    let is_worktree_project = project
+        .get("worktree")
+        .and_then(|worktree| worktree.get("parentProjectId"))
+        .and_then(Value::as_str)
+        .is_some_and(|parent| !parent.trim().is_empty());
+    if is_worktree_project {
+        return true;
+    }
+    let folder = |path: &str| path.trim().trim_end_matches(['/', '\\']).to_string();
+    project
+        .get("path")
+        .and_then(Value::as_str)
+        .is_some_and(|path| folder(path) != folder(cwd))
+}
+
+/// Drops the earlier branches' PRs the pass kept for a session in its project's main folder
+/// (`has_own_checkout`); one a person pinned stays. Returns whether the list changed.
+fn forget_earlier_branch_links(stored: &mut crate::session_links::StoredSessionLinks) -> bool {
+    let pinned = stored.pinned.clone();
+    let before = stored.items.len();
+    stored.items.retain(|item| {
+        item.source != SessionLinkSource::Branch || pinned.contains(&item.link.key())
+    });
+    stored.items.len() != before
+}
+
 fn ids(session: &Value) -> Option<(String, String)> {
     Some((
         session.get("projectId")?.as_str()?.to_string(),
@@ -167,7 +199,11 @@ pub(crate) fn run_session_links_refresh_once(
 
             // The branch's PR, kept so it stays listed after the session moves to another branch.
             if let Some(cwd) = cwd.as_deref() {
-                if sessions_per_cwd.get(cwd) == Some(&1) {
+                let own_checkout = has_own_checkout(project, cwd);
+                if !own_checkout {
+                    changed |= forget_earlier_branch_links(&mut stored);
+                }
+                if own_checkout && sessions_per_cwd.get(cwd) == Some(&1) {
                     if let Some(git) = cached_session_git_status(cwd) {
                         let link = git
                             .pull_request

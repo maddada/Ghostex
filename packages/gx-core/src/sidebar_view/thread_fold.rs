@@ -10,10 +10,11 @@
 //! SEE-ALSO: apps/mobile/app/src/contract/coordinatorTree.ts (the phone's twin nesting).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::keys::SessionKey;
 
-use super::groups::{FocusKey, GroupKind, GroupPlan};
+use super::groups::{FocusKey, GroupKind, GroupPlan, ProjectContextInput};
 
 /// Moves each same-computer thread whose coordinator another plan draws into that plan, and
 /// points the focus at the coordinator's group when the focused session was one of them.
@@ -66,19 +67,44 @@ pub(super) fn fold_cross_project_threads(plans: &mut [GroupPlan], focus: &mut Fo
                 moved_focus_to = Some(plans[to].group_id.clone());
             }
         }
-        taken.push((to, row));
+        taken.push((to, row, plans[from].project.clone()));
     }
-    for (to, row) in taken.into_iter().rev() {
+    for (to, mut row, from_project) in taken.into_iter().rev() {
         // A row a session group and its project both list is drawn once, under its coordinator.
         let listed = plans[to]
             .rows
             .iter()
             .any(|drawn| drawn.row.sidebar_session_id == row.row.sidebar_session_id);
         if !listed {
+            let project =
+                thread_project_label(from_project.as_deref(), plans[to].project.as_deref());
+            if row.row.thread_project != project {
+                Arc::make_mut(&mut row.row).thread_project = project;
+            }
             plans[to].rows.push(row);
         }
     }
     if let Some(group_id) = moved_focus_to {
         focus.active_group_id = Some(group_id);
     }
+}
+
+/// The project a moved thread's row names: its own project's, when that is not the project of the
+/// group it moves into.
+///
+/// CDXC:Coordinators 2026-12-16 WHY:
+/// Issue #1696: a thread a coordinator in project A started in project B (`start-thread --project-id`) was drawn under the coordinator with nothing saying it works in B, so it read as an A session; only Session details told. Its row now names B on a muted line under its title, as a folded worktree names its branch and a thread on another computer shows that computer's icon. A thread in No project or the home folder names nothing: Ghostex AI folds those from every project (2026-12-01 above), where the name says nothing about where the work happens.
+fn thread_project_label(
+    from: Option<&ProjectContextInput>,
+    to: Option<&ProjectContextInput>,
+) -> Option<String> {
+    let from = from?;
+    if from.is_home || from.is_no_project {
+        return None;
+    }
+    if to.is_some_and(|to| to.project_id == from.project_id) {
+        return None;
+    }
+    let title = from.title.trim();
+    (!title.is_empty()).then(|| title.to_string())
 }
