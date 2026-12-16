@@ -89,6 +89,19 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 		# install_name_tool breaks the linker's ad-hoc signature; arm64 refuses to run unsigned code.
 		codesign --force --sign - "$BUILT_BIN"
 	fi
+	# A release must run on macOS 15: Homebrew on a newer macOS builds its static libraries for that
+	# macOS (libopus.a for 26.0 on a macOS 26 computer), and nothing warns when they are linked into
+	# a 15.0 helper. A local start runs the helper on the same computer, so only releases check.
+	if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
+		for library in x264 opus; do
+			archive="$(pkg-config --variable=libdir "$library")/lib$library.a"
+			newest="$(otool -l "$archive" | awk '/ minos / { print $2 }' | sort -V | tail -n 1)"
+			if [[ -n "$newest" && "$(printf '%s\n%s\n' "$newest" 15.0 | sort -V | tail -n 1)" != "15.0" ]]; then
+				echo "$archive is built for macOS $newest; the helper must run on macOS 15.0. Build on macOS 15 (the release runner) or with libraries built for it." >&2
+				exit 1
+			fi
+		done
+	fi
 	foreign_libraries="$(otool -L "$BUILT_BIN" | tail -n +2 | awk '{ print $1 }' | grep -v -E '^(/usr/lib/|/System/Library/)' || true)"
 	if [[ -n "$foreign_libraries" ]]; then
 		echo "ghostex-screen would load libraries a customer's Mac does not have:" >&2
