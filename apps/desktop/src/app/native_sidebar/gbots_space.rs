@@ -369,7 +369,7 @@ impl GhostexGpuiApp {
             )
             .child(
                 div()
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(super::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale))
                     .text_color(appearance.muted)
                     .child(ghostex_i18n::tr("Your bots live here.")),
             )
