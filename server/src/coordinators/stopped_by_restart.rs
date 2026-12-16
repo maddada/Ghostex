@@ -63,19 +63,38 @@ pub const DISMISS_STOPPED_THREADS: &str = "dismissStoppedThreads";
 pub const CARRY_ON_AFTER_RESTART: &str =
     "Ghostex closed while you were working. Carry on where you left off, or say you're finished.";
 
-/// The card's words after the names of the threads it lists.
-const CARRY_ON_DETAIL: &str = "Ghostex didn't carry them on by itself; Carry on wakes each one and tells it to pick up where it stopped.";
+/// The card's words after the names of the threads it lists (clients without its rows).
+const CARRY_ON_DETAIL: &str = "Ghostex didn't continue them by itself; Continue wakes each one and tells it to pick up where it stopped.";
 
-/// The words above the per-thread rows (`checkboxesDetail`), in place of `CARRY_ON_DETAIL`.
+/// The words above the card's rows (`checkboxesDetail`), in place of `CARRY_ON_DETAIL`.
 ///
-/// CDXC:Coordinators 2026-12-16 WHY: W541, the user on a 15-thread card ("wtf is this ux???"):
-/// every row read "Compact <thread> first", so the list of stopped threads looked like 14 commands,
-/// the one thread without a compact command sat alone in the sentence above them, an (i) hung off
-/// the first row, and the client's own Dismiss sat beside Not now. The rows now name the threads,
-/// these words say once what Carry on and a tick do, and the card owns its dismissal
-/// (`ownsDismiss`). Older clients keep the single checkbox and `detail` unchanged.
-const CHECKBOXES_LEAD: &str =
-    "Carry on wakes all of them to pick up where they stopped, and compacts the ticked ones first to save usage.";
+/// CDXC:Coordinators 2026-12-16 DECISION: W541, the user on a 15-thread card ("wtf is this ux???"),
+/// then on its fix (Q1721): "please call sessions under a coordinator \"worker threads\"", remove
+/// the "<thread> can't be compacted" sentence, "we need a check box saying \"automatically continue
+/// next time\"", and "i dont like the word \"carry on\" just name it continue". So the card says
+/// "N worker threads stopped when Ghostex closed", its rows name the threads (a tick compacts that
+/// one first; no (i)), these words say once what Continue and a tick do, the last row is
+/// Automatically continue next time (`CONTINUE_WORKERS_AFTER_RESTART_SETTING`), the button is
+/// Continue, and the card owns its dismissal (`ownsDismiss`) so clients add no Dismiss beside
+/// Not now. Older clients keep the single checkbox and `detail`.
+const CHECKBOXES_LEAD: &str = "Continue wakes each one to pick up where it stopped.";
+const CHECKBOXES_LEAD_COMPACT: &str =
+    "Continue wakes each one to pick up where it stopped, and compacts the ticked ones first to save usage.";
+
+/// Settings > Coordinators "Continue worker threads after Ghostex closes", also the card's
+/// Automatically continue next time: on, threads a restart cut off are not held for the card and
+/// the thread watch continues them (compacting the large ones first).
+pub const CONTINUE_WORKERS_AFTER_RESTART_SETTING: &str = "coordinatorContinueWorkersAfterRestart";
+/// The answer kind of the card's Automatically continue next time row.
+pub const AUTO_CONTINUE_WORKERS_ANSWER: &str = "autoContinueWorkers";
+
+/// Whether threads a restart cut off continue by themselves (the setting above).
+pub fn continue_workers_after_restart(paths: &crate::paths::GxserverPaths) -> bool {
+    crate::session_chat_catch_up::chat_setting_enabled(
+        paths,
+        CONTINUE_WORKERS_AFTER_RESTART_SETTING,
+    )
+}
 
 /// One held thread, as its coordinator's card lists it.
 #[derive(Clone, Debug)]
@@ -342,9 +361,9 @@ pub fn stopped_threads_card(
     let card = held().lock().ok()?.get(&key)?.clone();
     let count = card.threads.len();
     let title = if count == 1 {
-        "1 thread stopped when Ghostex closed".to_string()
+        "1 worker thread stopped when Ghostex closed".to_string()
     } else {
-        format!("{count} threads stopped when Ghostex closed")
+        format!("{count} worker threads stopped when Ghostex closed")
     };
     let threshold = crate::carry_on_compaction::threshold();
     let names: Vec<String> = card
@@ -374,11 +393,13 @@ pub fn stopped_threads_card(
     )
     .with_detail(detail)
     .with_actions(vec![
-        action(CARRY_ON_STOPPED_THREADS, "Carry on"),
+        action(CARRY_ON_STOPPED_THREADS, "Continue"),
         action(DISMISS_STOPPED_THREADS, "Not now"),
     ])
     .with_input_blocking(false);
-    if card.threads.iter().any(|thread| thread.compactable) {
+    let any_compactable = card.threads.iter().any(|thread| thread.compactable);
+    let mut rows: Vec<Value> = Vec::new();
+    if any_compactable {
         // Clients older than the per-thread rows draw this one checkbox (Q66): ticked while any
         // thread is, and a click ticks or unticks all it covers.
         let label = if card.any_above(threshold) {
@@ -404,7 +425,7 @@ pub fn stopped_threads_card(
         }));
         // Q68: one tick per thread that can be compacted. A row is the thread's name (and size)
         // only: the words above the rows say what a tick does, once (see CHECKBOXES_LEAD).
-        let rows: Vec<Value> = card
+        rows = card
             .threads
             .iter()
             .zip(&names)
@@ -424,22 +445,22 @@ pub fn stopped_threads_card(
                 })
             })
             .collect();
-        notice.checkboxes = Some(Value::Array(rows));
-        // The rows name the threads they cover; the words name only the others.
-        let others: Vec<&str> = card
-            .threads
-            .iter()
-            .zip(&names)
-            .filter(|(thread, _)| !thread.compactable)
-            .map(|(_, name)| name.as_str())
-            .collect();
-        notice.checkboxes_detail = Some(if others.is_empty() {
-            CHECKBOXES_LEAD.to_string()
-        } else {
-            format!("{CHECKBOXES_LEAD} {} can't be compacted.", others.join(", "))
-        });
-        notice.owns_dismiss = true;
     }
+    let auto_continue = continue_workers_after_restart(&crate::paths::get_gxserver_paths(None));
+    rows.push(json!({
+        "id": AUTO_CONTINUE_WORKERS_ANSWER,
+        "label": "Automatically continue next time",
+        "checked": auto_continue,
+        "answer": { "kind": AUTO_CONTINUE_WORKERS_ANSWER, "checked": !auto_continue },
+    }));
+    notice.checkboxes = Some(Value::Array(rows));
+    // With no thread to tick, the rows name none of them, so the words do.
+    notice.checkboxes_detail = Some(if any_compactable {
+        CHECKBOXES_LEAD_COMPACT.to_string()
+    } else {
+        format!("{}. {CHECKBOXES_LEAD}", names.join(", "))
+    });
+    notice.owns_dismiss = true;
     notice.detected_at = card
         .threads
         .iter()

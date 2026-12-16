@@ -63,6 +63,7 @@ fn playbook() -> Section {
         "Playbook",
         vec![
             row("coordinatorUseV2", "Use Coordinator v2", "New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box."),
+            row("coordinatorContinueWorkersAfterRestart", "Continue worker threads after Ghostex closes", "Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now."),
             row("orchestratorPlaybook", "Customize coordinator", "Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files."),
             row("coordinatorFlowPage", "How coordinators work", "A short page on what a coordinator does for you, in your browser."),
             row("orchestratorAllEfforts", "Every effort level in coordinator pickers", "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh."),

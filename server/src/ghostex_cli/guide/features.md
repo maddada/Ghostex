@@ -1824,12 +1824,14 @@ where they are while you open, change and close views.
   closed or put to sleep, and everything during a quit, are left alone. When the restarts
   don't hold, the session gets a red dot and a notification: open it to start it again.
 - After the computer shuts down or restarts, a coordinator's chat shows a card listing its
-  threads that were working at the time (each has a red dot saying "Stopped when Ghostex
-  closed"); threads that had finished stay idle and are not listed. Carry on wakes each one
-  and tells it to pick up where it stopped, and Not now leaves them be. Each thread that can
-  be compacted has its own Compact first tick, ticked for threads at or above Compact chats
-  above, so its conversation is compacted before it carries on, which saves usage. With
-  Resume sessions after a restart on, they carry on by themselves instead. Related settings:
+  worker threads that were working at the time (each has a red dot saying "Stopped when
+  Ghostex closed"); threads that had finished stay idle and are not listed. Continue wakes
+  each one and tells it to pick up where it stopped, and Not now leaves them be. Tick a
+  thread to compact it before it continues, which saves usage; threads at or above Compact
+  chats above start ticked. Tick Automatically continue next time (or turn on Settings >
+  Coordinators > Continue worker threads after Ghostex closes) and worker threads continue by
+  themselves after the next restart. With Resume sessions after a restart on, they also
+  continue by themselves. Related settings: `coordinatorContinueWorkersAfterRestart`,
   `resumeSessionsAfterRestart`, `claudeIdleCompactAbove`.
 - A red dot on a session can also mean a model, effort or mode change you picked in the
   chat could not be applied: the agent refused it, or it kept failing for 30

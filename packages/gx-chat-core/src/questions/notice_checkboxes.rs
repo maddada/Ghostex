@@ -38,6 +38,24 @@ pub(super) fn compact_saved(notice: &mut Value, params: &Value) {
     if notice["kind"] != "threadsStoppedByRestart" {
         return;
     }
+    // Automatically continue next time (W541): one row, no thread.
+    if params["kind"] == "autoContinueWorkers" {
+        let Some(checked) = params["checked"].as_bool() else {
+            return;
+        };
+        if let Some(row) = notice
+            .get_mut("checkboxes")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| {
+                rows.iter_mut()
+                    .find(|row| row["answer"]["kind"] == "autoContinueWorkers")
+            })
+        {
+            row["checked"] = Value::Bool(checked);
+            row["answer"]["checked"] = Value::Bool(!checked);
+        }
+        return;
+    }
     let (Some(project), Some(session), Some(checked)) = (
         params["threadProjectId"].as_str(),
         params["threadSessionId"].as_str(),

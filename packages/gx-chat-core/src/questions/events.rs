@@ -143,7 +143,10 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
     let mut effects = Vec::new();
     match outcome {
-        RpcOutcome::Ok { .. } if request.answer_kind == "compactFirst" => {
+        RpcOutcome::Ok { .. }
+            if request.answer_kind == "compactFirst"
+                || request.answer_kind == "autoContinueWorkers" =>
+        {
             if request.notice_key == state.questions.active_notice_key {
                 if let Some(card) = state.session.terminal_notice.as_mut() {
                     crate::questions::notice_checkboxes::compact_saved(card, &request.params);
