@@ -51,7 +51,7 @@ impl GhostexGpuiApp {
     pub(super) fn has_link_job(c: &Checks, from: &str, to: &str) -> bool {
         c.link
             .as_ref()
-            .is_some_and(|job| job.pair.0 == from && job.pair.1 == to)
+            .is_some_and(|job| same_pair(&job.pair, from, to))
     }
 
     pub(super) fn can_link_pair(&self, a: &str, b: &str) -> bool {
@@ -99,11 +99,13 @@ impl GhostexGpuiApp {
                 Err(_) if fixed => (a, b, target_a),
                 Err(_) => {
                     let swapped = read_code(target_a.clone()).await;
-                    if swapped.is_ok() {
+                    // `a`'s answer is kept unless it only says Easy Connect is off there, so a
+                    // real error from `a` is never reported as Easy Connect being off on both.
+                    if matches!(swapped, Err(CodeError::EasyConnectOff)) {
+                        (a, b, target_a)
+                    } else {
                         attempt = swapped;
                         (b, a, target_b)
-                    } else {
-                        (a, b, target_a)
                     }
                 }
             };
@@ -195,7 +197,7 @@ impl GhostexGpuiApp {
         if let Some(other) = c
             .link
             .as_ref()
-            .filter(|job| job.pair != pair && !job.failed && !job.done)
+            .filter(|job| !same_pair(&job.pair, &pair.0, &pair.1) && !job.failed && !job.done)
         {
             return Some((
                 muted(format!(
@@ -206,10 +208,13 @@ impl GhostexGpuiApp {
                 None,
             ));
         }
-        let job = c.link.as_ref().filter(|job| job.pair == pair);
+        let job = c
+            .link
+            .as_ref()
+            .filter(|job| same_pair(&job.pair, &pair.0, &pair.1));
         let running = job.is_some_and(|job| !job.failed && !job.done);
         // Never a silent nothing: a pair this app can't link says which computer to reconnect.
-        if job.is_none() && !self.can_link_pair(&a.id, &b.id) {
+        if !running && !job.is_some_and(|job| job.done) && !self.can_link_pair(&a.id, &b.id) {
             let away: Vec<&str> = [a, b]
                 .into_iter()
                 .filter(|m| self.link_pair_target(&m.id).is_none())
@@ -266,6 +271,11 @@ impl GhostexGpuiApp {
         });
         Some((status.into_any_element(), button))
     }
+}
+
+/// The panel shows a pair either way round, depending on which direction its checks saw saved.
+fn same_pair(pair: &(String, String), a: &str, b: &str) -> bool {
+    (pair.0 == a && pair.1 == b) || (pair.0 == b && pair.1 == a)
 }
 
 enum CodeError {
