@@ -1395,6 +1395,21 @@ pub(crate) async fn switch_to_cli(
     if let Some(reason) = hub_refusal {
         return Err(DomainStateError::bad_request(reason));
     }
+    if let Some(channel) = crate::pi_chat_channel::live(project_id, session_id)
+        .filter(|channel| channel.agent.starts_with("acp:") && !channel.supports("switch_to_cli"))
+    {
+        /*
+        CDXC:SessionChat 2026-12-17 WHY:
+        A running Native host that does not offer the switch (an agent that runs only in Chat View, or a host started by an older Ghostex that is still running) used to fall through to the offline path and answer "The Native host is starting or reconnecting" while the chat worked fine (#1744). Say what is true instead, before the switching flag goes up, so no client shows a switch that never happened.
+        */
+        let family = channel.agent.trim_start_matches("acp:");
+        let message = if super::family_options::supports_terminal_switch(family) {
+            "This chat started before Ghostex was updated, so it can't switch to Terminal yet. Restart the chat, then try again.".to_string()
+        } else {
+            "This agent runs only in Chat View.".to_string()
+        };
+        return Err(DomainStateError::bad_request(message));
+    }
     super::pending_switch::cancel(project_id, session_id);
     let _switch_guard = session_switch_lock(project_id, session_id)
         .lock_owned()
