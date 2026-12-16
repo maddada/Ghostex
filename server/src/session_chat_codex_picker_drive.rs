@@ -50,6 +50,61 @@ impl PickerDriver<'_> {
         ))
     }
 
+    /// CDXC:AgentScreenDetection 2026-12-16 WHY:
+    /// GitHub #1690: a model past the visible rows of a long list (or past row 9) has no digit to
+    /// type, and reading only the visible rows failed with "Codex's model picker lists <8 models>".
+    /// The highlight walks the list with arrows, one read-back per press, until the model is
+    /// highlighted, then Enter selects it. Codex wraps at both ends, so coming back to the first
+    /// highlighted row means the whole list was seen.
+    async fn choose_model_by_arrows(&self, model: &str) -> Result<(), DomainStateError> {
+        let selected_text = |screen: &str| {
+            model_picker_rows(screen)?
+                .into_iter()
+                .find(|row| row.selected)
+                .map(|row| row.text)
+        };
+        let mut seen: Vec<String> = Vec::new();
+        let mut start: Option<String> = None;
+        for _ in 0..CODEX_MODEL_LIST_STEP_LIMIT {
+            let rows = self.wait_for("open", model_picker_rows).await?;
+            for row in &rows {
+                let name = row.text.split(' ').next().unwrap_or_default().to_string();
+                if !seen.contains(&name) {
+                    seen.push(name);
+                }
+            }
+            let Some(from) = rows.iter().position(|row| row.selected) else {
+                return Err(dialog_mismatch("model", "no row is highlighted."));
+            };
+            let target = rows.iter().position(|row| row_names(row, model));
+            if target == Some(from) {
+                return self.write(CODEX_SUBMIT).await;
+            }
+            let current = rows[from].text.clone();
+            match start.as_ref() {
+                None => start = Some(current.clone()),
+                Some(first) if target.is_none() && *first == current => {
+                    return Err(unsupported_selection(format!(
+                        "Codex's model picker has no {model} in its {} models.",
+                        seen.len()
+                    )));
+                }
+                Some(_) => {}
+            }
+            let up = target.is_some_and(|to| to < from);
+            self.write(if up { CODEX_ARROW_UP } else { CODEX_ARROW_DOWN })
+                .await?;
+            self.wait_for("model", |screen| {
+                selected_text(screen).filter(|text| *text != current)
+            })
+            .await?;
+        }
+        Err(dialog_mismatch(
+            "model",
+            "the highlight never reached the model, so it was not applied.",
+        ))
+    }
+
     pub(super) async fn run(&self, plan: &CodexPickerPlan) -> Result<(), DomainStateError> {
         let Err(mut error) = self.drive(plan).await else {
             return Ok(());
@@ -160,18 +215,12 @@ impl PickerDriver<'_> {
         self.write(CODEX_SUBMIT).await?;
 
         let model_rows = self.wait_for("open", model_picker_rows).await?;
-        let Some(model_row) = model_rows.iter().find(|row| row_names(row, &plan.model)) else {
-            let listed = model_rows
-                .iter()
-                .map(|row| row.text.split(' ').next().unwrap_or_default().to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(unsupported_selection(format!(
-                "Codex's model picker lists {listed}, not {}.",
-                plan.model
-            )));
-        };
-        self.write(&row_key(model_row, "model")?).await?;
+        match model_rows.iter().find(|row| row_names(row, &plan.model)) {
+            Some(row) if (1..=9).contains(&row.number) => {
+                self.write(&row_key(row, "model")?).await?
+            }
+            _ => self.choose_model_by_arrows(&plan.model).await?,
+        }
 
         let effort_label = effort_row_label(&plan.effort)
             .ok_or_else(|| invalid_params(format!("Unknown Codex effort {}.", plan.effort)))?;
