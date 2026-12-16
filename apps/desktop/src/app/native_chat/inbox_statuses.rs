@@ -11,8 +11,8 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::work_cards::{
-    DOCK_GAP, DOCK_ROW_PAD_X, DOCK_TRAIL_BUTTON, DOCK_TRAIL_BUTTON_RIGHT, dock_group_label,
-    dock_group_line, dock_rows_width, dock_text_cut, dock_text_width,
+    DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line, dock_rows_width, dock_text_cut,
+    dock_text_width, dock_trail_button,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -328,7 +328,7 @@ impl NativeChatView {
         } else {
             DOCK_GAP + dock_text_width(&thread, 14.0, p, cx).min(180.0)
         };
-        let end_room = DOCK_GAP + DOCK_TRAIL_BUTTON.max(dock_text_width(&sent, 14.0, p, cx));
+        let end_room = DOCK_GAP + dock_trail_button().max(dock_text_width(&sent, 14.0, p, cx));
         let title_room =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - thread_room - end_room;
         let title_cut = dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx);
@@ -338,7 +338,7 @@ impl NativeChatView {
         let end = div()
             .relative()
             .flex_shrink_0()
-            .min_w(px(DOCK_TRAIL_BUTTON * s))
+            .min_w(px(dock_trail_button() * s))
             .flex()
             .items_center()
             .justify_end()
@@ -367,10 +367,10 @@ impl NativeChatView {
                         .role(gpui::Role::Button)
                         .aria_label(seen_label.clone())
                         .absolute()
-                        .right(px(DOCK_TRAIL_BUTTON_RIGHT * s))
-                        .top_0()
-                        .bottom_0()
-                        .w(px(DOCK_TRAIL_BUTTON * s))
+                        .right_0()
+                        .top(gpui::relative(0.5))
+                        .mt(px(-dock_trail_button() / 2.0 * s))
+                        .size(px(dock_trail_button() * s))
                         .flex()
                         .items_center()
                         .justify_center()
