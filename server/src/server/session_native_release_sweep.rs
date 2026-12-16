@@ -52,26 +52,33 @@ async fn run_sweep(state: &Arc<AppState>) {
     let targets = tokio::task::spawn_blocking(move || select_targets(&reader))
         .await
         .unwrap_or_default();
-    for (index, (project_id, session_id, codex)) in targets.into_iter().enumerate() {
+    for (index, (project_id, session_id, codex, seen)) in targets.into_iter().enumerate() {
         if index > 0 {
             tokio::time::sleep(RELEASE_PACING).await;
         }
         let releaser = state.clone();
         let _ = tokio::task::spawn_blocking(move || {
             // Recheck after pacing, serialized with sends and host switches. If either
-            // already has the lock, or the live host cannot confirm idle, defer this pass.
-            let _guard = if codex {
-                let lock = crate::acp::channel::session_switch_lock(&project_id, &session_id);
-                let Ok(guard) = lock.try_lock_owned() else {
-                    return;
-                };
+            // already has the lock, or the chat cannot be confirmed idle, defer this pass.
+            //
+            // CDXC:SessionSleep 2026-12-17 WHY:
+            // GitHub #1747: only Codex took the send lock, so a Claude release raced a message's
+            // wake: the wake started a new daemon and wrote the row running, then the release's
+            // kill (which leaves a daemon that has its socket alone) wrote it asleep, and the
+            // chat's whole tree ran for a day behind an asleep row that Sleep declined. Every
+            // release now holds the lock and stops only a chat that has not moved since it was
+            // picked.
+            let lock = crate::acp::channel::session_switch_lock(&project_id, &session_id);
+            let Ok(_guard) = lock.try_lock_owned() else {
+                return;
+            };
+            if codex {
                 if !codex_still_idle(&releaser, &project_id, &session_id) {
                     return;
                 }
-                Some(guard)
-            } else {
-                None
-            };
+            } else if !still_as_picked(&releaser, &project_id, &session_id, &seen) {
+                return;
+            }
             let mut params = Map::new();
             params.insert("projectId".into(), Value::String(project_id));
             params.insert("reason".into(), json!("nativeIdleRelease"));
@@ -89,6 +96,42 @@ async fn run_sweep(state: &Arc<AppState>) {
         })
         .await;
     }
+}
+
+/// What the sweep saw of a chat when it picked it: whether it read running, and when its activity
+/// last changed and its last turn started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PickedState {
+    lifecycle: String,
+    activity_changed_at: Option<String>,
+    last_active_at: Option<String>,
+}
+
+fn picked_state(session: &Value) -> PickedState {
+    let text = |pointer: &str| {
+        session
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    PickedState {
+        lifecycle: crate::presentation::effective_lifecycle_state(session),
+        activity_changed_at: text("/runtimeSettings/agentActivity/lastChangedAt"),
+        last_active_at: text("/lastActiveAt"),
+    }
+}
+
+/// The chat still reads as it did when the sweep picked it: running, with no turn, wake or
+/// activity change since.
+fn still_as_picked(state: &AppState, project: &str, id: &str, seen: &PickedState) -> bool {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return false;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let Ok(Some(session)) = repository.get_session(project, id) else {
+        return false;
+    };
+    seen.lifecycle == "running" && picked_state(&session) == *seen
 }
 
 fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
@@ -143,7 +186,7 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
 }
 
 /// The Native chats to release now, read from the same presentation snapshot every client reads.
-fn select_targets(state: &AppState) -> Vec<(String, String, bool)> {
+fn select_targets(state: &AppState) -> Vec<(String, String, bool, PickedState)> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
@@ -233,7 +276,7 @@ fn select_targets(state: &AppState) -> Vec<(String, String, bool)> {
         {
             continue;
         }
-        targets.push((project_id, session_id, codex));
+        targets.push((project_id, session_id, codex, picked_state(&session)));
     }
     targets
 }

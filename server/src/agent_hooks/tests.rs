@@ -191,7 +191,7 @@ fn hook_status_uses_pi_agent_extension_before_legacy_root_paths() {
     write_test_file(
         &agent_extension_path,
         &format!(
-            "// {PI_EXTENSION_MARKER} v9\nconst hook = \"{}\";\n",
+            "// {PI_EXTENSION_MARKER} v10\nconst hook = \"{}\";\n",
             path_string(&hook_paths.notify_hook_path)
         ),
     );
@@ -448,10 +448,15 @@ fn output_within(
 pub(crate) fn omp_dialog_hook_sequence(answer: &str, shutdown: bool) -> Vec<Value> {
     let temp = tempfile::tempdir().expect("tempdir");
     let notify = temp.path().join("notify");
+    // The extension starts the hook through /bin/bash (CDXC:AgentHooks 2026-12-17), so the hook is
+    // a bash script that hands the payload to the Bun recorder beside it.
     write_test_file(
         &notify,
-        r#"#!/usr/bin/env bun
-import { appendFileSync, existsSync } from "node:fs";
+        "#!/bin/bash\nexec bun \"$(dirname \"$0\")/notify.ts\"\n",
+    );
+    write_test_file(
+        &temp.path().join("notify.ts"),
+        r#"import { appendFileSync, existsSync } from "node:fs";
 
 const payload = JSON.parse(await Bun.stdin.text());
 const event = payload.hook_event_name;

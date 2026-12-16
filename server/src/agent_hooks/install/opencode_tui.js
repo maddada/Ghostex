@@ -114,7 +114,7 @@ export default {
       try {
         const child = process.platform === "win32"
           ? spawn(__GXSERVER__, ["agent-hook-notify-native", __NOTIFY__, "opencode"], { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] })
-          : spawn(__NOTIFY__, [], { stdio: ["pipe", "ignore", "ignore"] });
+          : spawn("/bin/bash", [__NOTIFY__], { stdio: ["pipe", "ignore", "ignore"] });
         activeChild = child;
         child.stdin.on("error", error => { failure = error.code || error.name; child.kill(); });
         child.once("error", error => finish(error.code || error.name));

@@ -520,7 +520,9 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             };
             if action == "sleep" {
                 let session = require_session(repository, &lifecycle)?;
-                if crate::presentation::effective_lifecycle_state(&session) != "running" {
+                if crate::presentation::effective_lifecycle_state(&session) != "running"
+                    && !(explicit_sleep(params) && sleeping_row_still_runs(&session))
+                {
                     return Ok(ZmxEndpointOutput {
                         created_workspace_terminal: None,
                         result: json!({
@@ -563,7 +565,9 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             let lifecycle = read_lifecycle_params(params)?;
             if endpoint_path == "/api/sleepSession" {
                 let session = require_session(repository, &lifecycle)?;
-                if crate::presentation::effective_lifecycle_state(&session) != "running" {
+                if crate::presentation::effective_lifecycle_state(&session) != "running"
+                    && !(explicit_sleep(params) && sleeping_row_still_runs(&session))
+                {
                     return Ok(ZmxEndpointOutput {
                         created_workspace_terminal: None,
                         result: json!({ "declined": "notRunning", "session": session }),
@@ -780,6 +784,58 @@ pub fn dispatch_zmx_lifecycle_endpoint(
         result,
         presentation_session,
     })
+}
+
+/// A row that reads as sleeping while its session's daemon, or a Native chat's `acp-host`, is
+/// still in the process table.
+///
+/// CDXC:SessionSleep 2026-12-17 WHY:
+/// GitHub #1747: Native Claude chats listed as asleep (provider `missing`) still had their whole
+/// tree running for 19-21 hours (zmx daemon, `acp-host`, `acp-child-watch`, Claude and its MCP
+/// servers, 2.1 GB), and `ghostex sleep` answered ok without stopping anything because a row that
+/// is not running was declined as `notRunning`. An explicit Sleep now stops what is still there; a
+/// stopped row (the user's Close) is left alone, and only a process actually found counts (an
+/// unreadable process table does not). Automatic sleeps still decline: a wake that is starting the
+/// daemon (a coordinator's report, an open) has not written its row yet and must not be cut down;
+/// once the daemon answers, the row reads running again and the ordinary idle rules apply.
+/// SEE-ALSO: `sync_zmx_provider_existence` (server/session_state_sync.rs), which shows such a row
+/// running again once its daemon answers.
+/// A sleep the user (or an agent for them) asked for, not an automatic sweep's.
+fn explicit_sleep(params: &Map<String, Value>) -> bool {
+    !crate::session_keep_awake::sleep_trigger_is_automatic(
+        params.get("sleepTrigger").and_then(Value::as_str),
+    )
+}
+
+pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
+    if crate::presentation::effective_lifecycle_state(session) != "sleeping" {
+        return false;
+    }
+    let Ok(zmx_name) = provider_zmx_session_name(session) else {
+        return false;
+    };
+    if zmx_session_daemon_socket_present(&zmx_name) == Some(true)
+        || matches!(session_daemon_process_id(&zmx_name), Ok(Some(_)))
+    {
+        return true;
+    }
+    crate::acp::session_is_acp(session) && native_host_process_found(&zmx_name)
+}
+
+/// A live `ghostex acp-host` for `zmx_name` found in its lock or the process table (an unreadable
+/// table finds nothing).
+fn native_host_process_found(zmx_name: &str) -> bool {
+    let mut parts = zmx_name.split('-');
+    let (Some(server_id), Some(project_id), Some(session_id), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let paths = get_gxserver_paths(None);
+    matches!(
+        crate::acp::find_running_host_pid(&paths, server_id, project_id, session_id, zmx_name),
+        Ok(Some(_))
+    )
 }
 
 /// Stops a woken session's daemon that runs without its socket (`stop_orphaned_session_daemons`).
