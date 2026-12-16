@@ -29,6 +29,12 @@ pub enum ModelPickerProvider {
     Muse,
     #[serde(rename = "command-code")]
     CommandCode,
+    /// ZCode's tab exists only in the pickers with no chat behind them that start threads
+    /// (Settings > Coordinators > Thread models): its terminal app has no model flag and a chat
+    /// has no way to switch it, so [`model_picker_provider`] maps no agent to it and a chat's own
+    /// catalogs leave it out (`inputs::model_menu_catalogs`). A thread's pick reaches the agent as
+    /// a `/model` line ahead of its brief (server/src/ghostex_cli/coordinator/threads.rs).
+    Zcode,
 }
 
 impl ModelPickerProvider {
@@ -51,6 +57,7 @@ impl ModelPickerProvider {
             Self::Acp => "acp",
             Self::Muse => "muse",
             Self::CommandCode => "command-code",
+            Self::Zcode => "zcode",
         }
     }
 
@@ -73,6 +80,7 @@ impl ModelPickerProvider {
             "acp" => Some(Self::Acp),
             "muse" => Some(Self::Muse),
             "command-code" => Some(Self::CommandCode),
+            "zcode" => Some(Self::Zcode),
             _ => None,
         }
     }

@@ -321,11 +321,12 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     let brief_send_id = uuid::Uuid::new_v4().to_string();
     // An OpenCode thread's `--model`/`--effort` reach it as a `/model provider/model [variant]`
     // line ahead of the brief, set for this session only, as a coordinator create does (GitHub
-    // #747; the create below checks them, agents/launch_plan.rs).
+    // #747; the create below checks them, agents/launch_plan.rs). A ZCode thread's `--model` goes
+    // the same way as `/model <model>` (GitHub #1698).
     let model_line = agent_rows
         .first()
         .and_then(crate::coordinators::coordinator_launcher_family)
-        .filter(|family| *family == "opencode")
+        .filter(|family| matches!(*family, "opencode" | "zcode"))
         .and_then(|family| {
             create
                 .as_object()

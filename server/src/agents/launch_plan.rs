@@ -1291,7 +1291,7 @@ fn apply_requested_agent_model(
         })
         .ok_or_else(|| {
             DomainStateError::bad_request(
-                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; ZCode only a coordinator's model, and OpenCode only a coordinator's or its thread's model and variant.",
+                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; ZCode only a coordinator's or its thread's model, and OpenCode only a coordinator's or its thread's model and variant.",
             )
         })?;
     if family == "empryo" {
@@ -1310,19 +1310,26 @@ fn apply_requested_agent_model(
         return Ok((command, Some(session_id)));
     }
     if family == "zcode" {
-        // CDXC:Coordinators 2026-10-04 WHY:
+        // CDXC:Coordinators 2026-12-16 WHY:
         // ZCode has no launch model flag, so a coordinator create's chosen model reaches the
-        // session as a `/model` line the create flow queues before the first request. There is
-        // no such delivery for a spawned thread yet, so a thread's model request stays refused
-        // rather than silently dropped, and ZCode takes no effort choice at all.
+        // session as a `/model` line the create flow queues before the first request, and since
+        // GitHub #1698 a coordinator's ZCode thread gets the same line ahead of its brief from
+        // `start-thread` (ghostex_cli/coordinator/threads.rs), as an OpenCode thread does. Other
+        // creates have no such delivery and stay refused rather than silently dropped, and ZCode
+        // takes no effort choice at all. Supersedes the 2026-10-04 refusal of every thread model.
         if effort.is_some() {
             return Err(DomainStateError::bad_request(
                 "ZCode agents take no effort choice.",
             ));
         }
-        if crate::coordinators::coordinator_create_request(params)?.is_none() {
+        let coordinator_thread = params
+            .get(super::codex_lean::COORDINATOR_THREAD_KEY)
+            .and_then(Value::as_bool)
+            == Some(true);
+        if !coordinator_thread && crate::coordinators::coordinator_create_request(params)?.is_none()
+        {
             return Err(DomainStateError::bad_request(
-                "A ZCode thread keeps its configured model; only a coordinator's own model can be set.",
+                "A ZCode session keeps its configured model; only a coordinator's model, or its thread's, can be set.",
             ));
         }
         return Ok((command, None));
