@@ -392,6 +392,8 @@ pub struct GhostexGpuiApp {
     /// Usage while the rail's Usage takeover is on, made the first time it shows
     /// (app/window/usage_window/ `usage_takeover_view`).
     pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
+    /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
+    pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.

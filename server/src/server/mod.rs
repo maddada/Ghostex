@@ -244,6 +244,7 @@ pub mod title_generation;
 pub(crate) mod title_job_recovery;
 pub mod typed_operation_http;
 mod work_cleanup_threads;
+pub(crate) use work_cleanup_threads::is_idle_thread;
 mod work_mode_sync;
 mod workspaces_switch;
 pub(crate) use workspaces_switch::publish_presentation_snapshot;

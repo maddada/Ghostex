@@ -30,7 +30,7 @@ fn rail_web_place(key: &str) -> Option<WebPlace> {
 
 impl GhostexGpuiApp {
     /// What item `key` shows now: whether it applies here and whether its page or view is on screen.
-    pub(crate) fn sidebar_rail_item_state(&self, key: &str, _cx: &gpui::App) -> RailItemState {
+    pub(crate) fn sidebar_rail_item_state(&self, key: &str, cx: &gpui::App) -> RailItemState {
         let mut state = RailItemState::default();
         let snapshot = self.native_sidebar.snapshot.as_ref();
         if let Some(place) = rail_web_place(key) {
@@ -59,6 +59,12 @@ impl GhostexGpuiApp {
                     .and_then(|snapshot| snapshot.chiefs.iter().find(|chief| chief.is_local));
                 state.available = true;
                 state.showing = chief.is_some_and(|chief| chief.is_focused) && !self.claude_on();
+            }
+            // The Storage page (app/native_storage/), drawn while the Storage scanner is installed
+            // on this computer (CDXC:Storage 2026-12-16 in gx-core sidebar_rail.rs).
+            "storage" => {
+                state.available = crate::app::native_storage::storage_installed_here(cx);
+                state.showing = self.takeover_page_on() == Some(TakeoverPage::Storage);
             }
             "agentsHub" => {
                 state.available = true;
@@ -297,6 +303,7 @@ impl GhostexGpuiApp {
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
             "freefall" => self.toggle_freefall(cx),
             "usage" => self.toggle_usage_takeover(cx),
+            "storage" => self.toggle_takeover_page(TakeoverPage::Storage, window, cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.
             "settings" => {
                 self.open_app_modal_from_bridge(json!({ "modal": "settings", "type": "open" }), cx)

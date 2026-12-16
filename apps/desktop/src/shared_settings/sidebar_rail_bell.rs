@@ -152,6 +152,29 @@ pub fn migrate_sidebar_rail_freefall_once() {
     );
 }
 
+/// Pins Storage on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:Storage 2026-12-16 in gx-core `sidebar_rail.rs`); it is drawn only while the Storage
+/// scanner is installed. Its own marker, `sidebar-rail-storage-pinned`, beside the other rail
+/// markers in the state folder.
+pub fn migrate_sidebar_rail_storage_once() {
+    edit_rail_pins_once(
+        sidebar_rail_storage_marker_file(),
+        ghostex_settings_catalog::pin_storage_on_saved_rail_pins,
+        (
+            "saved rail pins, storage pinned",
+            "no saved rail pins without storage",
+        ),
+        "pin Storage on the rail",
+    );
+}
+
+/// The marker of [`migrate_sidebar_rail_storage_once`].
+pub(crate) fn sidebar_rail_storage_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-storage-pinned")
+}
+
 /// Runs `edit` over the settings file once, behind `marker`, writing the file when it changed
 /// something; `notes` are the marker's text when it did and when it did not, `what` the error's.
 fn edit_rail_pins_once(

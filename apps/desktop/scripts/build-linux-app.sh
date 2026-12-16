@@ -201,6 +201,8 @@ prepare_cef_component() {
 	mkdir -p "$APP_DIR/resources"
 	# Collab, the sharing extension gxserver downloads when the owner installs it (server/src/collab_shim/install.rs); release builds only.
 	"$REPO_ROOT/tooling/collab/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
+	# The Storage extension's disk scanner, downloaded when the owner installs Storage (server/src/storage_extension/install.rs); release builds only.
+	"$REPO_ROOT/tooling/storage/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
 	# The language files gxserver downloads when the Language setting picks one (server/src/languages.rs); release builds only.
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.

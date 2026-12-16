@@ -4,6 +4,17 @@
 //! Colours are the app's dark-theme values.
 #[path = "../../app/element/count_badge.rs"]
 pub(crate) mod element;
+#[allow(dead_code)]
+#[path = "../../app/native_storage/format.rs"]
+pub(crate) mod storage_format;
+
+/// Settings › Storage writes sizes with the page's own format.rs; the preview reaches no gxserver,
+/// so installing never changes the rail.
+pub(crate) mod native_storage {
+    pub(crate) use super::storage_format as format;
+
+    pub(crate) fn note_storage_installed(_installed: bool, _cx: &gpui::App) {}
+}
 
 /// The Settings preview never opens from a live chat or hosts Codex Web.
 /// Its Accounts rows must not start a session or open a real sign-in page.

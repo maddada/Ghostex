@@ -30,6 +30,7 @@ pub(crate) mod native_changes;
 pub(crate) mod native_chat;
 pub(crate) mod native_kanban;
 pub(crate) mod native_sidebar;
+pub(crate) mod native_storage;
 pub(crate) mod notice_modal_host;
 /// A stand-in: the page has no owner key (`owner_security.rs`).
 pub(crate) mod owner_security;

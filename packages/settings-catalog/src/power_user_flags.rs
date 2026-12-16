@@ -192,7 +192,6 @@ pub const PAGES: &[PageFlags] = &[
             "autoParkWhenPullRequestMerges",
             "showTagMenuWhenParking",
             "unparkAfterSendingMessage",
-            "cleanUpMergedThreads",
             "sidebarSpaceSwitchBehavior",
         ],
     },
@@ -325,10 +324,7 @@ pub const PAGES: &[PageFlags] = &[
     },
     PageFlags {
         page: "backgroundModel",
-        keys: &[
-            "customTitleCommand",
-            "customSessionTitleGenerationCommand",
-        ],
+        keys: &["customTitleCommand", "customSessionTitleGenerationCommand"],
     },
     PageFlags {
         page: "accounts",

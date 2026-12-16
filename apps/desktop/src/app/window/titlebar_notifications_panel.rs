@@ -178,12 +178,18 @@ impl GpuiTitlebarReadingPanel {
             let item = &feed.items[index];
             let (project_id, session_id) = item.open_target();
             // An account row has no session to reveal; the store opens the account instead.
-            reveal_session_id = item.account_id.is_none().then(|| match &item.machine {
-                MachineId::Local => gpui_combined_presentation_session_id(project_id, session_id),
-                MachineId::Remote(machine_id) => {
-                    SessionKey::remote(machine_id, project_id, session_id).to_sidebar_session_id()
-                }
-            });
+            reveal_session_id =
+                (item.account_id.is_none() && item.open_view.is_none()).then(|| {
+                    match &item.machine {
+                        MachineId::Local => {
+                            gpui_combined_presentation_session_id(project_id, session_id)
+                        }
+                        MachineId::Remote(machine_id) => {
+                            SessionKey::remote(machine_id, project_id, session_id)
+                                .to_sidebar_session_id()
+                        }
+                    }
+                });
             row = Some((item.machine.clone(), item.id.clone()));
         }
         let Some(row) = row else {

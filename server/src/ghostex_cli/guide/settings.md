@@ -140,7 +140,6 @@ How to use this file:
 - **Session hover buttons (click to toggle, drag to reorder)** `unifiedSessionCardHoverButtons` (structured value; change it in Settings, not with `ghostex settings set`) [power user flag]: Buttons a session card shows when you hover it in the Unified sidebar, which keeps its own strip. Click an icon to turn it on or off; drag icons to reorder them. Buttons to the right of the chevron always show, buttons to its left hide until the chevron is clicked, and opening the chevron opens it on every card. By default the strip is Tag, Sleep, chevron, Snooze, Park, Close. The button beside the strip copies the Project sidebar's. Shown while the Unified sidebar is selected.
 - **Title sessions by their branch** `titleSessionsByBranch` (boolean, default false) [power user flag]: Name a session after the branch it works on, without your name and the ticket number (yahia/spx-1245-copy-link shows as copy-link), until you rename it yourself. Sessions on main keep their own title.
 - **Offer Clean up when a PR merges** `offerCleanupWhenPrMerges` (boolean, default true): When a session's pull request is merged, its card asks once whether to clean up (remove the session's worktree and park the session; a worktree with uncommitted changes is kept) or keep it.
-- **Clean up merged threads by themselves** `cleanUpMergedThreads` (boolean, default false) [power user flag]: A coordinator's thread whose pull request is merged has its worktree removed and goes to sleep by itself, but only when the worktree has no uncommitted or unpushed changes and the thread neither works nor waits on you. The coordinator's Links pop-out (hover the coordinator; Links sheet on the phone) lists which ones were cleaned up, with Undo; the rest wait under Merged worktrees for Clean up or Keep.
 - **Hover buttons also in context menu** `showSessionCardHoverButtonsInContextMenu` (boolean, default true) [power user flag]: Also list the enabled hover buttons in the session right-click menu, in their usual place in the menu. Close is never listed while it is on the card. Turn off to leave every button out of the menu once it is on the card.
 ### Session Tags
 
@@ -1192,6 +1191,23 @@ How to use this file:
 - **Anthropic API key** `freefallAnthropicKey` (Settings UI row without a settings key; use `ghostex settings open`): For Anthropic models. Kept encrypted on this computer and never shown again. With a 1Password account added in Settings > Secrets, paste an op://vault/item/field reference instead. Only on macOS and Linux.
 - **Gemini API key** `freefallGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): For Gemini models and Gemini Live. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too. Only on macOS and Linux.
 - **OpenRouter API key** `freefallOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): One key for many models through OpenRouter. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too. Only on macOS and Linux.
+## Storage (tab `storage`)
+
+### Storage
+
+- **Install Storage** `storageInstall` (Settings UI row without a settings key; use `ghostex settings open`): Downloads Storage's disk scanner for this computer (a few MB), then the Storage button shows on the rail: a map of what fills each of your computers' disks, and what Ghostex itself left behind. Uninstall removes the scanner and its cache; your settings here are kept.
+- **Clean up now** `storageCleanUpNow` (Settings UI row without a settings key; use `ghostex settings open`): Runs the cleanups switched on below right away. It lists what would go first, and removes nothing until you confirm.
+### Clean up by itself
+
+- **Auto clean worktrees** `cleanUpMergedThreads` (boolean, default false): Removes a worktree Ghostex made once its branch is merged and it has nothing uncommitted or unpushed, or once no one has used it for the days below, after saving its unsaved work to a hidden git commit. Never one whose chat is running or waiting on you; the chat stays, asleep.
+- **Unmerged worktrees go after** `storageWorktreeIdleDays` (one of 14 | 30 | 60 | 90; default 30): How long a worktree Ghostex made that isn't merged stays unused before Auto clean worktrees removes it, its unsaved work saved first. Shown while Auto clean worktrees is on. Option labels: 14 = 14 days, 30 = 30 days, 60 = 60 days, 90 = 90 days.
+- **Clear build output in idle worktrees** `storageClearBuildOutput` (boolean, default false): Deletes target, node_modules, dist, .next and build inside worktrees no one has opened for the days below. Your code and git history stay; the next build makes them again.
+- **Build output goes after** `storageBuildOutputIdleDays` (one of 7 | 14 | 30; default 14): How long a worktree stays unopened before its build output is cleared. Shown while Clear build output in idle worktrees is on. Option labels: 7 = 7 days, 14 = 14 days, 30 = 30 days.
+- **Remove leftover test copies** `storageRemoveTestCopies` (boolean, default false): Test servers agents left behind, 7 days after their last use, and older versions of what Ghostex downloads for Collab, Easy Connect and Storage once the newer one is installed.
+- **Clear agent temp folders** `storageClearAgentTemp` (boolean, default false): Temp folders of chats that ended more than 7 days ago. Never a folder of a chat that is still open.
+### Warn
+
+- **Warn when a computer is low on space** `storageLowSpaceWarning` (boolean, default true): Under 20 GB free, a notice names the computer and opens Storage.
 ## Hotkeys (tab `hotkeys`)
 
 ### Projects

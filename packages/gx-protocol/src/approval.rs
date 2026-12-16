@@ -102,6 +102,10 @@ open_string_enum! {
         /// (the target is the component's name, such as `collab`). Updating an installed one,
         /// turning it off and uninstalling it never ask.
         InstallExtensionComponent => "installExtensionComponent",
+        /// Another computer (through its relay) or an agent deleting files on this computer
+        /// through Storage, or installing its disk scanner here (the target is `storage`). Your
+        /// own devices never ask: the Storage page confirms its own deletes.
+        StorageFromAnotherComputer => "storageFromAnotherComputer",
         // Other projects (#495 follow-up). `reachOtherProject` (11.1.1 and 11.1.2: an agent's
         // first message to, or new session in, another project) is retired: agents reach any
         // project freely, and an old audit entry naming it reads as `Other`.
@@ -177,6 +181,15 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
         SensitiveAction::CollabEnableSendMode,
         AsksWhen::AgentAsks,
         "An agent letting a share's guests send messages without your approval",
+    ),
+    /*
+    CDXC:Storage 2026-12-16 DECISION:
+    User, on Storage removing folders on another computer ("Yes, to that computer's Trash", then Q1694 "Delete for real, safe items only"): a removal or a scanner install that reaches this computer through another computer's relay needs the owner's signed approval; your own devices' Storage page confirms its own deletes and never asks. This adds one line to the 2026-11-10 list of what still asks.
+    */
+    (
+        SensitiveAction::StorageFromAnotherComputer,
+        AsksWhen::AgentAsks,
+        "Another computer or an agent deleting files here through Storage, or installing its disk scanner",
     ),
 ];
 

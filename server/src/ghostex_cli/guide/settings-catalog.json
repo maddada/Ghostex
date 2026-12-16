@@ -1771,19 +1771,6 @@
       "agentWritable": true
     },
     {
-      "key": "cleanUpMergedThreads",
-      "title": "Clean up merged threads by themselves",
-      "subtitle": "A coordinator's thread whose pull request is merged has its worktree removed and goes to sleep by itself, but only when the worktree has no uncommitted or unpushed changes and the thread neither works nor waits on you. The coordinator's Links pop-out (hover the coordinator; Links sheet on the phone) lists which ones were cleaned up, with Undo; the rest wait under Merged worktrees for Clean up or Keep.",
-      "tab": "sidebar",
-      "tabTitle": "Sessions",
-      "section": "sessionCards",
-      "sectionTitle": "Session Cards",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
       "key": "showSessionCardHoverButtonsInContextMenu",
       "title": "Hover buttons also in context menu",
       "subtitle": "Also list the enabled hover buttons in the session right-click menu, in their usual place in the menu. Close is never listed while it is on the card. Turn off to leave every button out of the menu once it is on the card.",
@@ -11063,6 +11050,7 @@
         "claude",
         "grok",
         "remote",
+        "storage",
         "usage",
         "settings"
       ],
@@ -17688,6 +17676,144 @@
       "type": "ui",
       "agentWritable": false,
       "availability": "Only on macOS and Linux."
+    },
+    {
+      "key": "storageInstall",
+      "title": "Install Storage",
+      "subtitle": "Downloads Storage's disk scanner for this computer (a few MB), then the Storage button shows on the rail: a map of what fills each of your computers' disks, and what Ghostex itself left behind. Uninstall removes the scanner and its cache; your settings here are kept.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "install",
+      "sectionTitle": "Storage",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "storageCleanUpNow",
+      "title": "Clean up now",
+      "subtitle": "Runs the cleanups switched on below right away. It lists what would go first, and removes nothing until you confirm.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "install",
+      "sectionTitle": "Storage",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cleanUpMergedThreads",
+      "title": "Auto clean worktrees",
+      "subtitle": "Removes a worktree Ghostex made once its branch is merged and it has nothing uncommitted or unpushed, or once no one has used it for the days below, after saving its unsaved work to a hidden git commit. Never one whose chat is running or waiting on you; the chat stays, asleep.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "storageWorktreeIdleDays",
+      "title": "Unmerged worktrees go after",
+      "subtitle": "How long a worktree Ghostex made that isn't merged stays unused before Auto clean worktrees removes it, its unsaved work saved first. Shown while Auto clean worktrees is on.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "enum",
+      "default": "30",
+      "options": [
+        {
+          "label": "14 days",
+          "value": "14"
+        },
+        {
+          "label": "30 days",
+          "value": "30"
+        },
+        {
+          "label": "60 days",
+          "value": "60"
+        },
+        {
+          "label": "90 days",
+          "value": "90"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "storageClearBuildOutput",
+      "title": "Clear build output in idle worktrees",
+      "subtitle": "Deletes target, node_modules, dist, .next and build inside worktrees no one has opened for the days below. Your code and git history stay; the next build makes them again.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "storageBuildOutputIdleDays",
+      "title": "Build output goes after",
+      "subtitle": "How long a worktree stays unopened before its build output is cleared. Shown while Clear build output in idle worktrees is on.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "enum",
+      "default": "14",
+      "options": [
+        {
+          "label": "7 days",
+          "value": "7"
+        },
+        {
+          "label": "14 days",
+          "value": "14"
+        },
+        {
+          "label": "30 days",
+          "value": "30"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "storageRemoveTestCopies",
+      "title": "Remove leftover test copies",
+      "subtitle": "Test servers agents left behind, 7 days after their last use, and older versions of what Ghostex downloads for Collab, Easy Connect and Storage once the newer one is installed.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "storageClearAgentTemp",
+      "title": "Clear agent temp folders",
+      "subtitle": "Temp folders of chats that ended more than 7 days ago. Never a folder of a chat that is still open.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "storageLowSpaceWarning",
+      "title": "Warn when a computer is low on space",
+      "subtitle": "Under 20 GB free, a notice names the computer and opens Storage.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "warn",
+      "sectionTitle": "Warn",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
     },
     {
       "key": "expandCollapsedProjectsOnJump",

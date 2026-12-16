@@ -2,7 +2,7 @@
 //! apps/desktop/src/app/sidebar_rail/host.rs; a page has no Claude or Grok embed, no Hubs, no
 //! side panel views and no bell, so those items do not apply here. Settings and the Theme editor
 //! open as overlay canvases (web_host/settings.rs); a page has no Usage window, so the rail's Usage
-//! button stays out.
+//! button stays out. Storage draws in the work area (web_host/storage.rs).
 
 use gpui::Window;
 use serde_json::json;
@@ -11,7 +11,7 @@ use crate::GhostexGpuiApp;
 use crate::app::sidebar_rail::RailItemState;
 
 impl GhostexGpuiApp {
-    pub(crate) fn sidebar_rail_item_state(&self, key: &str, _cx: &gpui::App) -> RailItemState {
+    pub(crate) fn sidebar_rail_item_state(&self, key: &str, cx: &gpui::App) -> RailItemState {
         let snapshot = self.native_sidebar.snapshot.as_ref();
         let mut state = RailItemState::default();
         match key {
@@ -33,6 +33,12 @@ impl GhostexGpuiApp {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.autopilot_available);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.autopilot_mode);
                 state.dot = snapshot.is_some_and(|snapshot| snapshot.autopilot_needs_you);
+            }
+            // Shown while the Storage scanner is installed (CDXC:Storage 2026-12-16 in gx-core
+            // sidebar_rail.rs); the page draws it in the work area (web_host/storage.rs).
+            "storage" => {
+                state.available = crate::app::native_storage::storage_installed_here(cx);
+                state.showing = self.storage_open;
             }
             _ => {}
         }
@@ -65,6 +71,7 @@ impl GhostexGpuiApp {
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
+            "storage" => self.web_toggle_storage(cx),
             _ => {}
         }
     }

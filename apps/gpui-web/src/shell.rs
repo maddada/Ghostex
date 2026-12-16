@@ -603,6 +603,7 @@ impl Render for GhostexGpuiApp {
         let header = self.render_workarea_header(cx);
         let changes = self.render_web_changes_panel(window, cx);
         let beads = self.render_web_beads_panel(window, cx);
+        let storage = self.render_web_storage_page(window, cx);
         let side_chat = self.render_web_side_chat_panel(cx);
         let terminal_bar = (shows_terminal
             && surface.is_some()
@@ -631,34 +632,40 @@ impl Render for GhostexGpuiApp {
                 rgb(border_rgb).into()
             } else {
                 gpui::transparent_black()
-            })
-            .child(header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(match surface {
-                        Some(surface) => div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_hidden()
-                            .child(surface),
-                        None => div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(rgb(0x8a8a8a))
-                            .child(status.unwrap_or_else(|| "Select a session".to_string())),
-                    })
-                    .children(beads)
-                    .children(changes)
-                    .children(side_chat),
-            )
-            .children(terminal_bar);
+            });
+        // The rail's Storage page takes the whole column while open (web_host/storage.rs).
+        let column = if let Some(storage) = storage {
+            column.child(storage)
+        } else {
+            column
+                .child(header)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(match surface {
+                            Some(surface) => div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .overflow_hidden()
+                                .child(surface),
+                            None => div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(rgb(0x8a8a8a))
+                                .child(status.unwrap_or_else(|| "Select a session".to_string())),
+                        })
+                        .children(beads)
+                        .children(changes)
+                        .children(side_chat),
+                )
+                .children(terminal_bar)
+        };
         // The gutter between the card and the page's edges.
         let margin = px(WORK_AREA_FRAME_MARGIN);
         let card = column

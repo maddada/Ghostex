@@ -166,6 +166,8 @@ impl GpuiNotificationFeedKind {
             "resetExpiring" => Some(Self::ResetExpiring),
             "resetRedeemed" => Some(Self::ResetRedeemed),
             "security" => Some(Self::Security),
+            // What a Storage cleanup freed: drawn like any custom row.
+            "storage" => Some(Self::Custom),
             _ => None,
         }
     }
@@ -261,6 +263,8 @@ pub(crate) struct GpuiNotificationFeedItem {
     pub(crate) account_id: Option<String>,
     /// Set on security rows: the security log entry the row announces.
     pub(crate) security_entry: Option<u64>,
+    /// Set on rows a click answers with a view (`storage`), not a session.
+    pub(crate) open_view: Option<String>,
     /// Set on the row for a phone gxserver added for Easy Connect without a click, while that phone
     /// is still paired: its device id, for the row's Remove (server notification_feed/security_actions.rs).
     pub(crate) remove_device: Option<String>,
@@ -306,6 +310,7 @@ impl GpuiNotificationFeedItem {
             body: text("body").unwrap_or_default(),
             agent_name: text("agentName"),
             account_id: text("accountId"),
+            open_view: text("openView"),
             security_entry: value
                 .get("securityEntry")
                 .and_then(serde_json::Value::as_u64),

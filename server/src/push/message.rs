@@ -53,6 +53,10 @@ pub(crate) enum AlertKind {
     /// on this computer (server/src/accounts/usage_warning.rs): the phone's Error switch, as
     /// `failed`, so phones of every version show it.
     UsageLow,
+    /// The computer's home disk is under 20 GB free (server/src/storage_extension/notices.rs): the
+    /// phone's Error switch, as `failed`, so phones of every version show it; its tap carries
+    /// `ghostex://storage`, a link phones ignore, so it opens no session.
+    LowDisk,
 }
 
 impl AlertKind {
@@ -64,9 +68,12 @@ impl AlertKind {
             Self::Approval | Self::Question | Self::NeedsInput => "needsInput",
             // CDXC:Notifications 2026-11-08: the red dots ride the phone's existing `failed`
             // kind (its Error switch and Failed section); only the words differ.
-            Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
-                "failed"
-            }
+            Self::Failed
+            | Self::Stuck
+            | Self::Blocked
+            | Self::OutOfMemory
+            | Self::UsageLow
+            | Self::LowDisk => "failed",
             Self::Security | Self::ApprovalWaiting => "security",
             Self::ThreadReport => "threadReport",
         }
@@ -86,6 +93,7 @@ impl AlertKind {
             Self::ThreadReport => "Reported to its coordinator",
             Self::OutOfMemory => "Stopped to free memory",
             Self::UsageLow => "Running low: sign in to another account on your computer",
+            Self::LowDisk => "Under 20 GB free. Storage on your computer shows what fills it.",
         }
     }
 
@@ -100,9 +108,12 @@ impl AlertKind {
         match self {
             Self::Finished => kinds.finished,
             Self::Approval | Self::Question | Self::NeedsInput => kinds.waiting,
-            Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
-                kinds.error
-            }
+            Self::Failed
+            | Self::Stuck
+            | Self::Blocked
+            | Self::OutOfMemory
+            | Self::UsageLow
+            | Self::LowDisk => kinds.error,
             // CDXC:Security 2026-11-08 WHY: the point of the notice is that the owner sees every sensitive action at once, so no per-kind switch turns it off.
             Self::Security | Self::ApprovalWaiting => true,
             // A phone older than the choices never asked for thread reports.
@@ -130,9 +141,12 @@ impl AlertKind {
             Self::Approval => alerts.approvals_choice(),
             Self::Question => alerts.questions_choice(),
             Self::NeedsInput => alerts.waiting_choice(),
-            Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
-                alerts.errors
-            }
+            Self::Failed
+            | Self::Stuck
+            | Self::Blocked
+            | Self::OutOfMemory
+            | Self::UsageLow
+            | Self::LowDisk => alerts.errors,
             Self::ThreadReport => alerts.thread_reports,
             Self::Security | Self::ApprovalWaiting => match alerts.approvals_choice() {
                 AlertChoice::Off => AlertChoice::Silent,

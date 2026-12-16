@@ -1059,6 +1059,10 @@ fn is_inherited_variable(key: &str) -> bool {
     if key.starts_with("GHOSTEX_COLLAB_") {
         return false;
     }
+    // The same for Storage's disk scanner (GHOSTEX_STORAGE_DEV_BINARY, server/src/storage_extension/install.rs).
+    if key.starts_with("GHOSTEX_STORAGE_") {
+        return false;
+    }
     // GHOSTEX_TRAY=on shows the tray icon for a test server, which has none by default, and
     // GHOSTEX_TRAY_HELPER points it at a helper build (server/src/tray/supervisor.rs).
     if key == "GHOSTEX_TRAY" || key == "GHOSTEX_TRAY_HELPER" {

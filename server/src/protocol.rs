@@ -1124,6 +1124,14 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Whether this computer is short of memory or free disk, for the apps' warning
         // (computer_load.rs); it changes nothing.
         "/api/readComputerLoad" => remote_allowed(path),
+        // The Storage page (storage_extension/http.rs), for any of the user's devices and through
+        // another computer's relay: removals from anyone but your own devices need the owner's
+        // signed approval, which the handler asks for.
+        ghostex_gx_protocol::storage_component::STORAGE_STATE_ENDPOINT
+        | ghostex_gx_protocol::storage_component::STORAGE_SCAN_ENDPOINT
+        | ghostex_gx_protocol::storage_component::STORAGE_GHOSTEX_SPACE_ENDPOINT
+        | ghostex_gx_protocol::storage_component::STORAGE_REMOVE_ENDPOINT
+        | ghostex_gx_protocol::storage_component::STORAGE_CLEAN_UP_ENDPOINT => remote_allowed(path),
         // The sign-ins choice and the Read chats from outside Ghostex switch, which the phone's
         // Accounts screen shows per computer (agent_data_access.rs); it changes them with
         // `updateSettingsPatch`.

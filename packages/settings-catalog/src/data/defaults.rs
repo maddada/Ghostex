@@ -105,8 +105,15 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // SEE-ALSO: server/src/work_mode/settings.rs (gxserver reads both), server/src/work_mode/presentation.rs (`work_display_title`, `offerCleanup`).
     ("titleSessionsByBranch", J::Bool(false)),
     ("offerCleanupWhenPrMerges", J::Bool(true)),
-    // CDXC:WorkMode 2026-11-20 SEE-ALSO: server/src/server/work_cleanup_threads.rs (the user decision, Q4286, and the rules a thread must pass); off by default, as the page the user picked from said ("a setting, Ask by default"): the banner asks until it is turned on.
+    // CDXC:WorkMode 2026-11-20 SEE-ALSO: server/src/server/work_cleanup_threads.rs (the user decision, Q4286, and the rules a thread must pass); off by default, as the page the user picked from said ("a setting, Ask by default"): the banner asks until it is turned on. Since 2026-12-16 it is Settings > Storage's Auto clean worktrees, same key and default (pages/storage.rs).
     ("cleanUpMergedThreads", J::Bool(false)),
+    // CDXC:Storage 2026-12-16 SEE-ALSO: the Storage extension's cleanups (pages/storage.rs; gxserver's passes in server/src/storage_extension). Everything that deletes is off by default; the low-space notice is on.
+    ("storageWorktreeIdleDays", J::Str("30")),
+    ("storageClearBuildOutput", J::Bool(false)),
+    ("storageBuildOutputIdleDays", J::Str("14")),
+    ("storageRemoveTestCopies", J::Bool(false)),
+    ("storageClearAgentTemp", J::Bool(false)),
+    ("storageLowSpaceWarning", J::Bool(true)),
     // CDXC:Navigation 2026-10-17 SEE-ALSO: these replace markdownFileOpenView, htmlFileOpenView and imageFileOpenTarget, which still decide until documentFileOpenTarget is saved (file_opening.rs).
     ("documentFileOpenTarget", J::Str("files")),
     // CDXC:SessionChat 2026-12-05 SEE-ALSO: HTML, SVG and PDF open in the browser by default for everyone, existing users included (the user's pick, server/src/project_docs/browser_link.rs); documentFileOpenTarget keeps Markdown and pictures.
@@ -589,6 +596,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("claude"),
             J::Str("grok"),
             J::Str("remote"),
+            J::Str("storage"),
             J::Str("usage"),
             J::Str("settings"),
         ]),

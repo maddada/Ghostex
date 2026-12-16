@@ -395,6 +395,29 @@ async fn update_component(component: &str) -> Result<(), Outcome> {
                 }
             }
         }
+        "storage" => {
+            use crate::storage_extension::install;
+            install::start_update().map_err(failed)?;
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let item = install::item();
+                match item["phase"].as_str() {
+                    Some("failed") => {
+                        return Err(failed(
+                            item["error"]
+                                .as_str()
+                                .unwrap_or("The Storage update failed."),
+                        ))
+                    }
+                    Some("downloading" | "installing") => {}
+                    _ if install::update_available().is_none() => return Ok(()),
+                    _ => {}
+                }
+                if started.elapsed() > COMPONENT_WAIT {
+                    return Err(failed("The Storage update took too long."));
+                }
+            }
+        }
         _ => Err(failed("Ghostex doesn't know how to update this.")),
     }
 }

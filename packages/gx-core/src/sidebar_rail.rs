@@ -83,6 +83,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // User (Q1567): "i want to have a "Remote screen" button in the rail when i click on it you show me a dropdown that lists the machines that have remote screen control availabe". Pinned by default and on saved pins once (`pin_remote_screen_on_saved_rail_pins` in packages/settings-catalog); drawn while another computer is saved. Its click opens a menu beside it: each connected computer with Remote screen on opens its screen; one that is off but can be switched from here offers Turn on.
     item("remoteScreen", "Remote screen", "Go to"),
     item("usage", "Usage", "Go to"),
+    // CDXC:Storage 2026-12-16 DECISION:
+    // User (Storage design page, approved): "a Storage button on the rail that opens a map of what fills each of your computers", next to Usage, "and only once the extension is installed". A hub page like Usage, so it fits the 2026-11-21 rule above. Pinned by default and on saved pins once (`pin_storage_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Storage scanner is installed on this computer (`/api/storageState`, apps/desktop/src/app/native_storage/presence.rs); a click opens the Storage page in the work area (claude_web/place.rs `TakeoverPage::Storage`).
+    item("storage", "Storage", "Go to"),
     item("settings", "Settings", "Go to"),
     // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
     // `pin_gbots_on_saved_rail_pins`); drawn only while GBots are on.
@@ -123,6 +126,8 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "hermesWeb",
     // Drawn only while the Freefall built-in extension is on (CDXC:Freefall 2026-12-15 above).
     "freefall",
+    // Drawn only while the Storage scanner is installed (CDXC:Storage 2026-12-16 above).
+    "storage",
     "usage",
     "settings",
 ];

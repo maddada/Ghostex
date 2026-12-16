@@ -46,6 +46,14 @@ pub(crate) const SECURITY_NOTIFICATION_SESSION_PREFIX: &str = "security:";
 /// The `projectId` security rows are stored under.
 pub(crate) const SECURITY_NOTIFICATION_PROJECT_ID: &str = "security";
 
+/// CDXC:Storage 2026-12-16 WHY:
+/// The Storage notices (a computer low on space, what a cleanup freed) belong to no session. Their `sessionId` starts with the account prefix so the phones already installed treat them as rows with no session behind them: the Notifications list shows them, a tap only marks them read, and the low-space push (`ghostex://storage`, a link they ignore) shows as sent, with no phone update. They carry no `accountId`, so an older desktop opens no account, and `openView: "storage"` tells a newer one to open Storage. The low-space row is `custom`; the "Freed 12 GB" row is written read with no push and as [`NOTIFICATION_FEED_KIND_STORAGE`], a kind phones skip by design (user Q6: the phone shows only the low-space notice).
+pub(crate) const STORAGE_NOTIFICATION_SESSION_PREFIX: &str = "account:storage:";
+/// What a Storage cleanup freed: the desktop's bell only.
+pub(crate) const NOTIFICATION_FEED_KIND_STORAGE: &str = "storage";
+/// The `projectId` Storage rows are stored under.
+pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
+
 pub(crate) fn account_notification_session_id(account_id: &str) -> String {
     format!("{ACCOUNT_NOTIFICATION_SESSION_PREFIX}{account_id}")
 }
@@ -555,7 +563,12 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     if let Some(agent_name) = agent_name.filter(|value| !value.trim().is_empty()) {
         item["agentName"] = Value::String(agent_name);
     }
-    if let Some(account_id) = item["sessionId"]
+    if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(STORAGE_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("storage".to_string());
+    } else if let Some(account_id) = item["sessionId"]
         .as_str()
         .and_then(|id| id.strip_prefix(ACCOUNT_NOTIFICATION_SESSION_PREFIX))
     {

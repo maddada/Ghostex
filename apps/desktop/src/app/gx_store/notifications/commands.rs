@@ -42,6 +42,8 @@ struct OpenTarget {
     account_id: Option<String>,
     /// Set on security rows: open Settings > Permissions, not a session.
     security: bool,
+    /// Set on Storage rows (a computer low on space, what a cleanup freed): open Storage.
+    storage: bool,
     /// Needs-input / question notification: also open the question's details panel on desktop.
     needs_input: bool,
 }
@@ -67,6 +69,7 @@ impl OpenTarget {
                 .to_string(),
             account_id: item["accountId"].as_str().map(str::to_string),
             security: item["securityEntry"].is_u64(),
+            storage: item["openView"].as_str() == Some("storage"),
             needs_input: item["kind"].as_str() == Some("needsInput"),
         })
     }
@@ -80,6 +83,7 @@ impl OpenTarget {
             session_id: session_id.to_string(),
             account_id: item.account_id.clone(),
             security: item.security_entry.is_some(),
+            storage: item.open_view.as_deref() == Some("storage"),
             needs_input: item.kind
                 == crate::notification_feed::GpuiNotificationFeedKind::NeedsInput,
         }
@@ -521,6 +525,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if !mark_read {
+            if target.storage {
+                self.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
+                return;
+            }
             if target.security {
                 if target.machine.is_local() {
                     self.open_gpui_settings_security_log(cx);
@@ -554,6 +562,20 @@ impl GhostexGpuiApp {
             "action": "markRead",
             "notificationId": target.notification_id,
         });
+        if target.storage {
+            let machine = target.machine;
+            cx.spawn(async move |this, cx| {
+                let marked = update_notification_feed(route, mark_read).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(message) = marked {
+                        this.gx_store_store_notification_feed(machine.clone(), message, cx);
+                    }
+                    this.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
+                });
+            })
+            .detach();
+            return;
+        }
         // A security row opens this computer's Settings > Permissions; a remote computer's is only
         // marked read (its log is read on that computer).
         if target.security {

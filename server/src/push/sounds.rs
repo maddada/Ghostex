@@ -52,7 +52,8 @@ impl PushSounds {
             | AlertKind::Blocked
             | AlertKind::ThreadReport
             | AlertKind::OutOfMemory
-            | AlertKind::UsageLow => &self.finished,
+            | AlertKind::UsageLow
+            | AlertKind::LowDisk => &self.finished,
         }
     }
 }

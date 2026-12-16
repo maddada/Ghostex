@@ -25,7 +25,7 @@ pub const NOTIFICATION_FEED_STATE_MESSAGE_TYPE: &str = "notificationFeedState";
 /// that ended on an error (server/src/notification_feed/failure.rs). `security` is a security log
 /// entry (server/src/audit/notify.rs): it carries `securityEntry`, and its `sessionId` names no
 /// session either.
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 10] = [
     "finished",
     "needsInput",
     "bell",
@@ -35,6 +35,8 @@ const KINDS: [&str; 9] = [
     "resetExpiring",
     "resetRedeemed",
     "security",
+    // A Storage cleanup's "Freed 12 GB" row (server/src/notification_feed/store.rs); phones skip it.
+    "storage",
 ];
 
 /// What the panel and the jump keys ask for.
@@ -115,6 +117,10 @@ fn normalize_item(value: &Value) -> Option<Value> {
     }
     if let Some(agent_name) = non_empty("agentName") {
         item.insert("agentName".into(), Value::from(agent_name));
+    }
+    // A row a click answers with a view, not a session: `storage` opens Storage.
+    if let Some(open_view) = non_empty("openView") {
+        item.insert("openView".into(), Value::from(open_view));
     }
     item.insert("body".into(), Value::from(text(raw, "body").unwrap_or("")));
     item.insert("createdAt".into(), Value::from(created_at));
