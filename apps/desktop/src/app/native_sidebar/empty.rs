@@ -171,8 +171,9 @@ impl GhostexGpuiApp {
             .mt(px(8.0 * scale))
             .pl(px(18.0 * scale))
             .pr(px(18.0 * scale))
+            .text_size(px(super::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale))
             .text_color(appearance.muted)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(FontWeight::NORMAL)
             .child(state["copy"].as_str().unwrap_or_default().to_owned())
             .when(!detail.is_empty(), |column| {
                 column.child(

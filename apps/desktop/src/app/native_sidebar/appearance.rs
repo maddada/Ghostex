@@ -11,6 +11,13 @@ pub(crate) const SIDEBAR_ROW_RADIUS: f32 = crate::app::window::native_modal_kit:
 /// The sidebar's text size, before the zoom.
 pub(crate) const SIDEBAR_TEXT_SIZE: f32 = 15.55;
 
+/// The size of the sidebar's empty-list notes ("No projects in this Space.", "Your bots live
+/// here.", an extension panel's empty title), before the zoom: the New session row's text size.
+///
+/// CDXC:Sidebar 2026-12-16 DECISION:
+/// User: "No projects in this Space." was too big; it and similar text match the rest of the sidebar's sizes and weights. Empty-list notes use this size at the normal weight instead of the row text's 15.55px at medium.
+pub(crate) const SIDEBAR_NOTE_TEXT_SIZE: f32 = 13.0;
+
 #[derive(Clone)]
 pub(crate) struct SidebarAppearance {
     pub(crate) light: bool,
