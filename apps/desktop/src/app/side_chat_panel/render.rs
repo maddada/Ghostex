@@ -215,7 +215,7 @@ impl GhostexGpuiApp {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .child(Self::cached_native_chat(view, cx))
+            .child(Self::cached_native_chat(view))
             .into_any_element()
     }
 }

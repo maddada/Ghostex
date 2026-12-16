@@ -72,12 +72,6 @@ impl NativeChatView {
         &self.snapshot["workDock"]["catchUp"]
     }
 
-    /// Whether Catch up is open, so the host draws this chat uncached while it marks page covers
-    /// (`cached_native_chat`).
-    pub(crate) fn draws_page_covers(&self) -> bool {
-        self.inbox_catch_up().is_object()
-    }
-
     /// The Inbox bar's Catch up button: ▶ and how many things it goes through ("▶ 4"), a quiet
     /// chip before ⋯, there whether the Inbox is open or folded (Q1146 A in gx-chat-core
     /// `inbox_catch_up`). Its hover line names what it goes through.
