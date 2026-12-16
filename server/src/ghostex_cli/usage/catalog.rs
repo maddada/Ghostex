@@ -319,6 +319,10 @@ pub fn usage() -> String {
             "How to ask the user for a secret and use it without printing it (a sudo password, 1Password)",
         ),
         format_help_command(
+            "image peek <path> [--size auto|small|medium|large|native] [--max-edge px] [--region name] [--crop x,y,w,h] [--text-only] [--no-ocr] [--no-trim] [--format auto|webp|jpeg|png] [--json]",
+            "Create a cached, readable token-budgeted copy of a local screenshot or image (plus OCR text, source guess, and token estimate) so a coordinator or agent can inspect and route without reading full-Retina pixels",
+        ),
+        format_help_command(
             "secret request --label text --reason text [--placeholder text] [--timeout-minutes N]",
             "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (kept as long as the user picked on the card: no expiry, 1 week or 1 month) to read inside the command that needs it. Use it instead of asking for a secret in chat, and for a sudo password",
         ),
