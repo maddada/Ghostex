@@ -596,28 +596,144 @@ fn multi_repo_probe_paths(cwd: &str) -> Option<(Option<String>, Vec<String>)> {
     ))
 }
 
+/// Fast, canonical-worktree-deduplicated probe of one git folder (pure-Rust `.git` resolution,
+/// memoized `merge-base`, clean-tree diff reuse, and platform/stat-stamp caching).
+pub(crate) fn probe_git_folder_fast(cwd: &str) -> Option<SessionGitProbe> {
+    probe_one_git_folder(cwd)
+}
+
 fn probe_one_git_folder(cwd: &str) -> Option<SessionGitProbe> {
-    let owned_cwd = cwd.to_string();
-    let probe = move || {
-        probe_git_status_with(&move |args: &[&str]| run_git_probe_command(&owned_cwd, args))
+    let layout = git_stamp::resolve_repo_layout(std::path::Path::new(cwd))?;
+    let canonical_key = layout.worktree_root.to_string_lossy().into_owned();
+    let invalidation_gen = git_stamp::invalidation_generation(&layout);
+
+    let run_probe = |layout: &git_stamp::RepoLayout,
+                     canonical_key: &str,
+                     invalidation_gen: u64|
+     -> Option<FastGitProbeOutcome> {
+        let owned_cwd = canonical_key.to_string();
+        probe_git_status_fast_with(
+            layout,
+            invalidation_gen,
+            Duration::from_secs(60),
+            &move |args: &[&str]| run_git_probe_command(&owned_cwd, args),
+        )
     };
+
     #[cfg(any(windows, target_os = "macos"))]
     {
         use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Lookup};
         use std::sync::OnceLock;
-        static CACHE: OnceLock<ChangeGatedCache<SessionGitProbe>> = OnceLock::new();
+        static CACHE: OnceLock<ChangeGatedCache<(u64, SessionGitProbe)>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| ChangeGatedCache::named("sessionGitStatus"));
-        let folder = std::path::Path::new(cwd);
-        let ticket = match cache.lookup(cwd, folder, GitFolders::WithSharedRefs) {
-            Lookup::Kept(answer) => return Some(answer),
+        let ticket = match cache.lookup(
+            &canonical_key,
+            &layout.worktree_root,
+            GitFolders::WithSharedRefs,
+        ) {
+            Lookup::Kept((kept_gen, answer)) if kept_gen == invalidation_gen => {
+                return Some(answer)
+            }
+            Lookup::Kept(_) => {
+                cache.invalidate_prefix(&canonical_key);
+                match cache.lookup(
+                    &canonical_key,
+                    &layout.worktree_root,
+                    GitFolders::WithSharedRefs,
+                ) {
+                    Lookup::Read(ticket) => ticket,
+                    Lookup::Kept(_) => None,
+                }
+            }
             Lookup::Read(ticket) => ticket,
         };
-        let answer = probe();
-        if let (Some(answer), Some(ticket)) = (&answer, ticket) {
-            cache.remember(cwd, ticket, answer.clone());
+        let outcome = run_probe(&layout, &canonical_key, invalidation_gen)?;
+        if let Some(ticket) = ticket {
+            cache.remember(
+                &canonical_key,
+                ticket,
+                (invalidation_gen, outcome.probe.clone()),
+            );
         }
-        answer
+        Some(outcome.probe)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
-    probe()
+    {
+        #[derive(Clone)]
+        struct LinuxCachedProbe {
+            stamp: u64,
+            walked_all: bool,
+            invalidation_gen: u64,
+            dirty_paths: Vec<String>,
+            probe: SessionGitProbe,
+            probed_at: Instant,
+            unchanged_streak: u32,
+        }
+
+        const MAX_ENTRIES: usize = 512;
+        const UNUSED_EVICT: Duration = Duration::from_secs(15 * 60);
+        static CACHE: OnceLock<Mutex<HashMap<std::path::PathBuf, LinuxCachedProbe>>> =
+            OnceLock::new();
+        let cache = CACHE.get_or_init(Default::default);
+
+        let previous = cache
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&layout.worktree_root).cloned());
+
+        let mut stamp_matched = false;
+        if let Some(entry) = &previous {
+            if entry.invalidation_gen == invalidation_gen {
+                let current = git_stamp::compute_repo_stamp(&layout, &entry.dirty_paths);
+                if current.full == entry.stamp {
+                    stamp_matched = true;
+                    let ttl = if current.walked_all || entry.walked_all {
+                        Duration::from_secs(300)
+                    } else if git_stamp::repo_has_working_session(&layout.worktree_root) {
+                        Duration::from_secs(45)
+                    } else {
+                        let secs = match entry.unchanged_streak {
+                            0 => 120,
+                            1 => 240,
+                            _ => 300,
+                        };
+                        Duration::from_secs(secs)
+                    };
+                    if entry.probed_at.elapsed() < ttl {
+                        return Some(entry.probe.clone());
+                    }
+                }
+            }
+        }
+
+        let outcome = run_probe(&layout, &canonical_key, invalidation_gen)?;
+        let post_stamp = git_stamp::compute_repo_stamp(&layout, &outcome.dirty_paths);
+        let unchanged_streak = match &previous {
+            Some(prev) if stamp_matched && prev.probe == outcome.probe => {
+                prev.unchanged_streak.saturating_add(1)
+            }
+            _ => 0,
+        };
+        if let Ok(mut map) = cache.lock() {
+            if map.len() >= MAX_ENTRIES && !map.contains_key(&layout.worktree_root) {
+                map.retain(|_, entry| entry.probed_at.elapsed() < UNUSED_EVICT);
+                if map.len() >= MAX_ENTRIES {
+                    map.clear();
+                }
+            }
+            map.insert(
+                layout.worktree_root,
+                LinuxCachedProbe {
+                    stamp: post_stamp.full,
+                    walked_all: post_stamp.walked_all,
+                    invalidation_gen,
+                    dirty_paths: outcome.dirty_paths,
+                    probe: outcome.probe.clone(),
+                    probed_at: Instant::now(),
+                    unchanged_streak,
+                },
+            );
+        }
+        Some(outcome.probe)
+    }
 }

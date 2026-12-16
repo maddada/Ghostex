@@ -141,7 +141,6 @@ pub(super) fn git_timed_out() -> TypedOperationError {
 const GIT_TIMED_OUT: &str = "Git did not answer in time.";
 
 /// Whether `error` is a git call that ran out of time (`answered`).
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(super) fn is_git_timeout(error: &TypedOperationError) -> bool {
     error.message == GIT_TIMED_OUT
 }
@@ -206,11 +205,15 @@ pub async fn read_project_git_state(
     if flag("checkout") {
         return read_checkout(params, &projects).await;
     }
+    let bypass_backoff = flag("gitHub") || flag("force");
     if flag("diffStatsOnly") {
         let count_untracked = flag("countUntrackedWhenClean");
-        return match diff_stats_cache::read_diff_stats_cached(&projects, count_untracked, || {
-            read_diff_stats(&projects, &project_id, count_untracked)
-        })
+        return match diff_stats_cache::read_diff_stats_cached(
+            &projects,
+            count_untracked,
+            bypass_backoff,
+            || read_diff_stats(&projects, &project_id, count_untracked, !bypass_backoff),
+        )
         .await
         {
             Err(error) if error.is_command_not_found() => Ok(not_a_repo_diff_stats()),
@@ -229,16 +232,19 @@ pub async fn read_project_git_state(
                 false => Ok(None),
             }
         };
-        let state = diff_stats_cache::read_multi_repo_git_state_cached(&project, &set, || {
-            read_multi_repo_git_state(&project, &set)
-        });
+        let state = diff_stats_cache::read_multi_repo_git_state_cached(
+            &project,
+            &set,
+            bypass_backoff,
+            || read_multi_repo_git_state(&project, &set, bypass_backoff),
+        );
         let (mut state, git_hub) = tokio::try_join!(state, git_hub)?;
         if let Some(git_hub) = git_hub {
             state["gitHub"] = git_hub;
         }
         return Ok(state);
     }
-    let state = match diff_stats_cache::read_git_state_cached(&projects, || {
+    let state = match diff_stats_cache::read_git_state_cached(&projects, bypass_backoff, || {
         read_git_state(&projects, &project_id, false)
     })
     .await
@@ -275,6 +281,7 @@ pub async fn read_project_git_state(
 async fn read_multi_repo_git_state(
     project: &Value,
     set: &crate::multi_repo::RepoSet,
+    bypass_backoff: bool,
 ) -> Result<Value, TypedOperationError> {
     use crate::multi_repo::RepoKind;
     let lead = set
@@ -293,7 +300,14 @@ async fn read_multi_repo_git_state(
         let turns = &turns;
         async move {
             let _turn = turns.acquire().await;
-            read_git_state(&[row], &repo_id, skip_submodules).await
+            let rows = [row];
+            diff_stats_cache::read_sub_repo_git_state_cached(
+                &rows,
+                skip_submodules,
+                bypass_backoff,
+                || read_git_state(&rows, &repo_id, skip_submodules),
+            )
+            .await
         }
     });
     let states = futures_util::future::join_all(reads).await;
@@ -359,6 +373,7 @@ async fn read_multi_repo_git_state(
 /// Parsed output of `git --no-optional-locks status --porcelain=v2 --branch -z --untracked-files=all`.
 struct StatusV2 {
     branch: Option<String>,
+    head_oid: Option<String>,
     is_initial: bool,
     has_upstream: bool,
     ahead: i64,
@@ -370,6 +385,7 @@ struct StatusV2 {
 fn parse_status_porcelain_v2_z(stdout: &str) -> StatusV2 {
     let mut out = StatusV2 {
         branch: None,
+        head_oid: None,
         is_initial: false,
         has_upstream: false,
         ahead: 0,
@@ -384,8 +400,11 @@ fn parse_status_porcelain_v2_z(stdout: &str) -> StatusV2 {
         }
         if let Some(rest) = entry.strip_prefix("# ") {
             if let Some(oid) = rest.strip_prefix("branch.oid ") {
-                if oid.trim() == "(initial)" {
+                let oid = oid.trim();
+                if oid == "(initial)" {
                     out.is_initial = true;
+                } else if !oid.is_empty() {
+                    out.head_oid = Some(oid.to_string());
                 }
             } else if let Some(head) = rest.strip_prefix("branch.head ") {
                 let head = head.trim();
@@ -540,13 +559,16 @@ async fn read_remotes_cached(
     static CACHE: OnceLock<Mutex<HashMap<String, CachedRemotes>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let cwd = context.cwd.clone();
-    let stamp = tokio::task::spawn_blocking(move || remote_config_stamp(&cwd))
-        .await
-        .ok()
-        .flatten();
+    let (cache_key, stamp) = tokio::task::spawn_blocking(move || {
+        let key = crate::session_git_status::git_stamp::canonical_worktree_key(&cwd);
+        let stamp = remote_config_stamp(&cwd);
+        (key, stamp)
+    })
+    .await
+    .unwrap_or_else(|_| (context.cwd.clone(), None));
     if let Some(stamp) = stamp {
         if let Ok(map) = cache.lock() {
-            if let Some(entry) = map.get(&context.cwd) {
+            if let Some(entry) = map.get(&cache_key) {
                 if entry.stamp == stamp {
                     return Ok((entry.has_origin, entry.origin_url.clone()));
                 }
@@ -581,7 +603,7 @@ async fn read_remotes_cached(
                 map.clear();
             }
             map.insert(
-                context.cwd.clone(),
+                cache_key,
                 CachedRemotes {
                     stamp,
                     has_origin,
@@ -608,6 +630,21 @@ pub(crate) async fn read_git_state(
         &scope_params,
         projects.to_vec(),
     )?;
+
+    // Fast non-repo check without spawning `git status` or `git remote -v`.
+    let layout = {
+        let cwd = context.cwd.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::session_git_status::git_stamp::resolve_repo_layout(std::path::Path::new(&cwd))
+        })
+        .await
+        .ok()
+        .flatten()
+    };
+    let Some(layout) = layout else {
+        return Ok(None);
+    };
+    let invalidation_gen = crate::session_git_status::git_stamp::invalidation_generation(&layout);
 
     // One `git status --porcelain=v2 --branch -z --untracked-files=all` replaces
     // `isInsideWorkTree`, `branch`, `statusPorcelain`, `listUntracked`, and `upstreamCounts`.
@@ -658,11 +695,11 @@ pub(crate) async fn read_git_state(
     }
 
     let status = parse_status_porcelain_v2_z(&status_out.stdout);
-    let has_working_tree_changes =
-        !status.tracked_paths.is_empty() || !status.untracked_paths.is_empty();
+    let tracked_clean = status.tracked_paths.is_empty();
+    let has_working_tree_changes = !tracked_clean || !status.untracked_paths.is_empty();
 
     // Only spawn `git diff --numstat HEAD` when there are tracked changes against an existing HEAD.
-    let mut files = if !status.tracked_paths.is_empty() && !status.is_initial {
+    let (mut files, head_diff_numstat) = if !tracked_clean && !status.is_initial {
         let diff_cmd = crate::typed_operations::ProcessCommand::new(
             crate::platform::git_program::git_for_reads(),
             vec![
@@ -686,10 +723,42 @@ pub(crate) async fn read_git_state(
         {
             return Err(git_timed_out());
         }
-        parse_numstat_files(&diff_out.stdout)
+        let head_stats = if diff_out.exit_code == 0 {
+            Some(sum_diff_numstat_totals(&diff_out.stdout))
+        } else {
+            None
+        };
+        (parse_numstat_files(&diff_out.stdout), head_stats)
+    } else if !status.is_initial {
+        (Vec::new(), Some((0, 0, 0)))
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
+
+    let mut dirty_paths: Vec<String> = Vec::with_capacity(
+        (status.tracked_paths.len() + status.untracked_paths.len())
+            .min(crate::session_git_status::git_stamp::MAX_TRACKED_DIRTY_PATHS),
+    );
+    for path in status
+        .tracked_paths
+        .iter()
+        .chain(status.untracked_paths.iter())
+        .take(crate::session_git_status::git_stamp::MAX_TRACKED_DIRTY_PATHS)
+    {
+        dirty_paths.push(path.clone());
+    }
+    let head_oid = status.head_oid.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::session_git_status::git_stamp::record_worktree_tracked_fact(
+            &layout,
+            invalidation_gen,
+            head_oid,
+            tracked_clean,
+            head_diff_numstat,
+            dirty_paths,
+        );
+    })
+    .await;
 
     files.extend(status.tracked_paths.into_iter().map(|path| ChangedFile {
         additions: 0,
@@ -788,11 +857,72 @@ async fn read_git_hub_cli(
     }))
 }
 
+fn sum_diff_numstat_totals(stdout: &str) -> (i64, i64, i64) {
+    let (mut additions, mut deletions, mut file_count) = (0_i64, 0_i64, 0_i64);
+    for line in stdout.trim().split('\n').filter(|line| !line.is_empty()) {
+        let mut parts = line.split_whitespace();
+        additions += numstat_number(parts.next());
+        deletions += numstat_number(parts.next());
+        file_count += 1;
+    }
+    (additions, deletions, file_count)
+}
+
 async fn read_diff_stats(
     projects: &[Value],
     project_id: &str,
     count_untracked_when_clean: bool,
+    allow_fact_reuse: bool,
 ) -> Result<Value, TypedOperationError> {
+    let mut scope_params = Map::new();
+    scope_params.insert("action".to_string(), json!("diffNumstat"));
+    scope_params.insert("projectId".to_string(), json!(project_id));
+    let context = crate::typed_operations::resolve_project_operation_context(
+        "/api/runGitAction",
+        &scope_params,
+        projects.to_vec(),
+    )?;
+
+    // Fast non-repo check (0 spawns) + reuse of fresh tracked diff stats from `read_git_state`
+    // or `session_git_status` on the same canonical worktree.
+    let precheck = {
+        let cwd = context.cwd.clone();
+        tokio::task::spawn_blocking(move || {
+            let layout = crate::session_git_status::git_stamp::resolve_repo_layout(
+                std::path::Path::new(&cwd),
+            )?;
+            let inv_gen = crate::session_git_status::git_stamp::invalidation_generation(&layout);
+            let reused = if allow_fact_reuse && !count_untracked_when_clean {
+                crate::session_git_status::git_stamp::lookup_worktree_tracked_fact(
+                    &layout,
+                    inv_gen,
+                    std::time::Duration::from_secs(60),
+                )
+                .and_then(|fact| fact.head_diff_numstat)
+            } else {
+                None
+            };
+            Some((layout, inv_gen, reused))
+        })
+        .await
+        .ok()
+        .flatten()
+    };
+    let Some((layout, inv_gen, reused_stats)) = precheck else {
+        return Ok(not_a_repo_diff_stats());
+    };
+    if let Some((additions, deletions, file_count)) = reused_stats {
+        return Ok(json!({
+            "diffStats": {
+                "additions": additions,
+                "deletions": deletions,
+                "files": file_count,
+                "isRepo": true,
+            },
+            "isRepo": true,
+        }));
+    }
+
     let diff = answered(git(projects, project_id, "diffNumstat").await?)?;
     if exit_code(&diff) != 0 {
         let repo = answered(git(projects, project_id, "isInsideWorkTree").await?)?;
@@ -803,16 +933,47 @@ async fn read_diff_stats(
         // keeps the numbers it has.
         return Ok(json!({ "diffStats": null, "isRepo": true }));
     }
-    let (mut additions, mut deletions, mut file_count) = (0_i64, 0_i64, 0_i64);
-    for line in stdout(&diff)
+    let diff_stdout = stdout(&diff);
+    let (mut additions, deletions, mut file_count) = sum_diff_numstat_totals(diff_stdout);
+    let mut dirty_paths: Vec<String> = Vec::new();
+    for line in diff_stdout
         .trim()
         .split('\n')
         .filter(|line| !line.is_empty())
     {
-        let mut parts = line.split_whitespace();
-        additions += numstat_number(parts.next());
-        deletions += numstat_number(parts.next());
-        file_count += 1;
+        if dirty_paths.len() >= crate::session_git_status::git_stamp::MAX_TRACKED_DIRTY_PATHS {
+            break;
+        }
+        if let Some(raw_path) = line.split('\t').nth(2) {
+            let raw_path = raw_path.trim();
+            if !raw_path.is_empty() && !raw_path.contains(" => ") {
+                dirty_paths.push(raw_path.to_string());
+            }
+        }
+    }
+    {
+        let tracked_clean = file_count == 0;
+        let head_stats = Some((additions, deletions, file_count));
+        let _ = tokio::task::spawn_blocking(move || {
+            let existing = crate::session_git_status::git_stamp::lookup_worktree_tracked_fact(
+                &layout,
+                inv_gen,
+                std::time::Duration::from_secs(60),
+            );
+            if existing.is_none() {
+                let head_oid = crate::session_git_status::git_stamp::read_head_info(&layout)
+                    .and_then(|h| h.oid);
+                crate::session_git_status::git_stamp::record_worktree_tracked_fact(
+                    &layout,
+                    inv_gen,
+                    head_oid,
+                    tracked_clean,
+                    head_stats,
+                    dirty_paths,
+                );
+            }
+        })
+        .await;
     }
     /*
     CDXC:Git 2026-05-27-09:25:

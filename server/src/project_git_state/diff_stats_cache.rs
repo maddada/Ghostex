@@ -1,57 +1,122 @@
-//! A project's Git answers read again only once something in its folder or its Git folders changed (Windows and macOS).
+//! A project's Git answers read again only once something in its folder or its Git folders changed.
 //!
 //! CDXC:Git 2026-11-04 WHY:
 //! The sidebar reads every visible project header's numbers on a cycle of about one project a second (apps/desktop/src/app/gx_store/git/poll.rs), and each read ran `git diff --numstat HEAD`: on Windows two git processes (Git for Windows' `cmd\git.exe` launcher, then the real git) plus a conhost and a Defender scan, about 0.85 a second with eight sessions open (measured 2026-11-03), whether or not anything had changed. The answer is kept per project until its folder or Git folder changes (`platform::folder_watch`).
 //! CDXC:Git 2026-11-05 WHY:
 //! The active project's full read (branch, status, numstat, untracked, upstream counts, remotes) ran every 15 seconds as well, about ten git processes each time and 0.4 s of CPU for `git status` alone in a repository with submodules (measured 2026-11-04 on macOS, issues-1027/macos-perf). It is kept the same way, with the shared Git folder watched too because the upstream counts read its refs. macOS watches with FSEvents. The GitHub CLI answer is never kept here; the client leases it.
+//!
+//! On Linux (no recursive OS folder watch), answers are gated by a pure-Rust `.git` + bounded
+//! worktree stat-stamp (`session_git_status::git_stamp`) with adaptive idle backoff and instant
+//! invalidation on explicit refreshes, git mutations, and agent turn completions. Cache keys are
+//! canonicalized by worktree root so duplicate project entries share one probe and in-flight lock.
 
 use serde_json::Value;
+use std::collections::HashMap;
 use std::future::Future;
+#[cfg(any(windows, target_os = "macos"))]
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
+use crate::session_git_status::git_stamp;
 use crate::typed_operations::TypedOperationError;
 
-/// `read` the project's diff stats, or the last answer for the same project when nothing it depends on changed since.
+/// Adaptive backoff policy for stat-stamp-gated caching (used on Linux and for complete-stamp
+/// untouched sub-repos inside multi-repo reads).
+#[derive(Clone, Copy)]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+enum StatCachePolicy {
+    /// Sidebar project header `diffStatsOnly`: working 30s, idle 60s -> 120s -> 240s, complete
+    /// small-repo stamp 300s.
+    DiffStats,
+    /// Full project / sub-repo git state: working 20s, idle 60s -> 120s, complete small-repo stamp
+    /// 300s.
+    FullState,
+}
+
+impl StatCachePolicy {
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    fn ttl(
+        self,
+        worktree_root: &std::path::Path,
+        unchanged_streak: u32,
+        walked_all: bool,
+    ) -> Duration {
+        if walked_all {
+            return Duration::from_secs(300);
+        }
+        if git_stamp::repo_has_working_session(worktree_root) {
+            return match self {
+                Self::DiffStats => Duration::from_secs(30),
+                Self::FullState => Duration::from_secs(20),
+            };
+        }
+        let secs = match self {
+            Self::DiffStats => match unchanged_streak {
+                0 => 60,
+                1 => 120,
+                _ => 240,
+            },
+            Self::FullState => match unchanged_streak {
+                0 => 60,
+                _ => 120,
+            },
+        };
+        Duration::from_secs(secs)
+    }
+}
+
+#[derive(Clone)]
+struct StatEntry<V> {
+    stamp: u64,
+    walked_all: bool,
+    invalidation_gen: u64,
+    dirty_paths: Vec<String>,
+    answer: V,
+    probed_at: Instant,
+    unchanged_streak: u32,
+}
+
+struct StatGatedCache<V> {
+    entries: Mutex<HashMap<String, StatEntry<V>>>,
+}
+
+impl<V> Default for StatGatedCache<V> {
+    fn default() -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+const MAX_STAT_CACHE_ENTRIES: usize = 512;
+const STAT_CACHE_UNUSED_EVICT: Duration = Duration::from_secs(15 * 60);
+
+impl<V: Clone> StatGatedCache<V> {
+    fn get(&self, key: &str) -> Option<StatEntry<V>> {
+        self.entries.lock().ok()?.get(key).cloned()
+    }
+
+    fn insert(&self, key: String, entry: StatEntry<V>) {
+        let Ok(mut entries) = self.entries.lock() else {
+            return;
+        };
+        if entries.len() >= MAX_STAT_CACHE_ENTRIES && !entries.contains_key(&key) {
+            entries.retain(|_, value| value.probed_at.elapsed() < STAT_CACHE_UNUSED_EVICT);
+            if entries.len() >= MAX_STAT_CACHE_ENTRIES {
+                entries.clear();
+            }
+        }
+        entries.insert(key, entry);
+    }
+}
+
+/// `read` the project's diff stats, or the last answer for the same canonical worktree when
+/// nothing it depends on changed since.
 pub(super) async fn read_diff_stats_cached<F, Fut>(
     projects: &[Value],
     count_untracked_when_clean: bool,
-    read: F,
-) -> Result<Value, TypedOperationError>
-where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<Value, TypedOperationError>>,
-{
-    static CACHE: Cache<Value> = new_cache();
-    read_change_gated(
-        "projectDiffStats",
-        &CACHE,
-        projects,
-        &count_untracked_when_clean.to_string(),
-        false,
-        read,
-    )
-    .await
-}
-
-/// `read` the project's local Git facts (the full read), or the last answer while nothing changed.
-pub(super) async fn read_git_state_cached<F, Fut>(
-    projects: &[Value],
-    read: F,
-) -> Result<Option<Value>, TypedOperationError>
-where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<Option<Value>, TypedOperationError>>,
-{
-    static CACHE: Cache<Option<Value>> = new_cache();
-    read_change_gated("projectGitState", &CACHE, projects, "", true, read).await
-}
-
-/// `read` a multi-repo project's combined local Git facts, cached behind ONE shared watch on the
-/// project root plus a fast pure-Rust Git metadata stamp (`git_meta_stamp`) across every sub-repo
-/// (catching submodule/worktree fetches, commits, checkouts and config edits with zero extra
-/// FSEvents streams).
-pub(super) async fn read_multi_repo_git_state_cached<F, Fut>(
-    project: &Value,
-    set: &crate::multi_repo::RepoSet,
+    bypass_backoff: bool,
     read: F,
 ) -> Result<Value, TypedOperationError>
 where
@@ -60,12 +125,135 @@ where
 {
     #[cfg(any(windows, target_os = "macos"))]
     {
+        static CACHE: Cache<(u64, Value)> = new_cache();
+        return read_change_gated(
+            "projectDiffStats",
+            &CACHE,
+            projects,
+            &count_untracked_when_clean.to_string(),
+            false,
+            !count_untracked_when_clean,
+            read,
+        )
+        .await;
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        static CACHE: OnceLock<StatGatedCache<Value>> = OnceLock::new();
+        read_stat_gated(
+            CACHE.get_or_init(Default::default),
+            projects,
+            &count_untracked_when_clean.to_string(),
+            !count_untracked_when_clean,
+            StatCachePolicy::DiffStats,
+            bypass_backoff,
+            true,
+            read,
+        )
+        .await
+    }
+}
+
+/// `read` the project's local Git facts (the full read), or the last answer while nothing changed.
+pub(super) async fn read_git_state_cached<F, Fut>(
+    projects: &[Value],
+    bypass_backoff: bool,
+    read: F,
+) -> Result<Option<Value>, TypedOperationError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Option<Value>, TypedOperationError>>,
+{
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let _ = bypass_backoff;
+        static CACHE: Cache<(u64, Option<Value>)> = new_cache();
+        return read_change_gated("projectGitState", &CACHE, projects, "", true, true, read).await;
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        static CACHE: OnceLock<StatGatedCache<Option<Value>>> = OnceLock::new();
+        read_stat_gated(
+            CACHE.get_or_init(Default::default),
+            projects,
+            "",
+            true,
+            StatCachePolicy::FullState,
+            bypass_backoff,
+            true,
+            read,
+        )
+        .await
+    }
+}
+
+/// Per-sub-repo cache used inside `read_multi_repo_git_state` (without taking the outer `capped`
+/// semaphore a second time). Ensures editing one repo in a multi-repo project never forces
+/// untouched submodules to re-run `git status`.
+pub(super) async fn read_sub_repo_git_state_cached<F, Fut>(
+    projects: &[Value],
+    skip_submodules: bool,
+    bypass_backoff: bool,
+    read: F,
+) -> Result<Option<Value>, TypedOperationError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Option<Value>, TypedOperationError>>,
+{
+    static CACHE: OnceLock<StatGatedCache<Option<Value>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let suffix = if skip_submodules {
+        "sub:skip"
+    } else {
+        "sub:full"
+    };
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        // On macOS/Windows the outer multi-repo watch only calls here when a file changed under
+        // the root; only skip a sub-repo if our pure-Rust stat walk covered EVERY file in that
+        // sub-repo and confirmed zero changes, preserving instant detection for deep edits inside
+        // large submodules.
+        read_stat_gated_complete_only(cache, projects, suffix, bypass_backoff, read).await
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        read_stat_gated(
+            cache,
+            projects,
+            suffix,
+            true,
+            StatCachePolicy::FullState,
+            bypass_backoff,
+            false,
+            read,
+        )
+        .await
+    }
+}
+
+/// `read` a multi-repo project's combined local Git facts, cached behind ONE shared watch on the
+/// project root plus a fast pure-Rust Git metadata stamp (`git_meta_stamp`) across every sub-repo
+/// (catching submodule/worktree fetches, commits, checkouts and config edits with zero extra
+/// FSEvents streams). On Linux, per-sub-repo stat-stamp caching inside `read` handles skipping
+/// untouched repos while `in_flight_lock` coalesces concurrent reads.
+pub(super) async fn read_multi_repo_git_state_cached<F, Fut>(
+    project: &Value,
+    set: &crate::multi_repo::RepoSet,
+    bypass_backoff: bool,
+    read: F,
+) -> Result<Value, TypedOperationError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Value, TypedOperationError>>,
+{
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let _ = bypass_backoff;
         use crate::platform::folder_watch::{
             all_worktrees_under, git_meta_stamp, ChangeGatedCache, GitFolders, Look,
         };
-        use std::path::{Path, PathBuf};
-        static CACHE: std::sync::OnceLock<ChangeGatedCache<(u64, Value)>> =
-            std::sync::OnceLock::new();
+        use std::path::Path;
+        static CACHE: OnceLock<ChangeGatedCache<(u64, u64, Value)>> = OnceLock::new();
         let root_str = project.get("path").and_then(Value::as_str);
         if let Some(root_str) = root_str {
             let root_path = PathBuf::from(root_str);
@@ -100,20 +288,25 @@ where
                     Some(lock) => Some(lock.lock().await),
                     None => None,
                 };
-                let stamp_now = tokio::task::spawn_blocking({
+                let (stamp_now, inv_gen_now) = tokio::task::spawn_blocking({
                     let root = root_path.clone();
                     let repos = repo_paths.clone();
                     move || {
                         let refs: Vec<&Path> = repos.iter().map(PathBuf::as_path).collect();
-                        git_meta_stamp(&refs, Some(&root))
+                        let stamp = git_meta_stamp(&refs, Some(&root));
+                        let inv_gen = multi_repo_invalidation_gen(&repos);
+                        (stamp, inv_gen)
                     }
                 })
                 .await
-                .ok()
-                .flatten();
+                .unwrap_or((None, 0));
                 let ticket = match cache.look_watched(&key, &root_path, GitFolders::WithSharedRefs)
                 {
-                    Look::Kept((stamp, answer)) if stamp_now == Some(stamp) => return Ok(answer),
+                    Look::Kept((stamp, kept_gen, answer))
+                        if stamp_now == Some(stamp) && kept_gen == inv_gen_now =>
+                    {
+                        return Ok(answer);
+                    }
                     Look::Kept(_) => {
                         cache.invalidate_prefix(&key);
                         match cache.look_watched(&key, &root_path, GitFolders::WithSharedRefs) {
@@ -132,20 +325,21 @@ where
                 match &result {
                     Ok(answer) => {
                         if let (Some(ticket), Some(before)) = (ticket, stamp_now) {
-                            let after = tokio::task::spawn_blocking({
+                            let (after, after_gen) = tokio::task::spawn_blocking({
                                 let root = root_path.clone();
                                 let repos = repo_paths;
                                 move || {
                                     let refs: Vec<&Path> =
                                         repos.iter().map(PathBuf::as_path).collect();
-                                    git_meta_stamp(&refs, Some(&root))
+                                    let stamp = git_meta_stamp(&refs, Some(&root));
+                                    let inv_gen = multi_repo_invalidation_gen(&repos);
+                                    (stamp, inv_gen)
                                 }
                             })
                             .await
-                            .ok()
-                            .flatten();
-                            if after == Some(before) {
-                                cache.remember(&key, ticket, (before, answer.clone()));
+                            .unwrap_or((None, 0));
+                            if after == Some(before) && after_gen == inv_gen_now {
+                                cache.remember(&key, ticket, (before, inv_gen_now, answer.clone()));
                             }
                         }
                     }
@@ -155,34 +349,302 @@ where
                 return result;
             }
         }
+        return capped(read).await;
     }
-    let _ = (project, set);
-    capped(read).await
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = bypass_backoff;
+        if let Some(root_str) = project.get("path").and_then(Value::as_str) {
+            let repos_sig: String = set
+                .repos
+                .iter()
+                .map(|repo| repo.rel.as_str())
+                .collect::<Vec<_>>()
+                .join("\x1f");
+            let key = format!("multi:{root_str}\n{repos_sig}");
+            let lock = in_flight_lock(&key);
+            let _same_project = lock.lock().await;
+            if let Some(failure) = recent_timeout(&key) {
+                return Err(failure);
+            }
+            let result = capped(read).await;
+            if let Err(error) = &result {
+                if super::is_git_timeout(error) {
+                    note_timeout(&key, error);
+                }
+            }
+            return result;
+        }
+        capped(read).await
+    }
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-type Cache<V> = std::sync::OnceLock<crate::platform::folder_watch::ChangeGatedCache<V>>;
-/// Linux has no folder watch here, so nothing is kept.
-#[cfg(not(any(windows, target_os = "macos")))]
-type Cache<V> = std::marker::PhantomData<V>;
-
-const fn new_cache<V>() -> Cache<V> {
-    #[cfg(any(windows, target_os = "macos"))]
-    return std::sync::OnceLock::new();
-    #[cfg(not(any(windows, target_os = "macos")))]
-    return std::marker::PhantomData;
+fn multi_repo_invalidation_gen(repos: &[PathBuf]) -> u64 {
+    let mut max_gen = 0u64;
+    for repo in repos {
+        if let Some(layout) = git_stamp::resolve_repo_layout(repo) {
+            max_gen = max_gen.max(git_stamp::invalidation_generation(&layout));
+        }
+    }
+    max_gen
 }
 
-/// One kept answer per project folder (and `key`) in `cache`, dropped when the folder (and with
-/// `shared_refs` the repository's shared Git folder) changes. A folder that cannot be watched is
-/// read every time.
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
+#[cfg(any(windows, target_os = "macos"))]
+async fn read_stat_gated_complete_only<F, Fut>(
+    cache: &'static StatGatedCache<Option<Value>>,
+    projects: &[Value],
+    suffix: &str,
+    bypass_backoff: bool,
+    read: F,
+) -> Result<Option<Value>, TypedOperationError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Option<Value>, TypedOperationError>>,
+{
+    let Some(path) = projects
+        .first()
+        .and_then(|project| project.get("path"))
+        .and_then(Value::as_str)
+    else {
+        return read().await;
+    };
+    let path_owned = path.to_string();
+    let layout = tokio::task::spawn_blocking(move || {
+        git_stamp::resolve_repo_layout(std::path::Path::new(&path_owned))
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(layout) = layout else {
+        return read().await;
+    };
+    let key = format!("{}\n{suffix}", layout.worktree_root.to_string_lossy());
+    let lock = in_flight_lock(&key);
+    let _guard = lock.lock().await;
+
+    let inv_gen = git_stamp::invalidation_generation(&layout);
+    let previous = cache.get(&key);
+    if !bypass_backoff {
+        if let Some(entry) = &previous {
+            if entry.walked_all
+                && entry.invalidation_gen == inv_gen
+                && entry.probed_at.elapsed() < Duration::from_secs(300)
+            {
+                let check_layout = layout.clone();
+                let watched = entry.dirty_paths.clone();
+                let current = tokio::task::spawn_blocking(move || {
+                    git_stamp::compute_repo_stamp(&check_layout, &watched)
+                })
+                .await
+                .ok();
+                if let Some(current) = current {
+                    if current.walked_all && current.full == entry.stamp {
+                        return Ok(entry.answer.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let result = read().await;
+    if let Ok(answer) = &result {
+        let post_layout = layout.clone();
+        let (post_stamp, dirty_paths) = tokio::task::spawn_blocking(move || {
+            let dirty = git_stamp::known_dirty_paths(&post_layout.worktree_root);
+            let stamp = git_stamp::compute_repo_stamp(&post_layout, &dirty);
+            (stamp, dirty)
+        })
+        .await
+        .unwrap_or((
+            git_stamp::RepoStamp {
+                git_meta: 0,
+                full: 0,
+                walked_all: false,
+            },
+            Vec::new(),
+        ));
+        if post_stamp.walked_all {
+            cache.insert(
+                key,
+                StatEntry {
+                    stamp: post_stamp.full,
+                    walked_all: true,
+                    invalidation_gen: inv_gen,
+                    dirty_paths,
+                    answer: answer.clone(),
+                    probed_at: Instant::now(),
+                    unchanged_streak: 0,
+                },
+            );
+        }
+    }
+    result
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[allow(clippy::too_many_arguments)]
+async fn read_stat_gated<V, F, Fut>(
+    cache: &'static StatGatedCache<V>,
+    projects: &[Value],
+    suffix: &str,
+    canonicalize_to_worktree: bool,
+    policy: StatCachePolicy,
+    bypass_backoff: bool,
+    use_global_cap: bool,
+    read: F,
+) -> Result<V, TypedOperationError>
+where
+    V: Clone + PartialEq + Send + 'static,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<V, TypedOperationError>>,
+{
+    let Some(path) = projects
+        .first()
+        .and_then(|project| project.get("path"))
+        .and_then(Value::as_str)
+    else {
+        return if use_global_cap {
+            capped(read).await
+        } else {
+            read().await
+        };
+    };
+
+    let path_owned = path.to_string();
+    let (layout, base_key) = tokio::task::spawn_blocking(move || {
+        let layout = git_stamp::resolve_repo_layout(std::path::Path::new(&path_owned));
+        let base_key = if canonicalize_to_worktree {
+            layout
+                .as_ref()
+                .map(|l| l.worktree_root.to_string_lossy().into_owned())
+                .unwrap_or_else(|| git_stamp::canonical_path_key(&path_owned))
+        } else {
+            git_stamp::canonical_path_key(&path_owned)
+        };
+        (layout, base_key)
+    })
+    .await
+    .unwrap_or((None, path.to_string()));
+
+    let Some(layout) = layout else {
+        // Not inside a Git repository: `read` validates project scope and returns the non-repo
+        // shape with zero git spawns.
+        return if use_global_cap {
+            capped(read).await
+        } else {
+            read().await
+        };
+    };
+
+    let key = format!("{base_key}\n{suffix}");
+    let lock = in_flight_lock(&key);
+    let _same_project = lock.lock().await;
+
+    let inv_gen = git_stamp::invalidation_generation(&layout);
+    let previous = cache.get(&key);
+    let mut stamp_matched = false;
+
+    if !bypass_backoff {
+        if let Some(entry) = &previous {
+            if entry.invalidation_gen == inv_gen {
+                let check_layout = layout.clone();
+                let watched = entry.dirty_paths.clone();
+                let current = tokio::task::spawn_blocking(move || {
+                    git_stamp::compute_repo_stamp(&check_layout, &watched)
+                })
+                .await
+                .ok();
+                if let Some(current) = current {
+                    if current.full == entry.stamp {
+                        stamp_matched = true;
+                        let ttl = policy.ttl(
+                            &layout.worktree_root,
+                            entry.unchanged_streak,
+                            current.walked_all || entry.walked_all,
+                        );
+                        if entry.probed_at.elapsed() < ttl {
+                            return Ok(entry.answer.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(failure) = recent_timeout(&key) {
+        return Err(failure);
+    }
+
+    let result = if use_global_cap {
+        capped(read).await
+    } else {
+        read().await
+    };
+
+    match &result {
+        Ok(answer) => {
+            let post_layout = layout.clone();
+            let (post_stamp, dirty_paths) = tokio::task::spawn_blocking(move || {
+                let dirty = git_stamp::known_dirty_paths(&post_layout.worktree_root);
+                let stamp = git_stamp::compute_repo_stamp(&post_layout, &dirty);
+                (stamp, dirty)
+            })
+            .await
+            .unwrap_or((
+                git_stamp::RepoStamp {
+                    git_meta: 0,
+                    full: 0,
+                    walked_all: false,
+                },
+                Vec::new(),
+            ));
+            let post_inv_gen = git_stamp::invalidation_generation(&layout);
+            if post_inv_gen == inv_gen {
+                let unchanged_streak = match &previous {
+                    Some(prev) if !bypass_backoff && stamp_matched && prev.answer == *answer => {
+                        prev.unchanged_streak.saturating_add(1)
+                    }
+                    _ => 0,
+                };
+                cache.insert(
+                    key,
+                    StatEntry {
+                        stamp: post_stamp.full,
+                        walked_all: post_stamp.walked_all,
+                        invalidation_gen: inv_gen,
+                        dirty_paths,
+                        answer: answer.clone(),
+                        probed_at: Instant::now(),
+                        unchanged_streak,
+                    },
+                );
+            }
+        }
+        Err(error) if super::is_git_timeout(error) => note_timeout(&key, error),
+        Err(_) => {}
+    }
+    result
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+type Cache<V> = OnceLock<crate::platform::folder_watch::ChangeGatedCache<V>>;
+
+#[cfg(any(windows, target_os = "macos"))]
+const fn new_cache<V>() -> Cache<V> {
+    OnceLock::new()
+}
+
+/// One kept answer per canonical worktree (and `key`) in `cache`, dropped when the folder (and with
+/// `shared_refs` the repository's shared Git folder) changes or an explicit invalidation fires.
+#[cfg(any(windows, target_os = "macos"))]
 async fn read_change_gated<V, F, Fut>(
     kind: &'static str,
-    cache: &'static Cache<V>,
+    cache: &'static Cache<(u64, V)>,
     projects: &[Value],
     key: &str,
     shared_refs: bool,
+    canonicalize_to_worktree: bool,
     read: F,
 ) -> Result<V, TypedOperationError>
 where
@@ -190,60 +652,85 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<V, TypedOperationError>>,
 {
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Look};
-        let path = projects
+    use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Look};
+    let path = projects
+        .first()
+        .and_then(|project| project.get("path"))
+        .and_then(Value::as_str);
+    if let Some(path) = path {
+        let cache: &'static ChangeGatedCache<(u64, V)> =
+            cache.get_or_init(|| ChangeGatedCache::named(kind));
+        let project_id = projects
             .first()
-            .and_then(|project| project.get("path"))
+            .and_then(|project| project.get("projectId"))
             .and_then(Value::as_str);
-        if let Some(path) = path {
-            let cache: &'static ChangeGatedCache<V> =
-                cache.get_or_init(|| ChangeGatedCache::named(kind));
-            let project_id = projects
-                .first()
-                .and_then(|project| project.get("projectId"))
-                .and_then(Value::as_str);
-            let key = format!("{path}\n{key}");
-            let folders = if shared_refs {
-                GitFolders::WithSharedRefs
+        let path_owned = path.to_string();
+        let (canonical_base, watch_path, inv_gen) = tokio::task::spawn_blocking(move || {
+            let layout = git_stamp::resolve_repo_layout(std::path::Path::new(&path_owned));
+            let inv_gen = layout
+                .as_ref()
+                .map(git_stamp::invalidation_generation)
+                .unwrap_or(0);
+            let watch_path = layout
+                .as_ref()
+                .map(|l| l.worktree_root.clone())
+                .unwrap_or_else(|| PathBuf::from(&path_owned));
+            let base = if canonicalize_to_worktree {
+                watch_path.to_string_lossy().into_owned()
             } else {
-                GitFolders::WorkTree
+                git_stamp::canonical_path_key(&path_owned)
             };
-            // A read of the same project already running answers this one too, unless something
-            // changed again since. The cache is looked at only under the project's lock: a look
-            // before it would take a change meant for this request, and the read running then
-            // (from before the change) would come back as unchanged (review of 6bc6f491d). A
-            // folder that cannot be watched keeps nothing to share, so it takes no lock.
-            let in_flight = (!cache.unwatched(&key)).then(|| in_flight_lock(&key));
-            let _same_project = match &in_flight {
-                Some(lock) => Some(lock.lock().await),
-                None => None,
-            };
-            // A read made while the watch was starting is not kept: the watch did not see the
-            // changes made before it started.
-            let ticket = match cache.look(&key, std::path::Path::new(path), folders) {
-                Look::Kept(answer) => return Ok(answer),
-                Look::Read(ticket) => Some(ticket),
-                Look::Start(claim) => start_watch(claim.for_project(project_id)).await,
-                Look::Starting => None,
-            };
-            let Some(ticket) = ticket else {
-                return capped(read).await;
-            };
-            // A read whose git just timed out answers the requests that waited behind it for a
-            // few seconds, instead of each running its own read that times out the same way.
-            if let Some(failure) = recent_timeout(&key) {
-                return Err(failure);
+            (base, watch_path, inv_gen)
+        })
+        .await
+        .unwrap_or_else(|_| (path.to_string(), PathBuf::from(path), 0));
+
+        let key = format!("{canonical_base}\n{key}");
+        let folders = if shared_refs {
+            GitFolders::WithSharedRefs
+        } else {
+            GitFolders::WorkTree
+        };
+        // A read of the same project already running answers this one too, unless something
+        // changed again since. The cache is looked at only under the project's lock: a look
+        // before it would take a change meant for this request, and the read running then
+        // (from before the change) would come back as unchanged (review of 6bc6f491d). A
+        // folder that cannot be watched keeps nothing to share, so it takes no lock.
+        let in_flight = (!cache.unwatched(&key)).then(|| in_flight_lock(&key));
+        let _same_project = match &in_flight {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        };
+        // A read made while the watch was starting is not kept: the watch did not see the
+        // changes made before it started.
+        let ticket = match cache.look(&key, &watch_path, folders) {
+            Look::Kept((kept_gen, answer)) if kept_gen == inv_gen => return Ok(answer),
+            Look::Kept(_) => {
+                cache.invalidate_prefix(&key);
+                match cache.look(&key, &watch_path, folders) {
+                    Look::Read(ticket) => Some(ticket),
+                    _ => None,
+                }
             }
-            let result = capped(read).await;
-            match &result {
-                Ok(answer) => cache.remember(&key, ticket, answer.clone()),
-                Err(error) if super::is_git_timeout(error) => note_timeout(&key, error),
-                Err(_) => {}
-            }
-            return result;
+            Look::Read(ticket) => Some(ticket),
+            Look::Start(claim) => start_watch(claim.for_project(project_id)).await,
+            Look::Starting => None,
+        };
+        let Some(ticket) = ticket else {
+            return capped(read).await;
+        };
+        // A read whose git just timed out answers the requests that waited behind it for a
+        // few seconds, instead of each running its own read that times out the same way.
+        if let Some(failure) = recent_timeout(&key) {
+            return Err(failure);
         }
+        let result = capped(read).await;
+        match &result {
+            Ok(answer) => cache.remember(&key, ticket, (inv_gen, answer.clone())),
+            Err(error) if super::is_git_timeout(error) => note_timeout(&key, error),
+            Err(_) => {}
+        }
+        return result;
     }
     capped(read).await
 }
@@ -261,9 +748,9 @@ where
 /// for as long as that read takes.) The Git state the titlebar reads after a commit comes through
 /// here too; Git actions themselves (commit, push, checkout) do not.
 const MAX_GIT_READS: usize = 4;
-const MAX_GIT_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+const MAX_GIT_READ_WAIT: Duration = Duration::from_secs(8);
 /// The longest a background read (its wait for a slot included) takes before it counts as timed out.
-const MAX_GIT_READ_TIME: std::time::Duration = std::time::Duration::from_secs(50);
+const MAX_GIT_READ_TIME: Duration = Duration::from_secs(50);
 
 async fn capped<V, F, Fut>(read: F) -> Result<V, TypedOperationError>
 where
@@ -321,40 +808,28 @@ async fn start_watch<V: Clone + Send + 'static>(
 }
 
 /// How long a read whose git timed out answers the next requests for the same project.
-#[cfg(any(windows, target_os = "macos"))]
-const TIMED_OUT_KEPT: std::time::Duration = std::time::Duration::from_secs(10);
+const TIMED_OUT_KEPT: Duration = Duration::from_secs(10);
 
-#[cfg(any(windows, target_os = "macos"))]
-fn timeouts() -> &'static std::sync::Mutex<
-    std::collections::HashMap<String, (std::time::Instant, TypedOperationError)>,
-> {
-    static TIMEOUTS: std::sync::OnceLock<
-        std::sync::Mutex<
-            std::collections::HashMap<String, (std::time::Instant, TypedOperationError)>,
-        >,
-    > = std::sync::OnceLock::new();
+fn timeouts() -> &'static Mutex<HashMap<String, (Instant, TypedOperationError)>> {
+    static TIMEOUTS: OnceLock<Mutex<HashMap<String, (Instant, TypedOperationError)>>> =
+        OnceLock::new();
     TIMEOUTS.get_or_init(Default::default)
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 fn recent_timeout(key: &str) -> Option<TypedOperationError> {
     let mut timeouts = timeouts().lock().ok()?;
     timeouts.retain(|_, (at, _)| at.elapsed() < TIMED_OUT_KEPT);
     timeouts.get(key).map(|(_, error)| error.clone())
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 fn note_timeout(key: &str, error: &TypedOperationError) {
     if let Ok(mut timeouts) = timeouts().lock() {
-        timeouts.insert(key.to_string(), (std::time::Instant::now(), error.clone()));
+        timeouts.insert(key.to_string(), (Instant::now(), error.clone()));
     }
 }
 
 /// One lock per kept answer, held while its read runs.
-#[cfg(any(windows, target_os = "macos"))]
-fn in_flight_lock(key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
+fn in_flight_lock(key: &str) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     let Ok(mut locks) = LOCKS.get_or_init(Default::default).lock() else {
         return Arc::new(tokio::sync::Mutex::new(()));

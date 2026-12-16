@@ -16,8 +16,25 @@ pub(crate) async fn run_git_action(
 ) -> Result<Value, TypedOperationError> {
     let action = normalize_git_action(params.get("action"))?;
     match action.as_str() {
-        "changesDiff" => return super::git_changes::changes_diff(params, context).await,
-        "changesRevert" => return super::git_changes::changes_revert(params, context).await,
+        "changesDiff" => {
+            // Opening/refreshing the Changes view resets polling backoff so sidebar stats stay in
+            // sync with what the user is actively inspecting.
+            let cwd = context.cwd.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::session_git_status::invalidate_git_caches_for_path(&cwd, false);
+            })
+            .await;
+            return super::git_changes::changes_diff(params, context).await;
+        }
+        "changesRevert" => {
+            let result = super::git_changes::changes_revert(params, context).await;
+            let cwd = context.cwd.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::session_git_status::invalidate_git_caches_for_path(&cwd, false);
+            })
+            .await;
+            return result;
+        }
         "changesRefs" => return super::git_changes::changes_refs(params, context).await,
         "repoStates" => {
             let cwd = context.cwd.clone();
@@ -65,6 +82,13 @@ pub(crate) async fn run_git_action(
     }
     let command = build_git_command(&action, &params, &context.cwd)?;
     let output = run_process_command(&command, context).await?;
+    if let Some(include_common_dir) = git_action_invalidation_scope(&action) {
+        let cwd = context.cwd.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::session_git_status::invalidate_git_caches_for_path(&cwd, include_common_dir);
+        })
+        .await;
+    }
     let mut result = typed_result(&action, &command, output);
     if action == "listBranches" && result.get("exitCode").and_then(Value::as_i64) == Some(0) {
         let stdout = result
@@ -78,6 +102,29 @@ pub(crate) async fn run_git_action(
         );
     }
     Ok(result)
+}
+
+/// Returns `Some(include_common_dir)` when `action` mutates working tree or Git refs so polling
+/// caches immediately reflect user-triggered Git actions.
+fn git_action_invalidation_scope(action: &str) -> Option<bool> {
+    match action {
+        "addAll" => Some(false),
+        "commit"
+        | "checkout"
+        | "checkoutNewBranch"
+        | "switchBranch"
+        | "switchNewBranch"
+        | "switchTrackBranch"
+        | "deleteLocalBranch"
+        | "deleteLocalBranchForce"
+        | "deleteRemoteBranch"
+        | "merge"
+        | "pullFastForward"
+        | "push"
+        | "pushSetUpstreamCurrent"
+        | "pushSetUpstream" => Some(true),
+        _ => None,
+    }
 }
 
 /// CDXC:Git 2026-09-30 WHY: A deletion that is already staged (`D ` in status) exists neither on disk nor in the index, so `git add -A -- <path>` fails with "pathspec did not match" and the commit reported that the reviewed files changed again. Such paths have nothing left to stage; drop them before `git add` and keep every path that is on disk or still in the index.

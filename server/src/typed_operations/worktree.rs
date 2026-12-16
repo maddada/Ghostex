@@ -68,6 +68,16 @@ pub(crate) async fn run_worktree_action(
     }
     let command = build_worktree_command(&action, params, context)?;
     let output = run_process_command(&command, context).await?;
+    if matches!(
+        action.as_str(),
+        "create" | "move" | "remove" | "renameBranch" | "switch" | "prune"
+    ) {
+        let cwd = context.cwd.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::session_git_status::invalidate_git_caches_for_path(&cwd, true);
+        })
+        .await;
+    }
     let mut result = typed_result(&action, &command, output);
     if action == "list" && result.get("exitCode").and_then(Value::as_i64) == Some(0) {
         let stdout = result

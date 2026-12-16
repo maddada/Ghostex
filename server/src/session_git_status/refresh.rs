@@ -22,14 +22,50 @@ pub fn run_session_git_status_refresh_pass(
     clock: &SessionGitStatusRefreshClock,
     sidebar_v2_selected: bool,
 ) -> Vec<String> {
+    let inputs: Vec<SessionGitRefreshInput> = cwds
+        .iter()
+        .map(|cwd| SessionGitRefreshInput {
+            cwd: cwd.clone(),
+            tier: SessionGitPollTier::Working,
+        })
+        .collect();
+    run_session_git_status_refresh_pass_with_targets(
+        cache,
+        &inputs,
+        prober,
+        clock,
+        sidebar_v2_selected,
+        false,
+    )
+}
+
+/// Activity-tiered, stat-stamp-gated refresh pass. Computes cheap pure-Rust `.git`/worktree
+/// stamps off the cache lock, skips sleeping checkouts whose git metadata is unchanged, backs off
+/// idle checkouts adaptively, deduplicates probes per canonical worktree root within the pass,
+/// and refreshes due PR badges without spawning `git` when git itself is unchanged.
+pub fn run_session_git_status_refresh_pass_with_targets(
+    cache: &Mutex<SessionGitStatusCache>,
+    inputs: &[SessionGitRefreshInput],
+    prober: &dyn SessionGitStatusProber,
+    clock: &SessionGitStatusRefreshClock,
+    sidebar_v2_selected: bool,
+    use_stamp_gating: bool,
+) -> Vec<String> {
     if !sidebar_v2_selected {
         return Vec::new();
     }
+
+    let (effective_inputs, stamps) = if use_stamp_gating {
+        prepare_stamped_inputs(inputs)
+    } else {
+        (inputs.to_vec(), None)
+    };
+
     let targets = {
         let Ok(mut cache) = cache.lock() else {
             return Vec::new();
         };
-        cache.plan_refresh(cwds, clock.monotonic_now_ms)
+        cache.plan_refresh_with_stamps(&effective_inputs, clock.monotonic_now_ms, stamps.as_ref())
     };
     if targets.is_empty() {
         return Vec::new();
@@ -38,12 +74,51 @@ pub fn run_session_git_status_refresh_pass(
     let supports_pull_requests = prober.supports_pull_requests();
     let mut pull_request_budget = MAX_PULL_REQUEST_PROBES_PER_PASS;
     // Git first; the pull requests due are then asked for together (`probe_pull_requests`).
-    let mut probed: Vec<(String, Option<SessionGitProbe>, PullRequestPlan)> =
-        Vec::with_capacity(targets.len());
+    let mut probed: Vec<(
+        SessionGitStatusRefreshTarget,
+        Option<SessionGitProbe>,
+        PullRequestPlan,
+        Option<CwdStampSnapshot>,
+    )> = Vec::with_capacity(targets.len());
     let mut wanted: Vec<(String, String)> = Vec::new();
+    let mut pass_probes_by_root: HashMap<std::path::PathBuf, Option<SessionGitProbe>> =
+        HashMap::new();
+
     for target in targets {
-        let Some(probe) = prober.probe_git(&target.cwd) else {
-            probed.push((target.cwd, None, PullRequestPlan::Unknown));
+        let (probe, post_stamp) = if target.git_due {
+            let probe = if let Some(root) = &target.canonical_root {
+                if let Some(cached) = pass_probes_by_root.get(root) {
+                    cached.clone()
+                } else {
+                    let fresh = prober.probe_git(&target.cwd);
+                    pass_probes_by_root.insert(root.clone(), fresh.clone());
+                    fresh
+                }
+            } else {
+                prober.probe_git(&target.cwd)
+            };
+            let post_stamp = if use_stamp_gating {
+                compute_post_probe_stamp(&target.cwd, target.tier)
+            } else {
+                None
+            };
+            (probe, post_stamp)
+        } else {
+            // PR-only refresh: reuse the last known branch/diff counts with zero git spawns.
+            let reused = target
+                .previous
+                .as_ref()
+                .and_then(|entry| entry.status.as_ref())
+                .map(|status| SessionGitProbe {
+                    branch: status.branch.clone(),
+                    additions: status.additions,
+                    deletions: status.deletions,
+                });
+            (reused, None)
+        };
+
+        let Some(probe) = probe else {
+            probed.push((target, None, PullRequestPlan::Unknown, post_stamp));
             continue;
         };
         let previous_status = target
@@ -89,7 +164,7 @@ pub fn run_session_git_status_refresh_pass(
                 }
             }
         }
-        probed.push((target.cwd, Some(probe), plan));
+        probed.push((target, Some(probe), plan, post_stamp));
     }
     let mut answers = if wanted.is_empty() {
         Vec::new()
@@ -99,14 +174,20 @@ pub fn run_session_git_status_refresh_pass(
     answers.resize(wanted.len(), None);
 
     let mut results = Vec::with_capacity(probed.len());
-    for (cwd, probe, plan) in probed {
+    for (target, probe, plan, post_stamp) in probed {
         let Some(probe) = probe else {
             results.push((
-                cwd,
+                target.cwd,
                 SessionGitStatusEntry {
                     git_probed_at_ms: clock.monotonic_now_ms,
                     pull_request_probed_at_ms: None,
                     status: None,
+                    unchanged_streak: 0,
+                    last_git_meta_stamp: None,
+                    last_repo_stamp: None,
+                    last_walked_all: false,
+                    last_invalidation_gen: 0,
+                    last_tier: target.tier,
                 },
             ));
             continue;
@@ -116,18 +197,63 @@ pub fn run_session_git_status_refresh_pass(
             PullRequestPlan::Kept(pull_request, probed_at_ms) => (pull_request, probed_at_ms),
             PullRequestPlan::Asked(index) => (answers[index].take(), Some(clock.monotonic_now_ms)),
         };
+
+        let (
+            git_probed_at_ms,
+            unchanged_streak,
+            last_git_meta_stamp,
+            last_repo_stamp,
+            last_walked_all,
+            last_invalidation_gen,
+            updated_at,
+        ) = if target.git_due {
+            let next_streak = match &target.previous {
+                Some(prev) if prev.status.is_some() && !target.stamp_changed => {
+                    prev.unchanged_streak.saturating_add(1)
+                }
+                _ => 0,
+            };
+            (
+                clock.monotonic_now_ms,
+                next_streak,
+                post_stamp.as_ref().map(|s| s.git_meta),
+                post_stamp.as_ref().and_then(|s| s.full_stamp),
+                post_stamp.as_ref().is_some_and(|s| s.walked_all),
+                post_stamp.as_ref().map_or(0, |s| s.invalidation_gen),
+                clock.now_iso.clone(),
+            )
+        } else {
+            let prev = target.previous.as_ref();
+            (
+                prev.map_or(clock.monotonic_now_ms, |p| p.git_probed_at_ms),
+                prev.map_or(0, |p| p.unchanged_streak),
+                prev.and_then(|p| p.last_git_meta_stamp),
+                prev.and_then(|p| p.last_repo_stamp),
+                prev.is_some_and(|p| p.last_walked_all),
+                prev.map_or(0, |p| p.last_invalidation_gen),
+                prev.and_then(|p| p.status.as_ref())
+                    .map_or_else(|| clock.now_iso.clone(), |s| s.updated_at.clone()),
+            )
+        };
+
         results.push((
-            cwd,
+            target.cwd,
             SessionGitStatusEntry {
-                git_probed_at_ms: clock.monotonic_now_ms,
+                git_probed_at_ms,
                 pull_request_probed_at_ms,
                 status: Some(SessionGitStatus {
                     branch: probe.branch,
                     additions: probe.additions,
                     deletions: probe.deletions,
                     pull_request,
-                    updated_at: clock.now_iso.clone(),
+                    updated_at,
                 }),
+                unchanged_streak,
+                last_git_meta_stamp,
+                last_repo_stamp,
+                last_walked_all,
+                last_invalidation_gen,
+                last_tier: target.tier,
             },
         ));
     }
@@ -136,6 +262,122 @@ pub fn run_session_git_status_refresh_pass(
         return Vec::new();
     };
     cache.apply_refresh(results)
+}
+
+fn prepare_stamped_inputs(
+    inputs: &[SessionGitRefreshInput],
+) -> (
+    Vec<SessionGitRefreshInput>,
+    Option<HashMap<String, Option<CwdStampSnapshot>>>,
+) {
+    let mut merged: Vec<(String, SessionGitPollTier)> = Vec::new();
+    let mut index_by_cwd: HashMap<String, usize> = HashMap::new();
+    for input in inputs {
+        let cwd = input.cwd.trim();
+        if cwd.is_empty() {
+            continue;
+        }
+        if let Some(&idx) = index_by_cwd.get(cwd) {
+            if input.tier > merged[idx].1 {
+                merged[idx].1 = input.tier;
+            }
+        } else {
+            index_by_cwd.insert(cwd.to_string(), merged.len());
+            merged.push((cwd.to_string(), input.tier));
+        }
+    }
+
+    // Deduplicate canonical worktree root stamps across cwds in the same pass.
+    let mut layout_by_cwd: Vec<(String, SessionGitPollTier, Option<git_stamp::RepoLayout>)> =
+        Vec::with_capacity(merged.len());
+    let mut tier_by_root: HashMap<std::path::PathBuf, SessionGitPollTier> = HashMap::new();
+    for (cwd, mut tier) in merged {
+        let layout = git_stamp::resolve_repo_layout(std::path::Path::new(&cwd));
+        if let Some(layout) = &layout {
+            if git_stamp::repo_has_working_session(&layout.worktree_root) {
+                tier = SessionGitPollTier::Working;
+            }
+            tier_by_root
+                .entry(layout.worktree_root.clone())
+                .and_modify(|existing| {
+                    if tier > *existing {
+                        *existing = tier;
+                    }
+                })
+                .or_insert(tier);
+        }
+        layout_by_cwd.push((cwd, tier, layout));
+    }
+
+    let mut snap_by_root: HashMap<std::path::PathBuf, CwdStampSnapshot> = HashMap::new();
+    let mut stamps: HashMap<String, Option<CwdStampSnapshot>> =
+        HashMap::with_capacity(layout_by_cwd.len());
+    let mut effective_inputs: Vec<SessionGitRefreshInput> = Vec::with_capacity(layout_by_cwd.len());
+
+    for (cwd, tier, layout) in layout_by_cwd {
+        let Some(layout) = layout else {
+            stamps.insert(cwd.clone(), None);
+            effective_inputs.push(SessionGitRefreshInput { cwd, tier });
+            continue;
+        };
+        let effective_tier = tier_by_root
+            .get(&layout.worktree_root)
+            .copied()
+            .unwrap_or(tier);
+        let snap = snap_by_root
+            .entry(layout.worktree_root.clone())
+            .or_insert_with(|| {
+                if effective_tier == SessionGitPollTier::Sleeping {
+                    CwdStampSnapshot {
+                        canonical_root: layout.worktree_root.clone(),
+                        git_meta: git_stamp::compute_git_meta_stamp(&layout),
+                        full_stamp: None,
+                        walked_all: false,
+                        invalidation_gen: git_stamp::invalidation_generation(&layout),
+                    }
+                } else {
+                    let (repo_stamp, invalidation_gen) =
+                        git_stamp::compute_current_repo_stamp(&layout);
+                    CwdStampSnapshot {
+                        canonical_root: layout.worktree_root.clone(),
+                        git_meta: repo_stamp.git_meta,
+                        full_stamp: Some(repo_stamp.full),
+                        walked_all: repo_stamp.walked_all,
+                        invalidation_gen,
+                    }
+                }
+            })
+            .clone();
+        stamps.insert(cwd.clone(), Some(snap));
+        effective_inputs.push(SessionGitRefreshInput {
+            cwd,
+            tier: effective_tier,
+        });
+    }
+
+    (effective_inputs, Some(stamps))
+}
+
+fn compute_post_probe_stamp(cwd: &str, tier: SessionGitPollTier) -> Option<CwdStampSnapshot> {
+    let layout = git_stamp::resolve_repo_layout(std::path::Path::new(cwd))?;
+    if tier == SessionGitPollTier::Sleeping {
+        Some(CwdStampSnapshot {
+            canonical_root: layout.worktree_root.clone(),
+            git_meta: git_stamp::compute_git_meta_stamp(&layout),
+            full_stamp: None,
+            walked_all: false,
+            invalidation_gen: git_stamp::invalidation_generation(&layout),
+        })
+    } else {
+        let (repo_stamp, invalidation_gen) = git_stamp::compute_current_repo_stamp(&layout);
+        Some(CwdStampSnapshot {
+            canonical_root: layout.worktree_root.clone(),
+            git_meta: repo_stamp.git_meta,
+            full_stamp: Some(repo_stamp.full),
+            walked_all: repo_stamp.walked_all,
+            invalidation_gen,
+        })
+    }
 }
 
 /// What a pass does about one checkout's pull request.
@@ -181,6 +423,24 @@ pub fn refresh_session_git_status_cache(cwds: &[String], sidebar_v2_selected: bo
             now_iso: now_iso(),
         },
         sidebar_v2_selected,
+    )
+}
+
+/// Activity-tiered, stat-stamp-gated background pass against the process-wide cache.
+pub fn refresh_session_git_status_cache_with_targets(
+    inputs: &[SessionGitRefreshInput],
+    sidebar_v2_selected: bool,
+) -> Vec<String> {
+    run_session_git_status_refresh_pass_with_targets(
+        session_git_status_cache(),
+        inputs,
+        &SystemSessionGitStatusProber,
+        &SessionGitStatusRefreshClock {
+            monotonic_now_ms: monotonic_now_ms(),
+            now_iso: now_iso(),
+        },
+        sidebar_v2_selected,
+        true,
     )
 }
 
