@@ -12,12 +12,17 @@ const ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 /// A link waits for its approval about this long; the page stops following it after this.
 const FOLLOW_FOR: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// Numbers every link this app starts, so a task left from a closed Devices page never writes
+/// into a newer link's line.
+static NEXT_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A link this page started between two computers, and the line it shows for it.
 #[derive(Clone, Debug, Default)]
 pub(super) struct LinkJob {
     /// The pair under review, as `Checks::pair` holds it.
     pub(super) pair: (String, String),
+    /// "<computer> and <computer>", for another pair's panel while this one runs.
+    names: String,
     pub(super) line: String,
     pub(super) words: String,
     pub(super) failed: bool,
@@ -42,11 +47,28 @@ impl GhostexGpuiApp {
     }
 
     /// Whether Link these computers can run for this pair from here.
+    /// Whether this panel shows a link this page started for the pair `from` → `to`.
+    pub(super) fn has_link_job(c: &Checks, from: &str, to: &str) -> bool {
+        c.link
+            .as_ref()
+            .is_some_and(|job| job.pair.0 == from && job.pair.1 == to)
+    }
+
     pub(super) fn can_link_pair(&self, a: &str, b: &str) -> bool {
         a != b && self.link_pair_target(a).is_some() && self.link_pair_target(b).is_some()
     }
 
-    pub(super) fn start_link_pair(&mut self, a: Computer, b: Computer, cx: &mut Context<Self>) {
+    /// `a` dials and `b` gives its code. With `fixed` unset, `a` gives it when `b` has none; set
+    /// when one direction is already saved, where only the computer missing it may dial (the other
+    /// computer refuses a link from one it already has through the app).
+    pub(super) fn start_link_pair(
+        &mut self,
+        pair: (String, String),
+        a: Computer,
+        b: Computer,
+        fixed: bool,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(target_a), Some(target_b)) =
             (self.link_pair_target(&a.id), self.link_pair_target(&b.id))
         else {
@@ -60,9 +82,10 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let run = checks.link.as_ref().map_or(0, |job| job.run) + 1;
+        let run = NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         checks.link = Some(LinkJob {
-            pair: (a.id.clone(), b.id.clone()),
+            pair,
+            names: format!("{} and {}", a.name, b.name),
             line: format!("Asking {} for its code…", b.name),
             run,
             ..Default::default()
@@ -73,6 +96,7 @@ impl GhostexGpuiApp {
             let mut attempt = read_code(target_b.clone()).await;
             let (dialer, giver, dialer_target) = match attempt {
                 Ok(_) => (a, b, target_a),
+                Err(_) if fixed => (a, b, target_a),
                 Err(_) => {
                     let swapped = read_code(target_a.clone()).await;
                     if swapped.is_ok() {
@@ -87,6 +111,10 @@ impl GhostexGpuiApp {
                 Ok(code) => code,
                 Err(error) => {
                     let line = match error {
+                        CodeError::EasyConnectOff if fixed => format!(
+                            "Easy Connect is off on {}. Turn it on there in Settings › Devices, then try again.",
+                            giver.name
+                        ),
                         CodeError::EasyConnectOff => format!(
                             "Neither computer has Easy Connect on. Turn it on on {} in Settings › Devices, then try again.",
                             giver.name
@@ -152,18 +180,33 @@ impl GhostexGpuiApp {
             .filter(|job| job.run == run)
     }
 
-    /// The pair panel's line and Link these computers button.
+    /// The pair panel's line and Link these computers button, for the pair `from` → `to` as the
+    /// panel shows it. `gap` is a pair with one direction saved (`from` → `to`), where `to` dials.
     pub(super) fn link_pair_controls(
         &self,
         c: &Checks,
-        a: &Computer,
-        b: &Computer,
+        from: &Computer,
+        to: &Computer,
+        gap: bool,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, Option<AnyElement>)> {
-        let job = c
+        let pair = (from.id.clone(), to.id.clone());
+        let (a, b) = if gap { (to, from) } else { (from, to) };
+        if let Some(other) = c
             .link
             .as_ref()
-            .filter(|job| job.pair == (a.id.clone(), b.id.clone()));
+            .filter(|job| job.pair != pair && !job.failed && !job.done)
+        {
+            return Some((
+                muted(format!(
+                    "Still linking {}. Link these computers once that one is done.",
+                    other.names
+                ))
+                .into_any_element(),
+                None,
+            ));
+        }
+        let job = c.link.as_ref().filter(|job| job.pair == pair);
         let running = job.is_some_and(|job| !job.failed && !job.done);
         // Never a silent nothing: a pair this app can't link says which computer to reconnect.
         if job.is_none() && !self.can_link_pair(&a.id, &b.id) {
@@ -205,7 +248,7 @@ impl GhostexGpuiApp {
             }
         }
         let button = (!running && !job.is_some_and(|job| job.done)).then(|| {
-            let (a, b) = (a.clone(), b.clone());
+            let (a, b, pair) = (a.clone(), b.clone(), pair.clone());
             button(
                 if job.is_some() {
                     "Try again"
@@ -216,9 +259,9 @@ impl GhostexGpuiApp {
                 Look::Primary,
                 None,
             )
-            .on_click(
-                cx.listener(move |app, _, _, cx| app.start_link_pair(a.clone(), b.clone(), cx)),
-            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.start_link_pair(pair.clone(), a.clone(), b.clone(), gap, cx)
+            }))
             .into_any_element()
         });
         Some((status.into_any_element(), button))

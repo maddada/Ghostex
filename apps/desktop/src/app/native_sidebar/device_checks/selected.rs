@@ -125,8 +125,14 @@ impl GhostexGpuiApp {
                 .child(muted(direction_label(c, to, from)));
             let gap = matches!(state, PairState::Forward | PairState::Reverse);
             // Link these computers, when this app reaches both (link_pair.rs).
-            let mut link = self.link_pair_controls(c, from, to, cx);
-            if gap {
+            let mut link = self.link_pair_controls(c, from, to, gap, cx);
+            // A link started here keeps its line whatever the (possibly stale) checks say now.
+            if Self::has_link_job(c, &from.id, &to.id)
+                && let Some((status, button)) = link.take()
+            {
+                panel = panel.child(status);
+                line = line.children(button);
+            } else if gap {
                 let blocked = evidence(c, &from.id, &to.id).is_none_or(|r| {
                     matches!(
                         r["state"].as_str(),
