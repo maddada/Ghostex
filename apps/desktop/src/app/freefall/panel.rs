@@ -568,6 +568,8 @@ impl FreefallPanel {
         div()
             .id("freefall-panel-body")
             .max_h(px(PANEL_MAX_BODY))
+            .flex_shrink(1.0)
+            .min_h(px(0.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(v_flex().p(px(12.0)).gap(px(8.0)).children(content))
@@ -794,12 +796,17 @@ impl Render for FreefallPanel {
         let header = self.header(&view, &colors);
         let body = self.body(&view, &colors, cx);
         let footer = self.footer(&view, &colors);
+        // The panel never runs past the window's bottom: the transcript shrinks
+        // and scrolls so a confirmation card's buttons stay on screen.
+        let room =
+            window.viewport_size().height - px(workarea_header_bottom_y() + 2.0 * PANEL_MARGIN);
         v_flex()
             .id("freefall-panel")
             .role(gpui::Role::Group)
             .aria_label(SharedString::new_static("Freefall"))
             .relative()
             .w(px(PANEL_WIDTH))
+            .max_h(room)
             .overflow_hidden()
             .rounded(px(PANEL_RADIUS))
             .border_1()
