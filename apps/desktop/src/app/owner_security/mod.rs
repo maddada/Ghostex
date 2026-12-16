@@ -1125,7 +1125,11 @@ fn open_owner_session(transport: &Transport, may_ask: bool) -> Result<String, St
             }),
         )
         .map_err(|(_, message)| message)?;
-        text(&opened, "token").ok_or_else(|| "gxserver opened no owner session".to_string())
+        let token =
+            text(&opened, "token").ok_or_else(|| "gxserver opened no owner session".to_string())?;
+        // Whichever path opened it, a quiet refusal from before no longer holds.
+        with_session(&transport.key(), clear_quiet_refusal);
+        Ok(token)
     })
 }
 
