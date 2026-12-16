@@ -55,6 +55,7 @@ pub mod session_ref;
 pub mod shared;
 pub mod side_state;
 pub mod starting;
+pub mod storage_component;
 pub mod tri;
 pub mod worktree_name;
 

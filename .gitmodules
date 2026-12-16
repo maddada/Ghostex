@@ -50,3 +50,6 @@
 [submodule "ghostex-components"]
 	path = .dependencies/ghostex-components
 	url = https://github.com/maddada/ghostex-components.git
+[submodule ".dependencies/disktree"]
+	path = .dependencies/disktree
+	url = https://github.com/tobi/disktree

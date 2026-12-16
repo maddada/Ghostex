@@ -741,6 +741,23 @@ pub const PROJECT_SESSION_ORDER_OPTIONS: &[Opt] = &[
 
 /// Park idle sessions after (session_auto_park.rs in gxserver). CDXC:Sessions 2026-12-03 DECISION in
 /// server/src/server/session_auto_park.rs.
+/// How long an unmerged worktree Ghostex made stays unused before Auto clean worktrees takes it
+/// (Settings > Storage, `storageWorktreeIdleDays`).
+pub const STORAGE_WORKTREE_IDLE_DAYS_OPTIONS: &[Opt] = &[
+    opt("14 days", "14"),
+    opt("30 days", "30"),
+    opt("60 days", "60"),
+    opt("90 days", "90"),
+];
+
+/// How long a worktree stays unopened before its build output is cleared (Settings > Storage,
+/// `storageBuildOutputIdleDays`).
+pub const STORAGE_BUILD_OUTPUT_IDLE_DAYS_OPTIONS: &[Opt] = &[
+    opt("7 days", "7"),
+    opt("14 days", "14"),
+    opt("30 days", "30"),
+];
+
 pub const AUTO_PARK_IDLE_OPTIONS: &[Opt] = &[
     opt("Never", "never"),
     opt("3 days", "3"),

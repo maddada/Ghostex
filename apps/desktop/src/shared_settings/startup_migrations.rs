@@ -98,6 +98,7 @@ fn all_startup_migration_markers_present() -> bool {
         paths.sidebar_rail_devices_marker_file(),
         paths.sidebar_rail_remote_screen_marker_file(),
         paths.sidebar_rail_freefall_marker_file(),
+        super::sidebar_rail_bell::sidebar_rail_storage_marker_file(),
         paths.default_theme_accent_marker_file(),
         paths.see_through_chat_fills_marker_file(),
         paths.theme_setups_split_marker_file(),

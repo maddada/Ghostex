@@ -38,7 +38,7 @@ fn free_bytes(_path: &std::path::Path) -> Option<u64> {
 /// A debug build (the throwaway `cargo xtask test-server`) reads the number from the file named by
 /// `GHOSTEX_COMPUTER_LOAD_TEST_FREE_DISK_FILE` when it is set, so the warning can be shown and
 /// taken away without filling the test computer's disk. Release builds never read it.
-fn free_disk_bytes() -> Option<u64> {
+pub(crate) fn free_disk_bytes() -> Option<u64> {
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("GHOSTEX_COMPUTER_LOAD_TEST_FREE_DISK_FILE") {
         return std::fs::read_to_string(path)

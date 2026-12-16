@@ -559,7 +559,7 @@ fn easy_connect_item(state: &AppState) -> Value {
 /// CDXC:Updates 2026-11-08 DECISION:
 /// User (#495, Q1733): every installed extension component with an update shows in the titlebar Updates dropdown and in Settings > Updates, with Update; GBots and Collab were missing. Uninstalled components don't show.
 pub(crate) fn component_items() -> Vec<Value> {
-    collab_item().into_iter().collect()
+    collab_item().into_iter().chain(storage_item()).collect()
 }
 
 /// One component's row, from what is on disk and what this release sealed.
@@ -641,6 +641,24 @@ fn collab_item() -> Option<Value> {
     let update = install::update_available();
     Some(component_item(
         "collab",
+        install::TITLE,
+        Some(installed.version),
+        update
+            .clone()
+            .or_else(|| component["availableVersion"].as_str().map(str::to_string)),
+        &component,
+        update.is_some(),
+        component["running"] == true,
+    ))
+}
+
+fn storage_item() -> Option<Value> {
+    use crate::storage_extension::install;
+    let installed = install::installed()?;
+    let component = install::item();
+    let update = install::update_available();
+    Some(component_item(
+        "storage",
         install::TITLE,
         Some(installed.version),
         update

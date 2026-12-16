@@ -72,6 +72,9 @@ pub(crate) enum SettingsTabId {
     Actions,
     OpenTargets,
     Beads,
+    /// Storage (id `storage`): the Storage extension's own page, install and its cleanups
+    /// (tabs/storage.rs, rows in packages/settings-catalog/src/pages/storage.rs).
+    Storage,
     /// Grok Bot Embed (id `grokWeb`): the Grok Bot view's rows, the Grok Bot Embed built-in
     /// extension's own page (packages/settings-catalog general/tools.rs `grok_web`).
     GrokWeb,
@@ -227,7 +230,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 49] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 50] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -283,6 +286,7 @@ impl SettingsTabId {
         SettingsTabId::Actions,
         SettingsTabId::OpenTargets,
         SettingsTabId::Beads,
+        SettingsTabId::Storage,
         // CDXC:Settings 2026-12-10 DECISION (in the settings catalog's general/tools.rs `grok_web`): the Grok Bot Embed extension's own page, listed while it is on.
         SettingsTabId::GrokWeb,
         // CDXC:Freefall 2026-12-15 DECISION: User: "i want it to have settings page under extensions for configuring stuff like which model etc". Listed while the Freefall extension is on (`settingsPages` in official_extensions.rs).
@@ -298,13 +302,14 @@ impl SettingsTabId {
     /// CDXC:VoiceMode 2026-10-25 DECISION:
     /// User: "voice agent needs to be moved under extensions in the sidebar of the settings of the gpui app too". Voice agent is the group's first page now that the voice agent is a built-in extension (official_extensions.rs). Deep links (`initialTab: "voiceAgent"`, the voice panel's Open Settings, `ghostex settings open --tab voiceAgent`) open the group like any page in it.
     /// CDXC:VoiceMode 2026-11-08 DECISION: User: "we need to call Voice page in settings "Dictation" and have "Voice Agent" as a separate page"; Q1710: Voice Agent sits right under Dictation, both in the App tier after Power & Sleep. Dictation has the new `dictation` id and `voice` opens it; Voice Agent keeps `voiceAgent` and leaves the rail while its extension is off (`settingsPages` in official_extensions.rs), since Dictation now holds the keys it needs and the Dictation history. Supersedes Q1269's single Voice page (2026-11-05) and the 2026-10-25 move under Extensions. The two pages sit in the rail's Input group (Keyboard & voice until 2026-12-05), after Hotkeys (CDXC:Settings 2026-11-11 at `RailTier`), Voice Agent still right under Dictation.
-    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 10] = [
+    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 11] = [
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
         SettingsTabId::Connectors,
         SettingsTabId::Actions,
         SettingsTabId::OpenTargets,
         SettingsTabId::Beads,
+        SettingsTabId::Storage,
         SettingsTabId::GrokWeb,
         SettingsTabId::Freefall,
         SettingsTabId::OsIntegration,
@@ -367,6 +372,7 @@ impl SettingsTabId {
             | SettingsTabId::Actions
             | SettingsTabId::OpenTargets
             | SettingsTabId::Beads
+            | SettingsTabId::Storage
             | SettingsTabId::GrokWeb
             | SettingsTabId::Freefall
             | SettingsTabId::OsIntegration
@@ -448,6 +454,7 @@ impl SettingsTabId {
             SettingsTabId::Actions => "actions",
             SettingsTabId::OpenTargets => "openTargets",
             SettingsTabId::Beads => "beads",
+            SettingsTabId::Storage => "storage",
             SettingsTabId::GrokWeb => "grokWeb",
             SettingsTabId::Hotkeys => "hotkeys",
             SettingsTabId::Debugging => "debugging",
@@ -535,6 +542,7 @@ impl SettingsTabId {
             SettingsTabId::Actions => "Actions",
             SettingsTabId::OpenTargets => "Open In",
             SettingsTabId::Beads => "Beads",
+            SettingsTabId::Storage => "Storage",
             SettingsTabId::GrokWeb => "Grok Bot Embed",
             SettingsTabId::Hotkeys => "Hotkeys",
             SettingsTabId::Debugging => "Debugging",
@@ -591,6 +599,7 @@ impl SettingsTabId {
             SettingsTabId::Actions => "modals/settings/player-play.svg",
             SettingsTabId::OpenTargets => "modals/settings/external-link.svg",
             SettingsTabId::Beads => "titlebar/route.svg",
+            SettingsTabId::Storage => "titlebar/database.svg",
             SettingsTabId::GrokWeb => "agent-icons/grok-build.svg",
             SettingsTabId::Hotkeys => "modals/settings/keyboard.svg",
             SettingsTabId::Debugging => "modals/settings/bug.svg",
@@ -969,6 +978,7 @@ mod tests {
                         "Actions",
                         "Open In",
                         "Beads",
+                        "Storage",
                         "Grok Bot Embed",
                         "Default Apps",
                         "Debugging"

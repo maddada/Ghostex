@@ -309,6 +309,16 @@ pub(super) async fn route_control_http(
         | crate::remote_access::computer_link_keys::EASY_CONNECT_LINK_KEY_ENDPOINT => {
             handle_remote_access_http(&state, &caller, endpoint.path, request_id, &body_json).await
         }
+        path if crate::storage_extension::STORAGE_ENDPOINTS.contains(&path) => {
+            crate::storage_extension::handle_storage_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         path if super::COLLAB_ENDPOINTS.contains(&path) => {
             super::handle_collab_http(&state, &caller, endpoint.path, request_id, &body_json).await
         }

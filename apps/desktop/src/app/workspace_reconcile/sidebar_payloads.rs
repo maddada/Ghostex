@@ -124,6 +124,10 @@ impl GhostexGpuiApp {
             self.open_browser_page_from_notification(page, window, cx);
             return;
         }
+        if session_id.starts_with(crate::notification_feed::reset_banners::STORAGE_BANNER_PREFIX) {
+            self.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
+            return;
+        }
         if let Some(account_id) = session_id
             .strip_prefix(crate::notification_feed::reset_banners::ACCOUNT_RESET_BANNER_PREFIX)
         {

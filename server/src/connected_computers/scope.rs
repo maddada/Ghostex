@@ -139,6 +139,14 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // screen here under the same owner check as the built-in extension switches above
     // (remote_screen/switch.rs); anyone the relay lets through only reads it.
     crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT,
+    // CDXC:Storage 2026-12-16: the Storage page shows each of the user's computers, through its
+    // relay (storage_extension/http.rs). Reads and scans are open; a removal, a real cleanup or a
+    // scanner install from here needs the owner's signed approval (`storageFromAnotherComputer`).
+    ghostex_gx_protocol::storage_component::STORAGE_STATE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_SCAN_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_GHOSTEX_SPACE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_REMOVE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_CLEAN_UP_ENDPOINT,
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {

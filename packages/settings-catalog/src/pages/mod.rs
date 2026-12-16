@@ -27,6 +27,7 @@ mod remote;
 mod secrets;
 mod security;
 mod sharing;
+mod storage;
 mod sync;
 mod updates;
 mod voice_agent;
@@ -68,5 +69,6 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         dictation::page(),
         voice_agent::page(),
         freefall::page(),
+        storage::page(),
     ]
 }

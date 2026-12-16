@@ -109,6 +109,7 @@ pub(crate) mod native_docs;
 pub(crate) mod native_kanban;
 mod native_mode_intro;
 pub(crate) mod native_sidebar;
+pub(crate) mod native_storage;
 pub(crate) mod new_agent_session;
 pub(crate) mod new_bot_modal_lifecycle;
 pub(crate) mod new_coordinator_modal_lifecycle;

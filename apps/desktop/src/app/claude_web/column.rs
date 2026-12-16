@@ -58,6 +58,15 @@ impl GhostexGpuiApp {
                     window,
                 );
             }
+            Some(super::place::TakeoverPage::Storage) => {
+                let storage = self.storage_takeover_view(window, cx);
+                return self.render_takeover_native_column(
+                    "ghostex-gpui-storage-takeover",
+                    gpui::AnyView::from(storage).into_any_element(),
+                    layout,
+                    window,
+                );
+            }
             Some(super::place::TakeoverPage::Web(_)) | None => {}
         }
         if let Some(place) = self.web_place_on() {

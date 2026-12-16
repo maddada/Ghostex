@@ -580,6 +580,24 @@ pub fn pin_usage_on_saved_rail_pins(
     true
 }
 
+/// Pins Storage on the rail's saved pins (`sidebarRailPins`), once: at the end of the top group.
+/// Returns whether it changed anything. The button is CDXC:Storage 2026-12-16 in gx-core
+/// `sidebar_rail.rs`; it is drawn only while the Storage scanner is installed, and unpinning it
+/// afterwards sticks (the desktop runs this behind its own marker file,
+/// `migrate_sidebar_rail_storage_once`).
+pub fn pin_storage_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("storage")) {
+        return false;
+    }
+    pins.push(serde_json::Value::String("storage".to_string()));
+    true
+}
+
 /// Pins Autopilot on the rail's saved pins (`sidebarRailPins`), once: right after Hermes, else
 /// after Ask Ghostex AI, else at the end of the top group. Returns whether it changed anything.
 ///

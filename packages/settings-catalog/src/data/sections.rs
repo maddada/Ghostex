@@ -530,7 +530,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "showSessionCardHoverButtonsInContextMenu",
             "titleSessionsByBranch",
             "offerCleanupWhenPrMerges",
-            "cleanUpMergedThreads",
             "sidebarSessionTagListItems",
             "wakeSleepingSessionsOnSelect",
         ],

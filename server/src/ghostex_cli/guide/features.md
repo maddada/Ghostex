@@ -866,7 +866,7 @@ The rail is a narrow column of icons at the window's left edge, left of the
 sidebar. It stays when you hide the sidebar. By default it holds Search,
 Ghostex AI, Agents Hub, All Automations, Hermes, Autopilot, Claude and Grok Bot
 (each only while its feature is on), Remote screen (while another computer is
-saved), then ⋯. **Autopilot** (the plane) shows
+saved), Storage (while Storage is installed), then ⋯. **Autopilot** (the plane) shows
 while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
@@ -9932,8 +9932,8 @@ A coordinator's merged threads appear instead in a collapsible "Merged worktrees
 section in the coordinator's Links pop-out (hover the coordinator in the sidebar; open
 its Links sheet on the phone), with Clean up and Keep in the section header to answer
 them all at once (`ghostex issues cleanup-threads <coordinator> clean-up|keep`), plus
-per-worktree Clean up and Keep buttons on each row. With **Clean up merged threads by
-themselves** on (Settings > Session Cards, off by default), Ghostex removes a merged
+per-worktree Clean up and Keep buttons on each row. With **Auto clean worktrees** on
+(Settings > Extensions > Storage, off by default), Ghostex removes a merged
 thread's worktree and puts the thread to sleep on its own, but only for a thread its
 coordinator started (never one it adopted, and never a coordinator or your own session),
 quiet for at least 20 minutes, not open on screen, with no message from its coordinator
@@ -11801,6 +11801,33 @@ Ghostex's copies of compressed Codex chats nobody opened for 30 days (opening th
 again rebuilds its copy), and closed sessions idle for 90 days from the closed sessions
 list (pinned and favorite sessions stay, and the agent's own conversation files are not
 touched). There is no setting for it.
+
+## Storage (what fills each computer's disk)
+
+Storage shows what takes the space on each of your computers and cleans up what Ghostex
+leaves behind. Install it in Settings > Extensions > Storage (it downloads a small disk
+scanner for that computer); the **Storage** button then shows on the rail. It opens a map
+of the disk where each box is a folder sized by what it holds, coloured by kind (code,
+agent scratch, toolchains, caches, media, documents), with hatching on what is safe to
+clear. Click a box to go into it and the path above it (or Backspace or Escape) to go up;
+switch the map between Size, Files and Age; pick another connected computer at the top
+(it installs Storage there the first time, with your approval). The panel on the right
+shows the disk's free space, **Ghostex space** (old worktrees, build output, test copies
+and agent temp folders by group) and **Worth a look**. Nothing is removed by marking:
+press Space or Ctrl/Cmd-click a box (or tick a row) to mark it, then **Review** lists
+what would go, leaves out anything that still holds work, and offers **Delete
+permanently** or **Move to Trash** (Ghostex space items always delete; they come back
+from git or the next build). Settings > Extensions > Storage also holds the cleanups
+Ghostex can run by itself, each off until you turn it on: **Auto clean worktrees**
+(merged worktrees, and unmerged ones unused for 14, 30, 60 or 90 days, their unsaved
+work saved to a hidden git commit first), **Clear build output in idle worktrees**,
+**Remove leftover test copies** and **Clear agent temp folders**; **Warn when a computer is
+low on space** (on by default) shows a notice under 20 GB free, on the phone too; and
+**Clean up now…** lists what the switched-on cleanups would remove before it removes
+anything. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
+`cleanUpMergedThreads`, `storageWorktreeIdleDays`, `storageClearBuildOutput`,
+`storageBuildOutputIdleDays`, `storageRemoveTestCopies`, `storageClearAgentTemp`,
+`storageLowSpaceWarning`.
 
 ## Usage analytics
 

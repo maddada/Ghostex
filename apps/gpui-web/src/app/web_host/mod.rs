@@ -24,6 +24,7 @@ mod session_links;
 mod settings;
 mod side_chat;
 mod sidebar_rail;
+mod storage;
 mod toasts;
 mod work_view;
 mod workspace;

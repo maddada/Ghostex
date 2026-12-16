@@ -631,10 +631,24 @@ async fn extension_components(
         return ok(
             endpoint_path,
             request_id,
-            json!({ "components": [install::item()] }),
+            json!({ "components": [install::item(), crate::storage_extension::install::item()] }),
         );
     }
     let name = text(params, "name").unwrap_or_default();
+    // Storage's disk scanner (server/src/storage_extension/http.rs).
+    if name == ghostex_gx_protocol::storage_component::STORAGE_COMPONENT {
+        let body = json!({ "params": params });
+        return crate::storage_extension::http::extension_component_op(
+            state,
+            caller,
+            &op,
+            endpoint_path,
+            request_id,
+            &body,
+            params,
+        )
+        .await;
+    }
     if name != COLLAB_COMPONENT {
         return fail(
             endpoint_path,

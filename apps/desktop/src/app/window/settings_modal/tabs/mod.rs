@@ -32,6 +32,7 @@ pub(crate) mod remote;
 pub(crate) mod secrets;
 pub(crate) mod security;
 pub(crate) mod sharing;
+pub(crate) mod storage;
 pub(crate) mod sync;
 pub(crate) mod theme;
 pub(crate) mod updates;
@@ -93,6 +94,7 @@ pub(crate) fn settings_tab_view(
         | SettingsTabId::WindowLayout => theme::theme_tab_view(store, tab, window, cx),
         SettingsTabId::OpenTargets => open_targets::open_targets_tab_view(store, window, cx),
         SettingsTabId::Beads => beads::beads_tab_view(store, cx),
+        SettingsTabId::Storage => storage::storage_tab_view(store, cx),
         SettingsTabId::OsIntegration => os_integration::os_integration_tab_view(store, cx),
         SettingsTabId::Extensions => extensions::extensions_tab_view(store, window, cx),
         SettingsTabId::Accounts => accounts::accounts_tab_view(store, window, cx),
