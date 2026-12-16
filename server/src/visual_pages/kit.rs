@@ -2,7 +2,7 @@
 //! kit draws them the same way on every page.
 //!
 //! ```html
-//! <gx-questions submit="Send to the agent">
+//! <gx-questions>
 //!   <h1>Settings redesign</h1>
 //!   <gx-wide>…a full-width mockup the questions refer to…</gx-wide>
 //!   <gx-question tag="Q1" title="Which layout?">

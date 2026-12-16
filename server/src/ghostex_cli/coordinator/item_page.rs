@@ -499,7 +499,7 @@ fn render_items_html(
 
     let has_questions = !tags.is_empty();
     let container_open = if has_questions {
-        "<gx-questions submit=\"Send to the coordinator\">"
+        "<gx-questions>"
     } else {
         "<gx-page>"
     };
