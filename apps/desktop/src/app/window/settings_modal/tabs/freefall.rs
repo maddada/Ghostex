@@ -165,7 +165,10 @@ impl FreefallTab {
             fields: FieldStates::default(),
             keys,
             install: None,
-            supported: cfg!(target_os = "macos"),
+            // Until gxserver's answer: the platforms crate::app::freefall::PLATFORM_SUPPORTED names
+            // (the web build has no app::freefall).
+            supported: cfg!(target_os = "macos")
+                || cfg!(all(target_os = "linux", target_arch = "x86_64")),
             read_error: None,
             install_busy: false,
             install_error: None,
@@ -382,10 +385,18 @@ impl FreefallTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (title, subtitle, options) = Self::catalog_row(key)?;
+        let (title, subtitle, mut options) = Self::catalog_row(key)?;
+        // Linux has no Background yet; gxserver runs it as Dry run there (server/src/freefall/http.rs).
+        let linux_input_mode = cfg!(target_os = "linux") && key == INPUT_MODE;
+        if linux_input_mode {
+            options.retain(|option| option.value != "background");
+        }
         let values = self.store.read(cx).values();
         let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-        let value = values.choice(key, &allowed);
+        let mut value = values.choice(key, &allowed);
+        if linux_input_mode && !allowed.contains(&value) {
+            value = "dry-run".to_string();
+        }
         Some(select_field(
             self,
             p,
@@ -442,7 +453,7 @@ impl FreefallTab {
         let version = install["version"].as_str().unwrap_or_default().to_string();
         let state = install["state"].as_str().unwrap_or_default();
         let status: String = if !self.supported {
-            "Freefall works on a Mac only.".to_string()
+            "Freefall works on a Mac and on Linux (x86_64) only.".to_string()
         } else {
             match state {
                 "installed" => format!("Installed: {version}."),
@@ -684,7 +695,9 @@ impl FreefallTab {
                 cx,
             ));
         }
-        if search.row_visible(SECTION, TARGET_APP)
+        // Keep to one app needs window-only capture, which the Linux build doesn't have yet.
+        if !cfg!(target_os = "linux")
+            && search.row_visible(SECTION, TARGET_APP)
             && let Some(row) = self.text_row(p, TARGET_APP, "Safari", false, window, cx)
         {
             rows.push(row);

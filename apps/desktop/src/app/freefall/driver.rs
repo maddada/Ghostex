@@ -1,4 +1,5 @@
-//! The Freefall driver process (server/src/freefall/driver/main.swift, built by gxserver's install):
+//! The Freefall driver process (server/src/freefall/driver/main.swift, built by gxserver's install;
+//! on Linux the fork's `freefall-linux control`, which takes the same arguments and commands):
 //! started by the desktop app so macOS asks Ghostex for Screen Recording, Accessibility and the
 //! microphone, fed one JSON command per line on stdin, read one JSON event per line on stdout. It
 //! exits when its stdin closes, so the app quitting or crashing never leaves it running.
@@ -29,6 +30,9 @@ impl Driver {
     /// Starts the driver; its events arrive on the returned channel, which closes when it exits.
     pub(crate) fn spawn(launch: &DriverLaunch) -> Result<(Self, UnboundedReceiver<Value>), String> {
         let mut command = Command::new(&launch.path);
+        if cfg!(target_os = "linux") {
+            command.arg("control");
+        }
         command
             .args(["--brain", &launch.brain_url, "--mode", &launch.input_mode])
             .args(["--live-provider", &launch.live_model])

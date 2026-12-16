@@ -2,8 +2,9 @@ use crate::json::opt;
 use crate::rows::{row, section, Page, Section};
 
 /// Settings › Freefall: the Freefall built-in extension's own page, listed under Extensions while
-/// it is on (macOS only). Freefall is a voice and screen agent by Walid Boulanouar and
-/// contributors (MIT, https://github.com/walidboulanouar/freefall) that Ghostex installs and runs.
+/// it is on (macOS, and Linux on Hyprland and sway through Ghostex's fork
+/// https://github.com/maddada/freefall). Freefall is a voice and screen agent by Walid Boulanouar
+/// and contributors (MIT, https://github.com/walidboulanouar/freefall) that Ghostex installs and runs.
 ///
 /// CDXC:Freefall 2026-12-15 DECISION: User: a settings page under Extensions "for configuring stuff like which model etc"; Q1656 (note): Freefall starts in Live by default and the panel switches to Ask at any time. The model rows are Freefall's own `provider:model` strings, not Ghostex's agent model picker, which lists Claude and Codex models: Freefall calls the model APIs itself.
 /// gxserver reads `freefallModel`, `freefallCustomModel`, `freefallDecider`, `freefallLiveModel`, `freefallInputMode`, `freefallAllowDrive`, `freefallTargetApp` and `freefallStartIn` when Freefall starts (server/src/freefall/brain.rs). The key rows and the install row are UI rows with no stored value: keys are sealed by gxserver (server/src/freefall/keys.rs), and the OpenAI key is the Voice agent's.
@@ -20,7 +21,7 @@ pub(crate) fn freefall() -> Section {
         "freefall",
         "Freefall",
         vec![
-            row("freefallInstall", "Freefall", "Freefall lets you say what you want done on your Mac and does it: it watches the screen and clicks and types for you. Ghostex installs a version we checked in its own folder the first time you turn it on; it needs Apple's Command Line Tools and Python 3.11 or uv. Made by Walid Boulanouar and contributors, MIT license."),
+            row("freefallInstall", "Freefall", "Freefall lets you say what you want done on your computer and does it: it watches the screen and clicks and types for you. Ghostex installs a version we checked in its own folder the first time you turn it on; it needs Python 3.11 or uv, and on a Mac Apple's Command Line Tools. On Linux it runs on Hyprland and sway. Made by Walid Boulanouar and contributors, MIT license."),
             row("freefallStartIn", "Starts in", "Live: Freefall listens and watches the screen the whole time it is on, like a call. Ask: it waits until you hold to talk or type a task in its panel. The panel's menu switches between them at any time.").options(&[
                 opt("Live", "live"), opt("Ask", "ask"),
             ]),
@@ -34,7 +35,7 @@ pub(crate) fn freefall() -> Section {
                 opt("GPT-6 Luna (OpenAI)", "openai:gpt-6-luna"),
                 opt("Claude Haiku 5.5 (Anthropic)", "anthropic:claude-haiku-5-5"),
                 opt("Gemini 3.1 Flash Lite (Gemini)", "gemini:gemini-3.1-flash-lite"),
-                opt("Qwen 2.5 VL (Ollama, on this Mac)", "ollama:qwen2.5vl:7b"),
+                opt("Qwen 2.5 VL (Ollama, on this computer)", "ollama:qwen2.5vl:7b"),
                 opt("Custom", "custom"),
             ]),
             row("freefallCustomModel", "Custom model", "Any model Freefall supports, written as provider:model, such as openrouter:google/gemini-3.1-flash-lite or lmstudio:qwen2.5-vl."),
@@ -43,11 +44,11 @@ pub(crate) fn freefall() -> Section {
                 opt("Same as the model", "structured"),
                 opt("Offline", "local"),
             ]),
-            row("freefallInputMode", "Acts by", "Dry run: shows where it would act and changes nothing. Background: works inside the app through Accessibility while your pointer stays put. Drive: uses your real mouse and keyboard, and needs Allow Drive. In every mode, Esc twice stops it, and sends, deletes and purchases ask you first. The panel's menu changes it too.").options(&[
+            row("freefallInputMode", "Acts by", "Dry run: shows where it would act and changes nothing. Background: works inside the app through Accessibility while your pointer stays put. Drive: uses your real mouse and keyboard, and needs Allow Drive. Sends, deletes and purchases ask you first, and Stop in its panel stops it; on a Mac Esc twice does too. Linux has Dry run and Drive. The panel's menu changes it too.").options(&[
                 opt("Dry run", "dry-run"), opt("Background", "background"), opt("Drive", "drive"),
             ]),
             row("freefallAllowDrive", "Allow Drive", "Lets Freefall move your real mouse and type with your keyboard. Moving the mouse or typing takes over again."),
-            row("freefallTargetApp", "Keep to one app", "The name of one app Freefall may see and use, such as Safari. Only that app is captured and read. Leave empty to use the whole screen."),
+            row("freefallTargetApp", "Keep to one app", "The name of one app Freefall may see and use, such as Safari. Only that app is captured and read. Leave empty to use the whole screen. Mac only for now."),
         ],
     )
 }

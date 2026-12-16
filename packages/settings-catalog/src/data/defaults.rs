@@ -717,7 +717,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:VoiceMode 2026-10-20 WHY:
     // xAI is the default provider: Grok Voice is billed per minute at a known price, and Grok dictation already needs the xAI key. Each provider keeps its own voice; the API keys are not settings (gxserver seals them, see server/src/voice_agent/keys.rs).
     ("voiceAgentProvider", J::Str("xai")),
-    // CDXC:Freefall 2026-12-15 SEE-ALSO: Freefall's settings (pages/freefall.rs; gxserver reads them in server/src/freefall/brain.rs). Off by default and Mac only; it starts in Live (the user's Q1656) and acts in Background, so it never moves the real pointer until Allow Drive is on. The keys are not settings.
+    // CDXC:Freefall 2026-12-15 SEE-ALSO: Freefall's settings (pages/freefall.rs; gxserver reads them in server/src/freefall/brain.rs). Off by default, on a Mac and on Linux; it starts in Live (the user's Q1656) and acts in Background, so it never moves the real pointer until Allow Drive is on. The keys are not settings.
     ("freefallEnabled", J::Bool(false)),
     ("freefallStartIn", J::Str("live")),
     ("freefallLiveModel", J::Str("gemini-live:gemini-4-live")),

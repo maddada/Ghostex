@@ -3,7 +3,9 @@
 //! between Live and Ask and between Dry run, Background and Drive (panel.rs). gxserver installs
 //! Freefall and runs its brain with the saved keys (server/src/freefall/); this app runs the driver
 //! that captures the screen and the microphone and acts (driver.rs), so macOS asks Ghostex for
-//! those permissions. Freefall is by Walid Boulanouar and contributors, MIT license.
+//! those permissions; on Linux that is the fork's `freefall-linux control`, which also sends its
+//! confirmations here for the panel to ask. Freefall is by Walid Boulanouar and contributors, MIT
+//! license.
 //!
 //! CDXC:Freefall 2026-12-15 DECISION: User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)"; Q1656 (note): "do both default to live allow switching to the non-live mode anytime from the dialog (should be a smal dropdown or setting button that shows dropdown there". The panel is drawn inside the main window (CDXC:Theming 2026-11-29), at the voice panel's place; its menu holds the Live/Ask switch and the input mode.
 //! SEE-ALSO: server/src/freefall/mod.rs (the user's decisions on install and platform), packages/settings-catalog/src/pages/freefall.rs, packages/gx-core/src/sidebar_rail.rs (`freefall`).
@@ -29,10 +31,15 @@ const INSTALL_POLL: Duration = Duration::from_millis(1200);
 /// The panel keeps this many lines.
 const MAX_ROWS: usize = 200;
 
+/// Whether this build can run Freefall: a Mac, or x86_64 Linux through Ghostex's fork (Hyprland
+/// and sway; gxserver's install says so). Matches server/src/freefall/feature.rs.
+pub(crate) const PLATFORM_SUPPORTED: bool =
+    cfg!(target_os = "macos") || cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
 /// Whether this build can run Freefall and its built-in extension is on (Settings > Extensions,
-/// off by default). Mac only: Freefall's capture and actions are macOS frameworks.
+/// off by default).
 pub(crate) fn freefall_on() -> bool {
-    cfg!(target_os = "macos")
+    PLATFORM_SUPPORTED
         && ghostex_settings_catalog::built_in_extensions::on_with(
             ghostex_settings_catalog::built_in_extensions::FREEFALL,
             |key| {
@@ -81,6 +88,14 @@ pub(crate) struct FreefallRow {
     pub(crate) text: String,
 }
 
+/// A step Freefall asks about before it does it (a send, a delete, a purchase). On a Mac Freefall's
+/// own overlay asks; on Linux the panel does.
+#[derive(Clone, Debug)]
+pub(crate) struct FreefallConfirm {
+    pub(crate) id: String,
+    pub(crate) summary: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Freefall {
     pub(crate) phase: FreefallPhase,
@@ -99,6 +114,7 @@ pub(crate) struct Freefall {
     /// The permissions macOS has not given Ghostex yet.
     pub(crate) missing_permissions: Vec<&'static str>,
     pub(crate) level: f32,
+    pub(crate) confirm: Option<FreefallConfirm>,
     /// The task last shown, so the repeated updates of one task add one line.
     last_task: Option<String>,
     driver: Option<Driver>,
@@ -151,6 +167,7 @@ impl GhostexGpuiApp {
         self.freefall.last_task = None;
         self.freefall.partial = None;
         self.freefall.label = None;
+        self.freefall.confirm = None;
         cx.notify();
         self.read_freefall_install(self.freefall.generation, cx);
     }
@@ -166,6 +183,7 @@ impl GhostexGpuiApp {
         );
         self.freefall.phase = FreefallPhase::Off;
         self.freefall.listening = false;
+        self.freefall.confirm = None;
         self.freefall.level = 0.0;
         self.freefall.panel = None;
         if was_running {
@@ -292,6 +310,7 @@ impl GhostexGpuiApp {
         }
         self.freefall.phase = FreefallPhase::Failed { message, lines };
         self.freefall.listening = false;
+        self.freefall.confirm = None;
         cx.notify();
     }
 
@@ -440,6 +459,20 @@ impl GhostexGpuiApp {
                 state.input_mode = text(event, "mode");
                 state.live = event["live"].as_bool().unwrap_or(state.live);
             }
+            "confirm" => {
+                state.confirm = Some(FreefallConfirm {
+                    id: text(event, "id"),
+                    summary: text(event, "summary"),
+                });
+            }
+            "confirm_done" => {
+                if state.confirm.as_ref().map(|c| c.id.as_str()) == event["id"].as_str() {
+                    state.confirm = None;
+                }
+                if event["approved"].as_bool() != Some(true) {
+                    state.push(RowKind::Note, "Not allowed, so it wasn't done.");
+                }
+            }
             "listening" => state.listening = event["on"].as_bool().unwrap_or(false),
             "muted" => state.muted = event["on"].as_bool().unwrap_or(false),
             _ => return,
@@ -487,6 +520,14 @@ impl GhostexGpuiApp {
     pub(crate) fn stop_freefall_task(&mut self, cx: &mut gpui::Context<Self>) {
         self.freefall_send(json!({ "cmd": "stop" }));
         cx.notify();
+    }
+
+    /// The panel's Allow / Don't allow on a step Freefall asked about.
+    pub(crate) fn answer_freefall_confirm(&mut self, approved: bool, cx: &mut gpui::Context<Self>) {
+        if let Some(confirm) = self.freefall.confirm.take() {
+            self.freefall_send(json!({ "cmd": "confirm", "id": confirm.id, "approved": approved }));
+            cx.notify();
+        }
     }
 
     /// A task typed into the panel.

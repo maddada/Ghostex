@@ -1,7 +1,12 @@
 //! Installing Freefall in Ghostex's own folder (`<app data>/freefall/`): its source at the pinned
-//! commit we reviewed (`src/`), its Python brain in `src/.venv`, and Ghostex's Swift driver built
-//! against Freefall's own Swift package (`driver/`, source in `driver/` next to this file).
-//! Nothing is installed system-wide, nothing runs as root, and no key is involved.
+//! commit we reviewed (`src/`), its Python brain in `src/.venv`, and the program the desktop runs:
+//! on a Mac Ghostex's Swift driver built against Freefall's own Swift package (`driver/`, source in
+//! `driver/` next to this file), on Linux the fork's `freefall-linux` downloaded from its release
+//! and checked against a pinned SHA-256 (`bin/`). Nothing is installed system-wide, nothing runs as
+//! root, and no key is involved.
+//!
+//! CDXC:Freefall 2026-12-16 DECISION:
+//! User (Q1662, "b-upstream"): "let's do linux wayland hyperland to begin with (this is what omarchy uses which is the most popular OS for agentic dev) ... i want this to be fork of freefall that we publish and use in ghostex". Linux installs the published fork (github.com/maddada/freefall, branch linux-hyprland): Freefall 0.2.0 plus wlr-screencopy capture, drive input through the wlr virtual pointer and keyboard, and `freefall-linux control`, which takes the same stdin commands as the Mac driver. The Mac keeps the upstream commit its Swift driver was written and tested against until that driver moves to 0.2.0.
 //!
 //! CDXC:Freefall 2026-12-15 DECISION:
 //! User (Q1655, "Ghostex installs it on first use"): the first time Freefall is turned on, Ghostex asks, then downloads a version we checked and builds it in its own folder, the way Install Hex works for Dictation. The commit is pinned and checked after the download; moving to a newer Freefall means reviewing it again and changing `PINNED_COMMIT`.
@@ -19,13 +24,33 @@ use crate::paths::GxserverPaths;
 
 /// The Freefall repository and the commit Ghostex installs (reviewed 2026-12-15: MIT, pinned
 /// dependencies, no install hooks, network only to the model providers the user picks).
+#[cfg(not(target_os = "linux"))]
 pub(super) const REPOSITORY: &str = "https://github.com/walidboulanouar/freefall";
+#[cfg(not(target_os = "linux"))]
 pub(super) const PINNED_COMMIT: &str = "73a42ccf248f223d8be67164eee7735c5767de99";
 /// What Settings calls this version.
+#[cfg(not(target_os = "linux"))]
 pub(super) const VERSION_LABEL: &str = "0.1.0 (73a42cc)";
 
+/// Linux: Ghostex's fork (upstream 0.2.0 plus the Hyprland and sway client, reviewed 2026-12-16).
+#[cfg(target_os = "linux")]
+pub(super) const REPOSITORY: &str = "https://github.com/maddada/freefall";
+#[cfg(target_os = "linux")]
+pub(super) const PINNED_COMMIT: &str = "70052c03188f6b49086ed3a06b0df11eb53b0bee";
+#[cfg(target_os = "linux")]
+pub(super) const VERSION_LABEL: &str = "0.2.0 for Linux (70052c0)";
+/// The fork's static x86_64 `freefall-linux` built from `PINNED_COMMIT`, and its SHA-256.
+#[cfg(target_os = "linux")]
+const LINUX_CLIENT_URL: &str = "https://github.com/maddada/freefall/releases/download/ghostex-linux-70052c0/freefall-linux-x86_64";
+#[cfg(target_os = "linux")]
+const LINUX_CLIENT_SHA256: &str =
+    "5efc1571bfc40a6df659b61dccd73cd62ada7ee5201e70a0b3882cb3b341670d";
+
+#[cfg(not(target_os = "linux"))]
 const DRIVER_PACKAGE: &str = include_str!("driver/Package.swift");
+#[cfg(not(target_os = "linux"))]
 const DRIVER_MAIN: &str = include_str!("driver/main.swift");
+#[cfg(not(target_os = "linux"))]
 /// The driver's name in `driver/.build/release/`.
 const DRIVER_PRODUCT: &str = "ghostex-freefall";
 
@@ -43,6 +68,7 @@ fn source_dir(paths: &GxserverPaths) -> PathBuf {
     root(paths).join("src")
 }
 
+#[cfg(not(target_os = "linux"))]
 fn driver_dir(paths: &GxserverPaths) -> PathBuf {
     root(paths).join("driver")
 }
@@ -61,6 +87,7 @@ pub(super) fn brain_cwd(paths: &GxserverPaths) -> PathBuf {
 }
 
 /// The driver binary the desktop runs.
+#[cfg(not(target_os = "linux"))]
 pub(super) fn driver_path(paths: &GxserverPaths) -> PathBuf {
     driver_dir(paths)
         .join(".build")
@@ -68,8 +95,21 @@ pub(super) fn driver_path(paths: &GxserverPaths) -> PathBuf {
         .join(DRIVER_PRODUCT)
 }
 
+/// The fork's `freefall-linux`, which the desktop runs as `freefall-linux control`.
+#[cfg(target_os = "linux")]
+pub(super) fn driver_path(paths: &GxserverPaths) -> PathBuf {
+    root(paths).join("bin").join("freefall-linux")
+}
+
+/// Which helper this gxserver installs, so an update of Ghostex that changes it installs it again.
+#[cfg(target_os = "linux")]
+fn driver_fingerprint() -> String {
+    LINUX_CLIENT_SHA256[..16].to_string()
+}
+
 /// A fingerprint of the driver source this gxserver carries, so an update of Ghostex that
 /// changes it builds the driver again.
+#[cfg(not(target_os = "linux"))]
 fn driver_fingerprint() -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -145,8 +185,8 @@ pub(super) fn client_view(paths: &GxserverPaths) -> Value {
 /// Starts an install in the background unless one is running. Answers at once; Settings and the
 /// panel follow it through `/api/readFreefall`.
 pub(super) fn start(paths: &GxserverPaths) -> Result<(), String> {
-    if !cfg!(target_os = "macos") {
-        return Err("Freefall works on a Mac only.".to_string());
+    if !super::feature::platform_supported() {
+        return Err(super::feature::unsupported_message().to_string());
     }
     {
         let mut cell = phase_cell()
@@ -331,7 +371,33 @@ fn find_python(paths: &GxserverPaths) -> Option<PathBuf> {
     None
 }
 
-fn run(paths: &GxserverPaths) -> Result<(), Failure> {
+/// The git the install runs: Apple's (checked for first, below) on a Mac, the one on PATH on Linux.
+#[cfg(not(target_os = "linux"))]
+fn git_program(_paths: &GxserverPaths) -> Result<PathBuf, Failure> {
+    Ok(PathBuf::from("/usr/bin/git"))
+}
+
+#[cfg(target_os = "linux")]
+fn git_program(paths: &GxserverPaths) -> Result<PathBuf, Failure> {
+    find_tool(paths, &["git"]).ok_or_else(|| {
+        Failure::plain(
+            "Freefall needs git. Install it (sudo pacman -S git on Arch), then try again.",
+        )
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn check_platform_tools(paths: &GxserverPaths) -> Result<(), Failure> {
+    if find_tool(paths, &["pw-record"]).is_none() {
+        return Err(Failure::plain(
+            "Freefall needs PipeWire's pw-record and pw-play for the microphone and its voice. Install pipewire (sudo pacman -S pipewire on Arch), then try again.",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn check_platform_tools(_paths: &GxserverPaths) -> Result<(), Failure> {
     // Apple's Command Line Tools bring git and Swift. Without them /usr/bin/git opens Apple's
     // installer dialog, so check first and say what to run.
     let clt = Command::new("/usr/bin/xcode-select")
@@ -346,6 +412,11 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
             "Freefall needs Apple's Command Line Tools. Run xcode-select --install in Terminal, then try again.",
         ));
     }
+    Ok(())
+}
+
+fn run(paths: &GxserverPaths) -> Result<(), Failure> {
+    check_platform_tools(paths)?;
     let uv = find_tool(paths, &["uv"]);
     let python = if uv.is_some() {
         None
@@ -353,9 +424,11 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
         find_python(paths)
     };
     if uv.is_none() && python.is_none() {
-        return Err(Failure::plain(
-            "Freefall needs Python 3.11 or newer, or uv. Install uv (brew install uv) or Python (brew install python), then try again.",
-        ));
+        return Err(Failure::plain(if cfg!(target_os = "linux") {
+            "Freefall needs Python 3.11 or newer, or uv. Install uv (sudo pacman -S uv on Arch) or Python, then try again."
+        } else {
+            "Freefall needs Python 3.11 or newer, or uv. Install uv (brew install uv) or Python (brew install python), then try again."
+        }));
     }
     let root = root(paths);
     let source = source_dir(paths);
@@ -364,7 +437,8 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
     let _ = std::fs::remove_file(record_path(paths));
 
     // The source, at the pinned commit only.
-    let git = Path::new("/usr/bin/git");
+    let git = git_program(paths)?;
+    let git = git.as_path();
     if !source.join(".git").is_dir() {
         let _ = std::fs::remove_dir_all(&source);
         std::fs::create_dir_all(&source).map_err(|error| {
@@ -469,7 +543,85 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
         &source,
     )?;
 
-    // The driver, built against Freefall's Swift package.
+    install_driver(paths)?;
+
+    let record = json!({
+        "commit": PINNED_COMMIT,
+        "driver": driver_fingerprint(),
+        "installedAt": chrono::Utc::now().to_rfc3339(),
+    });
+    std::fs::write(record_path(paths), record.to_string())
+        .map_err(|error| Failure::plain(format!("Couldn't finish the install: {error}")))
+}
+
+/// Linux: the fork's `freefall-linux`, downloaded from its release and kept only when its SHA-256
+/// is the pinned one.
+#[cfg(target_os = "linux")]
+fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    const MAX_BYTES: u64 = 64 * 1024 * 1024;
+    set_phase(Phase::Running {
+        step: "Downloading Freefall's helper",
+    });
+    let agent: ureq::Agent = crate::http_agent::config()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
+        .max_redirects(8)
+        .user_agent("Ghostex")
+        .build()
+        .into();
+    let bytes = agent
+        .get(LINUX_CLIENT_URL)
+        .call()
+        .map_err(|error| {
+            Failure::plain(format!(
+                "Couldn't download Freefall's helper. Check the internet connection and try again. ({error})"
+            ))
+        })?
+        .body_mut()
+        .with_config()
+        .limit(MAX_BYTES)
+        .read_to_vec()
+        .map_err(|error| Failure::plain(format!("Couldn't download Freefall's helper: {error}")))?;
+    if hex::encode(Sha256::digest(&bytes)) != LINUX_CLIENT_SHA256 {
+        return Err(Failure::plain(
+            "The downloaded helper isn't the one Ghostex checked, so it wasn't installed.",
+        ));
+    }
+    let target = driver_path(paths);
+    let folder = target.parent().unwrap_or(Path::new("."));
+    let partial = folder.join("freefall-linux.partial");
+    std::fs::create_dir_all(folder)
+        .and_then(|()| std::fs::write(&partial, &bytes))
+        .and_then(|()| std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| std::fs::rename(&partial, &target))
+        .map_err(|error| Failure::plain(format!("Couldn't save Freefall's helper: {error}")))?;
+    step(
+        paths,
+        "Checking Freefall's helper",
+        &target,
+        &["control", "--help"],
+        folder,
+    )
+    .or_else(|failure| {
+        // `--help` prints the usage and exits 2; anything else means it can't run here.
+        if failure
+            .lines
+            .iter()
+            .any(|line| line.contains("usage: freefall-linux control"))
+        {
+            Ok(String::new())
+        } else {
+            Err(failure)
+        }
+    })?;
+    Ok(())
+}
+
+/// Mac: the driver, built against Freefall's Swift package.
+#[cfg(not(target_os = "linux"))]
+fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
     let driver = driver_dir(paths);
     let sources = driver.join("Sources").join(DRIVER_PRODUCT);
     std::fs::create_dir_all(&sources)
@@ -497,12 +649,5 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
             "The helper built, but its program is missing.",
         ));
     }
-
-    let record = json!({
-        "commit": PINNED_COMMIT,
-        "driver": driver_fingerprint(),
-        "installedAt": chrono::Utc::now().to_rfc3339(),
-    });
-    std::fs::write(record_path(paths), record.to_string())
-        .map_err(|error| Failure::plain(format!("Couldn't finish the install: {error}")))
+    Ok(())
 }

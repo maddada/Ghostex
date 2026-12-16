@@ -55,7 +55,7 @@ fn read(paths: &crate::paths::GxserverPaths) -> Value {
     );
     json!({
         "enabled": feature::freefall_on(paths),
-        "supported": cfg!(target_os = "macos"),
+        "supported": feature::platform_supported(),
         "install": install::client_view(paths),
         "keys": keys_view,
         "brain": brain::client_view(),
@@ -113,7 +113,16 @@ fn start(paths: &crate::paths::GxserverPaths) -> Result<Value, DomainStateError>
     let input_mode = match text(brain::INPUT_MODE_SETTING) {
         Some("dry-run") => "dry-run",
         Some("drive") if allow_drive => "drive",
+        // Linux has no Background yet (it acts inside one app, and window-only capture is not in
+        // the fork's Linux build), so it shows what it would do instead.
+        _ if cfg!(target_os = "linux") => "dry-run",
         _ => "background",
+    };
+    // Keep to one app is Private mode, which the Linux build can't capture yet.
+    let target_app = if cfg!(target_os = "linux") {
+        None
+    } else {
+        text(brain::TARGET_APP_SETTING)
     };
     Ok(json!({
         "brainUrl": url,
@@ -123,7 +132,7 @@ fn start(paths: &crate::paths::GxserverPaths) -> Result<Value, DomainStateError>
         "inputMode": input_mode,
         "allowDrive": allow_drive,
         "startIn": if text(brain::START_IN_SETTING) == Some("ask") { "ask" } else { "live" },
-        "targetApp": text(brain::TARGET_APP_SETTING),
+        "targetApp": target_app,
     }))
 }
 

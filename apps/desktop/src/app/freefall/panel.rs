@@ -85,6 +85,7 @@ struct View {
     rows: Vec<FreefallRow>,
     partial: Option<FreefallRow>,
     missing_permissions: Vec<&'static str>,
+    confirm: Option<super::FreefallConfirm>,
 }
 
 pub(crate) struct FreefallPanel {
@@ -178,6 +179,7 @@ impl FreefallPanel {
             rows: state.rows.clone(),
             partial: state.partial.clone(),
             missing_permissions: state.missing_permissions.clone(),
+            confirm: state.confirm.clone(),
         })
     }
 
@@ -236,13 +238,16 @@ impl FreefallPanel {
                 None,
                 view.input_mode == "dry-run",
                 set_mode("dry-run"),
-            )
-            .menu_with_icon_check_callback(
+            );
+        // Linux has no Background yet (window-only capture isn't in the fork's Linux build).
+        if !cfg!(target_os = "linux") {
+            menu = menu.menu_with_icon_check_callback(
                 "Background",
                 None,
                 view.input_mode == "background",
                 set_mode("background"),
             );
+        }
         if view.allow_drive {
             menu = menu.menu_with_icon_check_callback(
                 "Drive",
@@ -459,7 +464,12 @@ impl FreefallPanel {
                     .into_any_element(),
                 Self::paragraph(
                     format!(
-                        "Ghostex downloads Freefall {version}, a version we checked, from GitHub and builds it in its own folder. It takes a few minutes and needs Apple's Command Line Tools and Python 3.11 or uv."
+                        "Ghostex downloads Freefall {version}, a version we checked, from GitHub and sets it up in its own folder. {}",
+                        if cfg!(target_os = "linux") {
+                            "It takes a few minutes and needs Python 3.11 or uv, and PipeWire."
+                        } else {
+                            "It takes a few minutes and needs Apple's Command Line Tools and Python 3.11 or uv."
+                        }
                     ),
                     colors.muted,
                 ),
@@ -564,11 +574,69 @@ impl FreefallPanel {
             .into_any_element()
     }
 
+    /// A step Freefall asks about first (Linux; a Mac asks in Freefall's own overlay).
+    fn confirm_card(&self, confirm: &super::FreefallConfirm, colors: &Colors) -> AnyElement {
+        let answer = |approved: bool| {
+            Self::on_app(self.app.clone(), move |app, cx| {
+                app.answer_freefall_confirm(approved, cx)
+            })
+        };
+        v_flex()
+            .id("freefall-confirm")
+            .role(gpui::Role::Group)
+            .aria_label(SharedString::new_static("Freefall asks first"))
+            .p(px(10.0))
+            .gap(px(8.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.raised)
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.text)
+                    .child("Freefall asks first"),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .line_height(px(16.0))
+                    .font_family(crate::app::window::native_modal_kit::MODAL_MONO_FONT)
+                    .text_color(colors.muted)
+                    .child(confirm.summary.clone()),
+            )
+            .child(
+                h_flex()
+                    .gap(px(8.0))
+                    .justify_end()
+                    .child(Self::button(
+                        "freefall-confirm-deny",
+                        "Don't allow",
+                        false,
+                        colors,
+                        answer(false),
+                    ))
+                    .child(Self::button(
+                        "freefall-confirm-allow",
+                        "Allow",
+                        true,
+                        colors,
+                        answer(true),
+                    )),
+            )
+            .into_any_element()
+    }
+
     fn footer(&self, view: &View, colors: &Colors) -> Option<AnyElement> {
         if view.phase != FreefallPhase::On {
             return None;
         }
         let app = self.app.clone();
+        let confirm = view
+            .confirm
+            .as_ref()
+            .map(|confirm| self.confirm_card(confirm, colors));
         let stop = Self::button(
             "freefall-stop",
             "Stop",
@@ -582,7 +650,8 @@ impl FreefallPanel {
             .pt(px(8.0))
             .gap(px(8.0))
             .border_t_1()
-            .border_color(colors.border);
+            .border_color(colors.border)
+            .children(confirm);
         if view.live {
             let muted = view.muted;
             let mute_label: &'static str = if muted { "Unmute" } else { "Mute" };
