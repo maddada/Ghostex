@@ -103,13 +103,13 @@ pub(crate) fn masked_string(text: impl Into<String>) -> String {
     }
 }
 
-/// Agent-written Markdown drawn outside the chat document (an Automate run's summary, a Bots feed
-/// run's output): masked with the chat's own rule (command link addresses and fence `run` values
+/// Agent-written Markdown drawn outside the chat document (a Bots feed run's output): masked with the chat's own rule (command link addresses and fence `run` values
 /// stay real, gx-chat-core `transcript::screen_mask::mask_chat_text`) while Broadcast mode is on,
 /// with the real text beside it when the mask changed anything, for [`real_href`].
 ///
-/// CDXC:ScreenshotMode 2026-12-19 WHY: these views drew run output raw (twelfth review); masking
-/// them with the label rule instead would also mask a link's address with no way back to it.
+/// CDXC:ScreenshotMode 2026-12-19 WHY: the feed drew run output raw (twelfth review); masking it
+/// with the label rule instead would also mask a link's address with no way back to it. Automate's
+/// run summaries are plain text with no links, so they use [`masked_string`] (`body_card`).
 pub(crate) fn masked_markdown(text: &str) -> (String, Option<String>) {
     if !screenshot_mode_on() {
         return (text.to_string(), None);

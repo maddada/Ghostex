@@ -732,7 +732,12 @@ impl NativeBotFeedView {
                     .cursor_pointer()
                     .hover(|this| this.bg(p.hover))
                     .on_click(cx.listener(|this, _, window, cx| this.show_bot_menu(window, cx)))
-                    .child(div().max_w(px(110.0)).truncate().child(label))
+                    .child(
+                        div()
+                            .max_w(px(110.0))
+                            .truncate()
+                            .child(crate::app::screenshot_mode::masked_string(label)),
+                    )
                     .child(icon(TITLEBAR_ICON_CHEVRON_DOWN, 12.0, p.muted)),
             )
             .into_any_element()
