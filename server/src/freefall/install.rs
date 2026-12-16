@@ -315,14 +315,13 @@ impl Failure {
 }
 
 /// The folders the install's tools are looked up in. A gxserver started by launchd has almost no
-/// PATH, and Homebrew, uv and the Command Line Tools live in these folders. On Windows gxserver
-/// keeps the user's PATH; uv's own installer, mise and winget put their programs in the rest.
+/// PATH, and Homebrew, uv and the Command Line Tools live in these folders. On Windows it is the
+/// PATH a program started now gets (so git or uv installed with winget while gxserver runs is
+/// found on Retry); uv's own installer, mise and winget put their programs in the rest.
 fn tool_dirs(paths: &GxserverPaths) -> Vec<PathBuf> {
     let home = &paths.home_dir;
     if cfg!(windows) {
-        let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-            .map(|path| std::env::split_paths(&path).collect())
-            .unwrap_or_default();
+        let mut dirs = crate::platform::live_path::directories();
         dirs.push(home.join(".local").join("bin"));
         dirs.push(home.join(".cargo").join("bin"));
         if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
