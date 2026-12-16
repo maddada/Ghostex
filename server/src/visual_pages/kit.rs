@@ -395,6 +395,7 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-pick:focus-visible{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 35%,transparent)}
 .gx-pick:disabled{cursor:default}
 .gx-pick:disabled:not([aria-pressed=true]){opacity:.5}
+.gx-has-pick.gx-eyebrow-pick{display:flex;width:auto;overflow-wrap:normal}
 .gx-option-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-weight:600}
 [data-question][data-choice]:not(h1,h2,h3,h4,h5,h6){box-sizing:content-box;padding:15px;border:1px solid var(--gx-card-border);border-radius:16px;transition:border-color .18s,box-shadow .18s}
 :where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){position:relative;background:var(--gx-card);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
@@ -973,10 +974,19 @@ function bindCardPick(node,pick,choose){
     choose();
   });
 }
+/* CDXC:LivePages 2026-12-17 DECISION:
+   User: "please move the "pick" button to be aligned vertically on the right to the eyebrow for each of the cards (not below the eyebrow text". A short plain line right before the card's heading (its eyebrow, such as "1 · High") carries the Pick button at its right end; a card without one keeps the button on its heading's row. */
+function cardEyebrow(h){
+  var e=h.previousElementSibling;
+  if(!e||e.matches("h1,h2,h3,h4,h5,h6,.gx-ribbon,img,picture,svg,video,figure,pre,table,ul,ol,details,.gx-frame")||e.querySelector("a,button,input,img,svg,video,br,.gx-pick"))return null;
+  var t=e.textContent.replace(/\s+/g," ").trim();
+  return t&&t.length<=80&&e.closest(CARD_SEL)===h.closest(CARD_SEL)?e:null;
+}
 /* The Pick button of one variant: at the right end of its heading's row (or a small head the kit adds when the variant has no heading), it clicks that choice, and shows it picked, here and in the question. `node` carries the picked ring. */
 function attachPick(node,heading,c,q){
   var pick=el("button","gx-pick");pick.type="button";
-  if(heading){heading.classList.add("gx-has-pick");heading.append(pick);}
+  var row=heading&&cardEyebrow(heading)||heading;
+  if(row){row.classList.add("gx-has-pick");if(row!==heading)row.classList.add("gx-eyebrow-pick");row.append(pick);}
   else{var head=el("div","gx-option-head");head.append(el("span","gx-option-label",c.label),pick);node.insertBefore(head,node.firstChild);}
   function choose(){if(!node.closest('[disabled],[aria-disabled="true"]'))c.button.click();}
   pick.addEventListener("click",choose);
