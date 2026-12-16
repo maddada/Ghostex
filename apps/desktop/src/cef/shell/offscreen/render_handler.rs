@@ -50,6 +50,24 @@ pub struct OffscreenView {
     ime: Mutex<OffscreenImeState>,
     drag: Mutex<Option<OffscreenDrag>>,
     rate: PageFrameRate,
+    display: Mutex<Option<HostDisplay>>,
+}
+
+/// The window and the monitor it is on, in screen DIPs, for `screen_info` and `root_screen_rect`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HostDisplay {
+    pub window: (i32, i32, i32, i32),
+    pub screen: (i32, i32, i32, i32),
+    pub work_area: (i32, i32, i32, i32),
+}
+
+fn cef_rect((x, y, width, height): (i32, i32, i32, i32)) -> Rect {
+    Rect {
+        x,
+        y,
+        width: width.max(1),
+        height: height.max(1),
+    }
 }
 
 impl OffscreenView {
@@ -67,7 +85,29 @@ impl OffscreenView {
             ime: Mutex::default(),
             drag: Mutex::new(None),
             rate: PageFrameRate::default(),
+            display: Mutex::new(None),
         })
+    }
+
+    /// Records the window and monitor the page is shown on; returns whether they changed (the
+    /// caller then tells Chromium: `notify_screen_info_changed`).
+    pub fn set_display(&self, display: HostDisplay) -> bool {
+        let mut current = self
+            .display
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if *current == Some(display) {
+            return false;
+        }
+        *current = Some(display);
+        true
+    }
+
+    fn display(&self) -> Option<HostDisplay> {
+        *self
+            .display
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     fn geometry(&self) -> ViewGeometry {
@@ -228,8 +268,28 @@ wrap_render_handler! {
             screen_info.device_scale_factor = geometry.scale;
             screen_info.depth = 24;
             screen_info.depth_per_component = 8;
-            screen_info.rect = rect.clone();
-            screen_info.available_rect = rect;
+            /*
+            CDXC:Browser 2026-12-17 WHY:
+            Pages must see the real monitor in `window.screen`, not the page's own size: with screen.width equal to innerWidth, Cloudflare's human check (Turnstile) fails with error 600010. Brought over from OpenCode Rune fe73fc6dd. Until the element has reported its window, the page's own size stands in.
+            */
+            match self.view.display() {
+                Some(display) => {
+                    screen_info.rect = cef_rect(display.screen);
+                    screen_info.available_rect = cef_rect(display.work_area);
+                }
+                None => {
+                    screen_info.rect = rect.clone();
+                    screen_info.available_rect = rect;
+                }
+            }
+            1
+        }
+
+        fn root_screen_rect(&self, _browser: Option<&mut cef::Browser>, rect: Option<&mut Rect>) -> c_int {
+            let (Some(rect), Some(display)) = (rect, self.view.display()) else {
+                return 0;
+            };
+            *rect = cef_rect(display.window);
             1
         }
 
