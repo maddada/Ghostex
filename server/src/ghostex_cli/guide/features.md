@@ -8720,11 +8720,14 @@ agents, a connection from either side is enough.
   even when ordinary web links are set to open in your external browser.
   A remote project's Browser tab sends only that computer's own addresses
   (localhost, its own name) and private network addresses through it; public
-  sites open from this computer, as in any other Browser tab. A chip in the
-  Browser toolbar says which: the remote computer's name with a green globe
-  while the page goes through it, or "From this Mac" ("From this computer" on Windows and
-  Linux) while it opens from here. Point at the chip to see which addresses go
-  through the remote computer.
+  sites open from this computer, as in any other Browser tab. The computer logo
+  at the left of the address bar says which: the remote computer's logo while
+  the page goes through it, this computer's logo while it opens from here (so
+  github.com in a remote project's tab shows this computer); point at it for
+  the computer's name. Sign-ins in a remote project's Browser are saved on this
+  computer, one set per remote computer and Browser profile, so they last
+  through restarts and dropped connections; sign in once in each computer's
+  projects.
   When a machine cannot connect, its tab's cloud turns red and its list says
   why in one line (hover it for the rest), with Reconnect and Details buttons.
   Details opens the machine in Settings > Devices, where its tile shows a short

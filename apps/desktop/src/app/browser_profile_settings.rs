@@ -158,6 +158,7 @@ impl GhostexGpuiApp {
             self.select_custom_link_profile(CUSTOM_LINK_OWN_PROFILE, cx);
         }
         cef::clear_memory_browser_profile(&profile.cef_profile_string());
+        cef::clear_remote_browser_profile_jars(profile.0);
         self.dispatch_gpui_workspace_action_toast(
             "success",
             "Profile deleted",

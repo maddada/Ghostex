@@ -654,12 +654,7 @@ impl GhostexGpuiApp {
             use sha2::{Digest, Sha256};
             let tunnel = self.ensure_remote_browser_tunnel(machine_id, false, cx)?;
             let identity = hex::encode(Sha256::digest(machine_id.as_bytes()));
-            let profile = format!(
-                "remote-{}-{}-{}",
-                tunnel.port,
-                &identity[..16],
-                profile_id.0
-            );
+            let profile = cef::remote_browser_profile(&identity[..16], profile_id.0);
             if !self.prepare_remote_browser_context(machine_id, &profile, tunnel.port, cx) {
                 return None;
             }

@@ -97,9 +97,14 @@ pub(crate) fn start_remote_browser_tunnel(
     config: &GpuiRemoteMachineConfig,
     target: &GpuiRemoteGxserverRequestTarget,
     route: RemoteBrowserRoute,
+    previous_port: Option<u16>,
 ) -> Result<RemoteBrowserTunnel, String> {
-    // The proxy's own port, held open until the proxy listens on it.
-    let reservation = TcpListener::bind(("127.0.0.1", 0))
+    // The proxy's own port, held open until the proxy listens on it. A reconnect asks for the
+    // port the computer's last tunnel had, so the saved Browser profile's proxy still points at
+    // it (CDXC:Browser 2026-12-16 in cef/shell/remote_browser.rs re-points it when it is taken).
+    let reservation = previous_port
+        .and_then(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+        .map_or_else(|| TcpListener::bind(("127.0.0.1", 0)), Ok)
         .map_err(|_| "Could not reserve a browser tunnel port.")?;
     let port = reservation
         .local_addr()
@@ -292,6 +297,7 @@ pub(crate) fn start_remote_browser_tunnel(
     _: &GpuiRemoteMachineConfig,
     _: &GpuiRemoteGxserverRequestTarget,
     _: RemoteBrowserRoute,
+    _: Option<u16>,
 ) -> Result<RemoteBrowserTunnel, String> {
     Err("Remote SSH browsing is not available on this desktop platform yet.".into())
 }

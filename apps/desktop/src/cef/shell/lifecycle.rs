@@ -88,6 +88,7 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 
     let root_cache_path = cef_root_cache_path()?;
     drain_pending_workspace_profile_clears(&root_cache_path);
+    super::remote_browser::drain_pending_remote_profile_clears(&root_cache_path);
     /*
     CDXC:Telemetry 2026-06-23-13:18:
     The built-in Default Browser profile and first-party app UI use the app-owned persistent global CEF store, while generated Browser profiles remain memory-backed. Keep CEF file logging disabled and Chromium runtime data out of support-bundle logs.
@@ -171,6 +172,7 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
                     }
                 });
                 flush_workspace_cookies();
+                super::remote_browser::flush_remote_browser_cookies();
                 async {}
             })
             .detach();
