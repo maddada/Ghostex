@@ -246,6 +246,24 @@ impl SshFormInputs {
     }
 }
 
+/// Shows a plain text box's value as dots while Broadcast mode is on, and as text again once it
+/// is off; it still takes typing and pasting. For boxes that are never a password (a password box
+/// stays dots either way).
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: a text box draws its own value, which the screen mask
+/// can't reach, so a box holding a host, a code or an address hides it the way the SSH form's
+/// fields do (`sync_broadcast_mask`).
+pub(crate) fn mask_input_while_broadcasting(
+    input: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let on = crate::app::screenshot_mode::screenshot_mode_on();
+    if input.read(cx).presentation().is_masked() != on {
+        input.update(cx, |input, cx| input.set_masked(on, window, cx));
+    }
+}
+
 /// Puts the clipped `text` back into `input` when the field took less of it than was typed.
 pub(crate) fn put_back_clipped<V: 'static>(
     field: DraftField,

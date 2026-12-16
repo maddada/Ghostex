@@ -357,7 +357,7 @@ impl AccountsTab {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .child(account_text(&account.name(), hide))
+            .child(account_text(&account.shown_name(), hide))
             .into_any_element();
         let select_id = id.clone();
         div()
@@ -1020,7 +1020,7 @@ impl AccountsTab {
                                 .text_ellipsis()
                                 .text_size(px(13.0))
                                 .text_color(hsla(p.foreground))
-                                .child(account_text(&account.name(), hide)),
+                                .child(account_text(&account.shown_name(), hide)),
                         )
                         .child(
                             div()
@@ -1762,7 +1762,7 @@ impl AccountsTab {
             .map(|(state, tone)| status_tag(p, state, tone))
             .or_else(|| {
                 account
-                    .plan()
+                    .shown_plan()
                     .map(|plan| status_tag(p, plan, TagTone::Plain))
             });
         let provider_name = match provider.as_str() {
@@ -1807,7 +1807,7 @@ impl AccountsTab {
                                 .line_height(px(22.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(account_text(&account.name(), hide)),
+                                .child(account_text(&account.shown_name(), hide)),
                         )
                         .child(
                             div()

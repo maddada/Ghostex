@@ -144,7 +144,7 @@ impl AccountsTab {
                     title = format!(
                         "Use one {}reset for {}?",
                         scope.map(|scope| format!("{scope} ")).unwrap_or_default(),
-                        account_text(&account.name(), self.hide_emails(cx))
+                        account_text(&account.shown_name(), self.hide_emails(cx))
                     );
                     let cancel = id.clone();
                     buttons = buttons.child(settings_sized_button(

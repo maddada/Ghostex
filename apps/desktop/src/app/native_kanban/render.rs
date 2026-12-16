@@ -61,9 +61,12 @@ impl GhostexGpuiApp {
             crate::app::helpers::CHROME_LIGHT_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed),
             super::filters::KanbanCardStatusColors::current(),
         );
-        let name_changed = self.native_kanban.display_name != project.display_name;
+        // The name as the window's title shows it, so Broadcast mode turning on or off sets the
+        // title again (window.rs `native_kanban_window_title`).
+        let shown_name = crate::app::screenshot_mode::masked_string(project.display_name.clone());
+        let name_changed = self.native_kanban.display_name != shown_name;
         if name_changed {
-            self.native_kanban.display_name = project.display_name.clone();
+            self.native_kanban.display_name = shown_name;
             self.native_kanban_sync_window_title(cx);
         }
         let appearance_changed = self.native_kanban.appearance_signature != Some(signature);

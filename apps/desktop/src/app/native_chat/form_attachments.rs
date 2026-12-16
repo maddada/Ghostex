@@ -146,11 +146,15 @@ impl NativeChatView {
         let p = ChatAppearance::current(&self.snapshot);
         for entry in self.inputs_mut(modal).values_mut() {
             let text = entry.input.read(cx).value().to_string();
-            if entry.reference_draft.as_deref() == Some(text.as_str()) {
+            let mask = composer_references::mask_key();
+            if entry.reference_draft.as_deref() == Some(text.as_str())
+                && entry.reference_mask == mask
+            {
                 continue;
             }
             entry.references = composer_references::parse_draft(&text);
             entry.reference_draft = Some(text);
+            entry.reference_mask = mask;
             let replacements = composer_references::replacements(&entry.references, &p, 13.5);
             entry.input.update(cx, |input, cx| {
                 input.set_inline_replacements(replacements, cx)

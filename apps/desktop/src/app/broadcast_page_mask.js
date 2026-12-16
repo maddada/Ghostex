@@ -1,7 +1,8 @@
 // Broadcast mode's mask inside a Browser tab the user allowed (app/broadcast_page_mask.rs puts
 // it in the page). Display only: text nodes show bullets in place of what is masked and get their
-// own text back when Broadcast mode turns off; a text box whose value looks private is drawn as
-// dots by CSS, and its value is never changed, so forms send what was typed.
+// own text back when Broadcast mode turns off; a text box or a rich editor (`contenteditable`:
+// mail, chat and document editors) whose text looks private is drawn as dots by CSS, and its text
+// is never changed, so what was typed is what gets sent or saved.
 //
 // The rules are a small subset of the screen detector (packages/gx-chat-core/src/screen_mask/):
 // emails, IPv4 addresses (loopback stays), known key prefixes, JWTs, secret link parameters, and
@@ -30,7 +31,7 @@
       { re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END|$)/g, keep: 0 },
       { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g, keep: 3 },
       { re: new RegExp('(?:^|(?<=[^A-Za-z0-9_]))(?:' + keyPrefixes + ')[A-Za-z0-9_-]{16,}', 'g'), prefix: true },
-      { re: /\bAKIA[A-Z0-9]{16}\b/g, keep: 4 },
+      { re: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, keep: 4 },
       { re: /([?&#](?:token|access_token|id_token|refresh_token|key|api_key|apikey|code|sig|signature|secret|password|pass|auth|sk)=)[^&#\s"'<>]+/gi, group: 1 },
       { re: /\b(?:Bearer|Basic|token) +[A-Za-z0-9._~+\/=-]{12,}/g, keepWord: true },
       { re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, keep: 0, email: true },
@@ -76,9 +77,31 @@
     return out;
   }
 
+  // The outermost editable element around `node`, or null when it is not in an editor.
+  function editorOf(node) {
+    var element = node.nodeType === 1 ? node : node.parentElement;
+    if (!element || !element.isContentEditable) return null;
+    while (element.parentElement && element.parentElement.isContentEditable) element = element.parentElement;
+    return element;
+  }
+
+  function maskEditor(editor) {
+    var hide = mask(editor.textContent || '') !== (editor.textContent || '');
+    if (hide && !dotted.has(editor)) {
+      dotted.add(editor);
+      editor.style.setProperty('-webkit-text-security', 'disc', 'important');
+    } else if (!hide && dotted.has(editor)) {
+      dotted.delete(editor);
+      editor.style.removeProperty('-webkit-text-security');
+    }
+  }
+
   function maskNode(node) {
     if (node.nodeType !== 3 || !node.nodeValue || !node.parentNode) return;
     if (SKIP[node.parentNode.nodeName]) return;
+    // An editor's text is what the page sends or saves: never rewritten, drawn as dots instead.
+    var editor = editorOf(node);
+    if (editor) { maskEditor(editor); return; }
     var held = originals.get(node);
     var source = held && node.nodeValue === held.masked ? held.text : node.nodeValue;
     var masked = mask(source);
@@ -131,7 +154,10 @@
       record.addedNodes && record.addedNodes.forEach(walk);
     });
   });
-  var onInput = function (event) { maskField(event.target); };
+  var onInput = function (event) {
+    var editor = event.target && editorOf(event.target);
+    if (editor) maskEditor(editor); else maskField(event.target);
+  };
 
   function start() {
     walk(document.documentElement);

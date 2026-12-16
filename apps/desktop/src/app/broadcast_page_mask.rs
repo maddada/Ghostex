@@ -20,6 +20,8 @@ const STOP: &str = "window.__gxBroadcastMask&&window.__gxBroadcastMask.stop();";
 thread_local! {
     /// The Browser tabs whose page runs the mask now.
     static MASKED_TABS: RefCell<HashSet<BrowserTabId>> = RefCell::new(HashSet::new());
+    /// The private values' generation the masked pages were last given.
+    static MASKED_VALUES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// The values the script masks besides its own rules: every private value Ghostex registered
@@ -106,6 +108,25 @@ impl GhostexGpuiApp {
                 }
             }
         });
+    }
+
+    /// The private values changed while pages are masked: each masked page gets the new list
+    /// (the script's `update`), so a value registered after the page was masked is caught too.
+    pub(crate) fn refresh_browser_page_mask_values(&mut self, cx: &mut gpui::Context<Self>) {
+        let generation = ghostex_gx_chat_core::screen_mask::known_values_generation();
+        if MASKED_VALUES.with(|seen| seen.replace(generation)) == generation {
+            return;
+        }
+        let masked: HashSet<BrowserTabId> = MASKED_TABS.with(|masked| masked.borrow().clone());
+        if masked.is_empty() {
+            return;
+        }
+        let script = mask_script();
+        for (tab_id, surface, _) in self.broadcast_browser_pages() {
+            if masked.contains(&tab_id) {
+                surface.update(cx, |surface, _| surface.execute_app_owned_script(&script));
+            }
+        }
     }
 
     /// A Browser page finished loading or changed address: while Broadcast mode is on its new

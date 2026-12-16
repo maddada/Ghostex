@@ -145,9 +145,12 @@ fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) 
 /// M3): Allow / Don't allow and Read chats from outside Ghostex must reach every computer on this
 /// version, also one without the desktop app running, since gxserver itself is what reads the
 /// sign-ins and the outside chats there. Other synced settings still wait for the app.
-pub(super) const GXSERVER_APPLIES: [&str; 2] = [
+/// Broadcast mode and its marker too (CDXC:ScreenshotMode 2026-12-16 in held_settings.rs).
+pub(super) const GXSERVER_APPLIES: [&str; 4] = [
     crate::agent_data_access::SIGN_INS_SETTING,
     crate::agent_data_access::OUTSIDE_CHATS_SETTING,
+    crate::session_chat_notice::BROADCAST_MODE_SETTING,
+    crate::session_chat_notice::BROADCAST_MODE_AUTO_SETTING,
 ];
 
 fn lock() -> MutexGuard<'static, ()> {

@@ -164,7 +164,7 @@ pub struct AccountsState {
 impl AccountsState {
     /// The same accounts with nothing that names one: each is "Account <n>" in list order, with
     /// no email and no mark. Ids and slots stay, so switching still works. Screenshot mode's
-    /// (CDXC:ScreenshotMode 2026-11-20 in apps/desktop/src/app/screenshot_mode.rs).
+    /// (CDXC:ScreenshotMode 2026-12-16 in apps/desktop/src/app/screenshot_mode.rs).
     pub fn unnamed(mut self) -> Self {
         for (index, account) in self
             .accounts

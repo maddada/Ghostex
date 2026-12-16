@@ -60,6 +60,22 @@ pub(super) fn mask_key() -> Option<u64> {
         .then(ghostex_gx_chat_core::screen_mask::known_values_generation)
 }
 
+/// Tells the chat host when Broadcast mode or its private values changed since a chat view last
+/// looked, so every open chat masks (or shows again) at once rather than on the host's next
+/// two-second settings pass. Cheap: one settings read and a compare per chat view paint.
+pub(super) fn nudge_chats_on_mask_change() {
+    static LAST: std::sync::Mutex<Option<Option<u64>>> = std::sync::Mutex::new(None);
+    let now = mask_key();
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *last != Some(now) {
+        let first = last.is_none();
+        *last = Some(now);
+        if !first {
+            crate::app::gx_chat::nudge_settings();
+        }
+    }
+}
+
 /// Parse the draft's references directly from the shared core parser without a JSON round-trip,
 /// with Broadcast mode's masks over what must not show (`broadcast_masks`).
 pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {

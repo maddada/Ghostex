@@ -590,6 +590,8 @@ impl WorkspacesTab {
         let mut description = "Your team's own Convex project keeps tickets, Slack threads and commands in sync for the whole team. Copy invite link makes a one-time link for one teammate.".to_string();
         if let Some(error) = connection.get("teamError").and_then(Value::as_str) {
             status = "The team did not answer".to_string();
+            // The error can name the team's Convex host: masked in Broadcast mode.
+            let error = crate::app::screenshot_mode::masked_string(error);
             description =
                 format!("Connected, but the team's Convex project did not answer: {error}");
         }
@@ -657,7 +659,12 @@ impl WorkspacesTab {
         let (readout, status) = match (token, secret, slack_team) {
             (Some(true), Some(true), Some(team)) => (
                 "Connected".to_string(),
-                format!("Connected to Slack team {team}."),
+                // The Slack team's id names the workspace: left out in Broadcast mode.
+                if crate::app::screenshot_mode::screenshot_mode_on() {
+                    "Connected to your Slack team.".to_string()
+                } else {
+                    format!("Connected to Slack team {team}.")
+                },
             ),
             (Some(true), Some(true), None) => (
                 "Waiting for Slack".to_string(),

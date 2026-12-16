@@ -81,7 +81,8 @@ fn chunk_spans(start: usize, chunk: &str, spans: &mut Vec<MaskSpan>) {
         url_spans(start, chunk, spans);
         return;
     }
-    if let Some(at) = chunk.find('@') {
+    // Every `@`: `@bot:alice@example.com` holds its address after the first one.
+    for (at, _) in chunk.match_indices('@') {
         address_spans(start, chunk, at, spans);
     }
     ip_spans(start, chunk, spans);
@@ -99,20 +100,38 @@ fn url_spans(start: usize, url: &str, spans: &mut Vec<MaskSpan>) {
         .unwrap_or(url.len());
     let authority = &url[after_scheme..authority_end];
     let host_start = match authority.rfind('@') {
+        // `user:password@`: both are a sign-in.
         Some(at) => {
-            if let Some(colon) = authority[..at].find(':') {
-                let from = after_scheme + colon + 1;
-                spans.push(MaskSpan::new(
-                    start + from,
-                    start + after_scheme + at,
-                    0,
-                    MaskKind::Value,
-                ));
-            }
+            spans.push(MaskSpan::new(
+                start + after_scheme,
+                start + after_scheme + at,
+                0,
+                MaskKind::Value,
+            ));
             after_scheme + at + 1
         }
         None => after_scheme,
     };
+    // An email, a JWT or a key with a known prefix in the path (`/users/alice@example.com`). Other
+    // ids in a path stay, so the link still reads as the link it is.
+    let path = &url[authority_end..];
+    for (at, _) in path.match_indices('@') {
+        address_spans(start + authority_end, path, at, spans);
+    }
+    jwt_spans(start + authority_end, path, spans);
+    let mut piece_start = 0;
+    for piece in path.split(['/', '?', '&', '=', '#', ';']) {
+        if let Some(keep) = known_prefix_len(piece) {
+            let end = piece_start + keep + secret_like::body_run(&piece[keep..], true).len();
+            spans.push(MaskSpan::new(
+                start + authority_end + piece_start,
+                start + authority_end + end,
+                keep,
+                MaskKind::Key,
+            ));
+        }
+        piece_start += piece.len() + 1;
+    }
     ip_spans(start + host_start, &url[host_start..authority_end], spans);
     let Some(query) = url.find(['?', '#']) else {
         return;
@@ -498,7 +517,8 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
         while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
             cursor += 1;
         }
-        let flag = name_start >= 2 && &text[name_start - 2..name_start] == "--";
+        // Compared as bytes: a multi-byte character (`│`, `—`) can end right before the name.
+        let flag = name_start >= 2 && &bytes[name_start - 2..name_start] == b"--";
         match bytes.get(cursor) {
             Some(b'=') if bytes.get(cursor + 1) != Some(&b'=') => cursor += 1,
             Some(b':') if bytes.get(cursor + 1) != Some(&b':') => cursor += 1,

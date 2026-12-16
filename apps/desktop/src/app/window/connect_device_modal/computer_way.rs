@@ -956,6 +956,12 @@ impl GpuiConnectDeviceWindow {
     /// tabs, so a code pasted on one stays when the tab changes).
     fn paste_row(&mut self, ready: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
+        // The other computer's pasted code is a pairing secret: dots while broadcasting.
+        super::super::settings_modal::tabs::remote::mask_input_while_broadcasting(
+            &self.computer_inputs.code,
+            window,
+            cx,
+        );
         v_flex()
             .w_full()
             .gap(px(6.0))

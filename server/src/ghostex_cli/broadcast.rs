@@ -1,11 +1,10 @@
 //! `ghostex broadcast [on|off|status]`: Broadcast mode from the command line, for the user and for
 //! agents that check before printing something private.
 //!
-//! CDXC:ScreenshotMode 2026-12-16 DECISION: OrcDev: agents may turn Broadcast mode on and off, as
-//! they could Screenshot mode ("As today", keeps CDXC:Security 2026-11-10). `on` and `off` save
-//! `screenshotMode` through the running desktop app like `ghostex settings set` (so they count as
-//! a change by hand and clear the auto-on marker there), and `status` reads the settings file.
-//! SEE-ALSO: apps/desktop/src/app/screenshot_mode.rs.
+//! CDXC:ScreenshotMode 2026-12-16 SEE-ALSO: agents may run it both ways (the DECISION is on
+//! `AGENT_ALLOWED_ON_DENIED_TABS` in packages/settings-catalog/src/help/mod.rs). `on` and `off`
+//! save `screenshotMode` the way `ghostex settings set` does (gxserver's write clears the auto-on
+//! marker, server/src/server/zmx_http.rs), and `status` reads the settings file.
 
 use serde_json::{json, Value};
 

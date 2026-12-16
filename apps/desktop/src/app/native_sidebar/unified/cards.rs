@@ -650,7 +650,7 @@ impl GhostexGpuiApp {
                                         == Some(true),
                                 |title| title.font_weight(gpui::FontWeight::SEMIBOLD),
                             )
-                            .child(session.title().to_owned()),
+                            .child(crate::app::screenshot_mode::masked_string(session.title())),
                     )
                     // What the card holds: its crew count (CDXC:Coordinators 2026-11-11 in
                     // native_sidebar/threads.rs).

@@ -20,6 +20,8 @@ pub(super) struct AsyncAnswerEcho {
     seen: String,
     pub(super) references: Vec<super::composer_references::ComposerReference>,
     pub(super) reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) reference_mask: Option<u64>,
     pub(super) pending: usize,
     pub(super) error: Option<String>,
     pub(super) hovered_image: Option<String>,

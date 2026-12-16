@@ -151,7 +151,10 @@ impl GhostexGpuiApp {
         if !self.is_side_panel_instance() {
             return div().into_any_element();
         }
-        let title = format!("{}: side panel", self.project_name);
+        let title = format!(
+            "{}: side panel",
+            crate::app::screenshot_mode::masked_string(self.project_name.clone())
+        );
         window.set_window_title(&title);
         let mode = self.open_view_mode();
         let strip_mode = mode.unwrap_or(TitlebarMode::Agents);

@@ -336,6 +336,8 @@ struct ReplyPopover {
     /// The field's pills (its pictures, Boosts, sessions, skills), parsed from the text.
     references: Vec<super::composer_references::ComposerReference>,
     reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    reference_mask: Option<u64>,
     /// Active `*` / `+` / `/` / `$` mention menu, or `None` when no trigger matches or dismissed.
     mention_menu: Option<ReplyMentionMenu>,
     /// Last `(text, utf16_caret)` queried against `replyMentions`.
@@ -1362,6 +1364,7 @@ impl ReplyPopover {
             picking: false,
             references: Vec::new(),
             reference_draft: None,
+            reference_mask: None,
             mention_menu: None,
             last_mention_query: None,
             mentions_dirty: false,
@@ -1922,11 +1925,13 @@ impl ReplyPopover {
     /// The field's picture pills, drawn as the chat box draws them.
     fn sync_references(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
-        if self.reference_draft.as_deref() == Some(text.as_str()) {
+        let mask = super::composer_references::mask_key();
+        if self.reference_draft.as_deref() == Some(text.as_str()) && self.reference_mask == mask {
             return;
         }
         self.references = super::composer_references::parse_draft(&text);
         self.reference_draft = Some(text);
+        self.reference_mask = mask;
         let replacements =
             super::composer_references::replacements(&self.references, &self.appearance, 13.0);
         self.input.update(cx, |input, cx| {

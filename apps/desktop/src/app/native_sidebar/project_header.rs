@@ -180,7 +180,10 @@ impl GhostexGpuiApp {
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(home_title.clone().unwrap_or_else(|| group.title.clone())),
+                        // Masked in Broadcast mode like session titles (sessions.rs).
+                        .child(crate::app::screenshot_mode::masked_string(
+                            home_title.clone().unwrap_or_else(|| group.title.clone()),
+                        )),
                 )
                 // CDXC:RemoteMachines 2026-11-21 DECISION:
                 // User, of Main Hub's header: "why dont i see the machine icons here so i can click to toggle each machine pls". Main Hub's header draws the same per-computer icons as a project's (the homes are one merged entry since Q1993, so gx-core fills its chips and hides a computer's chats there, its Chief of Staff included), with the same rules: shown while another computer is in the list, clickable only when more than one computer has a Main Hub. Main Hub's title keeps no tooltip of its own; its card opens on hover.

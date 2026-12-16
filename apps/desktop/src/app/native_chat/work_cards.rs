@@ -2953,6 +2953,7 @@ impl NativeChatView {
                 .font_family(super::fonts::CHAT_MONO)
                 .text_size(px(PROSE_SIZE * 0.88 * s))
                 .text_color(p.card_muted)
+                // Broadcast mode: `render_inline` masks the path the core keeps real for opening it.
                 .child(super::approval_text::render_inline(
                     &row["pathDisplay"],
                     &path,
@@ -2984,8 +2985,10 @@ impl NativeChatView {
                     display, &command, full, p,
                 ))
             } else {
+                // Broadcast mode: the core keeps `command` real for Copy and Run, so it is masked
+                // where it is drawn (gx-chat-core transcript/screen_mask.rs `kept_key`).
                 let shown = if more == 0 || full {
-                    command.clone()
+                    crate::app::screenshot_mode::masked_string(command.clone())
                 } else {
                     text(row, "commandPreview")
                 };
@@ -3261,7 +3264,7 @@ impl NativeChatView {
                             .font_family(super::fonts::CHAT_MONO)
                             .text_size(px(PROSE_SIZE * 0.9 * s))
                             .text_color(p.strengthened(p.prose))
-                            .child(display_cmd),
+                            .child(crate::app::screenshot_mode::masked_string(display_cmd)),
                     )
                     .child(
                         div()
@@ -3623,7 +3626,7 @@ impl NativeChatView {
                                 .font_family(super::fonts::CHAT_MONO)
                                 .text_size(px(PROSE_SIZE * 0.9 * s))
                                 .text_color(p.strengthened(p.prose))
-                                .child(copied.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(copied.clone())),
                         )
                         .tooltip(|window, cx| {
                             gpui_component::tooltip::Tooltip::new("Copy command").build(window, cx)

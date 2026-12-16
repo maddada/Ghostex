@@ -87,9 +87,9 @@ pub(crate) fn short_path(path: &str) -> String {
 
 /// `element` with the full value in a hover tooltip.
 ///
-/// CDXC:ScreenshotMode 2026-12-16 DECISION: OrcDev, "Seeing a hidden value: Turn Broadcast mode
-/// off. No hover or click reveal." So in Broadcast mode the tooltip shows the value masked (paths
-/// lose the home folder, hosts and keys show dots), never the value a masked row hides.
+/// CDXC:ScreenshotMode 2026-12-16 WHY: no hover reveal (the "Seeing a hidden value" DECISION in
+/// app/screenshot_mode.rs), so in Broadcast mode the tooltip shows the value masked (paths lose
+/// the home folder, hosts and keys show dots), never the value a masked row hides.
 pub(crate) fn full_value_tooltip<E: StatefulInteractiveElement>(
     element: E,
     full: impl Into<SharedString>,

@@ -696,7 +696,7 @@ impl AccountsTab {
             Some(status_tag(p, "Needs sign-in", TagTone::Warning))
         } else {
             account
-                .plan()
+                .shown_plan()
                 .map(|plan| status_tag(p, plan, TagTone::Plain))
         };
         let email = account.email();
@@ -742,7 +742,7 @@ impl AccountsTab {
                                 .line_height(px(22.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(account_text(&account.name(), hide)),
+                                .child(account_text(&account.shown_name(), hide)),
                         )
                         .child(
                             div()

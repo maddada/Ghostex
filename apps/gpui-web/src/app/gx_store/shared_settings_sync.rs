@@ -189,6 +189,12 @@ impl GhostexGpuiApp {
             };
             let _ = app.update(cx, |app, cx| {
                 let previous = crate::shared_settings::shared_sidebar_settings_snapshot();
+                // The saved computers' SSH hosts, users and Easy Connect addresses, which Broadcast
+                // mode masks, as the desktop registers them (app/broadcast_known_values.rs).
+                crate::app::broadcast_known_values::contribute(
+                    "savedComputers",
+                    crate::app::broadcast_known_values::saved_computers(&settings),
+                );
                 if crate::shared_settings::install_saved(read, settings) {
                     app.web_shared_settings_changed(&previous, cx);
                 }

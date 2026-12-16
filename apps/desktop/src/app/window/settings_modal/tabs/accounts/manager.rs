@@ -159,7 +159,7 @@ impl AccountsTab {
                 &if account.name().is_empty() {
                     account.email()
                 } else {
-                    account.name()
+                    account.shown_name()
                 },
                 hide,
             );

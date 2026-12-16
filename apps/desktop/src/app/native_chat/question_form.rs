@@ -58,6 +58,8 @@ pub(super) struct FormInput {
     /// Its pills, parsed from `reference_draft`, the text they were parsed from.
     pub(super) references: Vec<super::composer_references::ComposerReference>,
     pub(super) reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) reference_mask: Option<u64>,
 }
 
 /// The line under a broken form once Ghostex has asked the agent for it again; the phone
@@ -378,6 +380,7 @@ impl NativeChatView {
                 paste_error: None,
                 references: Vec::new(),
                 reference_draft: None,
+                reference_mask: None,
             },
         );
         // Words that arrived while this box had no input (`dictation_inserted`).

@@ -318,9 +318,12 @@ impl GhostexGpuiApp {
         };
         let bold_title = coordinator_title
             && hud["settings"]["sessionsBoldCoordinatorTitle"].as_bool() == Some(true);
+        // A computer's name stays (OrcDev: "computer names stay"); a session's title, which a shell
+        // or an agent can set to a host or a path, is masked in Broadcast mode
+        // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
         let display_label = match &machine_fold_child {
             Some((label, _)) => label.clone(),
-            None => session.title().to_owned(),
+            None => crate::app::screenshot_mode::masked_string(session.title()),
         };
         let row_aria_label = match &machine_fold_child {
             Some((label, _)) => format!("{} on {label}", session.title()),

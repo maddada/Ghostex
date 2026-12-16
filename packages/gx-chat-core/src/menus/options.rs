@@ -276,7 +276,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         agent_chip: None,
         fast: pill_values.fast,
         plan: pill_values.plan,
-        // Screenshot mode names no account (CDXC:ScreenshotMode 2026-11-20 in
+        // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
         // apps/desktop/src/app/screenshot_mode.rs).
         account_indicator: account_indicator(accounts.as_ref())
             .filter(|_| !state.core.screenshot_mode),
@@ -384,12 +384,11 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
             option_labels.agent_icon = draft_agent.icon.clone();
             if let Some(model) = switch.model.as_deref().filter(|m| !m.trim().is_empty()) {
                 option_labels.model = Some(model.to_string());
-                option_labels.model_display = Some(
-                    crate::menus::catalog::truncate_agent_model_label(
+                option_labels.model_display =
+                    Some(crate::menus::catalog::truncate_agent_model_label(
                         model,
                         crate::menus::catalog::AGENT_MODEL_LABEL_MAX_CHARS,
-                    ),
-                );
+                    ));
             } else {
                 option_labels.model = Some(draft_agent.name.clone());
                 option_labels.model_display = Some(draft_agent.name.clone());

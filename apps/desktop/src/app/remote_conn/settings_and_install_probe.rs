@@ -110,6 +110,9 @@ impl GhostexGpuiApp {
         );
         let broadcast_turned_on =
             crate::app::screenshot_mode::turned_on(&previous_settings_object, &settings_object);
+        let broadcast_changed = previous_settings_object
+            .get(crate::app::screenshot_mode::SCREENSHOT_MODE_KEY)
+            != settings_object.get(crate::app::screenshot_mode::SCREENSHOT_MODE_KEY);
         let Ok(write_result) =
             shared_settings::write_shared_sidebar_settings_object(settings_object)
         else {
@@ -117,6 +120,10 @@ impl GhostexGpuiApp {
         };
         if broadcast_turned_on {
             self.show_broadcast_mode_on_toast(cx);
+        }
+        if broadcast_changed {
+            // Open chats mask or unmask at once, not on their next settings check (gx_chat/world.rs).
+            crate::app::gx_chat::nudge_settings();
         }
         #[cfg(not(ghostex_web))]
         if source == "settings:control" {
@@ -271,6 +278,14 @@ impl GhostexGpuiApp {
         for (key, value) in patch_object {
             merged_settings.insert(key.clone(), value.clone());
         }
+        crate::app::screenshot_mode::clear_auto_marker_for_patch(
+            patch_object,
+            &mut merged_settings,
+            message
+                .get("source")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default(),
+        );
         let merged_message = serde_json::json!({
             "settings": merged_settings,
             "source": message.get("source").cloned().unwrap_or(serde_json::Value::Null),

@@ -467,7 +467,7 @@ impl AccountsTab {
     }
 
     /// Whether this page masks account emails: Hide emails, or screenshot mode
-    /// (CDXC:ScreenshotMode 2026-11-20 in app/screenshot_mode.rs).
+    /// (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
     pub(crate) fn hide_emails(&self, cx: &App) -> bool {
         let store = self.store.read(cx);
         store.bool("hideAccountEmails") || store.bool("screenshotMode")

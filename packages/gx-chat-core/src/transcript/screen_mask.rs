@@ -19,10 +19,104 @@ pub fn mask_key(state: &ChatState) -> Option<u64> {
 
 /// Masks every drawn string of a projected row in place.
 pub fn mask_model(model: &mut Value) {
-    mask_value(model, None);
+    mask_value(model, None, &[]);
 }
 
-fn mask_value(value: &mut Value, key: Option<&str>) {
+/// [`mask_model`], leaving the values under `keep` as they are (a form's typed drafts and notes,
+/// which seed the fields whose text is sent).
+fn mask_model_keeping(model: &mut Value, keep: &[&str]) {
+    mask_value(model, None, keep);
+}
+
+/// What one document kept between documents while Broadcast mode is on: each shared part's
+/// masked copy beside the allocation it was masked from, so an unchanged part keeps its identity
+/// and the renderers, which compare shared parts by allocation, draw nothing again.
+#[derive(Clone, Debug, Default)]
+pub struct MaskedParts {
+    forms: Option<(crate::document::SharedForms, crate::document::SharedForms)>,
+    question_states: Option<(crate::document::SharedValue, crate::document::SharedValue)>,
+    board: Option<(crate::document::SharedValue, crate::document::SharedValue)>,
+}
+
+/// Masks the document's parts outside the transcript rows (which are masked as they are projected)
+/// and the work cards and dock (masked as they are built): the question forms, the question states,
+/// the Previous question list, the failed-message cards, the coordinator board, the side chats,
+/// the relayed approvals, the working strip, the terminal tail, Quiet View and the Grok Bot desk.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: these parts are drawn by every renderer (desktop, web
+/// build, phone) like the rows, and agent or user text reaches each of them. A form's typed
+/// `drafts` and `notes` are kept: they seed the fields whose text is sent as the answer, and
+/// choices are sent by their index, so masking the drawn words changes no answer.
+pub fn mask_document(document: &mut crate::document::Document, kept: &mut MaskedParts) {
+    use crate::document::{SharedForms, SharedValue};
+    use ghostex_gx_protocol::Tri;
+    let forms = &document.question_forms;
+    document.question_forms = match &kept.forms {
+        Some((from, masked)) if std::sync::Arc::ptr_eq(&from.0, &forms.0) => masked.clone(),
+        _ => {
+            let mut map = (*forms.0).clone();
+            for form in map.values_mut() {
+                mask_model_keeping(form, &["drafts", "notes"]);
+            }
+            let masked = SharedForms::from(map);
+            kept.forms = Some((forms.clone(), masked.clone()));
+            masked
+        }
+    };
+    let shared = |slot: &mut Option<(SharedValue, SharedValue)>, part: &mut Tri<SharedValue>| {
+        let Tri::Value(value) = part else {
+            return;
+        };
+        let masked = match slot {
+            Some((from, masked)) if from.same(value) => masked.clone(),
+            _ => {
+                let mut copy = (**value).clone();
+                mask_model(&mut copy);
+                let masked = SharedValue::from(copy);
+                *slot = Some((value.clone(), masked.clone()));
+                masked
+            }
+        };
+        *part = Tri::Value(masked);
+    };
+    shared(&mut kept.question_states, &mut document.question_states);
+    shared(&mut kept.board, &mut document.coordinator_board);
+    for card in document.delivery_cards.values_mut() {
+        mask_model(card);
+    }
+    for part in [
+        &mut document.side_chats_panel,
+        &mut document.side_chat_of,
+        &mut document.relayed_approvals,
+    ] {
+        if let Tri::Value(value) = part {
+            mask_model(value);
+        }
+    }
+    mask_typed(&mut document.open_questions);
+    mask_typed(&mut document.working_strip);
+    mask_typed(&mut document.terminal_tail);
+    if let Some(quiet) = document.quiet_view.as_mut() {
+        mask_typed(quiet);
+    }
+    if let Some(desk) = document.gbot_desk.as_mut() {
+        mask_typed(desk);
+    }
+}
+
+/// Masks a typed document part through its own wire shape. The masked words are strings in place
+/// of strings, so the shape always reads back; ids, kinds and states are kept keys.
+fn mask_typed<T: serde::Serialize + serde::de::DeserializeOwned>(part: &mut T) {
+    let Ok(mut value) = serde_json::to_value(&*part) else {
+        return;
+    };
+    mask_model(&mut value);
+    if let Ok(masked) = serde_json::from_value(value) {
+        *part = masked;
+    }
+}
+
+fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
     match value {
         Value::String(text) => {
             if key.is_some_and(kept_key) {
@@ -34,7 +128,7 @@ fn mask_value(value: &mut Value, key: Option<&str>) {
         }
         Value::Array(items) => {
             for item in items {
-                mask_value(item, key);
+                mask_value(item, key, keep);
             }
         }
         Value::Object(entries) => {
@@ -43,14 +137,20 @@ fn mask_value(value: &mut Value, key: Option<&str>) {
                 if entry.is_object() && matches!(name.as_str(), "command" | "action" | "payload") {
                     continue;
                 }
-                mask_value(entry, Some(name));
+                if keep.contains(&name.as_str()) {
+                    continue;
+                }
+                mask_value(entry, Some(name), keep);
             }
         }
         _ => {}
     }
 }
 
-/// Keys whose strings are not drawn as words: ids, copy text, paths, links, kinds and styles.
+/// Keys whose strings are not drawn as words, or are what an action uses: ids, copy text, paths,
+/// links, kinds and styles, and a command (run, pasted or copied as it is; the renderers mask it
+/// where they draw it), a mention or a reference (put in the chat box as a link), and a folder
+/// opened by a button.
 fn kept_key(key: &str) -> bool {
     key == "id"
         || key.ends_with("Id")
@@ -59,6 +159,10 @@ fn kept_key(key: &str) -> bool {
         || matches!(
             key,
             "path"
+                | "command"
+                | "mention"
+                | "reference"
+                | "folder"
                 | "filePath"
                 | "absolutePath"
                 | "url"

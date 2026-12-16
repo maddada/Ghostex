@@ -11,7 +11,37 @@ use ghostex_gx_chat_core::screen_mask::{apply_spans, screen_spans_with, KnownVal
 const BROADCAST_SCRIPT: &str = "<script>window.__gxBroadcast=true;</script>";
 
 /// The attributes whose values are shown as text.
-const SHOWN_ATTRIBUTES: &[&str] = &["title", "alt", "placeholder", "aria-label"];
+const SHOWN_ATTRIBUTES: &[&str] = &["title", "alt", "placeholder", "aria-label", "data-tab"];
+
+/// The page's saved state as it is served while Broadcast mode is on: the answers already sent
+/// (shown read-only on the page) masked like its text. The draft is left as typed: it is live input
+/// the form sends again, and masking it would send dots (Broadcast mode is display only).
+pub(super) fn masked_record(mut record: serde_json::Value) -> serde_json::Value {
+    let known = known_values();
+    for key in ["answers", "outsideAnswers"] {
+        if let Some(value) = record.get_mut(key) {
+            mask_json_strings(value, &known);
+        }
+    }
+    record
+}
+
+fn mask_json_strings(value: &mut serde_json::Value, known: &[KnownValue]) {
+    match value {
+        serde_json::Value::String(text) => *text = mask_text(text, known),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                mask_json_strings(item, known);
+            }
+        }
+        serde_json::Value::Object(entries) => {
+            for entry in entries.values_mut() {
+                mask_json_strings(entry, known);
+            }
+        }
+        _ => {}
+    }
+}
 
 /// `html` with its shown text masked and the Broadcast mode marker in its head.
 pub(super) fn masked_page(html: String) -> String {
@@ -78,7 +108,11 @@ fn mask_html(html: &str, known: &[KnownValue]) -> String {
             }
             continue;
         }
-        let end = rest[1..].find('<').map_or(rest.len(), |end| end + 1);
+        // Past the first character, whatever its width (`—`, `•` right after a tag).
+        let first = rest.chars().next().map_or(1, char::len_utf8);
+        let end = rest[first..]
+            .find('<')
+            .map_or(rest.len(), |end| end + first);
         out.push_str(&mask_text(&rest[..end], known));
         index += end;
     }
@@ -136,8 +170,10 @@ fn mask_tag(tag: &str, known: &[KnownValue]) -> String {
         };
         let name_start = rest[..eq]
             .trim_end()
-            .rfind(|c: char| c.is_whitespace() || c == '<' || c == '"' || c == '\'')
-            .map_or(0, |at| at + 1);
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace() || *c == '<' || *c == '"' || *c == '\'')
+            .map_or(0, |(at, c)| at + c.len_utf8());
         let name = rest[name_start..eq].trim().to_ascii_lowercase();
         let after = &rest[eq + 1..];
         let lead = after.len() - after.trim_start().len();

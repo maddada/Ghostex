@@ -855,6 +855,13 @@ pub(crate) fn this_computer_place() -> &'static str {
 /// "Let m7-arch connect to this Mac?".
 pub(crate) fn pairing_question_named(phone: bool, name: &str) -> String {
     let place = this_computer_place();
+    // A device's name is the owner's ("Jordan's iPhone"): Broadcast mode leaves it out
+    // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+    let name = if crate::app::screenshot_mode::screenshot_mode_on() {
+        if phone { "this phone" } else { "this computer" }
+    } else {
+        name
+    };
     if phone {
         format!("Add {name} to {place}?")
     } else {

@@ -182,6 +182,27 @@ impl Account {
         name
     }
 
+    /// The name as drawn: in Broadcast mode the account's slot ("Account 2"), as the titlebar
+    /// names it (`account_display_name`), since a one-word name ("Acme") is no email, key or
+    /// registered value the screen mask would catch. Saves and edits keep using `name`.
+    pub(crate) fn shown_name(&self) -> String {
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return match self.selector().as_str() {
+                "" => "Account".to_string(),
+                selector => format!("Account {selector}"),
+            };
+        }
+        self.name()
+    }
+
+    /// The plan as drawn: none in Broadcast mode, where usage and plans are hidden.
+    pub(crate) fn shown_plan(&self) -> Option<String> {
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return None;
+        }
+        self.plan()
+    }
+
     pub(crate) fn email(&self) -> String {
         text(&self.raw, "email")
     }

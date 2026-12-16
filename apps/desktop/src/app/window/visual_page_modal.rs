@@ -195,6 +195,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     keep_open: bool,
     /// When the window was last shown; presses elsewhere from before do not count.
     shown_at: Instant,
+    /// Broadcast mode as the page was last loaded under; a flip reloads it (`render`).
+    broadcast_loaded: bool,
     palette: ModalPalette,
     url: String,
     /// The page's title, for screen readers and its pill while hidden: the page shows its own.
@@ -387,6 +389,7 @@ impl GpuiVisualPageModalWindow {
             hidden: false,
             keep_open: keep_open(),
             shown_at: Instant::now(),
+            broadcast_loaded: crate::app::screenshot_mode::screenshot_mode_on(),
             palette,
             url,
             title_known: title.is_some(),
@@ -1235,6 +1238,14 @@ impl GpuiVisualPageModalWindow {
 
 impl Render for GpuiVisualPageModalWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: gxserver serves a page masked or not by Broadcast
+        // mode when it is loaded (server/src/visual_pages/broadcast_mask.rs), so an open page is
+        // loaded again when the switch flips; the reload keeps its draft and scroll (`reload_page`).
+        let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+        if broadcast != self.broadcast_loaded {
+            self.broadcast_loaded = broadcast;
+            self.reload_page(cx);
+        }
         let p = self.palette;
         let band = self.top_band(cx);
         self.find.sync(

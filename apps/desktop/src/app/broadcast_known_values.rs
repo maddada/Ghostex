@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use ghostex_gx_chat_core::screen_mask::{KnownValue, set_known_values};
-#[cfg(not(ghostex_web))]
 use serde_json::{Map, Value};
 
 static SOURCES: Mutex<BTreeMap<&'static str, Vec<KnownValue>>> = Mutex::new(BTreeMap::new());
@@ -36,6 +35,9 @@ pub(crate) fn contribute(source: &'static str, values: impl IntoIterator<Item = 
         sources.insert(source, values);
     }
     set_known_values(sources.values().flatten().cloned().collect::<Vec<_>>());
+    drop(sources);
+    // Open chats re-project with the new values while Broadcast mode is on (gx_chat/world.rs).
+    crate::app::gx_chat::nudge_settings();
 }
 
 /// Plain values (matched as whole words) from strings.
@@ -70,9 +72,9 @@ fn this_computer() -> Vec<KnownValue> {
     out
 }
 
-/// The saved computers' SSH hosts, users and Easy Connect addresses (never their names).
-#[cfg(not(ghostex_web))]
-fn saved_computers(settings: &Map<String, Value>) -> Vec<KnownValue> {
+/// The saved computers' SSH hosts, users and Easy Connect addresses (never their names); the
+/// web build registers them from the settings it reads (gx_store/shared_settings_sync.rs).
+pub(crate) fn saved_computers(settings: &Map<String, Value>) -> Vec<KnownValue> {
     let Some(machines) = settings.get("remoteMachines").and_then(Value::as_array) else {
         return Vec::new();
     };

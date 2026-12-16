@@ -611,6 +611,8 @@ pub struct TerminalView {
     /// Broadcast mode's screen mask the cached rows were laid out under
     /// (`broadcast_row_masks`); a change lays every row out again.
     row_mask_key: Option<u64>,
+    /// The rows inside a private key block as they were last laid out (`broadcast_row_masks`).
+    row_key_block: Vec<bool>,
     /// Atlas textures of the Kitty graphics pictures on screen: image id to (pixels generation, texture).
     image_textures: HashMap<u32, (u64, Arc<RenderImage>)>,
     /// Frees `image_textures` from the window's atlas when this view goes away.
@@ -796,6 +798,7 @@ impl TerminalView {
             frame: None,
             row_cache: Vec::new(),
             row_mask_key: None,
+            row_key_block: Vec::new(),
             image_textures: HashMap::new(),
             image_textures_release: None,
             cached_metrics: None,
@@ -3101,7 +3104,8 @@ impl TerminalView {
             self.row_mask_key = mask_key;
             self.row_cache.fill(None);
         }
-        let row_masks = mask_key.map(|_| broadcast_row_masks(frame, &mut self.row_cache));
+        let row_masks = mask_key
+            .map(|_| broadcast_row_masks(frame, &mut self.row_cache, &mut self.row_key_block));
         for (index, row) in frame.rows.iter().enumerate() {
             if self.row_cache[index].is_none() {
                 let masked = row_masks
@@ -4763,9 +4767,52 @@ fn push_cell_graphics(
 fn broadcast_row_masks(
     frame: &TerminalSnapshot,
     row_cache: &mut [Option<Arc<RowLayout>>],
+    key_block_rows: &mut Vec<bool>,
 ) -> Vec<Vec<std::ops::Range<u16>>> {
     let rows = &frame.rows;
+    // No row to lay out: nothing changed, so no row went in or out of a key block either.
+    if key_block_rows.len() == rows.len() && row_cache.iter().all(Option::is_some) {
+        return Vec::new();
+    }
+    // A private key printed with hard newlines (`cat id_rsa`): the rows between its BEGIN and END
+    // lines are masked whole, as the detector only sees one line at a time and a short last line
+    // looks like nothing. A row that goes in or out of such a block is laid out again.
+    let mut inside = false;
+    let in_block: Vec<bool> = rows
+        .iter()
+        .map(|row| {
+            let body = inside;
+            if row_contains(row, "PRIVATE KEY-----") && row_contains(row, "BEGIN") {
+                inside = true;
+            } else if row_contains(row, "-----END") {
+                inside = false;
+                return false;
+            }
+            body
+        })
+        .collect();
+    if *key_block_rows != in_block {
+        for (index, (now, was)) in in_block
+            .iter()
+            .zip(key_block_rows.iter().chain(std::iter::repeat(&false)))
+            .enumerate()
+        {
+            if now != was {
+                row_cache[index] = None;
+            }
+        }
+        *key_block_rows = in_block.clone();
+    }
+    // Nothing to lay out: no masks needed (the caller asks only for rows it lays out).
+    if row_cache.iter().all(Option::is_some) {
+        return Vec::new();
+    }
     let mut masks = vec![Vec::new(); rows.len()];
+    for (index, row) in rows.iter().enumerate() {
+        if in_block[index] && row_cache[index].is_none() {
+            masks[index].push(0..row.cells.len() as u16);
+        }
+    }
     let mut start = 0;
     while start < rows.len() {
         let mut end = start;
@@ -4817,6 +4864,30 @@ fn broadcast_row_masks(
         start = end + 1;
     }
     masks
+}
+
+/// Whether `row`'s characters hold `needle` (ASCII), without building the row's text.
+fn row_contains(row: &SnapshotRow, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    let cells = &row.cells;
+    'start: for start in 0..cells.len() {
+        let (mut at, mut matched) = (start, 0);
+        while matched < needle.len() {
+            let Some(cell) = cells.get(at) else {
+                continue 'start;
+            };
+            at += 1;
+            if matches!(cell.width, VtCellWide::SpacerTail | VtCellWide::SpacerHead) {
+                continue;
+            }
+            if cell.base as u32 != u32::from(needle[matched]) {
+                continue 'start;
+            }
+            matched += 1;
+        }
+        return true;
+    }
+    false
 }
 
 fn build_row_layout(

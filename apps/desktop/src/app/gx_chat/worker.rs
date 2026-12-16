@@ -172,6 +172,12 @@ pub(super) fn nudge_computers() {
     lanes().push(Lane::App, HostCommand::Computers);
 }
 
+/// Settings changed in a way open chats must show at once (Broadcast mode turned on or off, or
+/// its private values changed): compare every chat's settings now.
+pub(crate) fn nudge_settings() {
+    lanes().push(Lane::App, HostCommand::Settings);
+}
+
 /// Read aloud's app-wide facts and the speaker's answers, for every chat (`read_aloud.rs`).
 pub(super) fn send_read_aloud(input: ReadAloudInput) {
     lanes().push(Lane::App, HostCommand::ReadAloud(input));

@@ -6,9 +6,8 @@
 //!
 //! CDXC:ScreenshotMode 2026-12-16 DECISION:
 //! OrcDev, answering the Broadcast mode plan (Q24 to Q33): "Grow Screenshot mode into Broadcast mode (no second switch)". The settings key keeps its first name (`screenshotMode`) so older computers, a go-back and agents' `ghostex settings set screenshotMode` keep working; only the name changes. It turns on everything Hide emails does, so every place that masks emails reads `account_emails_hidden` here (gxserver reads the same two keys, `session_chat_notice::account_emails_hidden`). Off by default.
-//! Sync: "Sync everywhere: other computers and the phone follow the switch." This supersedes the 2026-11-20 decision that it was "never synced to other computers": the key and its auto-on marker are in gx-core `ALWAYS_SYNCED_KEYS`, with no Settings > Sync row.
 //! Seeing a hidden value: "Turn Broadcast mode off. No hover or click reveal."
-//! Names: "Hide the user name and home folder; computer names stay."
+//! The other answers sit with the code that carries them out: Sync in gx-core settings_sync/settings_keys.rs (`ALWAYS_SYNCED_KEYS`), Names in app/broadcast_known_values.rs, Agents and the switch in packages/settings-catalog/src/help/mod.rs, Telling agents in server/src/agents/broadcast_note.rs, Web views and Code tab in app/broadcast_cover.rs.
 //! Auto-on: "When Ghostex shares this computer's screen, and when the phone records or mirrors its screen. Not on OBS guesses." It never turns itself off when the user turned it on; when it turned itself on, it turns off when that sharing stops (`screenshotModeAuto` below).
 //! Still from 2026-11-20: off by default, in Settings > Accounts and the command palette (and `ghostex settings`), and clearly shown as on so it is not left on by mistake.
 //! SEE-ALSO: packages/gx-chat-core/src/screen_mask/ (the detector and masks), packages/gx-chat-core/src/event.rs (`ChatSettings::screenshot_mode`), packages/gx-core/src/settings_sync/settings_keys.rs (`ALWAYS_SYNCED_KEYS`), server/src/ghostex_cli/broadcast.rs (`ghostex broadcast`), apps/desktop/src/app/broadcast_known_values.rs (the private values registered for the mask), the phone's contract in its own repository (src/settingsSync/).
@@ -102,6 +101,26 @@ pub(crate) fn settle_auto_marker(
         .is_some_and(|source| !source.is_empty());
     if on(previous) != on(next) && marked {
         next.insert(
+            SCREENSHOT_MODE_AUTO_KEY.to_string(),
+            Value::String(String::new()),
+        );
+    }
+}
+
+/// A patch that sets the switch by hand clears the auto-on marker even when the value doesn't
+/// change (turning it on by hand while it is on by itself keeps it on after the sharing ends):
+/// the contract's rule 3, which gxserver applies to every API write the same way
+/// (server/src/server/zmx_http.rs `clear_broadcast_auto_marker`).
+pub(crate) fn clear_auto_marker_for_patch(
+    patch: &Map<String, Value>,
+    merged: &mut Map<String, Value>,
+    source: &str,
+) {
+    if source == SETTINGS_SYNC_SOURCE || source == AUTO_SOURCE {
+        return;
+    }
+    if patch.contains_key(SCREENSHOT_MODE_KEY) && !patch.contains_key(SCREENSHOT_MODE_AUTO_KEY) {
+        merged.insert(
             SCREENSHOT_MODE_AUTO_KEY.to_string(),
             Value::String(String::new()),
         );

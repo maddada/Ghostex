@@ -536,7 +536,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("openGhostexHelp")), ("kind", J::Str("openGhostexHelp"))]),
     },
-    // CDXC:ScreenshotMode 2026-11-20 DECISION in apps/desktop/src/app/screenshot_mode.rs: the
+    // CDXC:ScreenshotMode 2026-12-16 DECISION in apps/desktop/src/app/screenshot_mode.rs: the
     // command palette turns Broadcast mode (Screenshot mode's new name) on and off; no key until
     // the user picks one. The id keeps its first name so a key someone picked still works.
     HotkeyDefinition {

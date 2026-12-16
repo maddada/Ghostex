@@ -96,13 +96,7 @@ pub(crate) async fn serve(
     let page = serve_lane::run(move || {
         let pages_dir = visual_pages_dir(&gxserver_state_dir);
         // Broadcast mode (`screenshotMode`, synced everywhere): the page is served masked.
-        let broadcast = crate::shared_settings_file::read_shared_settings_arc(&settings_paths)
-            .and_then(|settings| {
-                settings
-                    .get("screenshotMode")
-                    .and_then(serde_json::Value::as_bool)
-            })
-            .unwrap_or(false);
+        let broadcast = crate::session_chat_notice::screenshot_mode_on_at(&settings_paths);
         // Stamped before it is read, so a page rewritten meanwhile is read again next time.
         let stamp = serve_lane::FileStamp::of(&pages_dir.join(format!("{id}.html")))?;
         let record_bytes = std::fs::read(pages_dir.join(format!("{id}.json"))).ok();
@@ -123,7 +117,15 @@ pub(crate) async fn serve(
         let record: Option<serde_json::Value> = key
             .record
             .as_deref()
-            .and_then(|bytes| serde_json::from_slice(bytes).ok());
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            // Answers the page shows read-only are masked like its text (broadcast_mask.rs).
+            .map(|record| {
+                if broadcast {
+                    super::broadcast_mask::masked_record(record)
+                } else {
+                    record
+                }
+            });
         // A page opened from its file that no session published has no agent to answer to.
         let note = if read_only && !answers_to_thread {
             Some(WORKER_PAGE_NOTE)

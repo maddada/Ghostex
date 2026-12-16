@@ -28,7 +28,17 @@ use crate::agent_data_access::{OUTSIDE_CHATS_SETTING, SIGN_INS_SETTING};
 use crate::paths::GxserverPaths;
 
 /// The settings gxserver holds.
-pub(crate) const HELD_KEYS: [&str; 2] = [SIGN_INS_SETTING, OUTSIDE_CHATS_SETTING];
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: Broadcast mode and its auto-on marker are held the same
+/// way, so a computer whose app is closed still follows the switch from its other computers and the
+/// phone (its agents' note, its pushes, its Live pages and tray), and the app takes the value when
+/// it opens (settings_sync/engine.rs `undelivered`).
+pub(crate) const HELD_KEYS: [&str; 4] = [
+    SIGN_INS_SETTING,
+    OUTSIDE_CHATS_SETTING,
+    crate::session_chat_notice::BROADCAST_MODE_SETTING,
+    crate::session_chat_notice::BROADCAST_MODE_AUTO_SETTING,
+];
 
 const HELD_FILE_NAME: &str = "held-settings.json";
 

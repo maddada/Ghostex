@@ -46,6 +46,8 @@ pub(crate) struct CodexWebAccount {
     pub(crate) name: String,
     /// Lowercased; empty when the account's login did not report one.
     pub(crate) email: String,
+    /// The account's slot in Settings > Accounts (`selector`), its name in Broadcast mode.
+    pub(crate) slot: String,
 }
 
 struct CodexAccountList {
@@ -128,6 +130,11 @@ fn parse_codex_accounts(state: &Value) -> CodexAccountList {
                 id: account["id"].as_str()?.to_string(),
                 name,
                 email,
+                slot: match &account["selector"] {
+                    Value::String(slot) => slot.clone(),
+                    Value::Number(slot) => slot.to_string(),
+                    _ => String::new(),
+                },
             })
         })
         .collect();
@@ -166,6 +173,7 @@ fn choose_account(picked: Option<String>, list: Option<&CodexAccountList>) -> Ac
                 id,
                 name: String::new(),
                 email: String::new(),
+                slot: String::new(),
             }),
             None => AccountChoice::Waiting,
         };
@@ -356,7 +364,10 @@ impl GhostexGpuiApp {
             AccountChoice::Account(account) => {
                 // A pick made before the list loaded has no name yet.
                 let account = known_account(&account.id).unwrap_or(account);
-                let email = if account.email.is_empty() || account.email == account.name {
+                let email = if account.email.is_empty()
+                    || account.email == account.name
+                    || crate::app::screenshot_mode::screenshot_mode_on()
+                {
                     String::new()
                 } else {
                     account_display_text(&account.email)
@@ -364,7 +375,7 @@ impl GhostexGpuiApp {
                 let name = if account.name.is_empty() {
                     "Loading account…".to_string()
                 } else {
-                    account_display_text(&account.name)
+                    super::accounts::shown_account_name(&account.name, &account.slot)
                 };
                 (name, email)
             }
@@ -439,6 +450,9 @@ impl GhostexGpuiApp {
 
 /// "Name · email" in the menu, masked when Settings hides account emails.
 fn account_menu_label(account: &CodexWebAccount) -> String {
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return super::accounts::shown_account_name(&account.name, &account.slot);
+    }
     if account.email.is_empty() || account.email == account.name {
         account_display_text(&account.name)
     } else {

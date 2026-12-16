@@ -7,7 +7,7 @@
 //! CDXC:ScreenshotMode 2026-12-16 DECISION:
 //! OrcDev, on the Broadcast mode plan: "Web views (Browser, built-in sites, Work): Covered until you allow that tab; localhost shown." A page on this computer (localhost, 127.0.0.1, [::1]) in a Browser tab, or a website view the user pointed at one, is the user's own dev app and stays streamable; Ghostex's own pages on localhost (Work, extension pages, Code) are covered like any other.
 //! "Code tab: Cover the tab until allowed (covers its terminal and search too). No Code extension for now." One Show this tab uncovers the Code tab and its extra windows together.
-//! "Seeing a hidden value: Turn Broadcast mode off. No hover or click reveal." Show this tab is the one way to see a covered page, for that tab only, and every allowance is forgotten when Broadcast mode turns off.
+//! Show this tab is the one way to see a covered page, for that tab only, and every allowance is forgotten when Broadcast mode turns off (the "Seeing a hidden value" DECISION in app/screenshot_mode.rs).
 //! SEE-ALSO: apps/desktop/src/app/screenshot_mode.rs (the switch), terminal_sync/cef_and_command_terminal_focus.rs (`update_active_mode_cef_child_visibility`, where covered pages are hidden), workarea/runtime_surfaces.rs (`project_workarea_view_may_show_page`).
 
 use std::cell::RefCell;
@@ -55,8 +55,30 @@ thread_local! {
     static APPLIED: RefCell<HashMap<gpui::EntityId, u64>> = RefCell::new(HashMap::new());
 }
 
+/// Brings the cover state in line with the setting and returns the generation.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: the state was only brought up to date in the main window's
+/// frame, so a window of its own (an extension popup or modal, the Agents Hub) drawn before that
+/// frame, or while the main window was hidden, read Broadcast mode as still off and showed its
+/// page. Every reader now checks the setting itself.
+fn synced_generation() -> u64 {
+    let on = crate::app::screenshot_mode::screenshot_mode_on();
+    COVER.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.on != on {
+            state.on = on;
+            if !on {
+                state.allowed.clear();
+            }
+            state.generation += 1;
+        }
+        state.generation
+    })
+}
+
 /// Whether Broadcast mode covers `key` now (on, and the user has not allowed it).
 pub(crate) fn broadcast_covers(key: &CoverKey) -> bool {
+    synced_generation();
     COVER.with(|state| {
         let state = state.borrow();
         state.on && !state.allowed.contains(key)
@@ -74,8 +96,9 @@ pub(crate) fn allow_broadcast_cover_key(key: CoverKey) {
     });
 }
 
-/// Whether Broadcast mode is on, as the last frame saw it.
+/// Whether Broadcast mode is on.
 pub(crate) fn broadcast_cover_on() -> bool {
+    synced_generation();
     COVER.with(|state| state.borrow().on)
 }
 
@@ -162,18 +185,9 @@ impl GhostexGpuiApp {
     /// the allowed tabs when it turns off) or a tab allowed elsewhere, and hides or shows this
     /// app's covered pages at once.
     pub(crate) fn sync_broadcast_cover(&mut self, cx: &mut gpui::Context<Self>) {
-        let on = crate::app::screenshot_mode::screenshot_mode_on();
-        let generation = COVER.with(|state| {
-            let mut state = state.borrow_mut();
-            if state.on != on {
-                state.on = on;
-                if !on {
-                    state.allowed.clear();
-                }
-                state.generation += 1;
-            }
-            state.generation
-        });
+        let generation = synced_generation();
+        // New private values while on reach the masked Browser pages (broadcast_page_mask.rs).
+        self.refresh_browser_page_mask_values(cx);
         let entity = cx.entity_id();
         let changed = APPLIED
             .with(|applied| applied.borrow_mut().insert(entity, generation) != Some(generation));

@@ -545,7 +545,7 @@ impl AccountsTab {
         if choice["rule"] == "pinned" {
             let id = choice["id"].as_str().unwrap_or_default();
             if let Some(account) = data.accounts().into_iter().find(|a| a.id() == id) {
-                let name = account_text(&account.name(), hide);
+                let name = account_text(&account.shown_name(), hide);
                 return if account.user_disabled() {
                     format!("Auto while {name} is paused")
                 } else {
@@ -797,7 +797,7 @@ impl AccountsTab {
                             .font_weight(FontWeight::SEMIBOLD)
                             .line_height(px(19.0))
                             .text_color(hsla(p.foreground))
-                            .child(account_text(&account.name(), hide)),
+                            .child(account_text(&account.shown_name(), hide)),
                     )
                     .children(mode.map(|mode| {
                         div()
@@ -918,6 +918,11 @@ impl AccountsTab {
                 }))
                 .into_any_element()
         };
+        // CDXC:ScreenshotMode 2026-12-16 WHY: an account's usage says who it is, so the Overview
+        // leaves its gauges out in Broadcast mode, as the Manage pane does (details_usage.rs).
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return note("Usage is hidden while broadcasting".into(), None);
+        }
         if account.user_disabled() {
             return note(
                 "Hidden from sidebar".into(),
@@ -1027,7 +1032,7 @@ impl AccountsTab {
             )
         };
         let email = account.email();
-        let name = account.name();
+        let name = account.shown_name();
         let identity = super::super::super::fields::settings_list_item(
             p,
             None,
@@ -1270,7 +1275,7 @@ impl AccountsTab {
                 "codex"
             };
             let label = provider_label(provider);
-            let name = account_text(&account.name(), self.hide_emails(cx));
+            let name = account_text(&account.shown_name(), self.hide_emails(cx));
             let starts = self.new_chats_label(data, provider, self.hide_emails(cx));
             let id = account.id();
             rows.push(super::super::super::fields::settings_list_item(
