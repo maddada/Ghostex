@@ -96,14 +96,13 @@ pub(crate) fn remote_browser_profile(machine_identity: &str, browser_profile: u6
 /// reconnect, so GitHub signed out after every app restart and every dropped link (the link to one
 /// Windows computer dropped 494 times in a morning). The id no longer names the port: a new tunnel
 /// points the saved jar's proxy at its port (`configure_proxy`).
-fn remote_profile_cache_dir(profile: &str) -> Option<PathBuf> {
-    let segment = super::cef_profile_cache_segment(profile)?;
-    if !segment.starts_with(REMOTE_PROFILE_PREFIX) {
-        return None;
-    }
-    super::cef_root_cache_path()
-        .ok()
-        .map(|root| root.join(segment))
+fn remote_profile_cache_dir(profile: &str) -> Result<Option<PathBuf>> {
+    let Some(segment) = super::cef_profile_cache_segment(profile)
+        .filter(|segment| segment.starts_with(REMOTE_PROFILE_PREFIX))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(super::cef_root_cache_path()?.join(segment)))
 }
 
 /// CDXC:CefRuntime 2026-09-23 WHY:
@@ -144,7 +143,7 @@ pub(crate) fn prepare_remote_browser_context(profile: &str, port: u16) -> Result
     let status = Rc::new(Cell::new(0));
     let current_port = Rc::new(Cell::new(port));
     let mut handler = RemoteContextHandler::new(current_port.clone(), status.clone());
-    let settings = match remote_profile_cache_dir(profile) {
+    let settings = match remote_profile_cache_dir(profile)? {
         Some(dir) => {
             finish_pending_clear(&dir)?;
             std::fs::create_dir_all(&dir).context("Could not create the remote browser profile")?;

@@ -511,7 +511,7 @@ impl RemoteLinksToClose {
 
     fn close(&mut self) {
         for tunnel in self.tunnels.drain(..) {
-            tunnel.stop();
+            crate::app::remote_browser::release_remote_browser_tunnel(tunnel);
         }
         for mut connection in self.connections.drain(..) {
             connection.terminate();

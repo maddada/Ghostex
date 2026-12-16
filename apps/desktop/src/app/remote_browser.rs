@@ -7,8 +7,61 @@ pub(crate) struct RemoteBrowserRuntime {
     pending: HashSet<String>,
     context_pending: HashSet<String>,
     pub(crate) errors: HashMap<String, String>,
-    /// Each computer's last tunnel port, asked for again on a reconnect.
-    last_ports: HashMap<String, u16>,
+}
+
+/// A computer's Browser tunnel, shared by every window on this computer, and the port its last
+/// tunnel had.
+struct SharedRemoteBrowserTunnel {
+    tunnel: std::sync::Weak<RemoteBrowserTunnel>,
+    port: u16,
+}
+
+thread_local! {
+    /// CDXC:Browser 2026-12-16 WHY:
+    /// Every window's Browser tabs for one computer and Browser profile share one saved cookie jar
+    /// (CDXC:Browser 2026-12-16 DECISION in cef/shell/remote_browser.rs), and that jar has one
+    /// proxy port. Each window starting its own tunnel made the windows re-point the shared jar at
+    /// their own ports, and closing one window then cut the other's pages. So windows share the
+    /// computer's tunnel: each holds an `Arc`, and the tunnel stops (its `Drop`) when the last window
+    /// lets go. A reconnect asks for the last port again.
+    static SHARED_REMOTE_BROWSER_TUNNELS: RefCell<HashMap<String, SharedRemoteBrowserTunnel>> =
+        RefCell::new(HashMap::new());
+}
+
+/// The computer's live tunnel another window already started, if any.
+fn shared_remote_browser_tunnel(machine_id: &str) -> Option<Arc<RemoteBrowserTunnel>> {
+    SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
+        shared
+            .borrow()
+            .get(machine_id)
+            .and_then(|entry| entry.tunnel.upgrade())
+            .filter(|tunnel| tunnel.is_alive())
+    })
+}
+
+fn remember_shared_remote_browser_tunnel(machine_id: &str, tunnel: &Arc<RemoteBrowserTunnel>) {
+    SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
+        shared.borrow_mut().insert(
+            machine_id.to_string(),
+            SharedRemoteBrowserTunnel {
+                tunnel: Arc::downgrade(tunnel),
+                port: tunnel.port,
+            },
+        )
+    });
+}
+
+fn last_remote_browser_tunnel_port(machine_id: &str) -> Option<u16> {
+    SHARED_REMOTE_BROWSER_TUNNELS
+        .with(|shared| shared.borrow().get(machine_id).map(|entry| entry.port))
+}
+
+/// Lets go of this window's hold on a computer's tunnel: it stops only when no other window holds
+/// it, or now when it already died.
+pub(crate) fn release_remote_browser_tunnel(tunnel: Arc<RemoteBrowserTunnel>) {
+    if !tunnel.is_alive() || Arc::strong_count(&tunnel) == 1 {
+        tunnel.stop();
+    }
 }
 
 impl GhostexGpuiApp {
@@ -366,6 +419,13 @@ impl GhostexGpuiApp {
         if self.remote_browser.tunnels.contains_key(machine_id) {
             self.stop_remote_browser_tunnel(machine_id);
         }
+        if let Some(tunnel) = shared_remote_browser_tunnel(machine_id) {
+            self.remote_browser.errors.remove(machine_id);
+            self.remote_browser
+                .tunnels
+                .insert(machine_id.to_string(), tunnel.clone());
+            return Some(tunnel);
+        }
         if retry {
             self.remote_browser.errors.remove(machine_id);
         }
@@ -382,7 +442,7 @@ impl GhostexGpuiApp {
             .get(machine_id)
             .copied();
         let route = gpui_remote_browser_route_for_machine(machine_id);
-        let previous_port = self.remote_browser.last_ports.get(machine_id).copied();
+        let previous_port = last_remote_browser_tunnel_port(machine_id);
         let machine_id = machine_id.to_string();
         self.remote_browser.pending.insert(machine_id.clone());
         let background = cx.background_executor().clone();
@@ -406,9 +466,18 @@ impl GhostexGpuiApp {
                 this.remote_browser.pending.remove(&machine_id);
                 match result {
                     Ok(tunnel) => {
-                        this.remote_browser
-                            .last_ports
-                            .insert(machine_id.clone(), tunnel.port);
+                        // Another window may have started the computer's tunnel meanwhile: use
+                        // that one, so the shared Browser profile keeps one port.
+                        let tunnel = match shared_remote_browser_tunnel(&machine_id) {
+                            Some(shared) => {
+                                release_remote_browser_tunnel(tunnel);
+                                shared
+                            }
+                            None => {
+                                remember_shared_remote_browser_tunnel(&machine_id, &tunnel);
+                                tunnel
+                            }
+                        };
                         this.remote_browser
                             .tunnels
                             .insert(machine_id.clone(), tunnel);
@@ -441,7 +510,7 @@ impl GhostexGpuiApp {
 
     pub(crate) fn stop_remote_browser_tunnel(&mut self, machine_id: &str) {
         if let Some(tunnel) = self.remote_browser.tunnels.remove(machine_id) {
-            tunnel.stop();
+            release_remote_browser_tunnel(tunnel);
         }
         self.remote_browser.pending.remove(machine_id);
         self.remote_browser.errors.remove(machine_id);
