@@ -469,10 +469,8 @@ impl FreefallTab {
         } else {
             match state {
                 "installed" => format!("Installed: {version}."),
-                "installing" => format!(
-                    "Installing: {}…",
-                    install["step"].as_str().unwrap_or("getting ready")
-                ),
+                // The step already says what runs ("Installing Freefall", "Downloading Freefall").
+                "installing" => format!("{}…", install["step"].as_str().unwrap_or("Getting ready")),
                 "failed" => install["message"]
                     .as_str()
                     .unwrap_or("The install stopped.")

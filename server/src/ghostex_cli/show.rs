@@ -614,9 +614,9 @@ fn remote_page(
     file: &str,
 ) -> CliResult<ShowPage> {
     let path = PathBuf::from(file);
-    if !path.is_absolute() {
+    if !crate::visual_pages::is_full_path_on_some_computer(file) {
         return Err(CliError::Other(format!(
-            "Give the file's full path on {computer}: ghostex show --computer {computer} /path/to/page.html"
+            "Give the file's full path on {computer}: ghostex show --computer {computer} /path/to/page.html (or C:\\path\\to\\page.html on Windows)"
         )));
     }
     let params = json!({ "file": file });

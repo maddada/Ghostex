@@ -808,14 +808,17 @@ pub(super) fn open_command(args: &[String]) -> CliResult<()> {
     CDXC:Settings 2026-10-05 WHY:
     Settings searches only its own rows. A key the Help catalog adds without one (a supplemental row such as `hideAccountEmails`, or app state) was opened with its title searched, which matched nothing and showed "No settings match your search" over a page that has the setting. Those keys open on their page without a search.
     */
-    let search_query = entry
-        .filter(|entry| {
-            ghostex_settings_catalog::has_search_row(
-                ghostex_settings_catalog::Platform::current(),
-                &entry.key,
-            )
-        })
-        .map(|entry| entry.title.clone());
+    let platform = ghostex_settings_catalog::Platform::current();
+    let search_query = entry.and_then(|entry| {
+        if ghostex_settings_catalog::has_search_row(platform, &entry.key) {
+            return Some(entry.title.clone());
+        }
+        // A built-in extension's switch (`freefallEnabled`) is its card on Settings > Extensions,
+        // whose search row is keyed by the extension's id.
+        let id = ghostex_settings_catalog::built_in_extensions::feature_switched_by(&entry.key)?;
+        ghostex_settings_catalog::has_search_row(platform, id)
+            .then(|| ghostex_settings_catalog::built_in_extensions::title(id).to_string())
+    });
     let mut payload = Map::new();
     payload.insert("tab".into(), json!(tab));
     if let Some(query) = &search_query {

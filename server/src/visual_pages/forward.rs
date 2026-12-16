@@ -135,7 +135,7 @@ pub(crate) fn handle_read_http(
                 .ok_or_else(|| DomainStateError::not_found("No such page."))
         }
     } else if let Some(file) = params.get("file").and_then(Value::as_str) {
-        read_file(Path::new(file.trim())).map_err(DomainStateError::bad_request)
+        read_file(&local_file_path(file.trim())).map_err(DomainStateError::bad_request)
     } else {
         Err(DomainStateError::bad_request(
             "This call requires pageId or file.",
@@ -149,6 +149,45 @@ pub(crate) fn handle_read_http(
         ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
     }
+}
+
+/// Whether `file` names a full path on some computer: this one's own rules, or a Windows drive
+/// path (`C:\…`, `C:/…`) or share (`\\host\…`) for a Windows computer read from elsewhere.
+///
+/// CDXC:Coordinators 2026-12-16 WHY:
+/// `ghostex show --computer <windows computer> C:\…` was refused on Linux and macOS because the path was checked by this computer's rules; the computer that holds the file decides (`local_file_path`).
+pub(crate) fn is_full_path_on_some_computer(file: &str) -> bool {
+    let bytes = file.as_bytes();
+    Path::new(file).is_absolute()
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
+        || file.starts_with("\\\\")
+}
+
+/// The path on this computer for a file named by another one: on Windows, the Git Bash and MSYS
+/// spellings `/C:/…` and `/c/…` become `C:/…`, so every way an agent writes a Windows path reads.
+fn local_file_path(file: &str) -> std::path::PathBuf {
+    if cfg!(windows) {
+        let bytes = file.as_bytes();
+        if bytes.len() >= 4
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+            && bytes[3] == b'/'
+        {
+            return Path::new(&file[1..]).to_path_buf();
+        }
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b'/'
+        {
+            return Path::new(&format!("{}:/{}", &file[1..2], &file[3..])).to_path_buf();
+        }
+    }
+    Path::new(file).to_path_buf()
 }
 
 /// `{title, html, questions, awaitsSeen, currentLayout}` for an HTML file here.

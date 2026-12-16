@@ -197,6 +197,7 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
     } else {
         &folder
     })
+    .map(|canonical| PathBuf::from(without_verbatim_prefix(&canonical.to_string_lossy())))
     .unwrap_or(folder);
     let html = build_page(&spec, &folder).map_err(CliError::Other)?;
     let out = out.unwrap_or_else(|| spec_path.with_extension("html"));
@@ -600,6 +601,28 @@ fn slug(title: &str) -> String {
     }
 }
 
+/// A Windows path without its verbatim prefix, as `dunce` does: `\\?\C:\…` becomes `C:\…` and
+/// `\\?\UNC\host\share\…` becomes `\\host\share\…`. Other paths come back unchanged.
+///
+/// CDXC:SessionChat 2026-12-16 WHY:
+/// `fs::canonicalize` on Windows returns verbatim paths, and a page whose pictures were written as `\\?\C:\…` could not have them included by `ghostex visual check` or `ghostex show`.
+fn without_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(rest)
+            if rest.len() >= 3
+                && rest.as_bytes()[0].is_ascii_alphabetic()
+                && rest.as_bytes()[1] == b':'
+                && rest.as_bytes()[2] == b'\\' =>
+        {
+            rest.to_string()
+        }
+        _ => path.to_string(),
+    }
+}
+
 /// The picture of a section or an option: an image file (`picture`, with `alt`) or a mockup of the
 /// author's own (`html`, drawn in a `.gx-frame`).
 fn picture(item: &Value, folder: &Path) -> Option<String> {
@@ -608,11 +631,11 @@ fn picture(item: &Value, folder: &Path) -> Option<String> {
             path.to_string()
         } else {
             let file = Path::new(path);
-            if file.is_absolute() {
+            without_verbatim_prefix(&if file.is_absolute() {
                 path.to_string()
             } else {
                 folder.join(file).display().to_string()
-            }
+            })
         };
         let alt = text(item, "alt")
             .or_else(|| text(item, "title"))
