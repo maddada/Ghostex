@@ -33,7 +33,7 @@ use crate::{
 };
 
 use super::store::{
-    earlier_pages_among, earlier_pages_from, is_page_id, note_retired, read_record,
+    earlier_pages_among, earlier_pages_from, is_page_id, note_retired, read_record_shared,
 };
 
 pub(crate) const RETIRE_VISUAL_PAGES_ENDPOINT: &str = "/api/retireVisualPages";
@@ -217,7 +217,7 @@ fn page_ids_for_source_path(
             if ids.iter().any(|known| known == &id) {
                 continue;
             }
-            if let Some(record) = read_record(dir, &id) {
+            if let Some(record) = read_record_shared(dir, &id) {
                 if record.get("retiredAt").is_none() && matches_source(&record) {
                     ids.push(id);
                 }
@@ -246,7 +246,7 @@ fn page_ids_for_source_path(
         if !is_page_id(stem) {
             continue;
         }
-        if let Some(record) = read_record(dir, stem) {
+        if let Some(record) = read_record_shared(dir, stem) {
             if record.get("retiredAt").is_none() && matches_source(&record) {
                 ids.push(stem.to_string());
             }
@@ -332,7 +332,7 @@ pub(super) fn retire_for_caller(
 
     for text in given {
         let resolved_ids: Vec<String> = if let Some(id) = page_id_of(text) {
-            if read_record(dir, &id).is_some() {
+            if read_record_shared(dir, &id).is_some() {
                 vec![id]
             } else {
                 Vec::new()
@@ -348,7 +348,7 @@ pub(super) fn retire_for_caller(
             if allowed.iter().any(|known| known == &id) {
                 continue;
             }
-            let Some(record) = read_record(dir, &id) else {
+            let Some(record) = read_record_shared(dir, &id) else {
                 not_found.push(json!(text));
                 continue;
             };
@@ -468,7 +468,7 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
     let mut sections: Vec<String> = Vec::new();
     for text in given {
         let Some((id, record)) =
-            page_id_of(text).and_then(|id| read_record(dir, &id).map(|record| (id, record)))
+            page_id_of(text).and_then(|id| read_record_shared(dir, &id).map(|record| (id, record)))
         else {
             not_found.push(json!(text));
             continue;
@@ -621,7 +621,8 @@ fn page_retired(dir: &std::path::Path, id: &str) -> bool {
     {
         return known;
     }
-    let retired = read_record(dir, id).is_some_and(|record| record.get("retiredAt").is_some());
+    let retired =
+        read_record_shared(dir, id).is_some_and(|record| record.get("retiredAt").is_some());
     if let Ok(mut memo) = retired_memo().lock() {
         memo.insert(id.to_string(), retired);
     }

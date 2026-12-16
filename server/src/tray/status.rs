@@ -74,19 +74,14 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
 /// A phone summary row's state by the phone banner's rules (`live_activity::content::candidate_for`):
 /// a question, an approval or any attention that is not a finish waits for you; a finish is done;
 /// idle sessions are left out.
-fn tray_state(row: &Value) -> Option<TrayState> {
-    let activity = text(row, "activity");
-    let attention_kind = row
-        .get("attention")
-        .filter(|value| value.is_object())
-        .map(|attention| text(attention, "kind"))
-        .unwrap_or("");
-    let flag = |key: &str| row.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let questions = row
-        .get("pendingQuestionCount")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    let waits_on_user = flag("awaitingApproval") || flag("awaitingAnswer") || questions >= 1.0;
+fn tray_state_of(
+    activity: &str,
+    attention_kind: &str,
+    awaiting_approval: bool,
+    awaiting_answer: bool,
+    pending_question_count: f64,
+) -> Option<TrayState> {
+    let waits_on_user = awaiting_approval || awaiting_answer || pending_question_count >= 1.0;
     if waits_on_user || (activity == "attention" && attention_kind != "finished") {
         return Some(TrayState::NeedsYou);
     }
@@ -97,23 +92,39 @@ fn tray_state(row: &Value) -> Option<TrayState> {
     }
 }
 
+/// Borrowed input row for [`group_rows`], shared between local summary rows and remote
+/// presentation snapshots so both paths apply identical state, ordering, and capping rules.
+pub(super) struct TrayRow<'a> {
+    pub(super) project_id: &'a str,
+    pub(super) project_name: &'a str,
+    pub(super) session_id: &'a str,
+    pub(super) title: &'a str,
+    pub(super) activity: &'a str,
+    pub(super) attention_kind: &'a str,
+    pub(super) awaiting_approval: bool,
+    pub(super) awaiting_answer: bool,
+    pub(super) pending_question_count: f64,
+}
+
 /// Sessions counted and grouped for the menu.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Grouped {
     pub(super) working: u32,
     pub(super) needs_you: u32,
     pub(super) projects: Vec<Value>,
 }
 
-/// Phone summary rows (`live_activity::runtime::rows_only_of`) as counts and the menu's projects:
-/// projects in the order their first session appears in the summary, which is the sidebar's,
-/// and within each the sessions waiting first, then working, then done.
-pub(super) fn grouped(rows: &[Value]) -> Grouped {
+/// Counts and groups tray rows into menu projects: projects in first-seen order, and within each
+/// the sessions waiting first, then working, then done. Masks titles and project names when
+/// `broadcast` is true (`tray/broadcast.rs`).
+pub(super) fn group_rows<'a>(
+    rows: impl IntoIterator<Item = TrayRow<'a>>,
+    broadcast: bool,
+) -> Grouped {
     let mut working = 0_u32;
     let mut needs_you = 0_u32;
     let mut projects: Vec<(String, String, Vec<(TrayState, Value)>)> = Vec::new();
     // Broadcast mode masks the menu's words (tray/broadcast.rs).
-    let broadcast = super::broadcast::broadcast_on();
     let shown = |text: &str| {
         if broadcast {
             super::broadcast::masked(text)
@@ -122,7 +133,13 @@ pub(super) fn grouped(rows: &[Value]) -> Grouped {
         }
     };
     for row in rows {
-        let Some(row_state) = tray_state(row) else {
+        let Some(row_state) = tray_state_of(
+            row.activity,
+            row.attention_kind,
+            row.awaiting_approval,
+            row.awaiting_answer,
+            row.pending_question_count,
+        ) else {
             continue;
         };
         match row_state {
@@ -130,31 +147,29 @@ pub(super) fn grouped(rows: &[Value]) -> Grouped {
             TrayState::NeedsYou => needs_you += 1,
             TrayState::Done => {}
         }
-        let project_id = text(row, "projectId").to_string();
-        let session_id = text(row, "sessionId").to_string();
+        let project_id = row.project_id.trim();
+        let session_id = row.session_id.trim();
         if project_id.is_empty() || session_id.is_empty() {
             continue;
         }
-        let title = [text(row, "displayTitle"), text(row, "title")]
-            .into_iter()
-            .find(|title| !title.is_empty())
-            .unwrap_or("Untitled session");
-        let title = shown(title);
+        let title = row.title.trim();
+        let title = shown(if title.is_empty() {
+            "Untitled session"
+        } else {
+            title
+        });
         let session = json!({
             "projectId": project_id,
             "sessionId": session_id,
             "title": title,
             "state": row_state.word(),
         });
-        match projects.iter_mut().find(|(id, _, _)| *id == project_id) {
+        match projects.iter_mut().find(|(id, _, _)| id == project_id) {
             Some((_, _, sessions)) => sessions.push((row_state, session)),
             None => {
-                let name = [text(row, "projectName"), text(row, "groupTitle")]
-                    .into_iter()
-                    .find(|name| !name.is_empty())
-                    .unwrap_or("Project");
-                let name = shown(name);
-                projects.push((project_id, name, vec![(row_state, session)]));
+                let name = row.project_name.trim();
+                let name = shown(if name.is_empty() { "Project" } else { name });
+                projects.push((project_id.to_string(), name, vec![(row_state, session)]));
             }
         }
     }
@@ -180,6 +195,45 @@ pub(super) fn grouped(rows: &[Value]) -> Grouped {
         needs_you,
         projects,
     }
+}
+
+/// Phone summary rows (`live_activity::runtime::rows_only_of`) as counts and the menu's projects:
+/// projects in the order their first session appears in the summary, which is the sidebar's,
+/// and within each the sessions waiting first, then working, then done.
+pub(super) fn grouped_with_broadcast(rows: &[Value], broadcast: bool) -> Grouped {
+    group_rows(
+        rows.iter().map(|row| {
+            let attention_kind = row
+                .get("attention")
+                .filter(|value| value.is_object())
+                .map(|attention| text(attention, "kind"))
+                .unwrap_or("");
+            let flag = |key: &str| row.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let title = [text(row, "displayTitle"), text(row, "title")]
+                .into_iter()
+                .find(|title| !title.is_empty())
+                .unwrap_or("");
+            let project_name = [text(row, "projectName"), text(row, "groupTitle")]
+                .into_iter()
+                .find(|name| !name.is_empty())
+                .unwrap_or("");
+            TrayRow {
+                project_id: text(row, "projectId"),
+                project_name,
+                session_id: text(row, "sessionId"),
+                title,
+                activity: text(row, "activity"),
+                attention_kind,
+                awaiting_approval: flag("awaitingApproval"),
+                awaiting_answer: flag("awaitingAnswer"),
+                pending_question_count: row
+                    .get("pendingQuestionCount")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0),
+            }
+        }),
+        broadcast,
+    )
 }
 
 /// The connected computers' sessions, each grouped like this computer's, and their counts.
@@ -276,7 +330,7 @@ fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
         }
         rows
     };
-    let here = grouped(&rows);
+    let here = grouped_with_broadcast(&rows, broadcast);
     if let Ok(mut cache) = HERE_CACHE.lock() {
         *cache = Some(HereCache {
             state_dir: state.paths.app_state_dir.clone(),

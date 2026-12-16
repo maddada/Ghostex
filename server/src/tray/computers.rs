@@ -4,19 +4,34 @@
 //! the next one when that is old.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
+    io::Read as IoRead,
     sync::{Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
 
+use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
-use crate::connected_computers::ConnectedComputer;
+use crate::{
+    connected_computers::ConnectedComputer,
+    constants::{GXSERVER_PROTOCOL_HEADER, GXSERVER_PROTOCOL_VERSION},
+};
 
-/// A computer read this long ago is read again.
-const READ_EVERY: Duration = Duration::from_secs(5);
+/// Active / recently changed computer polling cadence.
+const READ_EVERY_ACTIVE: Duration = Duration::from_secs(5);
+/// First idle backoff step when a remote computer has no working/waiting sessions and did not change.
+const READ_EVERY_IDLE_STEP: Duration = Duration::from_secs(10);
+/// Steady idle polling cap for an unchanged remote computer with no working/waiting sessions.
+const READ_EVERY_IDLE_MAX: Duration = Duration::from_secs(15);
 /// A computer that did not answer is asked again after this long.
 const RETRY_AFTER: Duration = Duration::from_secs(15);
+/// Per-request timeout matching `crate::server::remote_rpc`.
+const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// Safety cap on a remote presentation snapshot HTTP body.
+const MAX_REMOTE_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 /// At most this many computers are listed.
 const MAX_COMPUTERS: usize = 8;
 
@@ -29,12 +44,39 @@ pub(super) enum Read {
     Unavailable(&'static str),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ResultFingerprint {
+    len: usize,
+    sha256: [u8; 32],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ConnectionStamp([u8; 32]);
+
+impl ConnectionStamp {
+    fn of(computer: &ConnectedComputer) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(computer.base_url.as_bytes());
+        hasher.update([0u8, u8::from(computer.agent_access)]);
+        if let Some(waiting) = computer.waiting_message() {
+            hasher.update(waiting.as_bytes());
+        }
+        hasher.update([0u8]);
+        hasher.update(computer.token().as_bytes());
+        Self(hasher.finalize().into())
+    }
+}
+
 struct Entry {
     at: Instant,
     read: Option<Read>,
     reading: bool,
     /// Broadcast mode as `read`'s titles were masked under (tray/broadcast.rs).
     broadcast: bool,
+    connection_stamp: ConnectionStamp,
+    result_fingerprint: Option<ResultFingerprint>,
+    revision: Option<i64>,
+    unchanged_streak: u32,
 }
 
 fn cache() -> MutexGuard<'static, HashMap<String, Entry>> {
@@ -43,6 +85,21 @@ fn cache() -> MutexGuard<'static, HashMap<String, Entry>> {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn next_read_interval(read: &Read, unchanged_streak: u32) -> Duration {
+    match read {
+        Read::Unavailable(_) => RETRY_AFTER,
+        Read::Grouped(grouped) => {
+            if grouped.working > 0 || grouped.needs_you > 0 || unchanged_streak == 0 {
+                READ_EVERY_ACTIVE
+            } else if unchanged_streak == 1 {
+                READ_EVERY_IDLE_STEP
+            } else {
+                READ_EVERY_IDLE_MAX
+            }
+        }
+    }
 }
 
 /// The connected computers with their last read, starting a new read of each one that is due.
@@ -61,6 +118,7 @@ pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
     let mut listed = Vec::new();
     let broadcast = super::broadcast::broadcast_on();
     for computer in computers {
+        let stamp = ConnectionStamp::of(&computer);
         let entry = entries
             .entry(computer.server_id.clone())
             .or_insert_with(|| Entry {
@@ -68,32 +126,108 @@ pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
                 read: None,
                 reading: false,
                 broadcast,
+                connection_stamp: stamp,
+                result_fingerprint: None,
+                revision: None,
+                unchanged_streak: 0,
             });
         // A read whose titles were masked for the other Broadcast mode state is not shown: the
         // computer waits for its next read, as one not read yet does.
-        if entry.broadcast != broadcast {
+        let broadcast_changed = entry.broadcast != broadcast;
+        if broadcast_changed {
             entry.read = None;
             entry.broadcast = broadcast;
+            entry.result_fingerprint = None;
+            entry.revision = None;
+            entry.unchanged_streak = 0;
         }
-        let due = match &entry.read {
-            None => true,
-            Some(Read::Grouped(_)) => entry.at.elapsed() >= READ_EVERY,
-            Some(Read::Unavailable(_)) => entry.at.elapsed() >= RETRY_AFTER,
-        };
+        let connection_changed = entry.connection_stamp != stamp;
+        if connection_changed {
+            entry.connection_stamp = stamp;
+            entry.result_fingerprint = None;
+            entry.revision = None;
+            entry.unchanged_streak = 0;
+        }
+        let due = broadcast_changed
+            || connection_changed
+            || match &entry.read {
+                None => true,
+                Some(read) => {
+                    entry.at.elapsed() >= next_read_interval(read, entry.unchanged_streak)
+                }
+            };
         if due && !entry.reading {
             entry.reading = true;
+            let prev_fingerprint = entry.result_fingerprint;
             let reading = computer.clone();
             tokio::task::spawn_blocking(move || {
-                let broadcast = super::broadcast::broadcast_on();
-                let read = read(&reading);
-                if let Some(entry) = cache().get_mut(&reading.server_id) {
-                    *entry = Entry {
-                        at: Instant::now(),
-                        read: Some(read),
-                        reading: false,
-                        broadcast,
-                    };
+                struct ReadingResetGuard<'a> {
+                    server_id: &'a str,
+                    completed: bool,
                 }
+                impl Drop for ReadingResetGuard<'_> {
+                    fn drop(&mut self) {
+                        if !self.completed {
+                            if let Some(entry) = cache().get_mut(self.server_id) {
+                                entry.reading = false;
+                            }
+                        }
+                    }
+                }
+                let mut reset_guard = ReadingResetGuard {
+                    server_id: &reading.server_id,
+                    completed: false,
+                };
+                let read_broadcast = super::broadcast::broadcast_on();
+                let effective_prev_fp = if read_broadcast == broadcast {
+                    prev_fingerprint
+                } else {
+                    None
+                };
+                let outcome = read_cached(&reading, effective_prev_fp, read_broadcast);
+                let current_broadcast = super::broadcast::broadcast_on();
+                if let Some(entry) = cache().get_mut(&reading.server_id) {
+                    entry.reading = false;
+                    // Drop stale results if connectivity or Broadcast mode changed while the
+                    // request was in flight.
+                    if entry.connection_stamp == stamp
+                        && entry.broadcast == read_broadcast
+                        && current_broadcast == read_broadcast
+                    {
+                        entry.at = Instant::now();
+                        match outcome {
+                            ReadOutcome::Unchanged => {
+                                entry.unchanged_streak = entry.unchanged_streak.saturating_add(1);
+                            }
+                            ReadOutcome::Updated {
+                                grouped,
+                                revision,
+                                fingerprint,
+                            } => {
+                                let same_state = matches!(
+                                    &entry.read,
+                                    Some(Read::Grouped(prev)) if *prev == grouped
+                                ) && (revision.is_none()
+                                    || entry.revision == revision);
+                                entry.unchanged_streak = if same_state {
+                                    entry.unchanged_streak.saturating_add(1)
+                                } else {
+                                    0
+                                };
+                                entry.revision = revision;
+                                entry.result_fingerprint = fingerprint;
+                                entry.read = Some(Read::Grouped(grouped));
+                            }
+                            ReadOutcome::Unavailable(reason) => {
+                                entry.read = Some(Read::Unavailable(reason));
+                                entry.result_fingerprint = None;
+                                entry.revision = None;
+                                entry.unchanged_streak = 0;
+                            }
+                        }
+                    }
+                }
+                reset_guard.completed = true;
             });
         }
         if let Some(read) = entry.read.clone() {
@@ -103,15 +237,50 @@ pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
     listed
 }
 
-/// One computer's projects and open sessions, asked of that computer directly.
-fn read(computer: &ConnectedComputer) -> Read {
+enum ReadOutcome {
+    Unchanged,
+    Updated {
+        grouped: super::status::Grouped,
+        revision: Option<i64>,
+        fingerprint: Option<ResultFingerprint>,
+    },
+    Unavailable(&'static str),
+}
+
+enum FetchSnapshot {
+    Bytes(Vec<u8>),
+    Unsupported,
+    Failed,
+}
+
+/// Fetches a connected computer's cached presentation snapshot in a single HTTP request with
+/// `"iconRefs": true` (served zero-clone from `http_icon_refs_snapshot` on current peers), checks
+/// the raw `"result"` slice fingerprint before parsing, and deserializes only the handful of tray
+/// fields directly into `Grouped` with zero `serde_json::Value` DOM or `rows_only_of_remote` work.
+/// Falls back to `/api/listProjects` + `/api/listSessions` only if a peer answers 404.
+fn read_cached(
+    computer: &ConnectedComputer,
+    prev_fingerprint: Option<ResultFingerprint>,
+    broadcast: bool,
+) -> ReadOutcome {
     if computer.waiting_message().is_some() {
-        return Read::Unavailable("Waiting for approval");
+        return ReadOutcome::Unavailable("Waiting for approval");
     }
     // A computer registers its address only while Agent access is on for it (Settings > Devices).
     if !computer.agent_access {
-        return Read::Unavailable("Agent access is off");
+        return ReadOutcome::Unavailable("Agent access is off");
     }
+    match fetch_remote_snapshot_bytes(computer) {
+        FetchSnapshot::Bytes(bytes) => {
+            parse_remote_snapshot_bytes(&bytes, prev_fingerprint, broadcast)
+        }
+        FetchSnapshot::Unsupported => read_legacy_lists(computer, broadcast),
+        FetchSnapshot::Failed => ReadOutcome::Unavailable("Can't be reached right now"),
+    }
+}
+
+/// Compatibility fallback for any older peer that does not expose `/api/readPresentationSnapshot`.
+fn read_legacy_lists(computer: &ConnectedComputer, broadcast: bool) -> ReadOutcome {
     let list = |key: &str, answer: Option<Value>| answer?.get(key)?.as_array().cloned();
     let projects = list(
         "projects",
@@ -130,8 +299,328 @@ fn read(computer: &ConnectedComputer) -> Read {
             let now = chrono::Utc::now().timestamp_millis();
             let rows =
                 crate::live_activity::runtime::rows_only_of_remote(&projects, &sessions, now);
-            Read::Grouped(super::status::grouped(&rows))
+            ReadOutcome::Updated {
+                grouped: super::status::grouped_with_broadcast(&rows, broadcast),
+                revision: None,
+                fingerprint: None,
+            }
         }
-        _ => Read::Unavailable("Can't be reached right now"),
+        _ => ReadOutcome::Unavailable("Can't be reached right now"),
     }
+}
+
+fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
+    // The grant goes only to a listener of this account: once the tunnel drops, its port could be
+    // someone else's (ghostex_paths::loopback_owner, as coordinator_remote_runtime.rs does).
+    if ghostex_paths::loopback_owner::check_url(&computer.base_url).is_err() {
+        return FetchSnapshot::Failed;
+    }
+    let body = format!(
+        r#"{{"params":{{"iconRefs":true}},"protocolVersion":{GXSERVER_PROTOCOL_VERSION}}}"#
+    );
+    let Ok(response) = crate::http_agent::answering_agent()
+        .post(format!(
+            "{}/api/readPresentationSnapshot",
+            computer.base_url
+        ))
+        .header("authorization", format!("Bearer {}", computer.token()))
+        .header("content-type", "application/json")
+        .header(
+            GXSERVER_PROTOCOL_HEADER,
+            GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .config()
+        .timeout_global(Some(REMOTE_READ_TIMEOUT))
+        .http_status_as_error(false)
+        .build()
+        .send(body)
+    else {
+        return FetchSnapshot::Failed;
+    };
+    if response.status().as_u16() == 404 {
+        return FetchSnapshot::Unsupported;
+    }
+    if !response.status().is_success() {
+        return FetchSnapshot::Failed;
+    }
+    let hint = response
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.parse::<usize>().ok())
+        .unwrap_or(16 * 1024)
+        .min(512 * 1024);
+    let mut bytes = Vec::with_capacity(hint);
+    if response
+        .into_body()
+        .into_reader()
+        .take(MAX_REMOTE_SNAPSHOT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return FetchSnapshot::Failed;
+    }
+    if (bytes.len() as u64) > MAX_REMOTE_SNAPSHOT_BYTES {
+        return FetchSnapshot::Failed;
+    }
+    FetchSnapshot::Bytes(bytes)
+}
+
+/// Extracts the top-level `"result":{...}` suffix of a standard `RpcSuccessOf` envelope
+/// (`{"ok":true,"product":...,"requestId":...,"result":{...}}`), excluding the per-request
+/// `requestId` so byte-identical cached snapshots skip JSON parsing completely.
+fn extract_result_slice(bytes: &[u8]) -> Option<&[u8]> {
+    if !bytes.starts_with(b"{\"ok\":true,") {
+        return None;
+    }
+    const NEEDLE: &[u8] = b",\"result\":{";
+    let prefix_end = bytes.len().min(512);
+    let prefix = &bytes[..prefix_end];
+    let pos = prefix
+        .windows(NEEDLE.len())
+        .position(|window| window == NEEDLE)?;
+    // Ensure we stayed at the top-level envelope object before `"result"`.
+    if bytes[1..pos]
+        .iter()
+        .any(|b| matches!(b, b'{' | b'}' | b'[' | b']'))
+    {
+        return None;
+    }
+    Some(&bytes[pos + 1..])
+}
+
+fn fingerprint_result(slice: &[u8]) -> ResultFingerprint {
+    ResultFingerprint {
+        len: slice.len(),
+        sha256: Sha256::digest(slice).into(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SnapshotEnvelope<'a> {
+    #[serde(default)]
+    ok: Option<bool>,
+    #[serde(borrow, default)]
+    result: Option<SnapshotResult<'a>>,
+}
+
+#[derive(Deserialize)]
+struct SnapshotResult<'a> {
+    #[serde(borrow, default)]
+    snapshot: Option<TrayPresentationSnapshot<'a>>,
+}
+
+#[derive(Deserialize)]
+struct TrayPresentationSnapshot<'a> {
+    #[serde(default)]
+    revision: Option<i64>,
+    #[serde(borrow, default)]
+    projects: Vec<TrayPresentationProject<'a>>,
+    #[serde(borrow, default)]
+    sessions: Vec<TrayPresentationSession<'a>>,
+}
+
+#[derive(Deserialize)]
+struct TrayPresentationProject<'a> {
+    #[serde(rename = "projectId", borrow, default)]
+    project_id: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    title: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    name: Option<Cow<'a, str>>,
+}
+
+#[derive(Default)]
+struct AttentionKind<'a>(Option<Cow<'a, str>>);
+
+impl<'de: 'a, 'a> serde::Deserialize<'de> for AttentionKind<'a> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = AttentionKind<'de>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an optional attention object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut kind: Option<Cow<'de, str>> = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key == "kind" {
+                        kind = map.next_value::<Option<Cow<'de, str>>>()?;
+                    } else {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(AttentionKind(kind))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(AttentionKind(None))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(AttentionKind(None))
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                deserializer.deserialize_any(self)
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(AttentionKind(None))
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(AttentionKind(None))
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(AttentionKind(None))
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(AttentionKind(None))
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(AttentionKind(None))
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(AttentionKind(None))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[derive(Deserialize)]
+struct TrayPresentationSession<'a> {
+    #[serde(rename = "projectId", borrow, default)]
+    project_id: Option<Cow<'a, str>>,
+    #[serde(rename = "sessionId", borrow, default)]
+    session_id: Option<Cow<'a, str>>,
+    #[serde(rename = "lifecycleState", borrow, default)]
+    lifecycle_state: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    activity: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    attention: AttentionKind<'a>,
+    #[serde(rename = "awaitingApproval", default)]
+    awaiting_approval: Option<bool>,
+    #[serde(rename = "awaitingAnswer", default)]
+    awaiting_answer: Option<bool>,
+    #[serde(rename = "pendingQuestionCount", default)]
+    pending_question_count: Option<f64>,
+    #[serde(rename = "displayTitle", borrow, default)]
+    display_title: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    title: Option<Cow<'a, str>>,
+}
+
+fn parse_remote_snapshot_bytes(
+    bytes: &[u8],
+    prev_fingerprint: Option<ResultFingerprint>,
+    broadcast: bool,
+) -> ReadOutcome {
+    let fingerprint = extract_result_slice(bytes).map(fingerprint_result);
+    if fingerprint.is_some() && fingerprint == prev_fingerprint {
+        return ReadOutcome::Unchanged;
+    }
+    let Ok(envelope) = serde_json::from_slice::<SnapshotEnvelope<'_>>(bytes) else {
+        return ReadOutcome::Unavailable("Can't be reached right now");
+    };
+    if envelope.ok == Some(false) {
+        return ReadOutcome::Unavailable("Can't be reached right now");
+    }
+    let Some(snapshot) = envelope.result.and_then(|result| result.snapshot) else {
+        return ReadOutcome::Unavailable("Can't be reached right now");
+    };
+    let grouped = grouped_from_snapshot(&snapshot, broadcast);
+    ReadOutcome::Updated {
+        grouped,
+        revision: snapshot.revision,
+        fingerprint,
+    }
+}
+
+fn grouped_from_snapshot(
+    snapshot: &TrayPresentationSnapshot<'_>,
+    broadcast: bool,
+) -> super::status::Grouped {
+    let mut project_names: HashMap<&str, &str> = HashMap::with_capacity(snapshot.projects.len());
+    for project in &snapshot.projects {
+        let Some(project_id) = project
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let name = project
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .or_else(|| {
+                project
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+            })
+            .unwrap_or(project_id);
+        project_names.insert(project_id, name);
+    }
+    let rows = snapshot.sessions.iter().filter_map(|session| {
+        if session.lifecycle_state.as_deref().map(str::trim) == Some("stopped") {
+            return None;
+        }
+        let project_id = session.project_id.as_deref().map(str::trim).unwrap_or("");
+        // Match `rows_only_of_remote`: exclude sessions outside the active presentation projects.
+        let project_name = *project_names.get(project_id)?;
+        let session_id = session.session_id.as_deref().map(str::trim).unwrap_or("");
+        let title = session
+            .display_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .or_else(|| {
+                session
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+            })
+            .unwrap_or("");
+        Some(super::status::TrayRow {
+            project_id,
+            project_name,
+            session_id,
+            title,
+            activity: session.activity.as_deref().map(str::trim).unwrap_or(""),
+            attention_kind: session.attention.0.as_deref().map(str::trim).unwrap_or(""),
+            awaiting_approval: session.awaiting_approval.unwrap_or(false),
+            awaiting_answer: session.awaiting_answer.unwrap_or(false),
+            pending_question_count: session.pending_question_count.unwrap_or(0.0),
+        })
+    });
+    super::status::group_rows(rows, broadcast)
 }

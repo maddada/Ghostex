@@ -86,7 +86,7 @@ pub(crate) fn session_daemon_zmx(zmx: GxserverResolvedTool) -> GxserverResolvedT
 pub(crate) fn unregister_session_host_for_zmx(zmx_executable: &std::path::Path) {
     if let Some(app_bundle) = macos::session_host_app_for_zmx(&macos::hosts_root(), zmx_executable)
     {
-        macos::unregister_bundle_async(app_bundle);
+        macos::unregister_bundle_async_force(app_bundle);
     }
 }
 
@@ -131,6 +131,241 @@ pub(crate) fn watch_session_host_registrations() {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn watch_session_host_registrations() {}
+
+/// Tracks already-unregistered session-host `.app` bundles by canonical path and metadata signature
+/// (bundle directory + `Contents/Info.plist`), so `session-host-lsregister-watch` skips redundant
+/// `lsregister -u` spawns when LaunchServices notifications fire for unrelated macOS activity while
+/// still unregistering newly created, recreated, or modified bundles immediately.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod dedup {
+    use std::{
+        collections::{HashMap, HashSet},
+        fs,
+        path::{Path, PathBuf},
+        sync::{LazyLock, Mutex},
+        time::UNIX_EPOCH,
+    };
+
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct FileMetaStamp {
+        modified_ns: Option<u128>,
+        len: u64,
+        #[cfg(unix)]
+        dev: u64,
+        #[cfg(unix)]
+        ino: u64,
+    }
+
+    impl FileMetaStamp {
+        fn from_metadata(meta: &fs::Metadata) -> Self {
+            let modified_ns = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|elapsed| elapsed.as_nanos());
+            Self {
+                modified_ns,
+                len: meta.len(),
+                #[cfg(unix)]
+                dev: meta.dev(),
+                #[cfg(unix)]
+                ino: meta.ino(),
+            }
+        }
+    }
+
+    /// Filesystem metadata signature for a `.app` bundle directory and its `Contents/Info.plist`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct BundleSignature {
+        dir: FileMetaStamp,
+        info_plist: Option<FileMetaStamp>,
+    }
+
+    pub(super) fn bundle_signature(app_path: &Path) -> Option<BundleSignature> {
+        let dir_meta = fs::metadata(app_path).ok()?;
+        if !dir_meta.is_dir() {
+            return None;
+        }
+        let info_plist = fs::metadata(app_path.join("Contents/Info.plist"))
+            .ok()
+            .map(|meta| FileMetaStamp::from_metadata(&meta));
+        Some(BundleSignature {
+            dir: FileMetaStamp::from_metadata(&dir_meta),
+            info_plist,
+        })
+    }
+
+    pub(super) fn canonical_key(path: &Path) -> PathBuf {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    #[derive(Default)]
+    pub(super) struct UnregisteredBundles {
+        unregistered: HashMap<PathBuf, BundleSignature>,
+        in_flight: HashSet<PathBuf>,
+    }
+
+    enum BeginDecision {
+        Skip,
+        Run {
+            key: PathBuf,
+            signature: BundleSignature,
+        },
+    }
+
+    impl UnregisteredBundles {
+        fn begin(&mut self, app_path: &Path, force: bool) -> BeginDecision {
+            let key = canonical_key(app_path);
+            let Some(signature) = bundle_signature(&key) else {
+                self.unregistered.remove(&key);
+                return BeginDecision::Skip;
+            };
+            if !force && self.unregistered.get(&key) == Some(&signature) {
+                return BeginDecision::Skip;
+            }
+            if !self.in_flight.insert(key.clone()) {
+                return BeginDecision::Skip;
+            }
+            BeginDecision::Run { key, signature }
+        }
+
+        fn finish(&mut self, key: &Path, signature: BundleSignature, succeeded: bool) {
+            self.in_flight.remove(key);
+            if succeeded {
+                self.unregistered.insert(key.to_path_buf(), signature);
+            }
+        }
+
+        /// Evicts tracked bundle paths under `root` that are no longer present in `existing`.
+        pub(super) fn retain_existing_under(&mut self, root: &Path, existing: &HashSet<PathBuf>) {
+            let canonical_root = canonical_key(root);
+            self.unregistered.retain(|path, _| {
+                if path.starts_with(&canonical_root) || path.starts_with(root) {
+                    existing.contains(path)
+                } else {
+                    true
+                }
+            });
+        }
+
+        /// Evicts tracked bundle paths under `dir` (after a session-host copy or root is removed).
+        pub(super) fn evict_under(&mut self, dir: &Path) {
+            let canonical_dir = canonical_key(dir);
+            self.unregistered
+                .retain(|path, _| !(path.starts_with(&canonical_dir) || path.starts_with(dir)));
+        }
+    }
+
+    pub(super) static TRACKER: LazyLock<Mutex<UnregisteredBundles>> =
+        LazyLock::new(Default::default);
+
+    /// Invokes `unregister_fn` for `app_path` unless this exact bundle signature was already
+    /// successfully unregistered (or another thread is currently unregistering it).
+    pub(super) fn unregister_with_dedup(
+        tracker: &Mutex<UnregisteredBundles>,
+        app_path: &Path,
+        force: bool,
+        unregister_fn: impl FnOnce(&Path) -> bool,
+    ) -> bool {
+        let decision = {
+            let mut guard = tracker
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.begin(app_path, force)
+        };
+        let BeginDecision::Run { key, signature } = decision else {
+            return false;
+        };
+        struct InFlightGuard<'a> {
+            tracker: &'a Mutex<UnregisteredBundles>,
+            key: PathBuf,
+            signature: BundleSignature,
+            succeeded: bool,
+        }
+        impl Drop for InFlightGuard<'_> {
+            fn drop(&mut self) {
+                let mut guard = self
+                    .tracker
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.finish(&self.key, self.signature, self.succeeded);
+            }
+        }
+        let mut guard = InFlightGuard {
+            tracker,
+            key,
+            signature,
+            succeeded: false,
+        };
+        let succeeded = unregister_fn(app_path);
+        guard.succeeded = succeeded;
+        succeeded
+    }
+
+    /// Collects all `.app` bundles directly inside `folder`.
+    pub(super) fn app_bundles_in(folder: &Path) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
+            .collect()
+    }
+
+    /// Where the app keeps the gxserver package (GhostexSessions.app and GhostexServer.app) inside itself.
+    pub(super) const GXSERVER_PACKAGE_IN_APP: &str = "Contents/Resources/Web/gxserver";
+
+    /// Sweeps `root`, evicting deleted bundle entries from `tracker` and calling `unregister_fn`
+    /// only for bundles not yet successfully unregistered at their current metadata signature.
+    pub(super) fn sweep_existing_with_dedup(
+        tracker: &Mutex<UnregisteredBundles>,
+        root: &Path,
+        mut unregister_fn: impl FnMut(&Path) -> bool,
+    ) -> usize {
+        let Ok(entries) = fs::read_dir(root) else {
+            if !root.exists() {
+                tracker
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .evict_under(root);
+            }
+            return 0;
+        };
+        let mut bundles = Vec::new();
+        let mut existing_keys = HashSet::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let host_dir = canonical_key(&entry.path());
+            for app in app_bundles_in(&host_dir) {
+                for nested in app_bundles_in(&app.join(GXSERVER_PACKAGE_IN_APP)) {
+                    existing_keys.insert(canonical_key(&nested));
+                    bundles.push(nested);
+                }
+                existing_keys.insert(canonical_key(&app));
+                bundles.push(app);
+            }
+        }
+        tracker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain_existing_under(root, &existing_keys);
+        let mut ran = 0usize;
+        for bundle in bundles {
+            if unregister_with_dedup(tracker, &bundle, false, &mut unregister_fn) {
+                ran += 1;
+            }
+        }
+        ran
+    }
+}
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -364,21 +599,22 @@ mod macos {
 
     /// Best-effort `lsregister -u` so macOS stops offering a session-host copy in Finder's Open
     /// With menu (GitHub #738). Does not edit Info.plist (preserves the code signature) and does
-    /// not affect running processes.
-    pub(super) fn unregister_bundle(app_path: &Path) {
+    /// not affect running processes. Returns `true` when LaunchServices succeeded or reported
+    /// `-10814` (`kLSApplicationNotFoundErr`, already absent).
+    pub(super) fn unregister_bundle(app_path: &Path) -> bool {
         match Command::new(LSREGISTER)
             .arg("-u")
             .arg(app_path)
             .stdin(Stdio::null())
             .output()
         {
-            Ok(output) if output.status.success() => {}
+            Ok(output) if output.status.success() => true,
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 // -10814 (kLSApplicationNotFoundErr): bundle is already absent from LaunchServices.
                 if stderr.contains("-10814") || stdout.contains("-10814") {
-                    return;
+                    return true;
                 }
                 let detail = if !stderr.trim().is_empty() {
                     stderr.trim()
@@ -391,46 +627,61 @@ mod macos {
                     output.status,
                     detail
                 );
+                false
             }
             Err(error) => {
                 eprintln!(
                     "[gxserver] failed to run lsregister -u {}: {error}",
                     app_path.display()
                 );
+                false
             }
         }
     }
 
-    /// Spawns a background thread to unregister `app_path` from LaunchServices without blocking.
+    fn unregister_bundle_if_needed(app_path: &Path) {
+        let _ = super::dedup::unregister_with_dedup(
+            &super::dedup::TRACKER,
+            app_path,
+            false,
+            unregister_bundle,
+        );
+    }
+
+    /// Spawns a background thread to unregister `app_path` from LaunchServices without blocking
+    /// when not already unregistered at its current metadata signature.
     pub(super) fn unregister_bundle_async(app_path: PathBuf) {
         let _ = thread::Builder::new()
             .name("session-host-lsregister".to_string())
-            .spawn(move || unregister_bundle(&app_path));
+            .spawn(move || unregister_bundle_if_needed(&app_path));
     }
 
-    /// Where the app keeps the gxserver package (GhostexSessions.app and GhostexServer.app) inside itself.
-    const GXSERVER_PACKAGE_IN_APP: &str = "Contents/Resources/Web/gxserver";
-
-    /// The `.app` bundles directly in `folder`.
-    fn app_bundles_in(folder: &Path) -> Vec<PathBuf> {
-        let Ok(entries) = fs::read_dir(folder) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
-            .collect()
+    /// Spawns a background thread to force-unregister `app_path` (used right after launching a
+    /// session daemon from the clone) and records its signature on success.
+    pub(super) fn unregister_bundle_async_force(app_path: PathBuf) {
+        let _ = thread::Builder::new()
+            .name("session-host-lsregister".to_string())
+            .spawn(move || {
+                let _ = super::dedup::unregister_with_dedup(
+                    &super::dedup::TRACKER,
+                    &app_path,
+                    true,
+                    unregister_bundle,
+                );
+            });
     }
 
     /// Unregisters every `.app` bundle directly inside a session-host entry directory, and the
-    /// bundles of the gxserver package inside it (the GhostexSessions.app daemons run from).
-    fn unregister_host_dir_bundles(host_dir: &Path) {
-        for app in app_bundles_in(host_dir) {
-            for nested in app_bundles_in(&app.join(GXSERVER_PACKAGE_IN_APP)) {
-                unregister_bundle(&nested);
+    /// bundles of the gxserver package inside it (the GhostexSessions.app daemons run from),
+    /// unconditionally before deleting that unused copy.
+    fn unregister_host_dir_bundles_force(host_dir: &Path) {
+        for app in super::dedup::app_bundles_in(host_dir) {
+            for nested in
+                super::dedup::app_bundles_in(&app.join(super::dedup::GXSERVER_PACKAGE_IN_APP))
+            {
+                let _ = unregister_bundle(&nested);
             }
-            unregister_bundle(&app);
+            let _ = unregister_bundle(&app);
         }
     }
 
@@ -539,7 +790,7 @@ mod macos {
         let text = String::from_utf8_lossy(&output.stdout);
         for path in registered_paths_under(&text, &[root, &canonical_root]) {
             if !path.exists() {
-                unregister_bundle(&path);
+                let _ = unregister_bundle(&path);
             }
         }
         let _ = fs::write(&marker, b"");
@@ -566,20 +817,14 @@ mod macos {
     }
 
     /// Unregisters every existing session-host app copy under `root` (skipping in-progress partial
-    /// clones). Called once at gxserver startup so stale Open With entries from earlier versions
-    /// are cleaned up.
+    /// clones and any bundle already successfully unregistered with an unchanged metadata
+    /// signature), evicting deleted paths from the in-memory tracker.
     pub(super) fn unregister_existing(root: &Path) {
-        let Ok(entries) = fs::read_dir(root) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let path = fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path());
-            unregister_host_dir_bundles(&path);
-        }
+        let _ = super::dedup::sweep_existing_with_dedup(
+            &super::dedup::TRACKER,
+            root,
+            unregister_bundle,
+        );
     }
 
     /// Removes every copy but `current` that no running program was started from, and partial copies left by an ended gxserver.
@@ -611,8 +856,12 @@ mod macos {
             if running.iter().any(|exe| exe.starts_with(&path)) {
                 continue;
             }
-            unregister_host_dir_bundles(&path);
+            unregister_host_dir_bundles_force(&path);
             let _ = fs::remove_dir_all(&path);
+            super::dedup::TRACKER
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .evict_under(&path);
         }
     }
 
