@@ -215,7 +215,11 @@ impl GhostexGpuiApp {
                     "onScreenElsewhere": focus.displayed_sessions.iter().filter_map(elsewhere).collect::<Vec<_>>(),
                 }))
             }
-            RendererVerb::UpdateSettingsPatch { patch, keys } => {
+            RendererVerb::UpdateSettingsPatch {
+                patch,
+                keys,
+                synced,
+            } => {
                 // CDXC:Settings 2026-09-09 DECISION:
                 // User: `ghostex settings set` writes through the running desktop app, never the
                 // settings file, so a CLI change takes the exact save and fan-out path a Settings
@@ -227,7 +231,9 @@ impl GhostexGpuiApp {
                 self.handle_gpui_app_modal_update_settings_patch_message(
                     &json!({
                         "patch": Value::Object(patch),
-                        "source": "cli:settings",
+                        // Settings sync's own source, so the app keeps the auto-on marker it
+                        // carries (CDXC:ScreenshotMode 2026-12-17 in gx-core renderer_commands).
+                        "source": if synced { "settingsSync" } else { "cli:settings" },
                         "type": "updateSettingsPatch",
                     }),
                     cx,

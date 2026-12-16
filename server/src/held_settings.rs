@@ -260,15 +260,32 @@ pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<
     Ok(())
 }
 
-/// Ends the holds `patch` delivered: the running app took the patch and saved it, so its file is
-/// the truth from here on, and a change made in the app right after (Broadcast mode turned off by
-/// hand) must not read as the file not having caught up. A hold of a newer value (a later round's)
-/// is left for its own delivery.
+/// Whether a value of `patch` is still held as it was delivered (a newer round's hold of the same
+/// setting doesn't count).
+pub(crate) fn still_held(paths: &GxserverPaths, patch: &Map<String, Value>) -> bool {
+    let Ok(_one_at_a_time) = one_at_a_time(paths) else {
+        return true;
+    };
+    let state = load(paths);
+    HELD_KEYS.iter().any(|key| {
+        state
+            .holds
+            .get(*key)
+            .is_some_and(|hold| patch.get(*key) == Some(&hold.value))
+    })
+}
+
+/// Ends the holds of `patch` the open app took but whose value its file never came to say (it was
+/// changed in the app right after, or the copy failed): the open app's file counts from here on.
+/// A hold of a newer value (a later round's) is left for its own delivery.
 ///
-/// CDXC:ScreenshotMode 2026-12-16 WHY: synced values gxserver applies are held as soon as a round
+/// CDXC:ScreenshotMode 2026-12-17 WHY: synced values gxserver applies are held as soon as a round
 /// takes them, under the sync lock (settings_sync/engine.rs), so the next round sees them whether or
-/// not the app is open. With the app open a hold now lives only until the app takes the patch, a
-/// few milliseconds, which keeps the behaviour from before: an open app's file is what counts.
+/// not the app is open. Ending the hold on the app's answer alone was too early on Windows with WSL:
+/// the app answers before its copy of the file reaches WSL (settings_mirror.rs), the next round read
+/// the old value as a new edit and sent it everywhere. So the hold ends the ordinary way, when the
+/// file gxserver reads says the value (`read_with_held`), and only a file that never does within a
+/// few seconds (a change made in the app meanwhile wins) ends it here.
 pub(crate) fn release(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<(), String> {
     let _one_at_a_time = one_at_a_time(paths).map_err(|error| error.to_string())?;
     let mut state = load(paths);

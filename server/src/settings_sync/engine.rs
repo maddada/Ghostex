@@ -101,8 +101,8 @@ pub(super) fn with_engine<T>(
 /// close together (Broadcast mode on from the phone, then off) could then finish in the wrong
 /// order: the late hold of the first value was read by the next round as a new edit made here
 /// and sent out everywhere. Held under the lock, the next round sees it; one queue hands the
-/// patches to the app in the order the rounds made them, and a hold ends as soon as an open app
-/// has taken its patch (held_settings.rs `release`), so an open app's own file counts as before.
+/// patches to the app in the order the rounds made them; a hold an open app took ends once the
+/// file gxserver reads says it, or after a few seconds when it never does (held_settings.rs).
 fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) {
     if patch.is_empty() {
         return;
@@ -131,6 +131,9 @@ fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) 
     let _ = app_patch_queue(state).send(patches);
 }
 
+/// How long a hold an open app took waits for the file gxserver reads to say its value.
+const HOLD_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// One task hands the patches to the app, in the order they were made.
 fn app_patch_queue(
     state: &AppState,
@@ -157,7 +160,9 @@ fn app_patch_queue(
                         )
                         .await
                         .is_ok();
-                    // The open app saved it: its file counts from now on (held_settings.rs `release`).
+                    // The open app took it: the hold ends once the file gxserver reads says it (on
+                    // Windows with WSL the app's copy arrives a moment later), or, when it never
+                    // does, after a few seconds, as the app's own file counts (held_settings.rs).
                     if taken
                         && patch
                             .keys()
@@ -165,7 +170,19 @@ fn app_patch_queue(
                     {
                         let paths = paths.clone();
                         let _ = tokio::task::spawn_blocking(move || {
-                            crate::held_settings::release(&paths, &patch)
+                            let deadline = std::time::Instant::now() + HOLD_SETTLE;
+                            loop {
+                                // Ends every hold the file has caught up with.
+                                let _ = crate::held_settings::read_with_held(&paths);
+                                if !crate::held_settings::still_held(&paths, &patch) {
+                                    return;
+                                }
+                                if std::time::Instant::now() >= deadline {
+                                    let _ = crate::held_settings::release(&paths, &patch);
+                                    return;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                            }
                         })
                         .await;
                     }
