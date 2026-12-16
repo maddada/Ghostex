@@ -11902,7 +11902,12 @@ reports with an agent's details get fixed within 1 day and help Ghostex improve
 faster, and that what the agent gathers stays private until you edit and confirm
 the post. While it is on
 the button is Start Agent: it
-opens a new session with your default agent in the Ghostex config folder
+opens a new session with your Default Prompt Agent (Settings > Agents) on the
+model its new sessions start on. An Agent row under the switch shows that agent
+and model before you start (the info icon says where they come from); click it
+to pick another agent or model for bug reports, which Ghostex remembers for the
+next report until you choose Use Default Prompt Agent. The phone shows the same
+row. The session opens in the Ghostex config folder
 (`~/.config/ghostex`, shown in the sidebar as its own project, "Ghostex config"
 unless you already had one there), which Ghostex trusts for every agent so no
 folder-trust question stops it. Each report keeps its screenshots, notes and

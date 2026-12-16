@@ -12171,7 +12171,7 @@
     {
       "key": "defaultPromptAgent",
       "title": "Default Prompt Agent",
-      "subtitle": "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection.",
+      "subtitle": "Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12210,7 +12210,7 @@
     {
       "key": "defaultPromptAgentId",
       "title": "Default Prompt Agent",
-      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review). Use an id from the configured agents.",
+      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. Use an id from the configured agents.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",

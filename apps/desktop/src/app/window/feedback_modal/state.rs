@@ -1,3 +1,4 @@
+use super::agent_pill::{FeedbackAgentOptions, FeedbackAgentPick};
 use super::offline_issue::{FeedbackScrubContext, offline_issue};
 use crate::app::gx_store::{GxRpcError, gx_rpc, gx_rpc_with_timeout, write_client_document_value};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
@@ -49,9 +50,6 @@ pub(crate) struct FeedbackAgentMachine {
     pub(crate) name: String,
     /// The live tunnel to the machine's gxserver; `None` while it is not connected.
     pub(crate) target: Option<GpuiRemoteGxserverRequestTarget>,
-    /// The agent to start, as that machine knows it (a custom agent of this computer travels as
-    /// the built-in agent its icon names).
-    pub(crate) agent_id: Option<String>,
 }
 
 /// A newer Ghostex than this computer's is out.
@@ -72,9 +70,9 @@ pub(crate) struct FeedbackModalConfig {
     pub(crate) palette: ModalPalette,
     /// The GitHub username the last feedback named, to fill the field with.
     pub(crate) github_username: String,
-    /// The agent the feedback agent runs as: the sidebar's default agent for new sessions, else
-    /// gxserver picks the Default Prompt Agent.
-    pub(crate) agent_id: Option<String>,
+    /// The agent and model picked for bug reports on this client; without one gxserver starts
+    /// Default Prompt Agent (CDXC:Feedback 2026-12-16 in server/src/feedback/agent_choice.rs).
+    pub(crate) agent_pick: Option<FeedbackAgentPick>,
     /// The remote machine the reported session runs on; `None` starts the agent on this computer.
     pub(crate) agent_machine: Option<FeedbackAgentMachine>,
     /// This computer's startup diagnostics for the browser issue when gxserver does not answer;
@@ -138,7 +136,12 @@ pub(crate) struct GpuiFeedbackModalWindow {
     /// the Review step.
     pub(super) collect_with_agent: bool,
     pub(super) newer_version: Option<FeedbackNewerVersion>,
-    pub(super) agent_id: Option<String>,
+    pub(super) agent_pick: Option<FeedbackAgentPick>,
+    /// What the agent's machine can run, once its gxserver answered.
+    pub(super) agent_options: Option<FeedbackAgentOptions>,
+    pub(super) agent_select: ModalSelect,
+    /// The agent whose models the open list shows; `None` shows the agents.
+    pub(super) agent_menu_agent: Option<usize>,
     pub(super) agent_machine: Option<FeedbackAgentMachine>,
     /// Pasted images still being checked (and shrunk when too large).
     pub(super) pending_images: usize,
@@ -230,7 +233,7 @@ impl GpuiFeedbackModalWindow {
         } else {
             github_input.update(cx, |input, cx| input.focus(window, cx));
         }
-        Self {
+        let mut modal = Self {
             host,
             palette: config.palette,
             app: config.app,
@@ -242,7 +245,10 @@ impl GpuiFeedbackModalWindow {
             github,
             collect_with_agent: config.collect_with_agent,
             newer_version: config.newer_version,
-            agent_id: config.agent_id,
+            agent_pick: config.agent_pick,
+            agent_options: None,
+            agent_select: ModalSelect::new(),
+            agent_menu_agent: None,
             agent_machine: config.agent_machine,
             pending_images: 0,
             image_error: None,
@@ -260,7 +266,9 @@ impl GpuiFeedbackModalWindow {
             fit: ModalFit::fixed(),
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
-        }
+        };
+        modal.load_agent_options(cx);
+        modal
     }
 
     /// The valid username in the field; the field is required.
@@ -468,16 +476,16 @@ impl GpuiFeedbackModalWindow {
             "githubUsername": self.username(),
         });
         let local = self.agent_machine.is_none();
-        let (remote, remote_machine_id, agent_id) = match &self.agent_machine {
-            Some(machine) => (
-                machine.target.clone(),
-                Some(machine.machine_id.clone()),
-                machine.agent_id.clone(),
-            ),
-            None => (None, None, self.agent_id.clone()),
+        let (remote, remote_machine_id) = match &self.agent_machine {
+            Some(machine) => (machine.target.clone(), Some(machine.machine_id.clone())),
+            None => (None, None),
         };
-        if let Some(agent_id) = agent_id {
+        self.close_agent_menu(cx);
+        if let Some((agent_id, model)) = self.agent_start_params() {
             params["agentId"] = json!(agent_id);
+            if let Some(model) = model {
+                params["model"] = json!(model);
+            }
         }
         let encode = self.encoded_images(cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -614,7 +622,9 @@ impl GpuiFeedbackModalWindow {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        self.close(window, cx);
+        if !self.agent_menu_key("escape", cx) {
+            self.close(window, cx);
+        }
     }
 
     /// Keys while the frame itself holds focus.
@@ -624,6 +634,10 @@ impl GpuiFeedbackModalWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.agent_menu_key(event.keystroke.key.as_str(), cx) {
+            cx.stop_propagation();
+            return;
+        }
         match event.keystroke.key.as_str() {
             "escape" => self.close(window, cx),
             "enter" if event.keystroke.modifiers.secondary(cx) && !event.is_held => {

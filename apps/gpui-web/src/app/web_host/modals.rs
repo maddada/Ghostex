@@ -178,7 +178,7 @@ impl GhostexGpuiApp {
     }
 
     /// Opens an explicit preview modal on `gpui-web` when `?previewModal=nativeModeIntro`,
-    /// `coordinatorsV2Intro` or `settings` is in the query string (used for visual verification and
+    /// `coordinatorsV2Intro`, `settings` or `feedback` (Send Bug / Feedback) is in the query string (used for visual verification and
     /// screenshots; normal `gpui-web` visits never auto-open the desktop first-launch modal).
     /// `settings` waits for the first settings read so the window opens on the saved values.
     pub(crate) fn maybe_open_web_preview_modal(&mut self, cx: &mut Context<Self>) {
@@ -193,7 +193,8 @@ impl GhostexGpuiApp {
         let open_native = search.contains("previewModal=nativeModeIntro");
         let open_cv2 = search.contains("previewModal=coordinatorsV2Intro");
         let open_settings = search.contains("previewModal=settings");
-        if !open_native && !open_cv2 && !open_settings {
+        let open_feedback = search.contains("previewModal=feedback");
+        if !open_native && !open_cv2 && !open_settings && !open_feedback {
             return;
         }
         if open_settings && self.settings_window.is_some() {
@@ -221,6 +222,8 @@ impl GhostexGpuiApp {
                         open["initialSection"] = section.into();
                     }
                     app.open_app_modal_from_bridge(open, cx);
+                } else if open_feedback {
+                    app.open_gpui_feedback_modal(true, cx);
                 } else if open_cv2 {
                     app.open_gpui_coordinators_v2_intro_modal(cx);
                 } else {
