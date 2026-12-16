@@ -279,10 +279,11 @@ fn entry_height(link: &SessionLink) -> f32 {
     } else {
         ROW_HEIGHT
     };
-    if link.watch_line(watch_clock_ms()).is_some() {
-        lines + WATCH_LINE_HEIGHT
-    } else {
-        lines
+    match link.watch_line(watch_clock_ms()) {
+        // An error wraps to a second line, so the command that fixes it is never cut off.
+        Some((_, true)) => lines + 2.0 * WATCH_LINE_HEIGHT,
+        Some(_) => lines + WATCH_LINE_HEIGHT,
+        None => lines,
     }
 }
 
@@ -1130,8 +1131,15 @@ impl SessionLinksList {
                         // No eye of its own: the watched eye already follows the number.
                         lines.child(
                             div()
-                                .truncate()
+                                .map(|line| {
+                                    if bad {
+                                        line.line_clamp(2).text_ellipsis()
+                                    } else {
+                                        line.truncate()
+                                    }
+                                })
                                 .text_size(px(11.0))
+                                .line_height(px(WATCH_LINE_HEIGHT))
                                 .text_color(if bad {
                                     red
                                 } else {
