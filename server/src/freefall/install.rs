@@ -1,15 +1,16 @@
 //! Installing Freefall in Ghostex's own folder (`<app data>/freefall/`): its source at the pinned
 //! commit we reviewed (`src/`), its Python brain in `src/.venv`, and the program the desktop runs:
 //! on a Mac Ghostex's Swift driver built against Freefall's own Swift package (`driver/`, source in
-//! `driver/` next to this file), on Linux the fork's `freefall-linux` downloaded from its release
-//! and checked against a pinned SHA-256 (`bin/`). Nothing is installed system-wide, nothing runs as
-//! root, and no key is involved.
+//! `driver/` next to this file), on Linux and Windows the fork's `freefall-linux` or
+//! `freefall-windows.exe` downloaded from its release and checked against a pinned SHA-256 (`bin/`).
+//! Nothing is installed system-wide, nothing runs as root or administrator, and no key is involved.
 //!
 //! CDXC:Freefall 2026-12-16 DECISION:
 //! User (Q1662, "b-upstream"): "let's do linux wayland hyperland to begin with (this is what omarchy uses which is the most popular OS for agentic dev) ... i want this to be fork of freefall that we publish and use in ghostex". Linux installs the published fork (github.com/maddada/freefall, branch linux-hyprland): Freefall 0.2.0 plus wlr-screencopy capture, drive input through the wlr virtual pointer and keyboard, and `freefall-linux control`, which takes the same stdin commands as the Mac driver. The Mac keeps the upstream commit its Swift driver was written and tested against until that driver moves to 0.2.0.
+//! User (Q1745, "windows-upstream"): Windows next, from the same fork caught up to upstream Freefall 0.2.0 (branch windows): upstream's Windows client plus the same control mode, WASAPI live voice and paced typing. The desktop says it runs on Windows (`client: "windows"`), so a gxserver running in WSL installs the Windows helper for it too, with the brain in WSL.
 //!
 //! CDXC:Freefall 2026-12-15 DECISION:
-//! User (Q1655, "Ghostex installs it on first use"): the first time Freefall is turned on, Ghostex asks, then downloads a version we checked and builds it in its own folder, the way Install Hex works for Dictation. The commit is pinned and checked after the download; moving to a newer Freefall means reviewing it again and changing `PINNED_COMMIT`.
+//! User (Q1655, "Ghostex installs it on first use"): the first time Freefall is turned on, Ghostex asks, then downloads a version we checked and builds it in its own folder, the way Install Hex works for Dictation. The commit is pinned and checked after the download; moving to a newer Freefall means reviewing it again and changing the pins below.
 //! CDXC:Freefall 2026-12-15 WHY: Freefall's headless `freefall-client` streams the screen but never opens the microphone, and it takes no commands once started, so the desktop could not turn Live on and off or talk to it. The driver is ~300 lines of Swift that use Freefall's own FreefallClient library (capture, actions, overlay, microphone) and take their commands from the desktop on stdin, instead of a fork of Freefall.
 
 use std::io::{BufRead, BufReader};
@@ -21,36 +22,117 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::paths::GxserverPaths;
+use crate::platform::process::NoConsoleWindow as _;
 
-/// The Freefall repository and the commit Ghostex installs (reviewed 2026-12-15: MIT, pinned
-/// dependencies, no install hooks, network only to the model providers the user picks).
-#[cfg(not(target_os = "linux"))]
-pub(super) const REPOSITORY: &str = "https://github.com/walidboulanouar/freefall";
-#[cfg(not(target_os = "linux"))]
-pub(super) const PINNED_COMMIT: &str = "73a42ccf248f223d8be67164eee7735c5767de99";
-/// What Settings calls this version.
-#[cfg(not(target_os = "linux"))]
-pub(super) const VERSION_LABEL: &str = "0.1.0 (73a42cc)";
+/// Which program drives the screen for the desktop asking: a Mac's Swift driver, the fork's
+/// Linux client, or the fork's Windows client (also for a desktop on Windows whose gxserver runs
+/// in WSL).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Client {
+    Mac,
+    Linux,
+    Windows,
+}
 
-/// Linux: Ghostex's fork (upstream 0.2.0 plus the Hyprland and sway client, reviewed 2026-12-16).
-#[cfg(target_os = "linux")]
-pub(super) const REPOSITORY: &str = "https://github.com/maddada/freefall";
-#[cfg(target_os = "linux")]
-pub(super) const PINNED_COMMIT: &str = "2dc2c811022d58f9a8530c3f122ba46d33f9a73f";
-#[cfg(target_os = "linux")]
-pub(super) const VERSION_LABEL: &str = "0.2.0 for Linux (2dc2c81)";
-/// The fork's static x86_64 `freefall-linux` built from `PINNED_COMMIT`, and its SHA-256.
-#[cfg(target_os = "linux")]
-const LINUX_CLIENT_URL: &str = "https://github.com/maddada/freefall/releases/download/ghostex-linux-2dc2c81/freefall-linux-x86_64";
-#[cfg(target_os = "linux")]
-const LINUX_CLIENT_SHA256: &str =
-    "4d390ca77ad533d09b12c37cece876a7b57b801278583140a54a2e4b531b43f6";
+impl Client {
+    /// This gxserver's own platform's client.
+    fn native() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "linux") {
+            Self::Linux
+        } else {
+            Self::Mac
+        }
+    }
 
-#[cfg(not(target_os = "linux"))]
+    /// The client a request is for: the desktop sends `client: "windows"` on Windows, which a
+    /// gxserver in WSL (a Linux build) needs to install and start the Windows helper. Older
+    /// desktops send nothing and get this gxserver's own platform's client.
+    pub(super) fn of_request(body: &Value) -> Self {
+        let asked = crate::domain::read_domain_rpc_params(body)
+            .ok()
+            .and_then(|params| {
+                params
+                    .get("client")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+        match asked.as_deref() {
+            Some("windows") if windows_client_possible() => Self::Windows,
+            _ => Self::native(),
+        }
+    }
+}
+
+/// A Windows desktop's helper can run next to this gxserver: it is the Windows build, or a Linux
+/// build inside WSL on that Windows computer.
+fn windows_client_possible() -> bool {
+    cfg!(windows) || (cfg!(target_os = "linux") && crate::managed_tools::platform::is_wsl())
+}
+
+/// How the helper the desktop runs is installed.
+enum Helper {
+    /// Built from Ghostex's Swift source against the pinned Freefall (Mac).
+    Swift,
+    /// Downloaded from the fork's release and kept only when its SHA-256 is this one.
+    Download {
+        url: &'static str,
+        sha256: &'static str,
+        file_name: &'static str,
+        /// The text `control --help` prints, which shows it can run here.
+        usage: &'static str,
+    },
+}
+
+/// The Freefall commit, its label in Settings, and the helper of one client.
+struct Pin {
+    repository: &'static str,
+    commit: &'static str,
+    label: &'static str,
+    helper: Helper,
+}
+
+/// The pins (reviewed: MIT, pinned dependencies, no install hooks, network only to the model
+/// providers the user picks). Mac: upstream 0.1.0, which its Swift driver was written against.
+/// Linux: Ghostex's fork (upstream 0.2.0 plus the Hyprland and sway client, 2026-12-16).
+/// Windows: the fork's windows branch (upstream 0.2.0 at e369e3e plus the control mode, WASAPI
+/// voice and paced typing, 2026-12-16), its `freefall-windows.exe` built from that commit.
+fn pin(client: Client) -> Pin {
+    match client {
+        Client::Mac => Pin {
+            repository: "https://github.com/walidboulanouar/freefall",
+            commit: "73a42ccf248f223d8be67164eee7735c5767de99",
+            label: "0.1.0 (73a42cc)",
+            helper: Helper::Swift,
+        },
+        Client::Linux => Pin {
+            repository: "https://github.com/maddada/freefall",
+            commit: "2dc2c811022d58f9a8530c3f122ba46d33f9a73f",
+            label: "0.2.0 for Linux (2dc2c81)",
+            helper: Helper::Download {
+                url: "https://github.com/maddada/freefall/releases/download/ghostex-linux-2dc2c81/freefall-linux-x86_64",
+                sha256: "4d390ca77ad533d09b12c37cece876a7b57b801278583140a54a2e4b531b43f6",
+                file_name: "freefall-linux",
+                usage: "usage: freefall-linux control",
+            },
+        },
+        Client::Windows => Pin {
+            repository: "https://github.com/maddada/freefall",
+            commit: "b9d6f1c470901d0a287d41aab783f4dec47b2fa3",
+            label: "0.2.0 for Windows (b9d6f1c)",
+            helper: Helper::Download {
+                url: "https://github.com/maddada/freefall/releases/download/ghostex-windows-b9d6f1c/freefall-windows-x86_64.exe",
+                sha256: "4a0bf4aef5da16a30f1a49f85944fbba57f3b4ee2377be7d55092533141035e5",
+                file_name: "freefall-windows.exe",
+                usage: "usage: freefall-windows control",
+            },
+        },
+    }
+}
+
 const DRIVER_PACKAGE: &str = include_str!("driver/Package.swift");
-#[cfg(not(target_os = "linux"))]
 const DRIVER_MAIN: &str = include_str!("driver/main.swift");
-#[cfg(not(target_os = "linux"))]
 /// The driver's name in `driver/.build/release/`.
 const DRIVER_PRODUCT: &str = "ghostex-freefall";
 
@@ -68,7 +150,6 @@ fn source_dir(paths: &GxserverPaths) -> PathBuf {
     root(paths).join("src")
 }
 
-#[cfg(not(target_os = "linux"))]
 fn driver_dir(paths: &GxserverPaths) -> PathBuf {
     root(paths).join("driver")
 }
@@ -77,59 +158,61 @@ fn record_path(paths: &GxserverPaths) -> PathBuf {
     root(paths).join("installed.json")
 }
 
-/// The brain's Python, inside Freefall's own virtual environment.
+/// The brain's Python, inside Freefall's own virtual environment (where this gxserver runs).
 pub(super) fn brain_python(paths: &GxserverPaths) -> PathBuf {
-    source_dir(paths).join(".venv").join("bin").join("python")
+    let venv = source_dir(paths).join(".venv");
+    if cfg!(windows) {
+        venv.join("Scripts").join("python.exe")
+    } else {
+        venv.join("bin").join("python")
+    }
 }
 
 pub(super) fn brain_cwd(paths: &GxserverPaths) -> PathBuf {
     source_dir(paths)
 }
 
-/// The driver binary the desktop runs.
-#[cfg(not(target_os = "linux"))]
-pub(super) fn driver_path(paths: &GxserverPaths) -> PathBuf {
-    driver_dir(paths)
-        .join(".build")
-        .join("release")
-        .join(DRIVER_PRODUCT)
+/// The program the desktop runs: the Mac's Swift driver, or the fork's `freefall-linux` /
+/// `freefall-windows.exe`, which the desktop runs as `<it> control`. A path where this gxserver
+/// runs; a Windows desktop with gxserver in WSL turns it into a Windows path.
+pub(super) fn driver_path(paths: &GxserverPaths, client: Client) -> PathBuf {
+    match pin(client).helper {
+        Helper::Swift => driver_dir(paths)
+            .join(".build")
+            .join("release")
+            .join(DRIVER_PRODUCT),
+        Helper::Download { file_name, .. } => root(paths).join("bin").join(file_name),
+    }
 }
 
-/// The fork's `freefall-linux`, which the desktop runs as `freefall-linux control`.
-#[cfg(target_os = "linux")]
-pub(super) fn driver_path(paths: &GxserverPaths) -> PathBuf {
-    root(paths).join("bin").join("freefall-linux")
+/// Which helper this gxserver installs, so an update of Ghostex that changes it installs it
+/// again: the pinned SHA-256 of a downloaded helper, or a fingerprint of the Swift driver's source.
+fn driver_fingerprint(client: Client) -> String {
+    match pin(client).helper {
+        Helper::Download { sha256, .. } => sha256[..16].to_string(),
+        Helper::Swift => {
+            use sha2::{Digest, Sha256};
+            let mut hasher = Sha256::new();
+            hasher.update(DRIVER_PACKAGE.as_bytes());
+            hasher.update(DRIVER_MAIN.as_bytes());
+            hex::encode(&hasher.finalize()[..8])
+        }
+    }
 }
 
-/// Which helper this gxserver installs, so an update of Ghostex that changes it installs it again.
-#[cfg(target_os = "linux")]
-fn driver_fingerprint() -> String {
-    LINUX_CLIENT_SHA256[..16].to_string()
-}
-
-/// A fingerprint of the driver source this gxserver carries, so an update of Ghostex that
-/// changes it builds the driver again.
-#[cfg(not(target_os = "linux"))]
-fn driver_fingerprint() -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(DRIVER_PACKAGE.as_bytes());
-    hasher.update(DRIVER_MAIN.as_bytes());
-    hex::encode(&hasher.finalize()[..8])
-}
-
-/// Whether the pinned commit and this gxserver's driver are installed and their files are there.
-pub(super) fn installed(paths: &GxserverPaths) -> bool {
+/// Whether the pinned commit and this gxserver's helper for `client` are installed and their
+/// files are there.
+pub(super) fn installed(paths: &GxserverPaths, client: Client) -> bool {
     let Ok(text) = std::fs::read_to_string(record_path(paths)) else {
         return false;
     };
     let Ok(record) = serde_json::from_str::<Value>(&text) else {
         return false;
     };
-    record.get("commit").and_then(Value::as_str) == Some(PINNED_COMMIT)
-        && record.get("driver").and_then(Value::as_str) == Some(driver_fingerprint().as_str())
+    record.get("commit").and_then(Value::as_str) == Some(pin(client).commit)
+        && record.get("driver").and_then(Value::as_str) == Some(driver_fingerprint(client).as_str())
         && brain_python(paths).is_file()
-        && driver_path(paths).is_file()
+        && driver_path(paths, client).is_file()
 }
 
 /// Where an install stands, for Settings and the panel.
@@ -165,26 +248,27 @@ pub(super) fn phase() -> Phase {
 }
 
 /// `install` in `/api/readFreefall`.
-pub(super) fn client_view(paths: &GxserverPaths) -> Value {
+pub(super) fn client_view(paths: &GxserverPaths, client: Client) -> Value {
     let state = match phase() {
         Phase::Running { step } => json!({"state": "installing", "step": step}),
         Phase::Failed { message, lines } => {
             json!({"state": "failed", "message": message, "lines": lines})
         }
-        Phase::Idle if installed(paths) => json!({"state": "installed"}),
+        Phase::Idle if installed(paths, client) => json!({"state": "installed"}),
         Phase::Idle => json!({"state": "missing"}),
     };
+    let pin = pin(client);
     let mut view = state;
     if let Value::Object(fields) = &mut view {
-        fields.insert("version".to_string(), json!(VERSION_LABEL));
-        fields.insert("repository".to_string(), json!(REPOSITORY));
+        fields.insert("version".to_string(), json!(pin.label));
+        fields.insert("repository".to_string(), json!(pin.repository));
     }
     view
 }
 
 /// Starts an install in the background unless one is running. Answers at once; Settings and the
 /// panel follow it through `/api/readFreefall`.
-pub(super) fn start(paths: &GxserverPaths) -> Result<(), String> {
+pub(super) fn start(paths: &GxserverPaths, client: Client) -> Result<(), String> {
     if !super::feature::platform_supported() {
         return Err(super::feature::unsupported_message().to_string());
     }
@@ -203,7 +287,7 @@ pub(super) fn start(paths: &GxserverPaths) -> Result<(), String> {
     std::thread::Builder::new()
         .name("freefall-install".to_string())
         .spawn(move || {
-            let outcome = run(&paths);
+            let outcome = run(&paths, client);
             set_phase(match outcome {
                 Ok(()) => Phase::Idle,
                 Err(failure) => Phase::Failed {
@@ -230,29 +314,54 @@ impl Failure {
     }
 }
 
-/// The PATH the install's tools run with: a gxserver started by launchd has almost none, and
-/// Homebrew, uv and the Command Line Tools live in these folders.
-fn tool_path(paths: &GxserverPaths) -> String {
+/// The folders the install's tools are looked up in. A gxserver started by launchd has almost no
+/// PATH, and Homebrew, uv and the Command Line Tools live in these folders. On Windows gxserver
+/// keeps the user's PATH; uv's own installer, mise and winget put their programs in the rest.
+fn tool_dirs(paths: &GxserverPaths) -> Vec<PathBuf> {
     let home = &paths.home_dir;
-    [
-        home.join(".local/bin").display().to_string(),
-        home.join(".cargo/bin").display().to_string(),
-        "/opt/homebrew/bin".to_string(),
-        "/usr/local/bin".to_string(),
-        "/usr/bin".to_string(),
-        "/bin".to_string(),
-        "/usr/sbin".to_string(),
-        "/sbin".to_string(),
+    if cfg!(windows) {
+        let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
+            .unwrap_or_default();
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".cargo").join("bin"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            dirs.push(local.join("mise").join("shims"));
+            dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
+        }
+        return dirs;
+    }
+    vec![
+        home.join(".local/bin"),
+        home.join(".cargo/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/usr/sbin"),
+        PathBuf::from("/sbin"),
     ]
-    .join(":")
 }
 
+/// The PATH the install's tools run with.
+fn tool_path(paths: &GxserverPaths) -> std::ffi::OsString {
+    std::env::join_paths(tool_dirs(paths)).unwrap_or_default()
+}
+
+/// A program by name in the tool folders (`uv` is `uv.exe`, or a `.cmd` shim, on Windows).
 fn find_tool(paths: &GxserverPaths, names: &[&str]) -> Option<PathBuf> {
-    for folder in tool_path(paths).split(':') {
+    let suffixes: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd"]
+    } else {
+        &[""]
+    };
+    for folder in tool_dirs(paths) {
         for name in names {
-            let candidate = Path::new(folder).join(name);
-            if candidate.is_file() {
-                return Some(candidate);
+            for suffix in suffixes {
+                let candidate = folder.join(format!("{name}{suffix}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }
@@ -268,23 +377,26 @@ fn step(
     cwd: &Path,
 ) -> Result<String, Failure> {
     set_phase(Phase::Running { step: label });
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .current_dir(cwd)
         .env("PATH", tool_path(paths))
-        .env("HOME", &paths.home_dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            Failure::plain(format!(
-                "{label}: couldn't run {}: {error}",
-                program.display()
-            ))
-        })?;
+        .no_console_window();
+    if !cfg!(windows) {
+        command.env("HOME", &paths.home_dir);
+    }
+    let mut child = command.spawn().map_err(|error| {
+        Failure::plain(format!(
+            "{label}: couldn't run {}: {error}",
+            program.display()
+        ))
+    })?;
     let output = Arc::new(Mutex::new(Vec::<String>::new()));
     let mut readers = Vec::new();
     for stream in [
@@ -346,10 +458,14 @@ fn step(
 
 /// A Python 3.11 or newer, for a computer without uv.
 fn find_python(paths: &GxserverPaths) -> Option<PathBuf> {
-    let candidates = ["python3.13", "python3.12", "python3.11", "python3"];
-    for folder in tool_path(paths).split(':') {
+    let candidates: &[&str] = if cfg!(windows) {
+        &["python.exe", "python3.exe"]
+    } else {
+        &["python3.13", "python3.12", "python3.11", "python3"]
+    };
+    for folder in tool_dirs(paths) {
         for name in candidates {
-            let candidate = Path::new(folder).join(name);
+            let candidate = folder.join(name);
             if !candidate.is_file() {
                 continue;
             }
@@ -361,6 +477,7 @@ fn find_python(paths: &GxserverPaths) -> Option<PathBuf> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
+                .no_console_window()
                 .status()
                 .is_ok_and(|status| status.success());
             if ok {
@@ -371,52 +488,68 @@ fn find_python(paths: &GxserverPaths) -> Option<PathBuf> {
     None
 }
 
-/// The git the install runs: Apple's (checked for first, below) on a Mac, the one on PATH on Linux.
-#[cfg(not(target_os = "linux"))]
-fn git_program(_paths: &GxserverPaths) -> Result<PathBuf, Failure> {
-    Ok(PathBuf::from("/usr/bin/git"))
-}
-
-#[cfg(target_os = "linux")]
+/// The git the install runs: Apple's (checked for first, below) on a Mac, the one on PATH on
+/// Linux and Windows.
 fn git_program(paths: &GxserverPaths) -> Result<PathBuf, Failure> {
+    if cfg!(target_os = "macos") {
+        return Ok(PathBuf::from("/usr/bin/git"));
+    }
     find_tool(paths, &["git"]).ok_or_else(|| {
-        Failure::plain(
-            "Freefall needs git. Install it (sudo pacman -S git on Arch), then try again.",
-        )
+        Failure::plain(if cfg!(windows) {
+            "Freefall needs git. Install Git for Windows (winget install Git.Git), then try again."
+        } else {
+            "Freefall needs git. Install it (sudo pacman -S git on Arch), then try again."
+        })
     })
 }
 
-#[cfg(target_os = "linux")]
-fn check_platform_tools(paths: &GxserverPaths) -> Result<(), Failure> {
-    if find_tool(paths, &["pw-record"]).is_none() {
-        return Err(Failure::plain(
-            "Freefall needs PipeWire's pw-record and pw-play for the microphone and its voice. Install pipewire (sudo pacman -S pipewire on Arch), then try again.",
-        ));
+/// What the client needs on this computer besides Python and git.
+fn check_platform_tools(paths: &GxserverPaths, client: Client) -> Result<(), Failure> {
+    match client {
+        // Windows' microphone and speaker are built in (WASAPI).
+        Client::Windows => Ok(()),
+        Client::Linux => {
+            if find_tool(paths, &["pw-record"]).is_none() {
+                return Err(Failure::plain(
+                    "Freefall needs PipeWire's pw-record and pw-play for the microphone and its voice. Install pipewire (sudo pacman -S pipewire on Arch), then try again.",
+                ));
+            }
+            Ok(())
+        }
+        Client::Mac => {
+            // Apple's Command Line Tools bring git and Swift. Without them /usr/bin/git opens
+            // Apple's installer dialog, so check first and say what to run.
+            let clt = Command::new("/usr/bin/xcode-select")
+                .arg("-p")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            if !clt {
+                return Err(Failure::plain(
+                    "Freefall needs Apple's Command Line Tools. Run xcode-select --install in Terminal, then try again.",
+                ));
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn check_platform_tools(_paths: &GxserverPaths) -> Result<(), Failure> {
-    // Apple's Command Line Tools bring git and Swift. Without them /usr/bin/git opens Apple's
-    // installer dialog, so check first and say what to run.
-    let clt = Command::new("/usr/bin/xcode-select")
-        .arg("-p")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if !clt {
-        return Err(Failure::plain(
-            "Freefall needs Apple's Command Line Tools. Run xcode-select --install in Terminal, then try again.",
-        ));
+/// What to install for Python, said for this computer.
+fn python_missing_message() -> &'static str {
+    if cfg!(windows) {
+        "Freefall needs Python 3.11 or newer, or uv. Install uv (winget install astral-sh.uv) or Python (winget install Python.Python.3.12), then try again."
+    } else if cfg!(target_os = "linux") {
+        "Freefall needs Python 3.11 or newer, or uv. Install uv (sudo pacman -S uv on Arch) or Python, then try again."
+    } else {
+        "Freefall needs Python 3.11 or newer, or uv. Install uv (brew install uv) or Python (brew install python), then try again."
     }
-    Ok(())
 }
 
-fn run(paths: &GxserverPaths) -> Result<(), Failure> {
-    check_platform_tools(paths)?;
+fn run(paths: &GxserverPaths, client: Client) -> Result<(), Failure> {
+    let pin = pin(client);
+    check_platform_tools(paths, client)?;
     let uv = find_tool(paths, &["uv"]);
     let python = if uv.is_some() {
         None
@@ -424,11 +557,7 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
         find_python(paths)
     };
     if uv.is_none() && python.is_none() {
-        return Err(Failure::plain(if cfg!(target_os = "linux") {
-            "Freefall needs Python 3.11 or newer, or uv. Install uv (sudo pacman -S uv on Arch) or Python, then try again."
-        } else {
-            "Freefall needs Python 3.11 or newer, or uv. Install uv (brew install uv) or Python (brew install python), then try again."
-        }));
+        return Err(Failure::plain(python_missing_message()));
     }
     let root = root(paths);
     let source = source_dir(paths);
@@ -461,8 +590,8 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
             "--quiet",
             "--depth",
             "1",
-            REPOSITORY,
-            PINNED_COMMIT,
+            pin.repository,
+            pin.commit,
         ],
         &source,
     )?;
@@ -480,7 +609,7 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
         &["rev-parse", "HEAD"],
         &source,
     )?;
-    if head.trim() != PINNED_COMMIT {
+    if head.trim() != pin.commit {
         return Err(Failure::plain(
             "The downloaded Freefall isn't the version Ghostex checked, so it wasn't installed.",
         ));
@@ -543,23 +672,41 @@ fn run(paths: &GxserverPaths) -> Result<(), Failure> {
         &source,
     )?;
 
-    install_driver(paths)?;
+    install_driver(paths, client)?;
 
     let record = json!({
-        "commit": PINNED_COMMIT,
-        "driver": driver_fingerprint(),
+        "commit": pin.commit,
+        "driver": driver_fingerprint(client),
+        "client": format!("{client:?}").to_lowercase(),
         "installedAt": chrono::Utc::now().to_rfc3339(),
     });
     std::fs::write(record_path(paths), record.to_string())
         .map_err(|error| Failure::plain(format!("Couldn't finish the install: {error}")))
 }
 
-/// Linux: the fork's `freefall-linux`, downloaded from its release and kept only when its SHA-256
-/// is the pinned one.
-#[cfg(target_os = "linux")]
-fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
+fn install_driver(paths: &GxserverPaths, client: Client) -> Result<(), Failure> {
+    match pin(client).helper {
+        Helper::Swift => build_swift_driver(paths),
+        Helper::Download {
+            url,
+            sha256,
+            file_name,
+            usage,
+        } => download_helper(paths, client, url, sha256, file_name, usage),
+    }
+}
+
+/// Linux and Windows: the fork's client, downloaded from its release and kept only when its
+/// SHA-256 is the pinned one.
+fn download_helper(
+    paths: &GxserverPaths,
+    client: Client,
+    url: &str,
+    sha256: &str,
+    file_name: &str,
+    usage: &str,
+) -> Result<(), Failure> {
     use sha2::{Digest, Sha256};
-    use std::os::unix::fs::PermissionsExt;
     const MAX_BYTES: u64 = 64 * 1024 * 1024;
     set_phase(Phase::Running {
         step: "Downloading Freefall's helper",
@@ -572,7 +719,7 @@ fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
         .build()
         .into();
     let bytes = agent
-        .get(LINUX_CLIENT_URL)
+        .get(url)
         .call()
         .map_err(|error| {
             Failure::plain(format!(
@@ -584,19 +731,23 @@ fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
         .limit(MAX_BYTES)
         .read_to_vec()
         .map_err(|error| Failure::plain(format!("Couldn't download Freefall's helper: {error}")))?;
-    if hex::encode(Sha256::digest(&bytes)) != LINUX_CLIENT_SHA256 {
+    if hex::encode(Sha256::digest(&bytes)) != sha256 {
         return Err(Failure::plain(
             "The downloaded helper isn't the one Ghostex checked, so it wasn't installed.",
         ));
     }
-    let target = driver_path(paths);
+    let target = driver_path(paths, client);
     let folder = target.parent().unwrap_or(Path::new("."));
-    let partial = folder.join("freefall-linux.partial");
+    let partial = folder.join(format!("{file_name}.partial"));
     std::fs::create_dir_all(folder)
         .and_then(|()| std::fs::write(&partial, &bytes))
-        .and_then(|()| std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| make_executable(&partial))
         .and_then(|()| std::fs::rename(&partial, &target))
         .map_err(|error| Failure::plain(format!("Couldn't save Freefall's helper: {error}")))?;
+    // A gxserver in WSL saved the Windows helper for the desktop, which runs it on Windows.
+    if client == Client::Windows && !cfg!(windows) {
+        return Ok(());
+    }
     step(
         paths,
         "Checking Freefall's helper",
@@ -606,11 +757,7 @@ fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
     )
     .or_else(|failure| {
         // `--help` prints the usage and exits 2; anything else means it can't run here.
-        if failure
-            .lines
-            .iter()
-            .any(|line| line.contains("usage: freefall-linux control"))
-        {
+        if failure.lines.iter().any(|line| line.contains(usage)) {
             Ok(String::new())
         } else {
             Err(failure)
@@ -619,9 +766,19 @@ fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn make_executable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// Mac: the driver, built against Freefall's Swift package.
-#[cfg(not(target_os = "linux"))]
-fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
+fn build_swift_driver(paths: &GxserverPaths) -> Result<(), Failure> {
     let driver = driver_dir(paths);
     let sources = driver.join("Sources").join(DRIVER_PRODUCT);
     std::fs::create_dir_all(&sources)
@@ -644,7 +801,7 @@ fn install_driver(paths: &GxserverPaths) -> Result<(), Failure> {
         ],
         &driver,
     )?;
-    if !driver_path(paths).is_file() {
+    if !driver_path(paths, Client::Mac).is_file() {
         return Err(Failure::plain(
             "The helper built, but its program is missing.",
         ));

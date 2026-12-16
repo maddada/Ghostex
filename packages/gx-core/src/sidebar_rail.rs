@@ -100,7 +100,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("grok", "Grok Bot", "Agents"),
     item("voiceCall", "Voice Call", "Agents"),
     // CDXC:Freefall 2026-12-15 DECISION:
-    // User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)". Pinned by default and on saved pins once (`pin_freefall_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Freefall built-in extension is on (Mac only). A click turns Freefall on or off; the button stays lit while it is on.
+    // User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)". Pinned by default and on saved pins once (`pin_freefall_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Freefall built-in extension is on (Mac, Linux and Windows). A click turns Freefall on or off; the button stays lit while it is on.
     item("freefall", "Freefall", "Agents"),
     item("theme", "Theme", "Appearance"),
 ];

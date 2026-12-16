@@ -7947,7 +7947,7 @@ settings as you left them.
 
 Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Voice, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
 
-## Freefall (Mac and Linux, off by default)
+## Freefall (Mac, Linux and Windows, off by default)
 
 Say or type what you want done on your computer and Freefall does it: it looks
 at your screen, clicks and types for you, and tells you what it did. Freefall is
@@ -7961,15 +7961,20 @@ few minutes). On a Mac it also builds a small helper (it needs Apple's Command
 Line Tools), and macOS then asks Ghostex for Screen Recording, Accessibility and
 Microphone. On Linux it runs on Hyprland and sway (Omarchy uses Hyprland),
 through Ghostex's own fork of Freefall, and needs PipeWire for the microphone.
+On Windows it runs through the same fork and needs git; it works whether
+Ghostex's server runs on Windows or in WSL. Windows draws a yellow border
+around the screen while Freefall sees it.
 
 Freefall starts in Live: it listens the whole time, and Mute stops it hearing
 you. The panel's Live button opens a small menu to switch to Ask (hold the talk
 button or type a request) and back at any time, and to pick how it acts: Dry
 run (it says what it would do), Background (it acts without taking your mouse
-and keyboard; Mac only for now) or Drive (it moves your mouse and types, only
+and keyboard; on a Mac, and on Windows inside the one app set in Keep to one
+app) or Drive (it moves your mouse and types, only
 when Allow Drive is on in Settings > Extensions > Freefall). Before it sends, deletes or buys
-something it asks first (on Linux the question shows in the panel with Allow and
-Don't allow). Stop ends what it is doing; the X turns it off.
+something it asks first (on Linux and Windows the question shows in the panel
+with Allow and Don't allow). On Windows it types one character at a time and
+pauses if you use the keyboard or mouse or another window comes to the front. Stop ends what it is doing; the X turns it off.
 
 Settings > Extensions > Freefall picks how it starts (Live or Ask), the live voice model, the
 model that works out the steps (or your own with Custom), the quick checks

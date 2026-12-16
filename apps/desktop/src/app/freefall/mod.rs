@@ -3,9 +3,9 @@
 //! between Live and Ask and between Dry run, Background and Drive (panel.rs). gxserver installs
 //! Freefall and runs its brain with the saved keys (server/src/freefall/); this app runs the driver
 //! that captures the screen and the microphone and acts (driver.rs), so macOS asks Ghostex for
-//! those permissions; on Linux that is the fork's `freefall-linux control`, which also sends its
-//! confirmations here for the panel to ask. Freefall is by Walid Boulanouar and contributors, MIT
-//! license.
+//! those permissions; on Linux and Windows that is the fork's `freefall-linux control` or
+//! `freefall-windows control`, which also send their confirmations here for the panel to ask.
+//! Freefall is by Walid Boulanouar and contributors, MIT license.
 //!
 //! CDXC:Freefall 2026-12-15 DECISION: User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)"; Q1656 (note): "do both default to live allow switching to the non-live mode anytime from the dialog (should be a smal dropdown or setting button that shows dropdown there". The panel is drawn inside the main window (CDXC:Theming 2026-11-29), at the voice panel's place; its menu holds the Live/Ask switch and the input mode.
 //! SEE-ALSO: server/src/freefall/mod.rs (the user's decisions on install and platform), packages/settings-catalog/src/pages/freefall.rs, packages/gx-core/src/sidebar_rail.rs (`freefall`).
@@ -31,10 +31,45 @@ const INSTALL_POLL: Duration = Duration::from_millis(1200);
 /// The panel keeps this many lines.
 const MAX_ROWS: usize = 200;
 
-/// Whether this build can run Freefall: a Mac, or x86_64 Linux through Ghostex's fork (Hyprland
-/// and sway; gxserver's install says so). Matches server/src/freefall/feature.rs.
-pub(crate) const PLATFORM_SUPPORTED: bool =
-    cfg!(target_os = "macos") || cfg!(all(target_os = "linux", target_arch = "x86_64"));
+/// Whether this build can run Freefall: a Mac, or x86_64 Linux (Hyprland and sway) and x86_64
+/// Windows through Ghostex's fork (gxserver's install says so). Matches
+/// server/src/freefall/feature.rs.
+pub(crate) const PLATFORM_SUPPORTED: bool = cfg!(target_os = "macos")
+    || cfg!(all(target_os = "linux", target_arch = "x86_64"))
+    || cfg!(all(windows, target_arch = "x86_64"));
+
+/// The params of Freefall's routes: on Windows the desktop says so, because a gxserver running in
+/// WSL is a Linux build and would otherwise install and start the Linux helper.
+pub(crate) fn client_params() -> Value {
+    if cfg!(windows) {
+        json!({ "client": "windows" })
+    } else {
+        json!({})
+    }
+}
+
+/// Whether Background can act: not on Linux (window-only capture isn't in the fork's Linux build),
+/// and on Windows only inside the one app of Keep to one app (UI Automation and window messages).
+fn background_available(target_app: bool) -> bool {
+    !cfg!(target_os = "linux") && (!cfg!(windows) || target_app)
+}
+
+/// The helper's path as gxserver answered it, for this computer: a Windows desktop whose gxserver
+/// runs in WSL gets a path inside the distribution, which it runs through `\\wsl.localhost\`.
+fn local_driver_path(path: String) -> Result<String, String> {
+    #[cfg(windows)]
+    if crate::windows_terminal_backend::current_preference()
+        == crate::windows_terminal_backend::WindowsTerminalBackendPreference::Wsl
+        && path.starts_with('/')
+    {
+        return crate::windows_terminal_backend::windows_path_for_wsl_path(std::path::Path::new(
+            &path,
+        ))
+        .map(|path| path.display().to_string())
+        .map_err(|error| format!("Couldn't find Freefall's helper in WSL: {error}"));
+    }
+    Ok(path)
+}
 
 /// Whether this build can run Freefall and its built-in extension is on (Settings > Extensions,
 /// off by default).
@@ -106,6 +141,8 @@ pub(crate) struct Freefall {
     pub(crate) listening: bool,
     pub(crate) input_mode: String,
     pub(crate) allow_drive: bool,
+    /// Whether the panel's menu offers Background (see `background_available`).
+    pub(crate) background_available: bool,
     /// What Freefall says it is doing (Listening, Thinking, Working, Waiting for you).
     pub(crate) label: Option<String>,
     pub(crate) rows: Vec<FreefallRow>,
@@ -205,7 +242,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |app, cx| {
             let read = background
                 .spawn(async move {
-                    gpui_gxserver_rpc_result("/api/readFreefall", &json!({}), READ_TIMEOUT)
+                    gpui_gxserver_rpc_result("/api/readFreefall", &client_params(), READ_TIMEOUT)
                 })
                 .await;
             let _ = app.update(cx, |app, cx| {
@@ -277,7 +314,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |app, cx| {
             let started = background
                 .spawn(async move {
-                    gpui_gxserver_rpc_result("/api/installFreefall", &json!({}), READ_TIMEOUT)
+                    gpui_gxserver_rpc_result("/api/installFreefall", &client_params(), READ_TIMEOUT)
                 })
                 .await;
             let _ = app.update(cx, |app, cx| {
@@ -323,7 +360,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |app, cx| {
             let started = background
                 .spawn(async move {
-                    gpui_gxserver_rpc_result("/api/startFreefall", &json!({}), START_TIMEOUT)
+                    gpui_gxserver_rpc_result("/api/startFreefall", &client_params(), START_TIMEOUT)
                 })
                 .await;
             let receiver = app
@@ -338,8 +375,15 @@ impl GhostexGpuiApp {
                             return None;
                         }
                     };
+                    let path = match local_driver_path(text(&started, "driverPath")) {
+                        Ok(path) => path,
+                        Err(message) => {
+                            app.freefall_failed(message, Vec::new(), cx);
+                            return None;
+                        }
+                    };
                     let launch = DriverLaunch {
-                        path: text(&started, "driverPath"),
+                        path,
                         brain_url: text(&started, "brainUrl"),
                         input_mode: text(&started, "inputMode"),
                         allow_drive: started["allowDrive"].as_bool().unwrap_or(false),
@@ -359,6 +403,8 @@ impl GhostexGpuiApp {
                     app.freefall.muted = false;
                     app.freefall.input_mode = launch.input_mode.clone();
                     app.freefall.allow_drive = launch.allow_drive;
+                    app.freefall.background_available =
+                        background_available(launch.target_app.is_some());
                     match Driver::spawn(&launch) {
                         Ok((driver, receiver)) => {
                             app.freefall.driver = Some(driver);

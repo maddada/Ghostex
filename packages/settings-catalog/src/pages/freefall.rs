@@ -2,7 +2,7 @@ use crate::json::opt;
 use crate::rows::{row, section, Page, Section};
 
 /// Settings › Freefall: the Freefall built-in extension's own page, listed under Extensions while
-/// it is on (macOS, and Linux on Hyprland and sway through Ghostex's fork
+/// it is on (macOS, and Linux on Hyprland and sway and Windows through Ghostex's fork
 /// https://github.com/maddada/freefall). Freefall is a voice and screen agent by Walid Boulanouar
 /// and contributors (MIT, https://github.com/walidboulanouar/freefall) that Ghostex installs and runs.
 ///
@@ -21,7 +21,7 @@ pub(crate) fn freefall() -> Section {
         "freefall",
         "Freefall",
         vec![
-            row("freefallInstall", "Freefall", "Freefall lets you say what you want done on your computer and does it: it watches the screen and clicks and types for you. Ghostex installs a version we checked in its own folder the first time you turn it on; it needs Python 3.11 or uv, and on a Mac Apple's Command Line Tools. On Linux it runs on Hyprland and sway. Made by Walid Boulanouar and contributors, MIT license."),
+            row("freefallInstall", "Freefall", "Freefall lets you say what you want done on your computer and does it: it watches the screen and clicks and types for you. Ghostex installs a version we checked in its own folder the first time you turn it on; it needs Python 3.11 or uv, git on Linux and Windows, and on a Mac Apple's Command Line Tools. On Linux it runs on Hyprland and sway. Made by Walid Boulanouar and contributors, MIT license."),
             row("freefallStartIn", "Starts in", "Live: Freefall listens and watches the screen the whole time it is on, like a call. Ask: it waits until you hold to talk or type a task in its panel. The panel's menu switches between them at any time.").options(&[
                 opt("Live", "live"), opt("Ask", "ask"),
             ]),
@@ -44,11 +44,11 @@ pub(crate) fn freefall() -> Section {
                 opt("Same as the model", "structured"),
                 opt("Offline", "local"),
             ]),
-            row("freefallInputMode", "Acts by", "Dry run: shows where it would act and changes nothing. Background: works inside the app through Accessibility while your pointer stays put. Drive: uses your real mouse and keyboard, and needs Allow Drive. Sends, deletes and purchases ask you first, and Stop in its panel stops it; on a Mac Esc twice does too. Linux has Dry run and Drive. The panel's menu changes it too.").options(&[
+            row("freefallInputMode", "Acts by", "Dry run: shows where it would act and changes nothing. Background: works inside the app through Accessibility while your pointer stays put. Drive: uses your real mouse and keyboard, and needs Allow Drive. Sends, deletes and purchases ask you first, and Stop in its panel stops it; on a Mac Esc twice does too. Linux has Dry run and Drive; on Windows Background needs Keep to one app. The panel's menu changes it too.").options(&[
                 opt("Dry run", "dry-run"), opt("Background", "background"), opt("Drive", "drive"),
             ]),
             row("freefallAllowDrive", "Allow Drive", "Lets Freefall move your real mouse and type with your keyboard. Moving the mouse or typing takes over again."),
-            row("freefallTargetApp", "Keep to one app", "The name of one app Freefall may see and use, such as Safari. Only that app is captured and read. Leave empty to use the whole screen. Mac only for now."),
+            row("freefallTargetApp", "Keep to one app", "The name of one app Freefall may see and use, such as Safari. Only that app is captured and read. Leave empty to use the whole screen. On Windows write the program's name, such as notepad. Not on Linux yet."),
         ],
     )
 }
