@@ -52,6 +52,14 @@ pub(in crate::app::native_chat) struct SelectionBarState {
     /// same press.
     prompt_press: Option<(String, Point<Pixels>)>,
     prompt_release: Option<(String, Point<Pixels>)>,
+    /// The message the last left press and release landed on, with where they were, as for
+    /// `prompt_press`: a selection made inside one message maps back to its real text there
+    /// (`real_selection_in`).
+    message_press: Option<(std::sync::Arc<Value>, Point<Pixels>)>,
+    message_release: Option<(std::sync::Arc<Value>, Point<Pixels>)>,
+    /// The message the selection the last release left was made in, with that selection trimmed:
+    /// the right-click menu and Cmd+C read it while the same selection is still there.
+    scope: Option<(String, std::sync::Arc<Value>)>,
     /// The selected words, trimmed, when the press and release that made them were both in the same
     /// prompt of the user's own: only those offer Save as Boost (CDXC:Boosts 2026-12-03 in the
     /// core's `transcript_menu.rs`).
@@ -173,11 +181,30 @@ impl NativeChatView {
         }
         let selected = gpui_component::TextSelection::selected_text(window, cx);
         let selection = selected.trim().to_owned();
-        // What the bar's rows put in the chat box (Reply, Add to Chat) reaches the agent: the real
-        // text behind a masked selection (Broadcast mode masks only what is drawn). A selection
-        // across several messages has no one masked text behind it and stays as drawn.
-        let real_selection = crate::app::screenshot_mode::real_text(&selection);
         let bar = &mut self.selection_bar;
+        // The message the press and release that made it were both in, when they were.
+        let scope = match (&bar.message_press, &bar.message_release) {
+            (Some((pressed, press_at)), Some((released, release_at)))
+                if pressed["id"] == released["id"]
+                    && Some(*press_at) == bar.press_at
+                    && Some(*release_at) == bar.release_at =>
+            {
+                Some(released.clone())
+            }
+            _ => None,
+        };
+        // What the bar's rows put in the chat box or copy (Reply, Add to Chat, Copy, Save as Boost)
+        // is the real text behind a masked selection, mapped inside that one message
+        // (Broadcast mode masks only what is drawn); a selection it cannot map stays as drawn.
+        let real_of = |selected: &str| match scope.as_deref() {
+            Some(scope) => crate::app::screenshot_mode::real_selection_in(scope, selected),
+            None => selected.to_string(),
+        };
+        let real_selection = real_of(&selection);
+        bar.scope = scope
+            .clone()
+            .filter(|_| !selection.is_empty())
+            .map(|scope| (selection.clone(), scope));
         let in_prompt = match (&bar.prompt_press, &bar.prompt_release) {
             (Some((pressed, press_at)), Some((released, release_at))) => {
                 pressed == released
@@ -186,8 +213,8 @@ impl NativeChatView {
             }
             _ => false,
         };
-        bar.own_prompt_selection =
-            (in_prompt && !selection.is_empty()).then(|| real_selection.clone());
+        // As drawn: Save as Boost is offered by comparing it with the selection as drawn.
+        bar.own_prompt_selection = (in_prompt && !selection.is_empty()).then(|| selection.clone());
         if selection.is_empty() {
             return;
         }
@@ -201,7 +228,7 @@ impl NativeChatView {
             == Some(true)
         {
             crate::app::helpers::gpui_copy_to_clipboard(
-                gpui::ClipboardItem::new_string(selected.to_string()),
+                gpui::ClipboardItem::new_string(real_of(&selected)),
                 cx,
             );
         }
@@ -225,7 +252,8 @@ impl NativeChatView {
         self.selection_bar.reply = rows
             .iter()
             .find(|row| row["command"]["type"] == "replyToSelection")
-            .map(|row| (real_selection.clone(), row["command"].clone()));
+            // Type to reply compares the selection as drawn; the command quotes the real text.
+            .map(|row| (selection.clone(), row["command"].clone()));
         if rows.is_empty() {
             return;
         }
@@ -241,6 +269,76 @@ impl NativeChatView {
     /// agent's reply, tool output, code, a card, or a selection that spans several rows.
     pub(super) fn selection_is_agent_text(&self, selection: &str) -> bool {
         self.selection_bar.own_prompt_selection.as_deref() != Some(selection)
+    }
+
+    /// The selection now in the window, trimmed, with the real text behind it when the last
+    /// release left it inside one message (`scope`) and it is still that selection; as drawn
+    /// otherwise.
+    pub(super) fn transcript_selection(
+        &self,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (String, String) {
+        let selection = gpui_component::TextSelection::selected_text(window, cx)
+            .trim()
+            .to_owned();
+        let real = match &self.selection_bar.scope {
+            Some((shown, scope)) if *shown == selection => {
+                crate::app::screenshot_mode::real_selection_in(scope, &selection)
+            }
+            _ => selection.clone(),
+        };
+        (selection, real)
+    }
+
+    /// Cmd+C and Edit → Copy on a transcript selection while Broadcast mode masks it: the real text
+    /// behind it, when it maps inside the one message it was made in. `false` when there is
+    /// nothing to change, and the selection is copied as drawn by the text view.
+    ///
+    /// CDXC:ScreenshotMode 2026-12-17 WHY: the text view and the window root copy the drawn
+    /// selection themselves (gpui-component `text_view.rs`, `root.rs`), past the app's copy helper,
+    /// so the chat answers the copy first in its capture pass (`composer_copy`).
+    pub(super) fn copy_real_transcript_selection(
+        &self,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> bool {
+        if !crate::app::screenshot_mode::screenshot_mode_on() {
+            return false;
+        }
+        let (selection, real) = self.transcript_selection(window, cx);
+        if selection.is_empty() || real == selection {
+            return false;
+        }
+        crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(real), cx);
+        true
+    }
+
+    /// Any message row, with listeners that note a left press or release on it, so a selection
+    /// made inside one message maps back to its real text (`message_press`).
+    pub(super) fn selection_scope_row(
+        &self,
+        message: &std::sync::Arc<Value>,
+        row: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pressed = message.clone();
+        let released = message.clone();
+        div()
+            .w_full()
+            .min_w_0()
+            .capture_any_mouse_down(cx.listener(move |chat, event: &MouseDownEvent, _, _| {
+                if event.button == MouseButton::Left {
+                    chat.selection_bar.message_press = Some((pressed.clone(), event.position));
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(move |chat, event: &MouseUpEvent, _, _| {
+                if event.button == MouseButton::Left {
+                    chat.selection_bar.message_release = Some((released.clone(), event.position));
+                }
+            }))
+            .child(row)
+            .into_any_element()
     }
 
     /// A prompt of the user's own (`id`), with listeners that note a left press or release on it,

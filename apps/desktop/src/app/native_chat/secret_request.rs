@@ -56,11 +56,9 @@ const KEEP_MENU_WIDTH: f32 = 180.0;
 ///
 /// CDXC:Secrets 2026-11-25 WHY:
 /// #752: selecting the reason hands the keyboard back to the masked field (CDXC:Secrets 2026-11-19 above), and the masked field swallows Copy without copying, so the selection could never be copied. The field never copies its own value, so this can only copy text already on screen.
-fn copy_selection_over_secret_field(
-    _: &gpui_component::input::Copy,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
+///
+/// The selection is mapped back to its real text inside `card` while Broadcast mode masks it.
+fn copy_selection_over_secret_field(card: &Value, window: &mut Window, cx: &mut gpui::App) {
     let selection = gpui_component::TextSelection::selected_text(window, cx)
         .trim()
         .to_owned();
@@ -68,7 +66,8 @@ fn copy_selection_over_secret_field(
         return;
     }
     cx.stop_propagation();
-    crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(selection), cx);
+    let copied = crate::app::screenshot_mode::real_selection_in(card, &selection);
+    crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(copied), cx);
 }
 
 /// How long the chat's window must have been inactive for its return to count as coming back to
@@ -428,7 +427,12 @@ impl NativeChatView {
                     "secret-request-field:{id}"
                 )))
                 .w_full()
-                .capture_action(copy_selection_over_secret_field)
+                .capture_action({
+                    let card = card.clone();
+                    move |_: &gpui_component::input::Copy, window, cx| {
+                        copy_selection_over_secret_field(&card, window, cx)
+                    }
+                })
                 .child(
                     Input::new(&input)
                         .disabled(busy)

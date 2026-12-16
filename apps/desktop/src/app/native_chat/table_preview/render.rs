@@ -11,11 +11,12 @@ use serde_json::json;
 
 impl Render for TablePreviewWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (snapshot, source, area) = {
+        let (snapshot, source, real, area) = {
             let chat = self.chat.read(cx);
             (
                 chat.snapshot.clone(),
                 chat.table_preview.source.clone().unwrap_or_default(),
+                chat.table_preview.real.clone(),
                 chat.expanded_area(),
             )
         };
@@ -34,6 +35,7 @@ impl Render for TablePreviewWindow {
         let close_chat = self.chat.downgrade();
         let [header, table] = table_preview_content(
             source,
+            real,
             &p,
             &self.scroll,
             move |href, external, cx| {
@@ -81,9 +83,11 @@ impl Render for TablePreviewWindow {
 
 /// The preview's two rows: the "Table" header with its MD, CSV and close buttons, over the table
 /// itself, scrolling. Shared by the chat's preview window and the app's Markdown table popup
-/// (window/markdown_table_modal.rs); each wraps them in its own card and handles Escape.
+/// (window/markdown_table_modal.rs); each wraps them in its own card and handles Escape. `real` is
+/// the table's real twin while Broadcast mode masked it: MD and CSV copy it.
 pub(crate) fn table_preview_content(
     source: String,
+    real: Option<String>,
     p: &ChatAppearance,
     scroll: &gpui::ScrollHandle,
     open_link: impl Fn(&str, bool, &mut gpui::App) + Send + Sync + 'static,
@@ -111,8 +115,8 @@ pub(crate) fn table_preview_content(
         .text_size(px(14.0 * s))
         .line_height(px(22.75 * s))
         .text_color(p.prose);
-    let markdown = source.clone();
-    let csv = source;
+    let markdown = crate::app::screenshot_mode::real_piece(&source, real.as_deref());
+    let csv = markdown.clone();
     let mut body = div()
         .id("chat-table-preview-body")
         .size_full()
@@ -175,10 +179,7 @@ pub(crate) fn table_preview_content(
                     p,
                     move |cx| {
                         crate::app::helpers::gpui_copy_to_clipboard(
-                            ClipboardItem::new_string(rich_markdown::table_csv(
-                                // Built from the table's real source (Broadcast mode masks only what is drawn).
-                                &crate::app::screenshot_mode::real_text(&csv),
-                            )),
+                            ClipboardItem::new_string(rich_markdown::table_csv(&csv)),
                             cx,
                         );
                     },

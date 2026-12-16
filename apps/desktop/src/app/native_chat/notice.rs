@@ -147,6 +147,7 @@ impl NativeChatView {
                     self.side_answer_body(
                         format!("ready-to-code-plan:{key}"),
                         text(plan, "markdown"),
+                        plan["realMarkdown"].as_str(),
                         &plan["references"],
                         Some(window.viewport_size().height.as_f32() * 0.55),
                         p,
@@ -202,6 +203,7 @@ impl NativeChatView {
             body.push(self.side_answer_body(
                 format!("ready-to-code-plan:{key}"),
                 text(plan, "markdown"),
+                plan["realMarkdown"].as_str(),
                 &plan["references"],
                 Some(window.viewport_size().height.as_f32() * 0.55),
                 p,

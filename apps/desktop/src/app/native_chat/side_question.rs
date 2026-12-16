@@ -72,6 +72,7 @@ impl NativeChatView {
             body.push(self.side_answer_body(
                 key,
                 text(card, "answerMarkdown"),
+                card["realAnswerMarkdown"].as_str(),
                 &card["answerReferences"],
                 Some(window.viewport_size().height.as_f32() * 0.55),
                 p,
@@ -93,7 +94,11 @@ impl NativeChatView {
                 .child(SIDE_CARD_NOTE)
                 .into_any_element(),
         ];
-        let answer = text(card, "answer");
+        // Copy takes the real answer (Broadcast mode masks only what is drawn).
+        let answer = crate::app::screenshot_mode::real_piece(
+            &text(card, "answer"),
+            card["realAnswer"].as_str(),
+        );
         actions.push(side_button(
             "side-question-copy",
             Some("titlebar/copy.svg"),
@@ -161,6 +166,7 @@ impl NativeChatView {
         &self,
         key: String,
         markdown: String,
+        real: Option<&str>,
         references: &Value,
         limit: Option<f32>,
         p: &ChatAppearance,
@@ -171,7 +177,14 @@ impl NativeChatView {
         let lines = estimated_lines(&markdown);
         let capped = lines > CAP_LINES;
         let cap = CAP_LINES as f32 * LINE_HEIGHT * s;
-        let prose = self.markdown(format!("side-answer:{key}"), markdown, references, p, cx);
+        let prose = self.rich_markdown_real(
+            format!("side-answer:{key}"),
+            markdown,
+            real,
+            references,
+            p,
+            cx,
+        );
         let block = div()
             .id(SharedString::from(format!("side-answer-body:{key}")))
             .min_w_0()
@@ -255,7 +268,10 @@ impl NativeChatView {
         match key.key.as_str() {
             "c" => {
                 crate::app::helpers::gpui_copy_to_clipboard(
-                    gpui::ClipboardItem::new_string(text(card, "answer")),
+                    gpui::ClipboardItem::new_string(crate::app::screenshot_mode::real_piece(
+                        &text(card, "answer"),
+                        card["realAnswer"].as_str(),
+                    )),
                     cx,
                 );
                 true
@@ -301,6 +317,7 @@ impl NativeChatView {
         let toggle_key = key.clone();
         let hover = super::cards::card_hover_fill(p);
         let menu_text = answer.clone();
+        let menu_real = card["realAnswer"].as_str().map(str::to_string);
         let header = div()
             .id(SharedString::from(format!("side-question-row:{id}")))
             .role(gpui::Role::Button)
@@ -350,7 +367,13 @@ impl NativeChatView {
                 row.on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        if this.show_text_menu(menu_text.clone(), event.position, window, cx) {
+                        if this.show_text_menu(
+                            menu_text.clone(),
+                            menu_real.clone(),
+                            event.position,
+                            window,
+                            cx,
+                        ) {
                             cx.stop_propagation();
                         }
                     }),
@@ -375,6 +398,7 @@ impl NativeChatView {
                     self.side_answer_body(
                         format!("side-question-row:{id}"),
                         text(card, "answerMarkdown"),
+                        card["realAnswerMarkdown"].as_str(),
                         &card["answerReferences"],
                         None,
                         p,

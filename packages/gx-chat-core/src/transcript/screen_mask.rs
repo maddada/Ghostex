@@ -8,8 +8,15 @@
 
 use serde_json::Value;
 
-use crate::screen_mask::{known_values_generation, mask_text_remembered as mask_text};
+use std::borrow::Cow;
+use std::ops::Range;
+
+use crate::screen_mask::{
+    apply_spans, known_values_generation, mask_piece, screen_spans, MaskSpan, MaskStyle,
+};
 use crate::state::ChatState;
+use crate::transcript::native_markdown::NATIVE_MARK;
+use crate::transcript::run_command::{RUN_COMMAND_HREF_PREFIX, SHAPE_COMMAND_HREF_PREFIX};
 
 /// `Some` (with the private values' generation) while Broadcast mode is on, which is what every
 /// cached row is compared on.
@@ -58,7 +65,8 @@ pub struct MaskedParts {
 /// Masks the document's parts outside the transcript rows (which are masked as they are projected)
 /// and the work cards and dock (masked as they are built): the question forms, the question states,
 /// the Previous question list, the failed-message cards, the coordinator board, the side chats,
-/// the relayed approvals, the working strip, the terminal tail, Quiet View and the Grok Bot desk.
+/// the relayed approvals, the agent's question or approval and its card, the terminal's notice,
+/// the working strip, the terminal tail, Quiet View and the Grok Bot desk.
 ///
 /// CDXC:ScreenshotMode 2026-12-16 WHY: these parts are drawn by every renderer (desktop, web
 /// build, phone) like the rows, and agent or user text reaches each of them. A form's typed
@@ -125,6 +133,12 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         mask_model_keeping(prompt, &["drafts"]);
     }
     mask_typed_keeping(&mut document.question_card, &["drafts"]);
+    // The terminal's own card: an approval's command and its folded lines, a dialog's body, the
+    // screen above the prompt, the detail and a plan, all drawn on every client. A row's `answer`
+    // is what its press sends back.
+    if let Tri::Value(notice) = &mut document.terminal_notice {
+        mask_model_keeping(notice, &["answer"]);
+    }
     mask_typed_keeping(&mut document.terminal_tail, &["readiness"]);
     if let Some(quiet) = document.quiet_view.as_mut() {
         mask_typed(quiet);
@@ -159,13 +173,12 @@ fn mask_typed_keeping<T: serde::Serialize + serde::de::DeserializeOwned>(
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: Broadcast mode is display only (OrcDev's decision: Copy
 /// copies the real text, agents get the real text), but the renderers act on the same strings they
-/// draw: a reply's inline commands and code blocks (Copy, Paste in terminal, Run in terminal) are
-/// read out of its masked Markdown, a shell card copies its `fullCommand`, a plan card its text.
-/// Run or Paste with dots would even run the wrong command. So wherever the mask changes a string
-/// (or a list of strings), the real value rides beside it under this key, which is never masked
-/// (`kept_key`): a renderer draws the field and acts on its twin when there is one. The masked
-/// Markdown keeps its structure (fences, backticks, table pipes and line breaks are never masked),
-/// so the n-th code block or inline command of `realText` is the n-th one drawn.
+/// draw: a shell card copies its `fullCommand`, a plan card its text, a reply's code block its
+/// code. So wherever the mask changes a string (or a list of strings), the real value rides beside
+/// it under this key, which is never masked (`kept_key`): a renderer draws the field and acts on
+/// its twin. A piece cut out of a drawn field (a code block, a table, a selection) is found in the
+/// twin of that same field only, by structure or position (`real_selection.rs`), never by looking
+/// its masked text up anywhere else.
 pub fn real_twin_key(key: &str) -> String {
     if key == "command" {
         return COPY_COMMAND_KEY.to_string();
@@ -190,7 +203,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
             if key.is_some_and(kept_key) {
                 return;
             }
-            if let std::borrow::Cow::Owned(masked) = mask_text(text) {
+            if let Cow::Owned(masked) = mask_chat_text(text) {
                 *text = masked;
             }
         }
@@ -200,10 +213,13 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
             }
         }
         Value::Object(entries) => {
+            if is_display(entries) {
+                mask_display(entries);
+                return;
+            }
             let mut twins: Vec<(String, Value)> = Vec::new();
             for (name, entry) in entries.iter_mut() {
-                // An action's payload is sent back to the core or the host, never drawn.
-                if entry.is_object() && matches!(name.as_str(), "command" | "action" | "payload") {
+                if is_action_payload(name, entry) {
                     continue;
                 }
                 if keep.contains(&name.as_str()) || kept_key(name) {
@@ -211,7 +227,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                 }
                 match entry {
                     Value::String(text) => {
-                        if let std::borrow::Cow::Owned(masked) = mask_text(text) {
+                        if let Cow::Owned(masked) = mask_chat_text(text) {
                             let real = std::mem::replace(text, masked);
                             twins.push((real_twin_key(name), Value::String(real)));
                         }
@@ -221,7 +237,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                         let mut changed = false;
                         for item in items.iter_mut() {
                             if let Value::String(text) = item {
-                                if let std::borrow::Cow::Owned(masked) = mask_text(text) {
+                                if let Cow::Owned(masked) = mask_chat_text(text) {
                                     *text = masked;
                                     changed = true;
                                 }
@@ -242,6 +258,218 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
     }
 }
 
+/// An action's payload, sent back to the core or the host and never drawn: an `action` or
+/// `payload` object, and a `command` object that names what it does (`type`).
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: every object under `command` used to be skipped, which also
+/// skipped what a card draws under that name (`approvalDisplay.command`, an approval's command as
+/// text runs). A command an action sends always carries its `type`.
+fn is_action_payload(name: &str, entry: &Value) -> bool {
+    match name {
+        "action" | "payload" => entry.is_object(),
+        "command" => entry.get("type").is_some_and(Value::is_string),
+        _ => false,
+    }
+}
+
+/// The drawn runs of a text with hidden characters shown (`questions::approval_text::ApprovalDisplay`:
+/// an approval's command, path, reason, a dialog's body), wherever it sits in the document.
+fn is_display(entries: &serde_json::Map<String, Value>) -> bool {
+    entries.get("full").is_some_and(Value::is_array)
+        && entries.get("fullText").is_some_and(Value::is_string)
+}
+
+/// Masks a display's runs as parts of its whole text: the masks are found on `fullText` and each
+/// run of `full` takes its part of them; the shortened `short` and `compact` take the start's part
+/// from the front of the text and the end's from its back, with their gap left as it is; the
+/// flattened `previewText` is built again from the masked runs.
+fn mask_display(entries: &mut serde_json::Map<String, Value>) {
+    let full_text = entries
+        .get("fullText")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let spans = chat_spans(&full_text);
+    if spans.is_empty() {
+        return;
+    }
+    let style = MaskStyle::Fixed;
+    let masked_full_text = apply_spans(&full_text, &spans, style);
+    if let Some(Value::Array(runs)) = entries.get_mut("full") {
+        let mut at = 0;
+        for run in runs.iter_mut() {
+            let Some(text) = run.get("text").and_then(Value::as_str).map(str::to_string) else {
+                continue;
+            };
+            if full_text.get(at..at + text.len()) == Some(text.as_str()) {
+                if let Cow::Owned(masked) = mask_piece(&spans, at, &text, style) {
+                    run["text"] = Value::String(masked);
+                }
+            } else if let Cow::Owned(masked) = mask_chat_text(&text) {
+                run["text"] = Value::String(masked);
+            }
+            at += text.len();
+        }
+    }
+    for field in ["short", "compact"] {
+        if let Some(Value::Array(runs)) = entries.get_mut(field) {
+            mask_shortened(runs, &full_text, &spans, style);
+        }
+    }
+    let preview = match entries.get("short").and_then(Value::as_array) {
+        Some(runs) => runs
+            .iter()
+            .filter_map(|run| run.get("text").and_then(Value::as_str))
+            .collect::<String>(),
+        None => masked_full_text.clone(),
+    };
+    entries.insert("previewText".to_string(), Value::String(preview));
+    entries.insert("fullText".to_string(), Value::String(masked_full_text));
+}
+
+/// A shortened display's runs: the ones that read as the front of `full_text` take their part of
+/// its masks from there, the ones after the gap from its back. A run that is neither (the gap, a
+/// note gxserver wrote) is masked as text of its own.
+fn mask_shortened(runs: &mut [Value], full_text: &str, spans: &[MaskSpan], style: MaskStyle) {
+    let texts: Vec<String> = runs
+        .iter()
+        .map(|run| {
+            run.get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    let mut placed: Vec<Option<usize>> = vec![None; runs.len()];
+    let mut front = 0;
+    let mut first_after = runs.len();
+    for (index, text) in texts.iter().enumerate() {
+        if full_text.get(front..front + text.len()) == Some(text.as_str()) {
+            placed[index] = Some(front);
+            front += text.len();
+        } else {
+            first_after = index + 1;
+            break;
+        }
+    }
+    if first_after < runs.len() {
+        let back: usize = texts[first_after..].iter().map(String::len).sum();
+        if let Some(mut at) = full_text
+            .len()
+            .checked_sub(back)
+            .filter(|start| full_text.get(*start..) == Some(texts[first_after..].concat().as_str()))
+        {
+            for (index, text) in texts.iter().enumerate().skip(first_after) {
+                placed[index] = Some(at);
+                at += text.len();
+            }
+        }
+    }
+    for ((run, text), at) in runs.iter_mut().zip(&texts).zip(placed) {
+        let masked = match at {
+            Some(at) => mask_piece(spans, at, text, style),
+            None => mask_chat_text(text),
+        };
+        if let Cow::Owned(masked) = masked {
+            run["text"] = Value::String(masked);
+        }
+    }
+}
+
+/// The masks of a chat string: the screen detector's, without the parts no renderer draws and
+/// whose text an action runs (an inline command's `ghostex-run:` address, a fence header's `run`).
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: Run in terminal, Paste in terminal and an inline command's
+/// Copy act on those addresses, and the label the reader sees is masked on its own. Masking the
+/// addresses too made each renderer turn dots back into a command by looking the masked text up
+/// in every string the core had masked, which could hand one message's key to another. They are
+/// action payloads, like a card's `command` object, so they keep the real command.
+pub fn chat_spans(text: &str) -> Vec<MaskSpan> {
+    let spans = screen_spans(text);
+    if spans.is_empty() {
+        return spans;
+    }
+    let kept = action_ranges(text);
+    if kept.is_empty() {
+        return spans;
+    }
+    let mut out = Vec::with_capacity(spans.len());
+    for span in spans {
+        let mut start = span.start;
+        let mut keep = span.keep;
+        for range in kept
+            .iter()
+            .filter(|range| range.start < span.end && range.end > span.start)
+        {
+            if range.start > start {
+                out.push(MaskSpan {
+                    start,
+                    end: range.start,
+                    keep: keep.min(range.start - start),
+                    kind: span.kind,
+                });
+            }
+            start = start.max(range.end);
+            keep = 0;
+        }
+        if start < span.end {
+            out.push(MaskSpan {
+                start,
+                keep,
+                ..span
+            });
+        }
+    }
+    out
+}
+
+/// A chat string masked for drawing ([`chat_spans`], fixed-width masks). Borrowed when nothing is
+/// masked.
+pub fn mask_chat_text(text: &str) -> Cow<'_, str> {
+    let spans = chat_spans(text);
+    if spans.is_empty() {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(apply_spans(text, &spans, MaskStyle::Fixed))
+    }
+}
+
+/// Where the commands a reply's Markdown carries for its buttons sit: the address of each
+/// `[label](ghostex-run:…)` link and the `run` of each fence header the core wrote
+/// (`native_markdown::fence_header`, a `NATIVE_MARK` and its JSON on the fence line).
+fn action_ranges(text: &str) -> Vec<Range<usize>> {
+    fn encoded(text: &str, start: usize) -> Range<usize> {
+        let len = text[start..]
+            .bytes()
+            .take_while(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'%')
+            })
+            .count();
+        start..start + len
+    }
+    let mut ranges = Vec::new();
+    for prefix in [RUN_COMMAND_HREF_PREFIX, SHAPE_COMMAND_HREF_PREFIX] {
+        let opener = format!("]({prefix}");
+        for (at, _) in text.match_indices(&opener) {
+            ranges.push(encoded(text, at + opener.len()));
+        }
+    }
+    const RUN_KEY: &str = "\"run\":\"";
+    for (at, _) in text.match_indices(NATIVE_MARK) {
+        let header_start = at + NATIVE_MARK.len_utf8();
+        let header = &text[header_start..];
+        if !header.starts_with('{') {
+            continue;
+        }
+        let header = &header[..header.find('\n').unwrap_or(header.len())];
+        if let Some(run) = header.find(RUN_KEY) {
+            ranges.push(encoded(text, header_start + run + RUN_KEY.len()));
+        }
+    }
+    ranges.sort_by_key(|range| range.start);
+    ranges
+}
+
 /// Keys whose strings are not drawn as words: ids, copy text, paths, links, kinds and styles.
 fn kept_key(key: &str) -> bool {
     key == "id"
@@ -252,6 +480,10 @@ fn kept_key(key: &str) -> bool {
         || matches!(
             key,
             "path"
+                // A message's reference (Copy reference, Reference in chat): put in the clipboard
+                // or the chat box, never drawn.
+                | "referenceLink"
+                | "referencePill"
                 | "filePath"
                 | "absolutePath"
                 | "url"

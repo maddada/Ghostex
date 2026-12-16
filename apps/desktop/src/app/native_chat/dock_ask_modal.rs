@@ -832,8 +832,14 @@ impl NativeChatView {
         if selection.is_empty() {
             return;
         }
+        // The real text behind it, mapped inside the ask on show (Broadcast mode masks only what
+        // is drawn).
+        let real = match self.dock_ask_row() {
+            Some(row) => crate::app::screenshot_mode::real_selection_in(&row, &selection),
+            None => selection.clone(),
+        };
         let rows: Vec<Value> = self
-            .transcript_menu_rows(None, &selection)
+            .transcript_menu_rows(None, &selection, &real)
             .into_iter()
             .filter(|row| row["command"]["type"] == "copyText")
             .collect();

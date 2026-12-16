@@ -70,8 +70,7 @@ pub(crate) fn gpui_extension_view_presentation(
 
 /// The desktop also plays its copy feedback here; the page only writes the clipboard.
 pub(crate) fn gpui_copy_to_clipboard(item: gpui::ClipboardItem, cx: &mut gpui::App) {
-    // The real text of anything Broadcast mode masked (app/screenshot_mode.rs).
-    cx.write_to_clipboard(crate::app::screenshot_mode::real_clipboard_item(item));
+    cx.write_to_clipboard(item);
 }
 
 /// The desktop converts the picture to PNG and reads the clipboard back

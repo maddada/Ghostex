@@ -17,6 +17,9 @@ pub(in crate::app::native_chat) struct TablePreviewState {
     subscription: Option<Subscription>,
     /// The Markdown of the table on show; `None` while the preview is closed.
     pub(in crate::app::native_chat) source: Option<String>,
+    /// The same table in its message's real twin, while Broadcast mode masked it: MD and CSV copy
+    /// it.
+    pub(in crate::app::native_chat) real: Option<String>,
 }
 
 pub(super) struct TablePreviewWindow {
@@ -30,14 +33,17 @@ impl NativeChatView {
     pub(in crate::app::native_chat) fn open_table_preview(
         &mut self,
         source: String,
+        real: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.table_preview.source = Some(source);
+        self.table_preview.real = real;
         self.sync_table_preview_window(cx);
         cx.notify();
     }
 
     pub(in crate::app::native_chat) fn close_table_preview(&mut self, cx: &mut Context<Self>) {
+        self.table_preview.real = None;
         if self.table_preview.source.take().is_some() {
             self.sync_table_preview_window(cx);
             cx.notify();
@@ -182,6 +188,7 @@ impl NativeChatView {
                             crate::app::native_chat::child_window::window_open_failed(error),
                         );
                         chat.table_preview.source = None;
+                        chat.table_preview.real = None;
                     }
                 }
             });

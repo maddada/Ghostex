@@ -303,7 +303,7 @@ impl NativeChatView {
         } else if kind == "chart" {
             let source = text(&modal, "source");
             let fence = format!("```visual\n{source}\n```");
-            self.visual_card(format!("resource-modal-chart:{id}"), &fence, p, cx)
+            self.visual_card(format!("resource-modal-chart:{id}"), &fence, None, p, cx)
         } else {
             self.sync_modal_form_inputs(&id, window, cx);
             self.form_in_modal.set(true);

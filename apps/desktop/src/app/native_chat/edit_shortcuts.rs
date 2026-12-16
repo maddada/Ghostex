@@ -248,6 +248,11 @@ impl NativeChatView {
             .clone()
             .filter(|input| input.read(cx).focus_handle(cx).is_focused(window))
         else {
+            // A transcript selection Broadcast mode masked copies its real text (selection_bar.rs).
+            if !cut && self.copy_real_transcript_selection(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             cx.propagate();
             return;
         };

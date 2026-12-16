@@ -162,8 +162,9 @@ type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 /// CDXC:ScreenshotMode 2026-12-17 WHY: while a hold waits for the file (up to `HOLD_SETTLE`),
 /// every sync round retries the held value, and those retries queue up behind it. Once the wait
 /// ended the hold (the value was changed in the open app meanwhile, which wins), a queued retry
-/// would hand the old value to the app again and undo that change. So a retry is dropped when its
-/// value is no longer held by the time its turn comes; new values from sync always go.
+/// would hand the old value to the app again and undo that change. So a retry hands over only the
+/// values still held when its turn comes, and is dropped when none is; new values from sync always
+/// go.
 fn app_patch_queue(state: &AppState) -> &'static tokio::sync::mpsc::UnboundedSender<PatchBatch> {
     static QUEUE: OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>> = OnceLock::new();
     QUEUE.get_or_init(|| {
@@ -173,18 +174,21 @@ fn app_patch_queue(state: &AppState) -> &'static tokio::sync::mpsc::UnboundedSen
         tokio::spawn(async move {
             while let Some(patches) = receive.recv().await {
                 for (patch, retry) in patches {
-                    if retry {
+                    // A retry hands over only the values still held (`held_part`).
+                    let patch = if retry {
                         let paths = paths.clone();
-                        let check = patch.clone();
                         let held = tokio::task::spawn_blocking(move || {
-                            crate::held_settings::still_held(&paths, &check)
+                            crate::held_settings::held_part(&paths, &patch)
                         })
                         .await
-                        .unwrap_or(false);
-                        if !held {
+                        .unwrap_or_default();
+                        if held.is_empty() {
                             continue;
                         }
-                    }
+                        held
+                    } else {
+                        patch
+                    };
                     let mut payload = serde_json::Map::new();
                     payload.insert("patch".to_string(), Value::Object(patch.clone()));
                     payload.insert("source".to_string(), json!("settingsSync"));

@@ -118,11 +118,16 @@ pub(super) fn wrap_key(id: &str, block: &CodeBlock) -> String {
 /// an agent writes without meta. Copy is always there; open is there only when
 /// the name really is a path the host can open. A long block (`expanded` is
 /// `Some`) also gets the button that shows it whole or caps it again.
+///
+/// `real` is the text view's Markdown with its real twin, while Broadcast mode masked it
+/// (`rich_markdown::text_view_look_shared`): Copy then copies the same block of the twin
+/// (gx-chat-core `transcript::real_selection::real_code_block`).
 pub(super) fn header(
     block: &CodeBlock,
     id: &str,
     wrapped: bool,
     expanded: Option<bool>,
+    real: Option<&(gpui::SharedString, gpui::SharedString)>,
     chat: &WeakEntity<NativeChatView>,
     p: &ChatAppearance,
 ) -> AnyElement {
@@ -135,9 +140,9 @@ pub(super) fn header(
     let run = header
         .as_ref()
         .and_then(|header| header.run.as_deref())
-        // The encoded command as written in the masked Markdown, back to its real form first.
-        .map(crate::app::screenshot_mode::real_text)
-        .and_then(|run| ghostex_gx_chat_core::transcript::run_command::decode_command(&run));
+        // The core never masks a header's `run` (gx-chat-core `transcript/screen_mask.rs`
+        // `chat_spans`): it is the real command.
+        .and_then(ghostex_gx_chat_core::transcript::run_command::decode_command);
     let named = header.filter(|header| header.label.is_some());
     let language = lang
         .filter(|lang| !lang.starts_with(MARK))
@@ -147,6 +152,9 @@ pub(super) fn header(
         .and_then(|header| header.label.clone())
         .unwrap_or_else(|| language.to_lowercase());
     let code = block.code().to_string();
+    // Where the block starts and its real twin, looked up only when Copy is pressed.
+    let start = block.span.as_ref().map(|span| span.start);
+    let real = real.cloned();
     let open = named.as_ref().and_then(|header| header.href.clone());
     let chat = chat.clone();
     div()
@@ -246,10 +254,18 @@ pub(super) fn header(
                     "Copy",
                     p,
                     move |cx| {
+                        let copied = real
+                            .as_ref()
+                            .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+                            .zip(start)
+                            .and_then(|((shown, real), start)| {
+                                ghostex_gx_chat_core::transcript::real_selection::real_code_block(
+                                    shown, real, start, &code,
+                                )
+                            })
+                            .unwrap_or_else(|| code.clone());
                         crate::app::helpers::gpui_copy_to_clipboard(
-                            ClipboardItem::new_string(crate::app::screenshot_mode::real_text(
-                                &code,
-                            )),
+                            ClipboardItem::new_string(copied),
                             cx,
                         );
                     },

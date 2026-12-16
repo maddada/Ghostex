@@ -827,8 +827,15 @@ impl NativeChatView {
             .flatten()
             .filter_map(Value::as_u64)
             .collect();
-        let more = (!tag.is_empty())
-            .then(|| self.question_more_button(id, index, &tag, &text(question, "title"), p, cx));
+        let more = (!tag.is_empty()).then(|| {
+            // The reference carries the question's real title (Broadcast mode masks only what
+            // is drawn; the chat box masks what it draws itself).
+            let title = crate::app::screenshot_mode::real_piece(
+                &text(question, "title"),
+                question["realTitle"].as_str(),
+            );
+            self.question_more_button(id, index, &tag, &title, p, cx)
+        });
         let mut column = div()
             .group("native-chat-form-question")
             .flex()

@@ -652,6 +652,8 @@ impl NativeChatView {
         } else {
             row
         };
+        // A selection made inside this message maps back to its real text (selection_bar.rs).
+        let row = self.selection_scope_row(message, row, cx);
         // A right press inside a prompt or a final reply opens its ⋯ menu (transcript_menu.rs);
         // the menu rows and quote text are computed lazily on right-click rather than per scroll frame.
         let row = if self.has_message_menu(message) {
@@ -943,9 +945,10 @@ impl NativeChatView {
                     let mut detail_rows: Vec<AnyElement> = Vec::new();
                     let detail = text(&message["reasoning"], "body");
                     if !detail.is_empty() {
-                        detail_rows.push(self.markdown(
+                        detail_rows.push(self.rich_markdown_real(
                             format!("reasoning-body:{id}"),
                             detail,
+                            message["reasoning"]["realBody"].as_str(),
                             &message["markdownReferences"],
                             thought,
                             cx,
@@ -982,6 +985,7 @@ impl NativeChatView {
                 row = row.child(self.thinking_row(
                     &id,
                     body.clone(),
+                    message["realText"].as_str(),
                     &message["markdownReferences"],
                     p,
                     cx,
@@ -1000,6 +1004,7 @@ impl NativeChatView {
                 let words = self.rich_markdown_projected(
                     format!("body:{id}"),
                     body.clone(),
+                    message["realText"].as_str(),
                     &message["markdownReferences"],
                     reply.as_ref().unwrap_or(p),
                     cx,
@@ -1248,6 +1253,7 @@ impl NativeChatView {
             return self.prompt_markdown_projected(
                 format!("user:{id}"),
                 body,
+                message["realText"].as_str(),
                 &message["markdownReferences"],
                 bubble,
                 cx,
@@ -1259,6 +1265,7 @@ impl NativeChatView {
             self.prompt_markdown_projected(
                 format!("user:{id}"),
                 body,
+                message["realText"].as_str(),
                 &message["markdownReferences"],
                 bubble,
                 cx,
@@ -1267,6 +1274,7 @@ impl NativeChatView {
             self.prompt_markdown_projected(
                 format!("user-collapsed:{id}"),
                 collapsed,
+                message["realCollapsedText"].as_str(),
                 &message["collapsedReferences"],
                 bubble,
                 cx,
@@ -1359,6 +1367,7 @@ impl NativeChatView {
                 .child(self.prompt_markdown(
                     format!("held-note:{id}:{index}"),
                     text(note, "body"),
+                    note["realBody"].as_str(),
                     &Value::Null,
                     p,
                     cx,

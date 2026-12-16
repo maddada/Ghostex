@@ -127,6 +127,7 @@ impl NativeChatView {
             column = column.child(self.prompt_markdown_projected(
                 format!("queued-prompt:{prompt_id}"),
                 marked,
+                row["realDetailMarkdown"].as_str(),
                 &row["detailReferences"],
                 &toned,
                 cx,

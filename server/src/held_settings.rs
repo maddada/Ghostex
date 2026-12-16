@@ -263,16 +263,30 @@ pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<
 /// Whether a value of `patch` is still held as it was delivered (a newer round's hold of the same
 /// setting doesn't count).
 pub(crate) fn still_held(paths: &GxserverPaths, patch: &Map<String, Value>) -> bool {
+    !held_part(paths, patch).is_empty()
+}
+
+/// The values of `patch` still held as they were delivered, and nothing else: what a queued
+/// retry may still hand the app.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a retry carries every held key of its round. When one of
+/// them was released meanwhile (the value was changed in the open app, which wins) and another is
+/// still held, sending the whole retry put the released value back.
+pub(crate) fn held_part(paths: &GxserverPaths, patch: &Map<String, Value>) -> Map<String, Value> {
     let Ok(_one_at_a_time) = one_at_a_time(paths) else {
-        return true;
+        return patch.clone();
     };
     let state = load(paths);
-    HELD_KEYS.iter().any(|key| {
-        state
-            .holds
-            .get(*key)
-            .is_some_and(|hold| patch.get(*key) == Some(&hold.value))
-    })
+    patch
+        .iter()
+        .filter(|(key, value)| {
+            state
+                .holds
+                .get(key.as_str())
+                .is_some_and(|hold| hold.value == **value)
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 /// Ends the holds of `patch` the open app took but whose value its file never came to say (it was

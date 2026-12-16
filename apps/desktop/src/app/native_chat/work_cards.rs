@@ -3683,7 +3683,11 @@ impl NativeChatView {
                 }),
             );
         }
-        let markdown = row_markdown(row, &self.snapshot["questionForms"]);
+        // The card's real words (Broadcast mode masks only what is drawn).
+        let markdown = row_markdown(
+            &crate::app::screenshot_mode::with_real_twins(row),
+            &crate::app::screenshot_mode::with_real_twins(&self.snapshot["questionForms"]),
+        );
         if !markdown.is_empty() {
             rows.push(json!({
                 "label": "Copy as Markdown",

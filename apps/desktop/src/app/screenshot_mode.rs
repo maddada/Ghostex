@@ -81,31 +81,96 @@ pub(crate) fn masked_string(text: impl Into<String>) -> String {
     }
 }
 
-/// The real text behind `shown`, a piece of chat text Broadcast mode masked (a code block, an
-/// inline command, a table's source, a selection), for Copy, Paste and Run: masking is display
-/// only. `shown` itself when it holds no mask (gx-chat-core `screen_mask::real_text_of`).
-pub(crate) fn real_text(shown: &str) -> String {
-    ghostex_gx_chat_core::screen_mask::real_text_of(shown).unwrap_or_else(|| shown.to_string())
+/// The real text behind `selected`, a selection made inside `scope` (one message or card of the
+/// chat document), only while Broadcast mode is on: each field of `scope` with a real twin
+/// (`real<Field>`, gx-chat-core `transcript/screen_mask.rs`) maps it by position inside that field
+/// alone (gx-chat-core `transcript::real_selection`). It is used only when the fields that map it
+/// all give the same text; otherwise, or when none does, `selected` as drawn.
+pub(crate) fn real_selection_in(scope: &Value, selected: &str) -> String {
+    use ghostex_gx_chat_core::transcript::{
+        real_selection::real_selection, screen_mask::real_twin_key,
+    };
+    fn walk<'a>(value: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
+        match value {
+            Value::Object(entries) => {
+                for (key, entry) in entries {
+                    match (entry, entries.get(&real_twin_key(key))) {
+                        (Value::String(shown), Some(Value::String(real))) => {
+                            out.push((shown, real))
+                        }
+                        (Value::Array(shown), Some(Value::Array(real)))
+                            if shown.len() == real.len() =>
+                        {
+                            out.extend(shown.iter().zip(real).filter_map(|(shown, real)| {
+                                Some((shown.as_str()?, real.as_str()?))
+                            }));
+                        }
+                        _ => walk(entry, out),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            _ => {}
+        }
+    }
+    if !screenshot_mode_on() || selected.is_empty() {
+        return selected.to_string();
+    }
+    let mut fields = Vec::new();
+    walk(scope, &mut fields);
+    let mut found: Option<String> = None;
+    for (shown, real) in fields {
+        if let Some(mapped) = real_selection(shown, real, selected) {
+            if found.as_ref().is_some_and(|earlier| *earlier != mapped) {
+                return selected.to_string();
+            }
+            found = Some(mapped);
+        }
+    }
+    found.unwrap_or_else(|| selected.to_string())
 }
 
-/// `item` with its text turned back into the real text while Broadcast mode is on: every Copy in
-/// the app goes through the copy helper, so a code block, a table, a selection or a prompt copied
-/// from the masked chat gives the real text (masking is display only). Pictures are left alone.
-pub(crate) fn real_clipboard_item(item: gpui::ClipboardItem) -> gpui::ClipboardItem {
-    if !screenshot_mode_on() {
-        return item;
-    }
-    match item.entries() {
-        [gpui::ClipboardEntry::String(text)] => {
-            let real = real_text(text.text());
-            if real == text.text().as_str() {
-                item
-            } else {
-                gpui::ClipboardItem::new_string(real)
+/// `value` (a card, a row, the question forms) with every masked field put back to its real twin
+/// while Broadcast mode is on, for an action that copies or saves a whole card built from many of
+/// its fields (a work card's Copy as Markdown); `value` as it is otherwise.
+pub(crate) fn with_real_twins(value: &Value) -> Value {
+    fn restore(value: &mut Value) {
+        match value {
+            Value::Object(entries) => {
+                let keys: Vec<String> = entries.keys().cloned().collect();
+                for key in keys {
+                    let twin = ghostex_gx_chat_core::transcript::screen_mask::real_twin_key(&key);
+                    let real = entries
+                        .get(&twin)
+                        .filter(|real| real.is_string() || real.is_array())
+                        .cloned();
+                    match (real, entries.get_mut(&key)) {
+                        (Some(real), Some(entry)) if entry.is_string() || entry.is_array() => {
+                            *entry = real;
+                        }
+                        (_, Some(entry)) => restore(entry),
+                        _ => {}
+                    }
+                }
             }
+            Value::Array(items) => items.iter_mut().for_each(restore),
+            _ => {}
         }
-        _ => item,
     }
+    let mut value = value.clone();
+    if screenshot_mode_on() {
+        restore(&mut value);
+    }
+    value
+}
+
+/// The real text of a drawn piece taken from the same place in a field's real twin (a code block,
+/// a table, a diagram's source, paired by the renderer): `real` while Broadcast mode is on and the
+/// pairing found one, else `shown`.
+pub(crate) fn real_piece(shown: &str, real: Option<&str>) -> String {
+    real.filter(|_| screenshot_mode_on())
+        .unwrap_or(shown)
+        .to_string()
 }
 
 /// A save that changes the switch by hand clears the auto-on marker, so a switch the user touched

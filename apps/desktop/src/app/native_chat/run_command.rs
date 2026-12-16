@@ -27,8 +27,6 @@ const PASTE_PRESS_PREFIX: &str = "ghostex-run-paste:";
 /// and presses Enter, `pasteInTerminal` only types it.
 fn send(chat: &WeakEntity<NativeChatView>, action: &str, command: String, cx: &mut gpui::App) {
     let _ = chat.update(cx, |chat, cx| {
-        // The real command: Broadcast mode masks what is drawn, never what runs or is pasted.
-        let command = crate::app::screenshot_mode::real_text(&command);
         chat.invoke(json!({"type": action, "command": command}), cx)
     });
 }
@@ -152,18 +150,15 @@ pub(super) fn handle_link_press(
     cx: &mut gpui::App,
 ) -> bool {
     // Decoded through command_from_href, so a press address carries what a run link may: one line.
-    // The encoded command is a piece of the masked Markdown: its real form is what is decoded
-    // (Broadcast mode masks what is drawn, never what is copied, pasted or run).
-    let real = |encoded: &str| crate::app::screenshot_mode::real_text(encoded);
+    // The address is never masked (gx-chat-core `transcript/screen_mask.rs` `chat_spans`): it is
+    // the real command even while Broadcast mode masks the span drawn for it.
     if let Some(encoded) = href.strip_prefix(COPY_PRESS_PREFIX) {
-        let encoded = real(encoded);
         if let Some(command) = command_from_href(&format!("{RUN_COMMAND_HREF_PREFIX}{encoded}")) {
             crate::app::helpers::gpui_copy_to_clipboard(ClipboardItem::new_string(command), cx);
         }
         return true;
     }
     if let Some(encoded) = href.strip_prefix(PASTE_PRESS_PREFIX) {
-        let encoded = real(encoded);
         if let Some(command) = command_from_href(&format!("{RUN_COMMAND_HREF_PREFIX}{encoded}")) {
             send(chat, "pasteInTerminal", command, cx);
         }

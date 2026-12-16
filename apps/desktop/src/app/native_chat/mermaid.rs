@@ -317,10 +317,14 @@ impl NativeChatView {
     }
 
     /// One marked ```mermaid fence, drawn in the card a fenced block sits in.
+    ///
+    /// `real` is the same fence in its message's real twin (`rich_markdown::paired_segments`):
+    /// Copy copies its source while Broadcast mode is on; the drawing uses `fence`.
     pub(super) fn mermaid_card(
         &self,
         key: String,
         fence: &str,
+        real: Option<&str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -445,7 +449,10 @@ impl NativeChatView {
                         },
                     )
                     .child({
-                        let source = source.clone();
+                        let source = crate::app::screenshot_mode::real_piece(
+                            &source,
+                            real.map(fence_source).as_deref(),
+                        );
                         button("mermaid-copy", "titlebar/copy.svg", None, p, move |cx| {
                             crate::app::helpers::gpui_copy_to_clipboard(
                                 ClipboardItem::new_string(source.clone()),

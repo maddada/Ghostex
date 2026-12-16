@@ -382,10 +382,13 @@ impl NativeChatView {
     /// in the floating page window when the block asks for it).
     ///
     /// CDXC:SessionChat 2026-10-06 WHY: The page's address is a random capability URL on gxserver that tells the reader nothing, so the card names the file the agent published instead (`file`, printed by `ghostex show`); a block without one just says it is an interactive page.
+    /// `real_title` is the page's title in its message's real twin while Broadcast mode masked it:
+    /// Copy reference and Reference in chat name the page by it.
     pub(super) fn visual_page_card(
         &self,
         key: &str,
         page: gxv::PageRef,
+        real_title: Option<String>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -499,6 +502,7 @@ impl NativeChatView {
                 key,
                 fold_key,
                 page,
+                real_title,
                 page_id,
                 answered,
                 open_questions,
@@ -562,7 +566,7 @@ impl NativeChatView {
                 is_shared,
                 export_url.clone(),
                 &other_browser_url,
-                &title,
+                &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
             ),
             None => other_browser_row(&other_browser_url).into_iter().collect(),
         };
@@ -946,6 +950,7 @@ impl NativeChatView {
         key: &str,
         fold_key: String,
         page: gxv::PageRef,
+        real_title: Option<String>,
         page_id: Option<String>,
         answered: bool,
         open_questions: usize,
@@ -962,7 +967,12 @@ impl NativeChatView {
         let expand_aria = format!("Expand page {title}");
         let mut menu_rows: Vec<Value> = page_id
             .as_deref()
-            .map(|page_id| page_reference_rows(page_id, &title))
+            .map(|page_id| {
+                page_reference_rows(
+                    page_id,
+                    &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
+                )
+            })
             .unwrap_or_default();
         menu_rows.extend(other_browser_row(&url));
         let opened_page = page_id.clone();

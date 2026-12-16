@@ -3,9 +3,9 @@
 //! because the phone's JavaScript indexes strings that way.
 
 use ghostex_gx_chat_core::screen_mask::{
-    apply_spans, known_values_generation, real_text_of, screen_spans, set_known_values, KnownValue,
-    MaskStyle,
+    apply_spans, known_values_generation, screen_spans, set_known_values, KnownValue, MaskStyle,
 };
+use ghostex_gx_chat_core::transcript::real_selection::real_selection;
 use serde_json::{json, Value};
 
 fn error(message: &str) -> String {
@@ -72,22 +72,21 @@ pub(crate) fn known(arguments: &str) -> String {
     json!({ "ok": { "generation": known_values_generation() } }).to_string()
 }
 
-/// The real text behind pieces of masked chat text (`gx_real_text_of`): each `texts` entry back as
-/// the real text when the chat core masked it (a code block, an inline command, a table's source
-/// cut out of a masked message), else as it came.
+/// The real text behind a selection in one masked chat field (`gx_real_selection`): `{"shown":
+/// the field as drawn, "real": its `real<Field>` twin, "selected": the selection}` in,
+/// `{"ok": {"text", "mapped"}}` out. `text` is the real selection when it maps exactly inside that
+/// field (`transcript::real_selection`), else the selection as drawn (`mapped` false).
 pub(crate) fn real(arguments: &str) -> String {
     let Ok(arguments) = serde_json::from_str::<Value>(arguments) else {
         return error("Arguments are not JSON.");
     };
-    let Some(texts) = arguments["texts"].as_array() else {
-        return error("texts must be a list of strings.");
+    let (Some(shown), Some(selected)) =
+        (arguments["shown"].as_str(), arguments["selected"].as_str())
+    else {
+        return error("shown and selected must be strings.");
     };
-    let texts: Vec<String> = texts
-        .iter()
-        .map(|text| {
-            let text = text.as_str().unwrap_or_default();
-            real_text_of(text).unwrap_or_else(|| text.to_string())
-        })
-        .collect();
-    json!({ "ok": { "texts": texts } }).to_string()
+    let real = arguments["real"].as_str().unwrap_or(shown);
+    let mapped = real_selection(shown, real, selected);
+    json!({ "ok": { "mapped": mapped.is_some(), "text": mapped.as_deref().unwrap_or(selected) } })
+        .to_string()
 }
