@@ -30,8 +30,9 @@ enum BrowserTransport {
         /// (GitHub #496).
         forward: Mutex<Option<GpuiRemoteSharedSshForward>>,
     },
-    /// The machine's gxserver connector, which the proxy dials for each connection.
-    Gxserver,
+    /// The machine's gxserver connector, which the proxy dials for each connection through any
+    /// of `routes`.
+    Gxserver { routes: tcp_proxy::GxserverRoutes },
 }
 
 impl RemoteBrowserTunnel {
@@ -41,6 +42,20 @@ impl RemoteBrowserTunnel {
     }
     pub(crate) fn is_alive(&self) -> bool {
         self.proxy.is_alive() && self.transport.is_alive()
+    }
+    /// A window that uses this shared tunnel to a Windows computer adds its own connection to the
+    /// computer's gxserver, tried first, so the tunnel keeps working after the window that started
+    /// it closes. SSH tunnels own their transport and ignore this.
+    pub(crate) fn use_gxserver_route(&self, target: &GpuiRemoteGxserverRequestTarget) {
+        const MOST_ROUTES: usize = 8;
+        let BrowserTransport::Gxserver { routes } = &self.transport else {
+            return;
+        };
+        if let Ok(mut routes) = routes.lock() {
+            routes.retain(|route| route.local_port != target.local_port);
+            routes.insert(0, target.clone());
+            routes.truncate(MOST_ROUTES);
+        }
     }
 }
 impl Drop for RemoteBrowserTunnel {
@@ -64,7 +79,7 @@ impl BrowserTransport {
                     forward.take();
                 }
             }
-            BrowserTransport::Gxserver => {}
+            BrowserTransport::Gxserver { .. } => {}
         }
     }
     fn is_alive(&self) -> bool {
@@ -76,7 +91,7 @@ impl BrowserTransport {
                     None => true,
                 }
             }),
-            BrowserTransport::Gxserver => true,
+            BrowserTransport::Gxserver { .. } => true,
         }
     }
 }
@@ -126,10 +141,11 @@ pub(crate) fn start_remote_browser_tunnel(
                     .into(),
             );
         }
+        let routes: tcp_proxy::GxserverRoutes = Arc::new(Mutex::new(vec![target.clone()]));
         return start_proxy(
             reservation,
-            tcp_proxy::BrowserUpstream::Gxserver(target.clone()),
-            BrowserTransport::Gxserver,
+            tcp_proxy::BrowserUpstream::Gxserver(routes.clone()),
+            BrowserTransport::Gxserver { routes },
         );
     }
     // SSH's dynamic forward listens on a port of its own; only the proxy talks to it.

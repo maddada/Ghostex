@@ -5,7 +5,7 @@
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     thread::JoinHandle,
     time::Duration,
 };
@@ -34,11 +34,17 @@ const REPLY_NETWORK_UNREACHABLE: u8 = 3;
 const REPLY_HOST_UNREACHABLE: u8 = 4;
 const REPLY_CONNECTION_REFUSED: u8 = 5;
 
+/// The connections to a Windows computer's gxserver a shared Browser tunnel can use: one per
+/// window that uses the tunnel, newest first. A window that closed leaves its connection here; a
+/// request skips it when it no longer answers (CDXC:Browser 2026-12-16 WHY in app/remote_browser.rs).
+pub(crate) type GxserverRoutes = Arc<Mutex<Vec<GpuiRemoteGxserverRequestTarget>>>;
+
 /// How an address the route sends to the remote computer gets there.
 #[derive(Clone)]
 pub(super) enum BrowserUpstream {
-    /// The owning gxserver's authenticated TCP connector (a Windows computer).
-    Gxserver(GpuiRemoteGxserverRequestTarget),
+    /// The computer's gxserver's authenticated TCP connector (a Windows computer), through any of
+    /// the open windows' connections to it, newest first (`GxserverRoutes`).
+    Gxserver(GxserverRoutes),
     /// A SOCKS5 server on this computer's loopback that reaches the computer: SSH's dynamic
     /// forward on this port.
     Socks(u16),
@@ -178,8 +184,12 @@ async fn serve_connection(
         return serve_from_this_computer(browser, &host, port).await;
     }
     match upstream {
-        BrowserUpstream::Gxserver(target) => {
-            serve_through_gxserver(browser, &host, port, target).await
+        BrowserUpstream::Gxserver(routes) => {
+            let targets = routes
+                .lock()
+                .map(|routes| routes.clone())
+                .unwrap_or_default();
+            serve_through_gxserver(browser, &host, port, targets).await
         }
         BrowserUpstream::Socks(socks_port) => {
             serve_through_socks(browser, &host, port, socks_port).await
@@ -300,41 +310,45 @@ async fn serve_through_gxserver(
     mut browser: TcpStream,
     host: &str,
     port: u16,
-    target: GpuiRemoteGxserverRequestTarget,
+    targets: Vec<GpuiRemoteGxserverRequestTarget>,
 ) -> Result<()> {
-    let connect = async {
-        let mut url = gpui::http_client::Url::parse(&format!(
-            "ws://127.0.0.1:{}/api/browserTcp",
-            target.local_port
-        ))?;
-        url.query_pairs_mut()
-            .append_pair(
-                "protocolVersion",
-                &GPUI_GXSERVER_PROTOCOL_VERSION.to_string(),
-            )
-            .append_pair("host", host)
-            .append_pair("port", &port.to_string());
-        ghostex_paths::loopback_owner::check_host_port("127.0.0.1", target.local_port)?;
-        let mut request = url.as_str().into_client_request()?;
-        request.headers_mut().insert(
-            "authorization",
-            HeaderValue::from_str(&format!("Bearer {}", target.token))?,
-        );
-        let stream = connect_loopback(target.local_port).await?;
-        stream.set_nodelay(true)?;
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(FRAME_BYTES))
-            .max_frame_size(Some(FRAME_BYTES));
-        let (socket, _) =
-            tokio_tungstenite::client_async_with_config(request, stream, Some(config)).await?;
-        Ok::<_, anyhow::Error>(socket)
-    };
-    let socket = match tokio::time::timeout(Duration::from_secs(12), connect).await {
-        Ok(Ok(socket)) => socket,
-        _ => {
-            reply(&mut browser, REPLY_CONNECTION_REFUSED).await?;
-            bail!("The remote browser destination could not be reached.");
+    let mut socket = None;
+    for target in &targets {
+        let connect = async {
+            let mut url = gpui::http_client::Url::parse(&format!(
+                "ws://127.0.0.1:{}/api/browserTcp",
+                target.local_port
+            ))?;
+            url.query_pairs_mut()
+                .append_pair(
+                    "protocolVersion",
+                    &GPUI_GXSERVER_PROTOCOL_VERSION.to_string(),
+                )
+                .append_pair("host", host)
+                .append_pair("port", &port.to_string());
+            ghostex_paths::loopback_owner::check_host_port("127.0.0.1", target.local_port)?;
+            let mut request = url.as_str().into_client_request()?;
+            request.headers_mut().insert(
+                "authorization",
+                HeaderValue::from_str(&format!("Bearer {}", target.token))?,
+            );
+            let stream = connect_loopback(target.local_port).await?;
+            stream.set_nodelay(true)?;
+            let config = WebSocketConfig::default()
+                .max_message_size(Some(FRAME_BYTES))
+                .max_frame_size(Some(FRAME_BYTES));
+            let (socket, _) =
+                tokio_tungstenite::client_async_with_config(request, stream, Some(config)).await?;
+            Ok::<_, anyhow::Error>(socket)
+        };
+        if let Ok(Ok(connected)) = tokio::time::timeout(Duration::from_secs(12), connect).await {
+            socket = Some(connected);
+            break;
         }
+    }
+    let Some(socket) = socket else {
+        reply(&mut browser, REPLY_CONNECTION_REFUSED).await?;
+        bail!("The remote browser destination could not be reached.");
     };
     reply(&mut browser, REPLY_SUCCEEDED).await?;
     let (mut browser_rx, mut browser_tx) = browser.into_split();

@@ -23,7 +23,9 @@ thread_local! {
     /// proxy port. Each window starting its own tunnel made the windows re-point the shared jar at
     /// their own ports, and closing one window then cut the other's pages. So windows share the
     /// computer's tunnel: each holds an `Arc`, and the tunnel stops (its `Drop`) when the last window
-    /// lets go. A reconnect asks for the last port again.
+    /// lets go. A reconnect asks for the last port again. A Windows computer's tunnel reaches it
+    /// through a window's own gxserver connection, so each window that uses it adds its connection
+    /// (`use_gxserver_route`) and a request skips one whose window closed.
     static SHARED_REMOTE_BROWSER_TUNNELS: RefCell<HashMap<String, SharedRemoteBrowserTunnel>> =
         RefCell::new(HashMap::new());
 }
@@ -420,6 +422,9 @@ impl GhostexGpuiApp {
             self.stop_remote_browser_tunnel(machine_id);
         }
         if let Some(tunnel) = shared_remote_browser_tunnel(machine_id) {
+            if let Some(target) = self.gpui_remote_gxserver_request_target(machine_id) {
+                tunnel.use_gxserver_route(&target);
+            }
             self.remote_browser.errors.remove(machine_id);
             self.remote_browser
                 .tunnels
@@ -470,6 +475,11 @@ impl GhostexGpuiApp {
                         // that one, so the shared Browser profile keeps one port.
                         let tunnel = match shared_remote_browser_tunnel(&machine_id) {
                             Some(shared) => {
+                                if let Some(target) =
+                                    this.gpui_remote_gxserver_request_target(&machine_id)
+                                {
+                                    shared.use_gxserver_route(&target);
+                                }
                                 release_remote_browser_tunnel(tunnel);
                                 shared
                             }
