@@ -266,11 +266,15 @@ fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
         let sessions = repository
             .list_sessions_excluding_stopped(None)
             .map_err(|error| error.message)?;
-        repository
+        let rows = repository
             .with_projects(|projects| {
                 crate::live_activity::runtime::rows_only_of(projects, &sessions, now)
             })
-            .map_err(|error| error.message)?
+            .map_err(|error| error.message)?;
+        if broadcast {
+            super::broadcast::register_known_values(&state.paths, &db);
+        }
+        rows
     };
     let here = grouped(&rows);
     if let Ok(mut cache) = HERE_CACHE.lock() {

@@ -23,33 +23,46 @@ struct Mask {
 }
 
 /// The masks of `shown` against `real`, or `None` unless masking `real` now draws `shown`
-/// exactly (a private value added or removed since, or a different field).
+/// exactly (a private value added or removed since, or a different field). A value `shown` draws
+/// as it is where `real` holds it is no mask: text the renderer adds to both after masking (an
+/// issue reference's link address) reads the same in each.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: requiring every value to be masked failed the whole message
+/// once its `#123` was turned into a GitHub address holding a known value in both texts (tenth
+/// review); every other byte must still match exactly.
 fn masks_of(shown: &str, real: &str) -> Option<Vec<Mask>> {
     let spans = chat_spans(real);
     let mut masks = Vec::with_capacity(spans.len());
-    let mut drawn = String::with_capacity(shown.len());
+    let mut at = 0;
     let mut cursor = 0;
     for span in &spans {
-        drawn.push_str(&real[cursor..span.start]);
-        let start = drawn.len();
+        let plain = real.get(cursor..span.start)?;
+        if !shown.get(at..)?.starts_with(plain) {
+            return None;
+        }
+        at += plain.len();
+        let secret = &real[span.start..span.end];
         let alone = MaskSpan {
             start: 0,
-            end: span.end - span.start,
+            end: secret.len(),
             ..*span
         };
-        drawn.push_str(&apply_spans(
-            &real[span.start..span.end],
-            &[alone],
-            MaskStyle::Fixed,
-        ));
-        masks.push(Mask {
-            shown: start..drawn.len(),
-            real: span.start..span.end,
-        });
+        let masked = apply_spans(secret, &[alone], MaskStyle::Fixed);
+        let rest = shown.get(at..)?;
+        if rest.starts_with(masked.as_str()) {
+            masks.push(Mask {
+                shown: at..at + masked.len(),
+                real: span.start..span.end,
+            });
+            at += masked.len();
+        } else if rest.starts_with(secret) {
+            at += secret.len();
+        } else {
+            return None;
+        }
         cursor = span.end;
     }
-    drawn.push_str(&real[cursor..]);
-    (drawn == shown).then_some(masks)
+    (shown.get(at..)? == real.get(cursor..)?).then_some(masks)
 }
 
 /// Where byte `at` of the drawn text falls in the real one, or `None` when it falls inside a mask.
@@ -241,46 +254,90 @@ fn code_blocks(markdown: &str) -> Vec<(usize, String)> {
 
 /// The real address of link `href` drawn in `shown`, read from the same link of `real` (the field's
 /// real twin): every link the chat's Markdown parser finds in `shown` with that address (a labelled
-/// link, an autolink or a bare address) is mapped by its own position to the same bytes of `real`
-/// (`real_range`), which are parsed again for their address. The answer is that address when every
-/// such link gives the same one; `None` (the link then opens as drawn) when one can't be mapped, or
-/// two links drawn alike hold different real addresses, since a click names only the address.
+/// link, a reference to a definition, an autolink or a bare address) is mapped by its own position
+/// to `real`, parsed whole, and the link that sits exactly there gives the address. The answer is
+/// that address when every such link gives the same one; `None` (the link then opens as drawn)
+/// when one can't be mapped, or two links drawn alike hold different real addresses, since a click
+/// names only the address.
 ///
 /// CDXC:ScreenshotMode 2026-12-18 WHY: the mask also covers a link's address (it is chat text a
 /// renderer may draw), so opening, copying or looking up a link needs its real address. Pairing
 /// links by their order broke when the mask made a label equal its address or stopped a bare
-/// address from parsing as a link (ninth review); each link's own position does not move.
+/// address from parsing as a link (ninth review); each link's own position does not move. Parsing
+/// the mapped piece on its own lost links wrapped over quoted lines and reference links, whose
+/// address sits in a definition elsewhere (tenth review), so both texts are parsed whole.
 pub fn real_link(shown: &str, real: &str, href: &str) -> Option<String> {
-    let mut found: Option<String> = None;
-    for (range, url) in link_spans(shown) {
-        if url != href {
-            continue;
-        }
-        let source = real_range(shown, real, range)?;
-        let (_, real_url) = link_spans(&source).into_iter().next()?;
-        if found.as_ref().is_some_and(|seen| *seen != real_url) {
+    if shown == real {
+        return None;
+    }
+    let drawn: Vec<Range<usize>> = link_spans(shown)
+        .into_iter()
+        .filter(|(_, url)| url == href)
+        .map(|(range, _)| range)
+        .collect();
+    if drawn.is_empty() {
+        return None;
+    }
+    let masks = masks_of(shown, real)?;
+    let twins = link_spans(real);
+    let mut found: Option<&str> = None;
+    for range in drawn {
+        let at = real_at(&masks, range.start)?..real_at(&masks, range.end)?;
+        let (_, real_url) = twins.iter().find(|(twin, _)| *twin == at)?;
+        if found.is_some_and(|seen| seen != real_url) {
             return None;
         }
         found = Some(real_url);
     }
-    found.filter(|url| url != href)
+    found.filter(|url| *url != href).map(str::to_string)
 }
 
-/// Every link of `markdown` with where its source sits and its address, in order.
+/// Every link of `markdown` with where its source sits and its address, in order: a reference
+/// link (`[label][ref]`) takes the address of the first definition of its identifier, as the text
+/// view resolves it, and one without a definition is left out.
 fn link_spans(markdown: &str) -> Vec<(Range<usize>, String)> {
-    fn walk(node: &markdown::mdast::Node, out: &mut Vec<(Range<usize>, String)>) {
-        if let markdown::mdast::Node::Link(link) = node {
-            if let Some(position) = &link.position {
-                out.push((position.start.offset..position.end.offset, link.url.clone()));
+    use markdown::mdast::Node;
+    use std::collections::HashMap;
+    type Found = (Range<usize>, Result<String, String>);
+    fn walk(node: &Node, links: &mut Vec<Found>, definitions: &mut HashMap<String, String>) {
+        match node {
+            Node::Link(link) => {
+                if let Some(position) = &link.position {
+                    links.push((
+                        position.start.offset..position.end.offset,
+                        Ok(link.url.clone()),
+                    ));
+                }
             }
+            Node::LinkReference(reference) => {
+                if let Some(position) = &reference.position {
+                    links.push((
+                        position.start.offset..position.end.offset,
+                        Err(reference.identifier.clone()),
+                    ));
+                }
+            }
+            Node::Definition(definition) => {
+                definitions
+                    .entry(definition.identifier.clone())
+                    .or_insert_with(|| definition.url.clone());
+            }
+            _ => {}
         }
         for child in node.children().into_iter().flatten() {
-            walk(child, out);
+            walk(child, links, definitions);
         }
     }
-    let mut out = Vec::new();
+    let mut links = Vec::new();
+    let mut definitions = HashMap::new();
     if let Ok(root) = markdown::to_mdast(markdown, &markdown::ParseOptions::gfm()) {
-        walk(&root, &mut out);
+        walk(&root, &mut links, &mut definitions);
     }
-    out
+    links
+        .into_iter()
+        .filter_map(|(range, url)| match url {
+            Ok(url) => Some((range, url)),
+            Err(identifier) => definitions.get(&identifier).map(|url| (range, url.clone())),
+        })
+        .collect()
 }

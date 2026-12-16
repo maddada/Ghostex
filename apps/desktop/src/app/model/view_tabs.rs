@@ -341,7 +341,10 @@ impl Render for ViewTabDragPreview {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(self.label.clone()),
+                    // Every view tab's drag ghost (strip, side chat, session popup) is drawn here.
+                    .child(crate::app::screenshot_mode::masked_string(
+                        self.label.clone(),
+                    )),
             )
     }
 }

@@ -318,7 +318,10 @@ impl GhostexGpuiApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(label),
+                        // Code window and Docs file names can carry a host or a home path.
+                        .child(crate::app::screenshot_mode::masked_string(
+                            label.to_string(),
+                        )),
                 )
             })
             // A pinned tab closes from its menu only, as the strip's pinned tabs do.

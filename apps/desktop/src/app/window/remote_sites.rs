@@ -692,7 +692,7 @@ impl RemoteSitesPanel {
                         .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(detail.clone()).build(window, cx)))))
             .when(self.expanded.contains(&key), |row| row.child(div().pb(px(8.0)).pr(px(8.0)).pl(px(64.0))
                 .text_size(px(12.0)).text_color(chrome_ink().opacity(0.58))
-                .child(format!("{}. This TCP port is listening, but the HTTP/HTTPS check did not return a web response. It may be a non-web service or still starting.", site.detail))))
+                .child(format!("{}. This TCP port is listening, but the HTTP/HTTPS check did not return a web response. It may be a non-web service or still starting.", crate::app::screenshot_mode::mask_for_screen(&site.detail)))))
             .into_any_element()
     }
 }

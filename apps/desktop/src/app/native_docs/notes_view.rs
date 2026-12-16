@@ -934,7 +934,7 @@ impl GhostexGpuiApp {
                                 .max_h(px(96.0))
                                 .overflow_hidden()
                                 .when(redline, |this| this.line_through())
-                                .child(note.quote.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(note.quote.clone())),
                         )
                     })
                     .when(!note.display_note().is_empty(), |this| {
@@ -942,7 +942,7 @@ impl GhostexGpuiApp {
                             div()
                                 .text_size(px(12.0))
                                 .text_color(p.text)
-                                .child(note.display_note().to_string()),
+                                .child(crate::app::screenshot_mode::masked_string(note.display_note())),
                         )
                     })
                     // The note's images, each a thumbnail and its name that opens the picture.

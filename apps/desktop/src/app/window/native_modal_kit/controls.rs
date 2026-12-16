@@ -33,7 +33,9 @@ pub(crate) fn modal_header(
                 .text_size(px(super::UI_TEXT_BODY))
                 .line_height(px(20.15))
                 .text_color(hsla(p.muted))
-                .child(tr_text(description))
+                .child(crate::app::screenshot_mode::masked_string(
+                    tr_text(description).to_string(),
+                ))
         }))
         .into_any_element()
 }
@@ -54,7 +56,9 @@ pub(crate) fn modal_hint(p: &ModalPalette, text: impl Into<SharedString>) -> Div
         .text_size(px(12.0))
         .line_height(px(17.4))
         .text_color(hsla(p.muted))
-        .child(tr_text(text))
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(text).to_string(),
+        ))
 }
 
 /// `.export-transcript-error` and friends: 12px destructive copy, line-height 1.5.
@@ -63,7 +67,10 @@ pub(crate) fn modal_error(p: &ModalPalette, text: impl Into<SharedString>) -> An
         .text_size(px(12.0))
         .line_height(px(18.0))
         .text_color(hsla(p.destructive))
-        .child(tr_text(text))
+        // An error carries a server's reason, which can name a path, a host or a key.
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(text).to_string(),
+        ))
         .into_any_element()
 }
 
@@ -123,7 +130,9 @@ pub(crate) fn modal_panel_row(
                         .text_size(px(12.0))
                         .line_height(px(17.14))
                         .text_color(hsla(p.muted))
-                        .child(tr_text(description))
+                        .child(crate::app::screenshot_mode::masked_string(
+                            tr_text(description).to_string(),
+                        ))
                 })),
         )
         .child(control)

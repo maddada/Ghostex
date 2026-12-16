@@ -199,7 +199,9 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
                         .line_height(px(18.0 * z))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(hsla(c.title))
-                        .child(title),
+                        .child(crate::app::screenshot_mode::masked_string(
+                            title.to_string(),
+                        )),
                 ),
         )
         .when_some(body, |this, body| {
@@ -210,7 +212,9 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
                     .text_size(px(12.0 * z))
                     .line_height(px(17.4 * z))
                     .text_color(hsla(c.text))
-                    .child(tr_text(body)),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        tr_text(body).to_string(),
+                    )),
             )
         })
         .when_some(detail, |this, detail| {
@@ -221,7 +225,11 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
                     .text_size(px(11.0 * z))
                     .line_height(px(15.0 * z))
                     .text_color(hsla(rgba_of(c.text, 0.85)))
-                    .child(detail),
+                    // A server's raw reason can name a path, a host or a key: every card's detail
+                    // is masked here while Broadcast mode is on.
+                    .child(crate::app::screenshot_mode::masked_string(
+                        detail.to_string(),
+                    )),
             )
         })
         .when(!buttons.is_empty(), |this| {

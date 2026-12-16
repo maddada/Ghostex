@@ -1926,10 +1926,12 @@ impl GpuiExportTranscriptModalWindow {
                             .line_height(px(17.4))
                             // A file on this computer opens in Files (CDXC:PathLinks 2026-11-08).
                             .child(if can_reveal {
-                                path_link("export-transcript-saved-path", path.clone(), path)
+                                path_link_text("export-transcript-saved-path", path)
                                     .into_any_element()
                             } else {
-                                div().child(path).into_any_element()
+                                div()
+                                    .child(crate::app::screenshot_mode::masked_string(path))
+                                    .into_any_element()
                             }),
                     )
                     .when(can_reveal, |this| {

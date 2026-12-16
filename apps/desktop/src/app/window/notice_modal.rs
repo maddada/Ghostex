@@ -440,14 +440,24 @@ impl GpuiNoticeModalWindow {
                                     row.border_t_1().border_color(hsla(p.hairline))
                                 })
                                 .child(
-                                    Self::text(12.0, 18.0, p.muted, label.clone())
-                                        .w(px(84.0))
-                                        .flex_none(),
+                                    Self::text(
+                                        12.0,
+                                        18.0,
+                                        p.muted,
+                                        crate::app::screenshot_mode::masked_string(label.clone()),
+                                    )
+                                    .w(px(84.0))
+                                    .flex_none(),
                                 )
                                 .child(
-                                    Self::text(13.0, 18.0, p.foreground, value.clone())
-                                        .flex_1()
-                                        .min_w_0(),
+                                    Self::text(
+                                        13.0,
+                                        18.0,
+                                        p.foreground,
+                                        crate::app::screenshot_mode::masked_string(value.clone()),
+                                    )
+                                    .flex_1()
+                                    .min_w_0(),
                                 )
                         }),
                 )

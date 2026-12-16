@@ -500,9 +500,8 @@ impl GpuiRenameWorktreeModalWindow {
                     .line_height(px(17.14))
                     .text_color(hsla(css_fade(lp.muted, 0.92)))
                     // The worktree's folder opens in Files (CDXC:PathLinks 2026-11-08).
-                    .child(path_link(
+                    .child(path_link_text(
                         "rename-worktree-current-path",
-                        self.draft.current_path.clone(),
                         self.draft.current_path.clone(),
                     )),
             )

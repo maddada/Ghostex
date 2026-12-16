@@ -145,7 +145,8 @@ impl GhostexGpuiApp {
                 .into_any_element();
         };
         let now = Instant::now();
-        let title = document.display_path.clone();
+        // The path and the agent reply's title are drawn masked; the click copies the real path.
+        let title = crate::app::screenshot_mode::masked_string(document.display_path.clone());
         let dirty = document.dirty;
         let copied = document.title_copied_until.is_some_and(|until| until > now);
         let saved = document.saved_flash_until.is_some_and(|until| until > now);
@@ -314,7 +315,12 @@ impl GhostexGpuiApp {
                     .text_color(p.subtle)
                     .when(review.is_some(), |this| this.child("Agent reply"))
                     .when(published_page, |this| this.child("Live page"))
-                    .children(review.clone().filter(|title| !title.is_empty()))
+                    .children(
+                        review
+                            .clone()
+                            .filter(|title| !title.is_empty())
+                            .map(crate::app::screenshot_mode::masked_string),
+                    )
                     .when(deleted, |this| this.child("Deleted"))
                     .when(dirty, |this| this.child("Edited"))
                     .when(!dirty && saved, |this| this.child("Saved")),

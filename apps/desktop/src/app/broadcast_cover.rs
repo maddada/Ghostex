@@ -170,14 +170,16 @@ pub(crate) fn secret_file_name(path: &str) -> bool {
         )
 }
 
-/// The site a covered page is on, for the address bar and the history window: the host only.
+/// The site a covered page is on, for the address bar and the history window: the host only,
+/// masked when it is private itself (an IP, a known host).
 pub(crate) fn site_of_url(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host)
-        .to_string()
+    crate::app::screenshot_mode::masked_string(
+        authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host),
+    )
 }
 
 impl GhostexGpuiApp {

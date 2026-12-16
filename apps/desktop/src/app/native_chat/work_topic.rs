@@ -87,7 +87,7 @@ impl NativeChatView {
             .unwrap_or_default()
             .trim()
             .to_string();
-        let mut editing = editable
+        let editing = editable
             .then(|| {
                 self.board
                     .topic_edit
@@ -95,23 +95,6 @@ impl NativeChatView {
                     .map(|(input, _)| input.clone())
             })
             .flatten();
-        // Broadcast mode turned on while the field is open and the topic, or what is typed in it,
-        // would be masked: the field closes, keeping what was typed (it saves the real words), as
-        // it would not open now (`start_work_topic_edit`).
-        if let Some(input) = editing.as_ref()
-            && crate::app::screenshot_mode::screenshot_mode_on()
-            && (board["topic"].get("realText").is_some()
-                || matches!(
-                    crate::app::screenshot_mode::mask_for_screen(&input.read(cx).value()),
-                    std::borrow::Cow::Owned(_)
-                ))
-        {
-            editing = None;
-            let view = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = view.update(cx, |view, cx| view.finish_work_topic_edit(true, cx));
-            });
-        }
         let heading = editable && (editing.is_some() || !words.is_empty());
         let lead = if !editable {
             None
@@ -299,8 +282,11 @@ impl NativeChatView {
     /// Turns the Topic into a field holding its words, with the keyboard in it.
     fn start_work_topic_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // CDXC:ScreenshotMode 2026-12-18 WHY: the field would be seeded with the masked words and
-        // save them over the real topic, or seeded with the real ones and draw them. While
-        // Broadcast mode masks part of the topic it is not editable, like the agent note.
+        // save them over the real topic, or seeded with the real ones and draw them (a click
+        // reveal). While Broadcast mode masks part of the topic it does not open, like the agent
+        // note. An open field stays open and editable whatever is typed, like any input; the
+        // topic is masked again once it is saved (ninth review: closing it mid-typing saved a
+        // half-typed topic).
         if self.snapshot["coordinatorBoard"]["topic"]
             .get("realText")
             .is_some()

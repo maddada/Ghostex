@@ -125,7 +125,9 @@ impl GpuiAgentsHubModalWindow {
                             .font_family(super::super::native_modal_kit::MODAL_MONO_FONT)
                             .text_size(px(12.0))
                             .text_color(hsla(hp.muted))
-                            .child(SharedString::from(agent.root.clone())),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                agent.root.clone(),
+                            )),
                     ),
             )
             .child(actions);
@@ -480,7 +482,9 @@ impl GpuiAgentsHubModalWindow {
                                             .text_size(px(11.52))
                                             .line_height(px(16.1))
                                             .text_color(hsla(hp.muted))
-                                            .child(detail),
+                                            .child(crate::app::screenshot_mode::masked_string(
+                                                detail,
+                                            )),
                                     ),
                             )
                             .into_any_element(),
@@ -827,7 +831,12 @@ fn part_card(
                             .items_start()
                             .gap(px(8.0))
                             .child(div().mt(px(2.0)).child(icon(part_line.glyph, 14.0, color)))
-                            .child(div().flex_1().min_w_0().child(part_line.text))
+                            // The part lines carry full home paths (instructions, hooks folder).
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    crate::app::screenshot_mode::masked_string(part_line.text),
+                                ),
+                            )
                     }))
                     .children(extra),
             )

@@ -90,11 +90,12 @@ fn op_line(
                 "drop" => format!(" {}", op.target.as_deref().unwrap_or("")),
                 _ => String::new(),
             };
-            let main = format!("{}{}", op.path, target);
+            // Paths here are full home paths: masked before the runs are measured.
+            let main = crate::app::screenshot_mode::masked_string(format!("{}{}", op.path, target));
             let note = op
                 .note
                 .as_ref()
-                .map(|note| format!(" {note}"))
+                .map(|note| crate::app::screenshot_mode::masked_string(format!(" {note}")))
                 .unwrap_or_default();
             let mut runs = vec![run(
                 &main,
