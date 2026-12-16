@@ -20,6 +20,7 @@ SEE-ALSO: packages/shared/notification-feed/notification-feed-contract.ts,
 apps/desktop/src/app/gx_store/notifications/.
 */
 
+pub(crate) mod computer_load_banners;
 pub(crate) mod reset_banners;
 
 use std::cell::Cell;
@@ -152,6 +153,9 @@ pub(crate) enum GpuiNotificationFeedKind {
     /// A sensitive action recorded in the security log (server/src/audit/notify.rs): opens
     /// Settings > Permissions.
     Security,
+    /// A computer is short of memory or disk (`sessionId` "computer:load", one row per computer):
+    /// starts the fix agent there (app/computer_load_warning.rs).
+    ComputerLoad,
 }
 
 impl GpuiNotificationFeedKind {
@@ -168,6 +172,7 @@ impl GpuiNotificationFeedKind {
             "security" => Some(Self::Security),
             // What a Storage cleanup freed: drawn like any custom row.
             "storage" => Some(Self::Custom),
+            "computerLoad" => Some(Self::ComputerLoad),
             _ => None,
         }
     }
@@ -183,6 +188,7 @@ impl GpuiNotificationFeedKind {
             Self::ResetExpiring => "resetExpiring",
             Self::ResetRedeemed => "resetRedeemed",
             Self::Security => "security",
+            Self::ComputerLoad => "computerLoad",
         }
     }
 
@@ -197,6 +203,7 @@ impl GpuiNotificationFeedKind {
             Self::ResetExpiring => "Reset expiring",
             Self::ResetRedeemed => "Reset used",
             Self::Security => "Check this was you",
+            Self::ComputerLoad => "Low on space",
         }
     }
 
@@ -204,7 +211,10 @@ impl GpuiNotificationFeedKind {
     /// alert-circle glyph when the session has no agent logo). An unread one turns the bell's badge
     /// red.
     pub(crate) fn urgent(self) -> bool {
-        matches!(self, Self::ResetExpiring | Self::SendFailed | Self::Failed)
+        matches!(
+            self,
+            Self::ResetExpiring | Self::SendFailed | Self::Failed | Self::ComputerLoad
+        )
     }
 
     /// The card's accent in one appearance: red for urgent rows, the attention blue otherwise
@@ -236,6 +246,7 @@ impl GpuiNotificationFeedKind {
             Self::Bell => "titlebar/bell.svg",
             Self::Failed => "titlebar/alert-circle.svg",
             Self::Security => "titlebar/shield-check.svg",
+            Self::ComputerLoad => "titlebar/alert-triangle.svg",
             Self::Custom | Self::SendFailed | Self::ResetExpiring | Self::ResetRedeemed => {
                 "titlebar/info-circle.svg"
             }
@@ -715,6 +726,7 @@ impl GhostexGpuiApp {
         self.notification_feed_state = state.clone();
         self.apply_app_icon_badge();
         self.deliver_reset_expiry_banners(&state, cx);
+        self.deliver_computer_load_banners(&state, cx);
         if notifications_open && let Some(handle) = self.titlebar_popup_window {
             let state = self.notification_feed_for_panel(state);
             let _ = handle.update(cx, |popup, window, cx| {

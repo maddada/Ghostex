@@ -134,6 +134,12 @@ impl GhostexGpuiApp {
             self.open_account_notification(account_id, cx);
             return;
         }
+        if let Some(machine_id) = session_id.strip_prefix(
+            crate::notification_feed::computer_load_banners::COMPUTER_LOAD_BANNER_PREFIX,
+        ) {
+            self.fix_computer_load(machine_id, cx);
+            return;
+        }
         // The same switch, focus and reveal a click in the notification feed makes, so the
         // sidebar follows a remote session's banner to its computer (issue #401).
         let Some(session) = crate::app::gx_store::system_notification_session(&session_id) else {

@@ -1,17 +1,17 @@
 //! `/api/readComputerLoad`: whether this computer is short of memory or free disk, for the
 //! warning the apps show before the agents slow down or a worktree fails to write.
 //!
-//! CDXC:Resources 2026-12-03 DECISION:
-//! User (Q5399 "Warning when the computer slows the agents", Build now on 28 Nov and again on
-//! 3 Dec: "The memory reading exists; many agents plus worktrees can fill a laptop"): the server
-//! watches memory pressure and free disk, and the app shows a small warning that opens Resources.
-//! Memory is low at the system's own warning level (macOS memory pressure yellow or red, Linux
-//! PSI or under 10% available; `memory_guard/pressure.rs`). Disk is low under 20 GB free on the
-//! volume of the home folder, where projects and their worktrees live (User, Q5901: "Under 20 GB
-//! free"). Windows reads neither yet.
-//! SEE-ALSO: apps/desktop/src/app/computer_load_warning.rs (the chip).
+//! CDXC:Resources 2026-12-16 DECISION:
+//! User: "move disk full and similar notifications to the bottom of the sidebar please and show it as notification on phone and pc also for which machine has this issue. make clicking on it start a session in "no project" folder with text written but not sent about fixing the storage being full -> safe actions done automatically, stuff not sure about it gives a live page about what can be done to fix those". The warning sits at the bottom of the sidebar, one per computer, naming the computer; gxserver also raises one notification per episode in the bell and on the paired phones (`notice.rs`); clicking either starts a No project session with the fix message (`fixDraft`) typed but not sent. That message has the agent do the clearly safe cleanups itself and put everything it is unsure about on a Live page. Supersedes the 2026-12-03 placement (Q5900, a chip in the sidebar's top row that opened Resources). Kept from 2026-12-03 (Q5399, Q5901): memory is low at the system's own warning level (macOS memory pressure yellow or red, Linux PSI or under 10% available; `memory_guard/pressure.rs`); disk is low under 20 GB free on the volume of the home folder, where projects and their worktrees live. Windows reads neither yet.
+//! SEE-ALSO: apps/desktop/src/app/computer_load_warning.rs (the desktop notice), apps/mobile/app (the phone's notice), packages/shared/notification-feed/notification-feed-contract.ts (`computerLoad` rows).
+
+mod notice;
+
+pub(crate) use notice::start;
 
 use serde_json::{json, Value};
+
+use crate::memory_guard::PressureLevel;
 
 /// Free disk under this is low.
 pub(crate) const LOW_DISK_BYTES: u64 = 20 * 1024 * 1024 * 1024;
@@ -51,16 +51,100 @@ pub(crate) fn free_disk_bytes() -> Option<u64> {
     free_bytes(&home)
 }
 
-/// The reading the apps show: `{memoryPressure, lowMemory, freeDiskBytes, lowDisk, lowDiskBytes}`.
+/// One reading of this computer's memory and free disk.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ComputerLoad {
+    pub(crate) pressure: Option<PressureLevel>,
+    pub(crate) free_disk: Option<u64>,
+}
+
+impl ComputerLoad {
+    pub(crate) fn read() -> Self {
+        Self {
+            pressure: crate::memory_guard::read_pressure_level(),
+            free_disk: free_disk_bytes(),
+        }
+    }
+
+    pub(crate) fn low_memory(self) -> bool {
+        self.pressure
+            .is_some_and(|level| level >= PressureLevel::Warning)
+    }
+
+    pub(crate) fn low_disk(self) -> bool {
+        self.free_disk.is_some_and(|bytes| bytes < LOW_DISK_BYTES)
+    }
+}
+
+/// The reading the apps show: `{computerName, memoryPressure, lowMemory, freeDiskBytes, lowDisk,
+/// lowDiskBytes, fixDraft}`. `fixDraft` is the unsent message a click on the warning starts a No
+/// project session with, null while nothing is low.
 pub(crate) fn read_endpoint_value() -> Value {
-    let pressure = crate::memory_guard::read_pressure_level();
-    let free_disk = free_disk_bytes();
+    let load = ComputerLoad::read();
+    let name = crate::connected_computers::this_computer_name();
     json!({
-        "memoryPressure": pressure.map(|level| level.as_str()),
-        "lowMemory": pressure
-            .is_some_and(|level| level >= crate::memory_guard::PressureLevel::Warning),
-        "freeDiskBytes": free_disk,
-        "lowDisk": free_disk.is_some_and(|bytes| bytes < LOW_DISK_BYTES),
+        "computerName": name,
+        "memoryPressure": load.pressure.map(|level| level.as_str()),
+        "lowMemory": load.low_memory(),
+        "freeDiskBytes": load.free_disk,
+        "lowDisk": load.low_disk(),
         "lowDiskBytes": LOW_DISK_BYTES,
+        "fixDraft": fix_draft(&name, load),
     })
+}
+
+/// A size in the GB the warning uses (1024³ bytes), with one decimal under 10 GB.
+pub(crate) fn format_gigabytes(bytes: u64) -> String {
+    let gigabytes = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    if gigabytes < 10.0 {
+        format!("{gigabytes:.1} GB")
+    } else {
+        format!("{gigabytes:.0} GB")
+    }
+}
+
+/// The message a click on the warning (sidebar, bell or phone) types, unsent, into a new No
+/// project session on `name`, the computer that is low: the one place its words live.
+pub(crate) fn fix_draft(name: &str, load: ComputerLoad) -> Option<String> {
+    let disk = load.low_disk();
+    let memory = load.low_memory();
+    if !disk && !memory {
+        return None;
+    }
+    let free = load.free_disk.map(format_gigabytes).unwrap_or_default();
+    let opening = match (disk, memory) {
+        (true, true) => format!(
+            "{name} is running out of disk space (only {free} free on the disk that holds the home folder) and is short of memory, which slows the agents down. Please free up both, safely."
+        ),
+        (true, false) => format!(
+            "{name} is running out of disk space: only {free} free on the disk that holds the home folder. Please free up space, safely."
+        ),
+        _ => format!(
+            "{name} is short of memory, which slows the agents down. Please free up memory, safely."
+        ),
+    };
+    let disk_steps = "\
+1. Find what is using the space: package-manager and build caches, build outputs such as target/ and node_modules folders in projects, Docker images and build cache, old logs, and the trash.
+2. Do the clearly safe cleanups yourself, without asking: anything that rebuilds or downloads again on its own, and emptying the trash. Leave alone the build outputs of projects an agent is working in right now (`ghostex sessions` lists them). Say how much each cleanup freed.
+3. Don't delete anything you are not sure about (personal files, documents, downloads, virtual machines, app data, whole projects).";
+    let memory_steps = "\
+1. Find what is using the memory: the processes using the most, grouped by app.
+2. Stop what is clearly safe to stop yourself, without asking: leftover dev servers, watchers and build processes that agents started and no longer need. Never stop an agent's session or one of my own apps. Say how much memory each one freed.
+3. Don't stop anything you are not sure about.";
+    let steps = match (disk, memory) {
+        (true, true) => format!("Disk space:\n{disk_steps}\n\nMemory:\n{memory_steps}"),
+        (true, false) => disk_steps.to_string(),
+        _ => memory_steps.to_string(),
+    };
+    let page = match (disk, memory) {
+        (true, true) => "Put everything you left alone on one Live page made with `ghostex show`: for each item, its size or the memory it uses, what it is and how to remove or close it, so I can choose.",
+        (true, false) => "Put everything you left alone on a Live page made with `ghostex show`: for each item, its size, what it is and how to remove it, so I can choose.",
+        _ => "Put everything you left alone on a Live page made with `ghostex show`: for each item, how much memory it uses, what it is and how to close it, so I can choose.",
+    };
+    let ending = match (disk, memory) {
+        (true, true) => "End by saying how much disk space and memory are free now.",
+        (true, false) => "End by saying how much space is free now.",
+        _ => "End by saying how much memory is free now.",
+    };
+    Some(format!("{opening}\n\n{steps}\n\n{page}\n\n{ending}"))
 }

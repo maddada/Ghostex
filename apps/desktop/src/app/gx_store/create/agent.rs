@@ -642,6 +642,7 @@ impl GhostexGpuiApp {
                 account_id,
                 run_location,
                 draft_move,
+                first_input_draft,
                 pending,
                 cx,
             );
@@ -829,6 +830,7 @@ impl GhostexGpuiApp {
         account_id: Option<&str>,
         run_location: Option<&str>,
         draft_move: Option<PendingDraftMove>,
+        first_input_draft: Option<&str>,
         pending: Option<SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -896,7 +898,7 @@ impl GhostexGpuiApp {
             None,
         );
         // The remote machine's own gxserver runs agentbox for a box launch there.
-        let params = with_moved_draft_text(
+        let mut params = with_moved_draft_text(
             replacing_empty_sessions(with_run_location(
                 remote_agent_launch_params(
                     &launch_agent_id,
@@ -909,9 +911,15 @@ impl GhostexGpuiApp {
             )),
             &draft_move,
         );
+        // Text for the chat box a caller hands this launch (the low-room fix agent,
+        // app/computer_load_warning.rs), staged the way the local launch does.
+        if let Some(draft) = first_input_draft.filter(|draft| !draft.trim().is_empty()) {
+            params["runtimeSettings"]["firstUserInputDraft"] = json!(draft);
+        }
         let chat = !is_agentbox_run_location(run_location)
             && self.gx_store_preferred_interface(&normalized) == "chat";
         let track_untouched = chat
+            && first_input_draft.is_none_or(|draft| draft.trim().is_empty())
             && draft_move
                 .as_ref()
                 .is_none_or(|moved| moved.text.trim().is_empty());

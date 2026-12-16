@@ -8037,11 +8037,19 @@ agents, a connection from either side is enough.
   computer) first. It works from this computer to a remote one, back, and
   between two remote ones. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
-  computer's own sessions. When this computer is low on memory (memory
+  computer's own sessions. When a computer is low on memory (memory
   pressure at the system's warning level) or has under 20 GB of disk free, a
-  chip in the sidebar's top row says so ("Memory low", "Disk almost full"),
-  with the reason on hover; click it to open Resources. It goes by itself once
-  there is room again.
+  notice at the bottom of the sidebar says so and names that computer ("Disk
+  almost full on M7-Desktop", "Memory low on …"), one per computer; it goes by
+  itself once there is room again. That computer also sends one notification
+  to the bell and to your paired phones each time it runs low. Clicking the
+  notice or the notification starts a new No project session on that
+  computer with a message typed but not sent, asking the agent to free up
+  room: it does the clearly safe cleanups itself (caches and build outputs
+  that come back on their own, the trash, leftover dev servers agents
+  started) and puts everything it is not sure about on a Live page, with
+  sizes and how to remove each, for you to choose. Read it, change it if you
+  like, and press Enter.
 - **One sidebar, shared projects (yes, the default)**: with Separate by
   machine off (Settings > Sidebar, `sidebarSeparateByMachine`, off
   by default) every connected computer's projects and sessions are in one
