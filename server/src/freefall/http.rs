@@ -93,12 +93,13 @@ fn start(paths: &crate::paths::GxserverPaths) -> Result<Value, DomainStateError>
     if !install::installed(paths) {
         return Err(failure(
             "notInstalled",
-            "Freefall isn't installed yet. Install it from the Freefall panel or Settings > Freefall.",
+            "Freefall isn't installed yet. Install it from the Freefall panel or Settings > Extensions > Freefall.",
         ));
     }
     let settings = crate::shared_settings_file::read_shared_settings(paths).unwrap_or(Value::Null);
     let launch = Launch::read(&settings).map_err(|message| failure("badSettings", message))?;
     let url = brain::ensure(paths, &launch).map_err(|message| failure("startFailed", message))?;
+    let live_key_missing = brain::live_key_missing(paths, &launch);
     let text = |key: &str| {
         settings
             .get(key)
@@ -132,6 +133,7 @@ fn start(paths: &crate::paths::GxserverPaths) -> Result<Value, DomainStateError>
         "inputMode": input_mode,
         "allowDrive": allow_drive,
         "startIn": if text(brain::START_IN_SETTING) == Some("ask") { "ask" } else { "live" },
+        "liveKeyMissing": live_key_missing,
         "targetApp": target_app,
     }))
 }

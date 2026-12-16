@@ -7953,11 +7953,11 @@ you. The panel's Live button opens a small menu to switch to Ask (hold the talk
 button or type a request) and back at any time, and to pick how it acts: Dry
 run (it says what it would do), Background (it acts without taking your mouse
 and keyboard; Mac only for now) or Drive (it moves your mouse and types, only
-when Allow Drive is on in Settings > Freefall). Before it sends, deletes or buys
+when Allow Drive is on in Settings > Extensions > Freefall). Before it sends, deletes or buys
 something it asks first (on Linux the question shows in the panel with Allow and
 Don't allow). Stop ends what it is doing; the X turns it off.
 
-Settings > Freefall picks how it starts (Live or Ask), the live voice model, the
+Settings > Extensions > Freefall picks how it starts (Live or Ask), the live voice model, the
 model that works out the steps (or your own with Custom), the quick checks
 model, how it acts, Allow Drive, and an app to keep it to (Mac only for now). Its API keys are
 saved there too: they stay on your computer (or are read from 1Password with an

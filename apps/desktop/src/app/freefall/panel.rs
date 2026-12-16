@@ -201,6 +201,8 @@ impl FreefallPanel {
             FreefallPhase::Installing { .. } => "Installing".to_string(),
             FreefallPhase::Failed { .. } => "Stopped".to_string(),
             FreefallPhase::On => match view.label.as_deref() {
+                // In Ask the helper's idle "Listening" only means it waits for a request.
+                Some("Listening") if !view.live && !view.listening => "Ready".to_string(),
                 Some(label) if !label.is_empty() && label != "Idle" => label.to_string(),
                 _ if view.live && view.muted => "Muted".to_string(),
                 _ if view.live => "Listening".to_string(),
@@ -389,6 +391,7 @@ impl FreefallPanel {
         div()
             .id(id)
             .role(gpui::Role::Button)
+            .aria_label(SharedString::new_static(label))
             .h(px(28.0))
             .px(px(12.0))
             .flex()
@@ -707,6 +710,7 @@ impl FreefallPanel {
         let talk = h_flex()
             .id("freefall-hold-to-talk")
             .role(gpui::Role::Button)
+            .aria_label(SharedString::new_static("Hold to talk"))
             .h(px(28.0))
             .px(px(10.0))
             .gap(px(6.0))

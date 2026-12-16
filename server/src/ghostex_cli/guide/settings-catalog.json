@@ -17505,27 +17505,27 @@
       "default": "openrouter:google/gemini-3.1-flash-lite",
       "options": [
         {
-          "label": "Gemini 3.1 Flash Lite (OpenRouter)",
+          "label": "OpenRouter: Gemini 3.1 Flash Lite",
           "value": "openrouter:google/gemini-3.1-flash-lite"
         },
         {
-          "label": "Claude Haiku 5.5 (OpenRouter)",
+          "label": "OpenRouter: Claude Haiku 5.5",
           "value": "openrouter:anthropic/claude-haiku-5.5"
         },
         {
-          "label": "GPT-6 Luna (OpenAI)",
+          "label": "OpenAI: GPT-6 Luna",
           "value": "openai:gpt-6-luna"
         },
         {
-          "label": "Claude Haiku 5.5 (Anthropic)",
+          "label": "Anthropic: Claude Haiku 5.5",
           "value": "anthropic:claude-haiku-5-5"
         },
         {
-          "label": "Gemini 3.1 Flash Lite (Gemini)",
+          "label": "Gemini: Gemini 3.1 Flash Lite",
           "value": "gemini:gemini-3.1-flash-lite"
         },
         {
-          "label": "Qwen 2.5 VL (Ollama, on this computer)",
+          "label": "Ollama: Qwen 2.5 VL (on this computer)",
           "value": "ollama:qwen2.5vl:7b"
         },
         {

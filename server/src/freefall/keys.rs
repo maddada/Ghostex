@@ -136,7 +136,7 @@ pub(super) fn read_key(paths: &GxserverPaths, vendor: Vendor) -> Result<Option<S
         Ok(sealed) => match vault::unseal(paths, sealed.trim()) {
             Ok(key) => Ok(Some(key)),
             Err(UnsealError::Unreadable) => Err(
-                "A saved Freefall key can't be read anymore. Paste it again in Settings > Freefall."
+                "A saved Freefall key can't be read anymore. Paste it again in Settings > Extensions > Freefall."
                     .to_string(),
             ),
             Err(UnsealError::Vault(message)) => Err(message),

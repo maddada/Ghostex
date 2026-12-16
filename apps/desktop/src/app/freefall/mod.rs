@@ -115,6 +115,8 @@ pub(crate) struct Freefall {
     pub(crate) missing_permissions: Vec<&'static str>,
     pub(crate) level: f32,
     pub(crate) confirm: Option<FreefallConfirm>,
+    /// Why Live can't start (its model's provider has no key), from gxserver.
+    live_key_missing: Option<String>,
     /// The task last shown, so the repeated updates of one task add one line.
     last_task: Option<String>,
     driver: Option<Driver>,
@@ -343,8 +345,16 @@ impl GhostexGpuiApp {
                         allow_drive: started["allowDrive"].as_bool().unwrap_or(false),
                         target_app: started["targetApp"].as_str().map(str::to_string),
                         live_model: text(&started, "liveModel"),
-                        start_live: started["startIn"].as_str() != Some("ask"),
+                        start_live: started["startIn"].as_str() != Some("ask")
+                            && started["liveKeyMissing"].is_null(),
                     };
+                    app.freefall.live_key_missing =
+                        started["liveKeyMissing"].as_str().map(str::to_string);
+                    if started["startIn"].as_str() != Some("ask")
+                        && let Some(missing) = app.freefall.live_key_missing.clone()
+                    {
+                        app.freefall.push(RowKind::Note, missing);
+                    }
                     app.freefall.live = launch.start_live;
                     app.freefall.muted = false;
                     app.freefall.input_mode = launch.input_mode.clone();
@@ -489,6 +499,13 @@ impl GhostexGpuiApp {
 
     /// The panel menu's Live / Ask.
     pub(crate) fn set_freefall_live(&mut self, live: bool, cx: &mut gpui::Context<Self>) {
+        if live && let Some(missing) = self.freefall.live_key_missing.clone() {
+            if self.freefall.rows.last().map(|row| row.text.as_str()) != Some(missing.as_str()) {
+                self.freefall.push(RowKind::Note, missing);
+            }
+            cx.notify();
+            return;
+        }
         self.freefall.live = live;
         self.freefall_send(json!({ "cmd": "live", "on": live }));
         cx.notify();

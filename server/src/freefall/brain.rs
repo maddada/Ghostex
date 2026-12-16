@@ -1,5 +1,5 @@
 //! Freefall's brain: `python -m freefall.cli serve` from Freefall's own folder, on a free local
-//! port, with the model the user picked in Settings > Freefall and the saved keys as its
+//! port, with the model the user picked in Settings > Extensions > Freefall and the saved keys as its
 //! environment (never arguments or files). One brain at a time; it is started again when the
 //! model or a key changed, and it exits with gxserver: it is started with
 //! `FREEFALL_EXIT_WITH_APP=1` and quits when its stdin, which gxserver holds, closes.
@@ -79,7 +79,7 @@ impl Launch {
     pub(super) fn read(settings: &Value) -> Result<Self, String> {
         let model = match text(settings, MODEL_SETTING).unwrap_or(DEFAULT_MODEL) {
             "custom" => text(settings, CUSTOM_MODEL_SETTING)
-                .ok_or("Type a model in Settings > Freefall, or pick one of the listed models.")?,
+                .ok_or("Type a model in Settings > Extensions > Freefall, or pick one of the listed models.")?,
             model => model,
         }
         .to_string();
@@ -137,6 +137,22 @@ fn log_path(paths: &GxserverPaths) -> PathBuf {
     install::root(paths).join("brain.log")
 }
 
+/// Why Live can't start, when the live model's provider has no key: the brain only finds out
+/// when Live starts, and its error then reaches the panel as a stopped helper.
+pub(super) fn live_key_missing(paths: &GxserverPaths, launch: &Launch) -> Option<String> {
+    let (vendor, name) = match launch.live_model.split_once(':').map(|(vendor, _)| vendor) {
+        Some("gemini-live") => ("GEMINI_API_KEY", "a Gemini"),
+        Some("openai-realtime") => ("OPENAI_API_KEY", "an OpenAI"),
+        _ => return None,
+    };
+    let (keys, _) = keys::brain_keys(paths);
+    (!keys.iter().any(|(env, _)| *env == vendor)).then(|| {
+        format!(
+            "Live needs {name} API key. Add one in Settings > Extensions > Freefall, or use Ask."
+        )
+    })
+}
+
 /// The brain's address, starting it (or starting it again with new settings or keys) first.
 /// Blocking: waits up to `READY_TIMEOUT` for a new brain to answer.
 pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<String, String> {
@@ -146,7 +162,8 @@ pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<String, S
         && !launch.model.starts_with("lmstudio:")
     {
         let mut message =
-            "Freefall needs an API key for its model. Add one in Settings > Freefall.".to_string();
+            "Freefall needs an API key for its model. Add one in Settings > Extensions > Freefall."
+                .to_string();
         if let Some(problem) = problems.first() {
             message = problem.clone();
         }

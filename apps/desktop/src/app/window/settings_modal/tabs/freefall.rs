@@ -698,7 +698,8 @@ impl FreefallTab {
         // Keep to one app needs window-only capture, which the Linux build doesn't have yet.
         if !cfg!(target_os = "linux")
             && search.row_visible(SECTION, TARGET_APP)
-            && let Some(row) = self.text_row(p, TARGET_APP, "Safari", false, window, cx)
+            && let Some(row) =
+                self.text_row(p, TARGET_APP, "App name, such as Safari", false, window, cx)
         {
             rows.push(row);
         }
