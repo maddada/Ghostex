@@ -1,0 +1,177 @@
+//! A Live page as it is served while Broadcast mode is on: the page's own text masked with the
+//! screen detector, and `window.__gxBroadcast` set so the page and its kit know.
+//!
+//! CDXC:ScreenshotMode 2026-12-16 WHY:
+//! A page can't ask whether Broadcast mode is on (its sandbox has no gxserver access), so gxserver tells it when it serves it and keeps a separate cached copy for it (`ServedKey::broadcast`). The text is masked here, in Rust, with the one detector every surface uses (gx-chat-core `screen_mask`), rather than by a second copy of its rules in the kit's JavaScript: one set of rules, the same on the desktop, the web build, the phone and a browser. Masked are text between tags and the `title`, `alt`, `placeholder` and `aria-label` attributes; never `<script>`, `<style>`, comments or other attributes, so the page's code and links keep working. Not caught: text the page's own script builds when it runs, text inside pictures, and values written as HTML entities.
+//! SEE-ALSO: packages/gx-chat-core/src/screen_mask/ (the detector), serve.rs (`serve`), serve_lane.rs (`ServedKey`).
+
+use ghostex_gx_chat_core::screen_mask::{apply_spans, screen_spans_with, KnownValue, MaskStyle};
+
+/// What the page learns: Broadcast mode is on.
+const BROADCAST_SCRIPT: &str = "<script>window.__gxBroadcast=true;</script>";
+
+/// The attributes whose values are shown as text.
+const SHOWN_ATTRIBUTES: &[&str] = &["title", "alt", "placeholder", "aria-label"];
+
+/// `html` with its shown text masked and the Broadcast mode marker in its head.
+pub(super) fn masked_page(html: String) -> String {
+    let known = known_values();
+    let masked = mask_html(&html, &known);
+    super::serve::in_head(masked, BROADCAST_SCRIPT)
+}
+
+/// This computer's home folder and user name, the private values gxserver knows without the app
+/// (the detector finds emails, keys and addresses on its own). Computer names stay (OrcDev: "Hide
+/// the user name and home folder; computer names stay").
+fn known_values() -> Vec<KnownValue> {
+    let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| {
+            home.to_string_lossy()
+                .trim_end_matches(['/', '\\'])
+                .to_string()
+        })
+        .filter(|home| home.len() > 1)
+    else {
+        return Vec::new();
+    };
+    let mut known = vec![KnownValue::home_folder(home.clone())];
+    if let Some(user) = home
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|user| user.chars().count() >= 3)
+    {
+        known.push(KnownValue::value(user));
+    }
+    known
+}
+
+/// `html` with the text between its tags and its shown attributes masked.
+fn mask_html(html: &str, known: &[KnownValue]) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut index = 0;
+    while index < html.len() {
+        let rest = &html[index..];
+        if rest.starts_with("<!--") {
+            let end = rest.find("-->").map_or(rest.len(), |end| end + 3);
+            out.push_str(&rest[..end]);
+            index += end;
+            continue;
+        }
+        let opens_tag = rest.starts_with('<')
+            && rest[1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '/' || c == '!');
+        if opens_tag {
+            let end = tag_end(rest);
+            let tag = &rest[..end];
+            out.push_str(&mask_tag(tag, known));
+            index += end;
+            // Script and style bodies are code, never text: copied to their closing tag.
+            if let Some(name) = raw_text_element(tag) {
+                let close = format!("</{name}");
+                let body_end =
+                    find_ignore_case(&html[index..], &close).unwrap_or(html.len() - index);
+                out.push_str(&html[index..index + body_end]);
+                index += body_end;
+            }
+            continue;
+        }
+        let end = rest[1..].find('<').map_or(rest.len(), |end| end + 1);
+        out.push_str(&mask_text(&rest[..end], known));
+        index += end;
+    }
+    out
+}
+
+/// The text masked with fixed-width masks, as labels draw them.
+fn mask_text(text: &str, known: &[KnownValue]) -> String {
+    let spans = screen_spans_with(text, known);
+    if spans.is_empty() {
+        text.to_string()
+    } else {
+        apply_spans(text, &spans, MaskStyle::Fixed)
+    }
+}
+
+/// The length of the tag `rest` starts with, through its `>` (quotes respected).
+fn tag_end(rest: &str) -> usize {
+    let mut quote: Option<char> = None;
+    for (index, c) in rest.char_indices().skip(1) {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '>' => return index + 1,
+            None => {}
+        }
+    }
+    rest.len()
+}
+
+/// `script` or `style` when `tag` opens one.
+fn raw_text_element(tag: &str) -> Option<&'static str> {
+    let name: String = tag[1..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    match name.as_str() {
+        "script" => Some("script"),
+        "style" => Some("style"),
+        _ => None,
+    }
+}
+
+/// `tag` with the quoted values of its shown attributes masked.
+fn mask_tag(tag: &str, known: &[KnownValue]) -> String {
+    let mut out = String::with_capacity(tag.len());
+    let mut index = 0;
+    while index < tag.len() {
+        let rest = &tag[index..];
+        let Some(eq) = rest.find('=') else {
+            out.push_str(rest);
+            break;
+        };
+        let name_start = rest[..eq]
+            .trim_end()
+            .rfind(|c: char| c.is_whitespace() || c == '<' || c == '"' || c == '\'')
+            .map_or(0, |at| at + 1);
+        let name = rest[name_start..eq].trim().to_ascii_lowercase();
+        let after = &rest[eq + 1..];
+        let lead = after.len() - after.trim_start().len();
+        let value_part = &after[lead..];
+        let Some(quote) = value_part
+            .chars()
+            .next()
+            .filter(|c| *c == '"' || *c == '\'')
+        else {
+            out.push_str(&rest[..=eq]);
+            index += eq + 1;
+            continue;
+        };
+        let value_end = value_part[1..]
+            .find(quote)
+            .map_or(value_part.len(), |end| end + 1);
+        let value = &value_part[1..value_end.min(value_part.len())];
+        out.push_str(&rest[..eq + 1 + lead + 1]);
+        if SHOWN_ATTRIBUTES.contains(&name.as_str()) {
+            out.push_str(&mask_text(value, known));
+        } else {
+            out.push_str(value);
+        }
+        let consumed = eq + 1 + lead + 1 + value.len();
+        index += consumed;
+    }
+    out
+}
+
+/// Where `needle` (ASCII) first appears in `haystack`, ignoring ASCII case.
+fn find_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
+    let needle = needle.as_bytes();
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+}

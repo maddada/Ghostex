@@ -415,6 +415,34 @@ impl GpuiAgentsHubModalWindow {
                 .child(empty_note(hp, message))
                 .into_any_element();
         }
+        // CDXC:ScreenshotMode 2026-12-16 WHY: MCP configs and hooks often hold API keys, and the
+        // editor can only draw its own buffer, so while Broadcast mode is on a file that holds
+        // something the screen mask finds (or is named like a secret file) is covered until Show
+        // this file (the plan's "mask in its editor, or cover the file").
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            use crate::app::broadcast_cover::{
+                CoverKey, allow_broadcast_cover_key, broadcast_covers, broadcast_file_cover_card,
+                secret_file_name,
+            };
+            let key = CoverKey::File(file.path.clone());
+            let private = secret_file_name(&file.path)
+                || content.as_deref().is_some_and(|text| {
+                    !ghostex_gx_chat_core::screen_mask::screen_spans(text).is_empty()
+                });
+            if private && broadcast_covers(&key) {
+                return frame
+                    .child(file_toolbar(hp, &file, None))
+                    .child(hairline(hp))
+                    .child(broadcast_file_cover_card(
+                        "agents-hub-broadcast-cover".to_string(),
+                        move |window, _cx| {
+                            allow_broadcast_cover_key(key.clone());
+                            window.refresh();
+                        },
+                    ))
+                    .into_any_element();
+            }
+        }
         let actions = self.render_editor_actions(hp, &file, cx);
         let editor = self
             .editor

@@ -52,6 +52,12 @@ mod app {
             pub(crate) use crate::app_scrollbar::*;
         }
     }
+    /// The demo has no settings: Broadcast mode is off (app/screenshot_mode.rs in the app).
+    pub(crate) mod screenshot_mode {
+        pub(crate) fn screenshot_mode_on() -> bool {
+            false
+        }
+    }
 }
 #[path = "../spawn_without_fork.rs"]
 mod spawn_without_fork;

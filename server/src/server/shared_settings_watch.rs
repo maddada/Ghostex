@@ -210,7 +210,15 @@ pub(crate) fn handle_read_shared_settings_http(
         StatusCode::OK,
         rpc_success(
             request_id,
-            json!({ "settings": settings, "serverId": state.metadata.server_id }),
+            json!({
+                "settings": settings,
+                "serverId": state.metadata.server_id,
+                // CDXC:ScreenshotMode 2026-12-16 WHY: the GPUI web build masks this computer's home
+                // folder and user name in Broadcast mode (OrcDev: "Hide the user name and home
+                // folder"), and a page has no other way to learn them. Owner devices only, as above.
+                "homeFolder": std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                    .map(|home| home.to_string_lossy().to_string()),
+            }),
         ),
     )
 }

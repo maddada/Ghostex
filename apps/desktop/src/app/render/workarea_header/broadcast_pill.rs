@@ -4,8 +4,8 @@
 //! CDXC:ScreenshotMode 2026-12-16 WHY: the plan moved the indicator from the amber chip at the
 //! sidebar's foot to the header, so it still shows with the sidebar collapsed (Broadcast mode's
 //! 2026-11-20 rule: "clearly shown as on so it is not left on by mistake"). It is never masked.
-//! OrcDev picked shipping in phases with the pill saying what is not hidden yet (decisions.md,
-//! "Ship order"), so its tooltip lists what Broadcast mode hides and what it cannot.
+//! Its tooltip lists what Broadcast mode hides and what it cannot (OrcDev's "Ship order" had the
+//! pill say terminals weren't masked while Phase 1 shipped alone; they are now).
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -18,7 +18,7 @@ use crate::app::helpers::*;
 use crate::*;
 
 /// What the pill's tooltip says.
-const TOOLTIP: &str = "Broadcast mode is on: emails, keys, IPs, hosts, account names and your home folder are hidden, and web pages stay covered until you allow them. Terminals aren't masked yet. Pictures and other apps still show. Click to turn it off.";
+const TOOLTIP: &str = "Broadcast mode is on: emails, keys, IPs, hosts, account names and your home folder are hidden, and web pages stay covered until you allow them. Pictures and other apps still show. Click to turn it off.";
 
 impl GhostexGpuiApp {
     pub(super) fn render_workarea_header_broadcast_pill(

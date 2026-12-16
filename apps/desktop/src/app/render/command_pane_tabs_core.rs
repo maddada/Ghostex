@@ -505,6 +505,9 @@ impl GhostexGpuiApp {
                     false,
                 )
             });
+        // A terminal tab's title can hold a host or a path: Broadcast mode masks it
+        // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        let title = crate::app::screenshot_mode::masked_string(title);
         /*
         CDXC:PlatformSupport 2026-08-04:
         Command-pane titles are owned by the command model: plain terminals use

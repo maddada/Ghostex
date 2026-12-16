@@ -4947,18 +4947,27 @@ codes and share passcodes, account names (shown as "Account" and a number) and
 your user name and home folder (shown as `~`); computer names stay. It covers
 Settings, the chat (your prompts, tool output and diffs, the chat boxes while you
 type, where a masked value can't be opened with a click or hover, and pill
-hovers), Inbox, Search by Prompt, notifications and toasts. Web pages (the
+hovers), Inbox, Search by Prompt, notifications and toasts, terminals (every
+character keeps its cell, and a value split over two wrapped lines is still
+caught), the Files view (`.env` and other secret files stay covered until Show
+this file; values are masked in text, tables, JSON and search), the Changes
+view, the Agents Hub (a config or MCP file holding keys is covered until Show
+this file) and Live pages' text. Web pages (the
 Browser and popped-out tabs, the Code tab, Claude and the other built-in sites,
 Claude cloud chats, Work and extension views) stay covered until you press Show
 this tab; pages on localhost always show. Live page pictures are hidden and none
-are taken. It also hides the account tiles and your other workspaces. Terminals
-are not masked yet. To see a hidden value, turn Broadcast mode off; there is no
+are taken. It also hides the account tiles and your other workspaces. To see a
+hidden value, turn Broadcast mode off; there is no
 hover or click reveal. Masking is only on screen: agents get the real text, Copy
 copies the real text, and files and logs are unchanged. It can't catch
 everything: pictures, other apps and passwords that look like words still show.
 A red Broadcasting pill shows in the header while it is on; click it to turn
 Broadcast mode off. It is off by default and syncs to your other computers and
-your phone. An agent can turn it on or off with `ghostex broadcast on|off` or
+your phone. It turns on by itself while Ghostex shares this computer's screen
+(Remote screen) and while your phone records or mirrors its screen, and then off
+again when that stops, unless you changed it in between. While it is on, each
+agent turn carries a one-line note asking the agent not to print keys, emails or
+IPs in full. An agent can turn it on or off with `ghostex broadcast on|off` or
 `ghostex settings set screenshotMode true` (or `false`), and check it with
 `ghostex broadcast status`.
 

@@ -477,7 +477,7 @@ impl DocsJsonTree {
                             .overflow_hidden()
                             .text_ellipsis()
                             .text_color(value_color)
-                            .child(row.summary.clone()),
+                            .child(broadcast_summary(&row.label, &row.summary)),
                     )
                     .child(div().flex_1())
                     .child(
@@ -618,5 +618,22 @@ impl Render for DocsJsonTree {
                     ),
             )
             .child(body)
+    }
+}
+
+/// A row's value as Broadcast mode shows it: judged together with its key, so a `password` or
+/// `apiKey` field's value is masked as well as a value that is a key on its own.
+fn broadcast_summary(label: &str, summary: &SharedString) -> SharedString {
+    if !crate::app::screenshot_mode::screenshot_mode_on() {
+        return summary.clone();
+    }
+    let prefix = format!("{label}: ");
+    let pair = format!("{prefix}{summary}");
+    let masked = crate::app::screenshot_mode::masked_string(pair);
+    match masked.strip_prefix(&prefix) {
+        Some(value) => SharedString::from(value.to_string()),
+        None => SharedString::from(crate::app::screenshot_mode::masked_string(
+            summary.to_string(),
+        )),
     }
 }

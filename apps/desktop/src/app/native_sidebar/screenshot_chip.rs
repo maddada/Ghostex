@@ -14,7 +14,7 @@ use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 
 /// What the chip's tooltip says (the desktop pill's words, without the click a page can't save).
-const TOOLTIP: &str = "Broadcast mode is on: emails, keys, IPs, hosts, account names and your home folder are hidden. Terminals aren't masked yet. Pictures and other apps still show.";
+const TOOLTIP: &str = "Broadcast mode is on: emails, keys, IPs, hosts, account names and your home folder are hidden. Pictures and other apps still show.";
 
 impl GhostexGpuiApp {
     /// The chip, while Broadcast mode is on, in the web build.

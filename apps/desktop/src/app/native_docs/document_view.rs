@@ -589,6 +589,10 @@ impl GhostexGpuiApp {
                 .child(text)
                 .into_any_element()
         };
+        // Broadcast mode covers a secret file and masks a file with values in it (broadcast.rs).
+        if let Some(body) = self.render_native_docs_broadcast_body(p, cx) {
+            return body;
+        }
         let format_bar = self.render_native_docs_format_bar(p, cx);
         // CSV's table and JSON's tree stand in for the text while their switch is on.
         if let Some(view) = self.render_native_docs_data_view(p, cx) {
@@ -704,6 +708,9 @@ impl GhostexGpuiApp {
                 // The web runtime card (app/render/web_runtime_prompt.rs) with this file's Open in
                 // system app (a published page has no file to open).
                 let published_page = document.kind == DocsFileKind::Page;
+                if let Some(cover) = self.render_native_docs_embed_cover(cx) {
+                    return cover;
+                }
                 if let Some(prompt) = crate::app::helpers::web_runtime::web_runtime_install_prompt()
                 {
                     let path = (!published_page).then(|| document.path.to_string());

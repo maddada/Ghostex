@@ -12,6 +12,8 @@
 // edit is the `pub(crate) ` prefix each moved method needs to stay callable
 // from its siblings.
 pub(crate) mod actions;
+#[cfg(not(ghostex_web))]
+pub(crate) mod broadcast_auto;
 pub(crate) mod broadcast_cover;
 pub(crate) mod broadcast_known_values;
 pub(crate) mod consts;

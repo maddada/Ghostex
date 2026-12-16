@@ -232,8 +232,9 @@ impl GhostexGpuiApp {
                         .is_some_and(|url| url_is_this_computer(&url.value)));
                 (!own_local_site).then_some(CoverKey::Extension(id))
             }
-            ProjectWorkareaCefSurfaceSlotKey::Manage
-            | ProjectWorkareaCefSurfaceSlotKey::Kanban
+            // The Files view's embed page shows the open file (HTML, a drawing, media).
+            ProjectWorkareaCefSurfaceSlotKey::Manage => self.native_docs_embed_cover_key(),
+            ProjectWorkareaCefSurfaceSlotKey::Kanban
             | ProjectWorkareaCefSurfaceSlotKey::Automate => None,
         }
     }
