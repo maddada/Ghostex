@@ -635,6 +635,20 @@ fn shows_update_prompt(session: &Value) -> bool {
     })
 }
 
+/// Whether a quiet `working` session can hold a hung command: a turn is running
+/// (`runs_a_turn`) and its transcript does not say the turn already ended. No transcript lifecycle
+/// (an agent that writes none, or no transcript yet) leaves the stall clock to decide.
+///
+/// CDXC:Autopilot 2026-12-16 WHY:
+/// GitHub #1718: a Claude coordinator sitting idle at its prompt, waiting on its threads or the user's answers, was interrupted and told "carry on" every 8-12 minutes as "a command looks hung", which woke it and grew its context. `working` alone also reads background work left after the turn, an idle compaction or a stale status as work, and the quiet clock it read may come from the coordinator's idle-wait watch; only a turn still open in the transcript can hold a hung command.
+fn runs_a_command(
+    runs_a_turn: bool,
+    turn: Option<crate::session_chat::SessionChatTurnLifecycleState>,
+) -> bool {
+    use crate::session_chat::SessionChatTurnLifecycleState as Turn;
+    runs_a_turn && !matches!(turn, Some(Turn::Completed | Turn::Interrupted))
+}
+
 /// "1 minute", "9 minutes".
 fn minutes_text(minutes: i64) -> String {
     match minutes.max(1) {
@@ -925,6 +939,16 @@ fn decide(
     }
     let working = running && presentation_activity(session, now_iso) == "working";
     if working {
+        if !runs_a_command(
+            super::session_stall_runtime::runs_a_turn(session, now_iso),
+            pilot
+                .gate
+                .tail(session, TURN_TAIL_MESSAGES)
+                .and_then(|tail| tail.lifecycle.as_ref())
+                .map(|lifecycle| lifecycle.state),
+        ) {
+            return None;
+        }
         let quiet = coordinators::session_quiet(&key.0, &key.1)?;
         if !quiet.stuck || pilot.quiet_parked == Some(quiet.quiet_since) {
             return None;
@@ -1650,6 +1674,28 @@ pub(super) async fn reload(
     )
     .await?;
     Ok("Reloaded it on its own conversation and sent \"carry on\".".to_string())
+}
+
+#[cfg(test)]
+mod hung_command_tests {
+    use super::runs_a_command;
+    use crate::session_chat::SessionChatTurnLifecycleState as Turn;
+
+    #[test]
+    fn an_idle_session_at_its_prompt_never_holds_a_hung_command() {
+        // GitHub #1718: the coordinator's turn ended and it waits on threads or the user.
+        assert!(!runs_a_command(true, Some(Turn::Completed)));
+        assert!(!runs_a_command(true, Some(Turn::Interrupted)));
+        // Background work, a wait on the user or an idle compaction: no turn runs.
+        assert!(!runs_a_command(false, Some(Turn::Working)));
+        assert!(!runs_a_command(false, None));
+    }
+
+    #[test]
+    fn a_turn_still_open_can_hold_a_hung_command() {
+        assert!(runs_a_command(true, Some(Turn::Working)));
+        assert!(runs_a_command(true, None));
+    }
 }
 
 #[cfg(test)]
