@@ -40,7 +40,7 @@ pub(crate) fn retire_command(args: &[String]) -> CliResult<()> {
     let pages: Vec<String> = parsed.rest.clone();
     if pages.is_empty() {
         return Err(CliError::Other(
-            "page retire needs a page: ghostex page retire <page id, address, or file.html>... [--json]"
+            "page retire needs a page: ghostex page retire <page id, address, or file.html>... [--discard-answers] [--json]"
                 .to_string(),
         ));
     }
@@ -65,7 +65,11 @@ pub(crate) fn retire_pages_with_flags(
     pages: &[String],
     flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<()> {
-    let params = json!({ "pageIds": pages });
+    let params = if flags.truthy("discard-answers") {
+        json!({ "pageIds": pages, "discardAnswers": true })
+    } else {
+        json!({ "pageIds": pages })
+    };
     let target = resolve_gxserver_server_target(flags, &params)?;
     let result = request_gxserver_rpc(&target, RETIRE_VISUAL_PAGES_ENDPOINT, &params, flags)?;
     if flags.truthy("json") {
@@ -105,8 +109,9 @@ pub(crate) fn retire_pages_with_flags(
                 .to_string()
         };
         println!(
-            "Kept {} ({}): the reader typed answers there that are not sent yet, so it stays in their Inbox. Publish its replacement with `ghostex show --replaces {}` to move the answers onto it.",
+            "Kept {} ({}): the reader typed answers there that are not sent yet, so it stays in their Inbox. Publish its replacement with `ghostex show --replaces {}` to move the answers onto it, or run `ghostex page retire {} --discard-answers` to drop them.",
             text("title"),
+            text("id"),
             text("id"),
             text("id")
         );

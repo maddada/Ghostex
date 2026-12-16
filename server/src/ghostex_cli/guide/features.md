@@ -3491,7 +3491,8 @@ Open Live pages in says (`--computer <name>` takes the file from a connected
 computer, so a coordinator shows a page its thread there wrote; a page a
 coordinator's thread shows anyway appears in the coordinator's Inbox as the
 coordinator's own page, never as "Input needed"); `ghostex page retire <page>` takes back a page the
-agent replaced. Opening a page's HTML file itself (from the Files
+agent replaced (a page holding answers the reader has not sent stays in their
+Inbox; `--discard-answers` retires it anyway and drops them). Opening a page's HTML file itself (from the Files
 view, a file link in the chat, Open in browser, or the phone) shows it styled
 the same way: it answers to the chat that published that file, or, when no
 agent sent it, opens read-only with a note saying so. Other HTML files open as

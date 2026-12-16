@@ -439,6 +439,7 @@ fn publish_page_detailed(
                     principal,
                     &filtered,
                     Some((&id, title)),
+                    false,
                 ),
                 None => {
                     let ids: Vec<String> = filtered

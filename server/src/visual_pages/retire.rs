@@ -67,8 +67,14 @@ pub(crate) async fn handle_retire_visual_pages_http(
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
-    let given: Vec<String> = read_domain_rpc_params(body)
-        .ok()
+    let params = read_domain_rpc_params(body).ok();
+    let discard = params
+        .as_ref()
+        .and_then(|params| params.get("discardAnswers"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let given: Vec<String> = params
+        .as_ref()
         .and_then(|params| params.get("pageIds").and_then(Value::as_array).cloned())
         .unwrap_or_default()
         .iter()
@@ -78,10 +84,11 @@ pub(crate) async fn handle_retire_visual_pages_http(
         .collect();
     let worker = state.clone();
     let caller = caller.clone();
-    let result =
-        tokio::task::spawn_blocking(move || retire_for_caller(&worker, &caller, &given, None))
-            .await
-            .unwrap_or_else(|_| json!({"retired": [], "notFound": [], "noSession": []}));
+    let result = tokio::task::spawn_blocking(move || {
+        retire_for_caller(&worker, &caller, &given, None, discard)
+    })
+    .await
+    .unwrap_or_else(|_| json!({"retired": [], "notFound": [], "noSession": []}));
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
@@ -306,6 +313,7 @@ pub(super) fn retire_for_caller(
     caller: &crate::security::Principal,
     given: &[String],
     replaced_by: Option<(&str, &str)>,
+    discard_answers: bool,
 ) -> Value {
     let dir = &state.paths.root_dir;
     let db = match crate::storage::open_gxserver_database(&state.paths) {
@@ -386,6 +394,13 @@ pub(super) fn retire_for_caller(
                 .collect();
             super::draft_carry::carry_to_replacement(&state.paths.root_dir, &allowed, new_id);
             super::draft_carry::carry_to_replacement(&state.paths.root_dir, &unshown, new_id);
+        }
+        None if discard_answers => {
+            for id in &allowed {
+                if let Some(id) = page_id_of(id) {
+                    super::draft_carry::discard_draft(&state.paths.root_dir, &id);
+                }
+            }
         }
         None => (allowed, kept_with_draft) = keep_unsent(state, allowed),
     }
