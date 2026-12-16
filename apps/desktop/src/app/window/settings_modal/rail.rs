@@ -855,14 +855,12 @@ pub(crate) fn rail_columns(
         .into_any_element()
 }
 
-/// Horizontal padding inside the narrow icon rail.
-const ICON_RAIL_PADDING_X: f32 = 3.0;
-/// Vertical padding inside the narrow icon rail.
-const ICON_RAIL_PADDING_Y: f32 = 8.0;
-/// Horizontal padding inside the sub-page list panel.
-const SUB_RAIL_PADDING_X: f32 = 4.0;
-/// Vertical padding inside the sub-page list panel.
-const SUB_RAIL_PADDING_Y: f32 = 10.0;
+/// CDXC:Settings 2026-12-17 DECISION: the user asked for the rail buttons' corners to match the panel border around them and for the same margin on every side ("make top smaller so it matches left/right"). One inset on all four sides of both rail panels; with the panel's 10px outer radius and 1px border, a 3px inset leaves the 6px button corners concentric (10 - 1 - 3 = 6).
+const RAIL_PANEL_INSET: f32 = 3.0;
+const ICON_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
+const ICON_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
+const SUB_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
+const SUB_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
 /// Horizontal padding inside each sub-page row.
 const SUB_RAIL_ROW_PADDING_X: f32 = 5.0;
 
