@@ -30,24 +30,15 @@ impl GhostexGpuiApp {
     /// A cached view is reused until it is notified or its bounds change, so anything the chat reads from outside itself has to notify it; shared settings and the system appearance do so through `notify_native_chat_views`.
     /// With the chat's repeating indicators drawn over it here, so their ticks leave the chat
     /// cached (native_chat/indicator_overlay.rs).
-    ///
-    /// CDXC:Coordinators 2026-12-16 WHY:
-    /// Issue #1692: a cached view that is reused replays its overlays without laying them out again, so Catch up's `page_cover` markers were missing on every frame the chat itself did not redraw, and a page beside it (an HTML file in the side panel's Files) came back over the card and flickered. While Catch up is open the chat is drawn uncached so its covers are marked every frame.
     pub(crate) fn cached_native_chat(
         view: gpui::Entity<crate::app::native_chat::state::NativeChatView>,
-        cx: &gpui::App,
     ) -> impl IntoElement {
         let chat_view = view.entity_id();
-        let covers_pages = view.read(cx).draws_page_covers();
-        let chat = gpui::AnyView::from(view);
         crate::app::native_chat::indicator_overlay::hosted_chat(
             chat_view,
-            if covers_pages {
-                chat.into_any_element()
-            } else {
-                chat.cached(gpui::StyleRefinement::default().size_full())
-                    .into_any_element()
-            },
+            gpui::AnyView::from(view)
+                .cached(gpui::StyleRefinement::default().size_full())
+                .into_any_element(),
         )
     }
 
@@ -109,7 +100,7 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(Self::cached_native_chat(view, cx))
+                    .child(Self::cached_native_chat(view))
                     .into_any_element()
             }
             None => self.render_session_chat_surface_content(session_id, cx),
@@ -138,7 +129,7 @@ impl GhostexGpuiApp {
                 .min_w_0()
                 .min_h_0()
                 .overflow_hidden()
-                .child(Self::cached_native_chat(view.clone(), cx))
+                .child(Self::cached_native_chat(view.clone()))
                 .into_any_element();
         }
         {
