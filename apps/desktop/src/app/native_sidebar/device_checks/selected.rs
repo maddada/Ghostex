@@ -124,7 +124,15 @@ impl GhostexGpuiApp {
                 .child(muted(direction_label(c, from, to)))
                 .child(muted(direction_label(c, to, from)));
             let gap = matches!(state, PairState::Forward | PairState::Reverse);
-            if gap {
+            // Link these computers, when this app reaches both (link_pair.rs).
+            let mut link = self.link_pair_controls(c, from, to, gap, cx);
+            // A link started here keeps its line whatever the (possibly stale) checks say now.
+            if Self::has_link_job(c, &from.id, &to.id)
+                && let Some((status, button)) = link.take()
+            {
+                panel = panel.child(status);
+                line = line.children(button);
+            } else if gap {
                 let blocked = evidence(c, &from.id, &to.id).is_none_or(|r| {
                     matches!(
                         r["state"].as_str(),
@@ -169,6 +177,9 @@ impl GhostexGpuiApp {
                             app.request_device_checks(true, cx)
                         }
                     })));
+                } else if let Some((status, button)) = link.take() {
+                    panel = panel.child(status);
+                    line = line.children(button);
                 } else if c.handoff {
                     panel = panel.child(muted(format!("On {}, open Settings → Devices. Select One-way · {} → {}, then Connect both ways. Or select that pair under Settings → Connection on a phone paired to both. Approve the return on {}.",from.name,from.name,to.name,from.name)));
                 } else {
@@ -184,6 +195,11 @@ impl GhostexGpuiApp {
                 }
             } else if state == PairState::Unknown {
                 panel = panel.child(muted("Reconnect or update Ghostex on any computer without a report. Missing information never authorizes pairing."));
+            } else if state == PairState::Missing
+                && let Some((status, button)) = link.take()
+            {
+                panel = panel.child(status);
+                line = line.children(button);
             } else if state == PairState::Missing {
                 panel = panel.child(muted(format!("Neither direction is saved. On a phone paired to both, open Settings → Connection and select {} and {}.",from.name,to.name)));
             } else {
