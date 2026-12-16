@@ -697,8 +697,12 @@ impl SessionChatQueueRuntime {
             let agent_working =
                 crate::session_chat_model_selection::agent_turn_running(&session, generated_at);
             if agent_working
-                && crate::session_chat_composer::session_chat_composer_agent_id(&session).as_deref()
-                    == Some("codex")
+                && matches!(
+                    crate::session_chat_composer::session_chat_composer_agent_id(&session)
+                        .as_deref(),
+                    // Command Code refuses slash commands while it works (GitHub #1749).
+                    Some("codex" | "command-code")
+                )
                 && !crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id)
             {
                 crate::session_chat_model_selection::saw_agent_working(&selection.id);

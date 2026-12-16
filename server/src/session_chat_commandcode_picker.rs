@@ -46,6 +46,24 @@ fn notice_rows(screen: &str, notice: &str) -> usize {
     screen.lines().filter(|line| line.contains(notice)).count()
 }
 
+/// CDXC:AgentProviders 2026-12-17 WHY:
+/// GitHub #1749: Command Code refuses a slash command while it works ("Cannot run /model while Command Code is working..."), yet keeps its input box ready, so a pick sent mid-turn timed out and was reported as "Check that your plan offers it" (one session logged 298 such tries). A pick now waits while the session's activity says Command Code is working (held by the queue like Codex's, session_chat_queue_runtime/scheduler.rs), and a refusal on screen answers `TURN_RUNNING_CODE`, so the pick goes in once the turn ends and is never shown as a failed change.
+const BUSY_REFUSAL: &str = "while Command Code is working";
+
+fn commandcode_working() -> DomainStateError {
+    DomainStateError {
+        code: crate::session_chat_codex_picker::TURN_RUNNING_CODE,
+        message: "Command Code is working, so its settings were not changed while it runs."
+            .to_string(),
+    }
+}
+
+/// What a settings command's wait ended with.
+enum CommandOutcome<T> {
+    Done(T),
+    Busy,
+}
+
 impl PickerDriver<'_> {
     async fn run_commandcode_command(&self, command: &str) -> Result<(), DomainStateError> {
         self.write(&crate::session_chat_send::wrap_terminal_bracketed_paste_text(command))
@@ -75,20 +93,29 @@ impl PickerDriver<'_> {
         let session_model = recorded().0;
         let switch_model =
             !plan.model.is_empty() && session_model.as_deref() != Some(plan.model.as_str());
+        let set_effort = !plan.effort.is_empty()
+            && (switch_model || recorded().1.as_deref() != Some(plan.effort.as_str()));
+        if (switch_model || set_effort) && plan.agent_working {
+            return Err(commandcode_working());
+        }
         if switch_model {
             self.composer_ready("command-code").await?;
             let unknown = format!("Unknown model \"{}\"", plan.model);
             let unknown_before = self.commandcode_notice_rows(&unknown).await;
+            let busy_before = self.commandcode_notice_rows(BUSY_REFUSAL).await;
             self.run_commandcode_command(&format!("/model {}", plan.model))
                 .await?;
             let applied = self
                 .wait_for("applied Command Code model", |screen| {
+                    if notice_rows(screen, BUSY_REFUSAL) > busy_before {
+                        return Some(CommandOutcome::Busy);
+                    }
                     if notice_rows(screen, &unknown) > unknown_before {
-                        return Some(false);
+                        return Some(CommandOutcome::Done(false));
                     }
                     let model = recorded().0.or_else(configured_model);
                     (command_taken(screen) && model.as_deref() == Some(plan.model.as_str()))
-                        .then_some(true)
+                        .then_some(CommandOutcome::Done(true))
                 })
                 .await
                 .map_err(|_| {
@@ -97,6 +124,9 @@ impl PickerDriver<'_> {
                         plan.model
                     ))
                 })?;
+            let CommandOutcome::Done(applied) = applied else {
+                return Err(commandcode_working());
+            };
             if !applied {
                 // Command Code opened its own model list on the unknown name; close it, so the
                 // next message reaches the input box.
@@ -122,16 +152,20 @@ impl PickerDriver<'_> {
         self.composer_ready("command-code").await?;
         let unknown = format!("Unknown effort \"{}\"", plan.effort);
         let unknown_before = self.commandcode_notice_rows(&unknown).await;
+        let busy_before = self.commandcode_notice_rows(BUSY_REFUSAL).await;
         self.run_commandcode_command(&format!("/effort {}", plan.effort))
             .await?;
         let refused = self
             .wait_for("applied Command Code effort", |screen| {
+                if notice_rows(screen, BUSY_REFUSAL) > busy_before {
+                    return Some(CommandOutcome::Busy);
+                }
                 if notice_rows(screen, &unknown) > unknown_before {
-                    return Some(true);
+                    return Some(CommandOutcome::Done(true));
                 }
                 let effort = recorded().1.or_else(|| configured_effort(&model));
                 (command_taken(screen) && effort.as_deref() == Some(plan.effort.as_str()))
-                    .then_some(false)
+                    .then_some(CommandOutcome::Done(false))
             })
             .await
             .map_err(|_| {
@@ -140,6 +174,9 @@ impl PickerDriver<'_> {
                     plan.effort
                 ))
             })?;
+        let CommandOutcome::Done(refused) = refused else {
+            return Err(commandcode_working());
+        };
         if refused {
             return Err(unsupported_selection(format!(
                 "Command Code's {model} has no {} reasoning effort.",
