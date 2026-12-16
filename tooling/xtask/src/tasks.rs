@@ -198,6 +198,9 @@ fn update_checked_out_submodules() -> Res {
     let git = || {
         let mut git = command("git");
         git.current_dir(root())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .arg("-c")
             .arg(format!("safe.directory={}", root().display()));
         git
@@ -232,7 +235,15 @@ fn update_checked_out_submodules() -> Res {
             continue;
         }
         let mut update = git();
-        update.args(["submodule", "update", "--init", "--recursive", "--", path]);
+        update.args([
+            "submodule",
+            "update",
+            "--init",
+            "--recursive",
+            "--checkout",
+            "--",
+            path,
+        ]);
         if let Err(error) = check(&mut update) {
             eprintln!("warning: could not move submodule {path} to its pinned commit: {error}");
         }
