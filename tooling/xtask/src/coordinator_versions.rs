@@ -101,7 +101,17 @@ pub fn check() -> Res {
         let Some((version, recorded, changes)) = newest_release(&versions, constant) else {
             bail!("{VERSIONS}: no release found in {constant}.");
         };
+        if *generation == "v1" && version != "1.4" {
+            bail!(
+                "Coordinator v1 is deprecated and frozen at 1.4 (found {version} in {constant}).\nDo not add new v1 releases; put coordinator changes in Coordinator v2 (`playbook.md` / `playbook_chapters.md`) and bump `V2_RELEASES` instead."
+            );
+        }
         if recorded != fingerprint {
+            if *generation == "v1" {
+                bail!(
+                    "Coordinator v1 is deprecated and frozen ({playbook} / {chapters} must not be edited; expected frozen {version} fingerprint \"{recorded}\", got \"{fingerprint}\").\nPut coordinator changes in Coordinator v2 (`playbook.md` / `playbook_chapters.md`) and bump `V2_RELEASES` instead."
+                );
+            }
             bail!(
                 "Coordinator {generation} instructions changed ({playbook} or {chapters}), but the newest release in {VERSIONS} is still {version}.\nAdd a release after it in {constant}: the next minor (a running coordinator can follow the change as it is) with a short `changes` note of exactly what changed, which Ghostex sends to coordinators on {version}; or a new major if it can't. Use `instructions: \"{fingerprint}\"`."
             );

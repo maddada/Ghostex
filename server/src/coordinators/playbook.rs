@@ -1819,6 +1819,11 @@ pub fn playbook_status_notice(
 ) -> Result<Option<String>, DomainStateError> {
     let paths = crate::paths::get_gxserver_paths(None);
     let coord_version = super::v2_rollout::coordinator_version(db, key);
+    // CDXC:Coordinators 2026-12-16 DECISION (version_upgrades.rs): Coordinator v1 is deprecated
+    // and frozen: never tell v1 sessions their playbook changed.
+    if coord_version == super::v2_rollout::CoordinatorVersion::V1 {
+        return Ok(None);
+    }
     let (_, version, _, _) = guide_for_detailed_version(
         db,
         repository,
@@ -1915,6 +1920,9 @@ pub fn guide_read_state(
 ) -> Result<Value, DomainStateError> {
     let paths = crate::paths::get_gxserver_paths(None);
     let coord_version = super::v2_rollout::coordinator_version(db, key);
+    if coord_version == super::v2_rollout::CoordinatorVersion::V1 {
+        return Ok(json!({ "state": "current" }));
+    }
     let (_, version, _, _) = guide_for_detailed_version(
         db,
         repository,
@@ -1982,6 +1990,11 @@ pub fn playbook_update_note(
     }
     let paths = crate::paths::get_gxserver_paths(None);
     let coord_version = super::v2_rollout::coordinator_version(db, key);
+    // CDXC:Coordinators 2026-12-16 DECISION (version_upgrades.rs): Coordinator v1 is deprecated
+    // and frozen: never append playbook-changed reminders onto v1 sessions.
+    if coord_version == super::v2_rollout::CoordinatorVersion::V1 {
+        return Ok(None);
+    }
     let (_, version, source, has_section_override) = guide_for_detailed_version(
         db,
         repository,
@@ -2428,6 +2441,8 @@ mod tests {
         let stranger = (project_id.clone(), "NOTCOORD".to_string());
         insert_coordinator(&db, &old.0, &old.1, "", "").expect("old coordinator");
         insert_coordinator(&db, &fresh.0, &fresh.1, "", "").expect("new coordinator");
+        super::super::v2_rollout::mark_coordinator_v2(&db, &old).expect("v2 old");
+        super::super::v2_rollout::mark_coordinator_v2(&db, &fresh).expect("v2 fresh");
         mark_new_coordinator(&db, &fresh).expect("mark new");
 
         // An ordinary session never gets the note.
@@ -2683,6 +2698,7 @@ mod tests {
             .to_string();
         let coordinator = (project_id, "COORD".to_string());
         insert_coordinator(&db, &coordinator.0, &coordinator.1, "", "").expect("coordinator");
+        super::super::v2_rollout::mark_coordinator_v2(&db, &coordinator).expect("v2 coordinator");
         read_guide(&db, &repository, &coordinator);
         set_overrides(&db, &repository, "Never push without asking.");
         // The note stays the text every phone already strips from the user's message
