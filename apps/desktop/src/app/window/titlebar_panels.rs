@@ -172,11 +172,10 @@ impl GpuiTitlebarPopupWindow {
                 // CDXC:Notifications 2026-12-13 WHY: The focused chat input's deeper
                 // Escape binding otherwise interrupts the agent before the dropdown can
                 // cancel. This subscription lives only as long as this bell popup.
-                GpuiTitlebarPopupContent::Reading(panel)
+                GpuiTitlebarPopupContent::Reading(_)
                     if kind == GpuiTitlebarPopupKind::Notifications =>
                 {
                     let app = main_app.clone();
-                    let panel = panel.clone();
                     Some(cx.intercept_keystrokes(move |event, window, cx| {
                         let key = &event.keystroke;
                         let target = gpui::Window::window_handle(window);
@@ -188,8 +187,6 @@ impl GpuiTitlebarPopupWindow {
                         if key.key == "escape" && !key.modifiers.modified() {
                             cx.stop_propagation();
                             close_titlebar_popup_window(&app, popup_window, kind, cx);
-                        } else if panel.update(cx, |panel, cx| panel.notification_key(key, cx)) {
-                            cx.stop_propagation();
                         }
                     }))
                 }
@@ -654,10 +651,6 @@ pub(crate) enum GpuiTitlebarReadingPanelState {
         feed: crate::notification_feed::GpuiNotificationFeedState,
         /// The hovered row's key (`GpuiNotificationFeedItem::key`), unique across computers.
         hovered_id: Option<String>,
-        /// Tab can reach the disclosure even while the owner retains native focus.
-        keyboard_key: Option<String>,
-        /// Expanded by feed key so a refresh or a move to Read cannot expand another card.
-        expanded_keys: HashSet<String>,
         /// Virtualized list state for the notification cards, headings, and offline notice.
         list_state: gpui::ListState,
         /// Flattened row descriptors rendered on demand by `list_state`.
