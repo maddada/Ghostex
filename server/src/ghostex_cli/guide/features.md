@@ -2684,12 +2684,18 @@ Past recordings. With a remote machine saved, a Machine picker at the top
 switches Dictate's engine and language to that computer, which transcribes its
 sessions; it lists this computer and the remote machines connected right now
 ("Only connected machines shown" at the bottom of its list), and goes back to this
-computer when the picked one disconnects (its API keys are added on that computer itself); the
+computer when the picked one disconnects (the key row then saves that computer's
+key, which is kept there); the
 hotkey mode, the microphone and Insert with spacing belong to the computer you
 are at. Settings > Voice Agent keeps the voice agent's own provider (xAI Grok
 Voice or OpenAI GPT Realtime), so Dictate can stay on Hex while calls use xAI
 or OpenAI; the key that provider needs sits right under it, and it is the same
-key Dictation uses. A problem with the provider or the connection never loses
+key Dictation uses. Settings > Voice Agent has the same Machine picker: with a
+remote machine picked it shows that computer's provider and its key (or Use my
+ChatGPT sign-in when Codex is signed in there), saved on that computer, which is
+how a computer that runs Ghostex's server only gets its voice key. On the phone,
+Settings > Voice shows the same Provider and key rows for the computer picked at
+its top. A problem with the provider or the connection never loses
 what you said: when the transcription fails, a small card above the microphone
 says what went wrong in plain words and that your recording is safe in Settings >
 Dictation > Past recordings (no key, a refused key, Hex not installed, no

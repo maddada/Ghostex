@@ -65,6 +65,9 @@ pub(crate) async fn handle_read_voice_agent_http(
         // Codex is signed in with ChatGPT here, so Settings can offer "Use my ChatGPT sign-in" for
         // OpenAI (`setVoiceAgentKey` with `chatgptSignIn: true`).
         "chatgptSignInAvailable": super::chatgpt_signin::available(paths),
+        // `/api/setVoiceAgentSettings` takes `selectedProvider`, so another device (the phone, or
+        // Settings > Voice Agent with this computer picked) can switch the provider calls use.
+        "providerChoice": true,
         "secretsSealedWith": crate::vault::vault_backend(paths),
         // Off on Settings > Extensions: `/api/voice` refuses conversations (`feature.rs`); the
         // keys stay readable because Dictate uses the xAI or OpenAI key.

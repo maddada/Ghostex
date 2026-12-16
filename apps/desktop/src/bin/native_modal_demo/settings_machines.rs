@@ -22,6 +22,10 @@
 //! on this computer with the picker open) send Kubuntu VM's `/api/machineExtensions` to the real test
 //! gxserver `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names, with its token file, as the app's tunnel
 //! to a connected computer does.
+//! `machines-voice-agent` (Voice Agent, Kubuntu VM picked) and `machines-voice-agent-open` (Voice
+//! Agent on this computer with the picker open) send Kubuntu VM's `/api/readVoiceAgent`,
+//! `/api/setVoiceAgentKey` and `/api/setVoiceAgentSettings` to the real test gxserver
+//! `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names.
 //! `machines-memory` and `machines-memory-codex` (Agents on this computer, Claude Code's or Codex's
 //! row open) and `machines-memory-remote` (Agents, Kubuntu VM picked, Claude Code's row open) send
 //! `/api/agentMemory` to the real test gxservers `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` and
@@ -61,6 +65,10 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             json!({ "initialTab": "extensions", "initialMachineId": "remote-1" })
         }
         "machines-extensions-open" => json!({ "initialTab": "extensions" }),
+        "machines-voice-agent" => {
+            json!({ "initialTab": "voiceAgent", "initialMachineId": "remote-1" })
+        }
+        "machines-voice-agent-open" => json!({ "initialTab": "voiceAgent" }),
         "machines-memory" | "machines-memory-codex" => json!({ "initialTab": "agents" }),
         "machines-memory-remote" => {
             json!({ "initialTab": "agents", "initialMachineId": "remote-1" })
@@ -195,6 +203,21 @@ pub(super) fn forward_extensions(params: &Value) -> Result<Value, String> {
         "/api/machineExtensions",
         params,
     )
+}
+
+/// Whether `state` sends Kubuntu VM's voice agent calls to the test gxserver (see the header).
+pub(super) fn forwards_voice_agent(state: &str, path: &str) -> bool {
+    state.starts_with("machines-voice-agent")
+        && matches!(
+            path,
+            "/api/readVoiceAgent" | "/api/setVoiceAgentKey" | "/api/setVoiceAgentSettings"
+        )
+}
+
+/// Kubuntu VM's voice agent `path` on the test gxserver `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV`
+/// names. Blocks, so call it off the main thread.
+pub(super) fn forward_voice_agent(path: &str, params: &Value) -> Result<Value, String> {
+    forward_post("GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV", path, params)
 }
 
 /// Whether `state` sends `/api/agentMemory` to the test gxservers (see the header).

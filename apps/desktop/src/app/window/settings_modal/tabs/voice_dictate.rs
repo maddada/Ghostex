@@ -21,8 +21,8 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::{
     ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, row_card,
-    row_card_folded, row_card_reopen, setting_row, settings_button, settings_segmented,
-    settings_select, toggle_field_with, with_row_card,
+    setting_row, settings_button, settings_segmented, settings_select, toggle_field_with,
+    with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -31,7 +31,7 @@ use super::voice_agent::VoiceAgentTab;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -257,36 +257,8 @@ impl VoiceAgentTab {
             }
         } else {
             if visible(ENGINE) {
-                // A remote computer's engine without its key: a warning card inside the Engine
-                // row, folded into the row's yellow i once dismissed.
-                let problem = self.remote_key_problem();
-                let folded = problem
-                    .as_ref()
-                    .is_some_and(|(_, key)| row_card_folded(&self.store, key, cx));
-                let issue = problem.as_ref().filter(|_| folded).map(|(title, key)| {
-                    (
-                        SharedString::from(title.clone()),
-                        row_card_reopen(&self.store, key.clone()),
-                    )
-                });
-                let row = self.engine_row(p, issue, cx);
-                let warning = problem
-                    .filter(|_| !folded)
-                    .map(|(title, key)| self.remote_key_card(title, &key, cx).render(p));
-                let cards: Vec<AnyElement> =
-                    warning.into_iter().chain(action_card.take()).collect();
-                let card = if cards.len() > 1 {
-                    Some(
-                        v_flex()
-                            .w_full()
-                            .gap(px(8.0))
-                            .children(cards)
-                            .into_any_element(),
-                    )
-                } else {
-                    cards.into_iter().next()
-                };
-                rows.push(with_row_card(row, card));
+                let row = self.engine_row(p, cx);
+                rows.push(with_row_card(row, action_card.take()));
                 if let Some(row) = self.hex_row(p, window, cx) {
                     rows.push(row);
                 }
@@ -337,14 +309,8 @@ impl VoiceAgentTab {
         )
     }
 
-    /// The engine picker. `issue` is a dismissed warning card's yellow i and the click that brings
-    /// it back.
-    fn engine_row(
-        &mut self,
-        p: &SettingsPalette,
-        issue: Option<(SharedString, BoundPress)>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The engine picker.
+    fn engine_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
         let (title, subtitle, _) = Self::catalog_row(ENGINE).unwrap_or_default();
         let answer = self.dictate.answer.clone().unwrap_or_default();
         let engine = answer["settings"]["engine"]
@@ -381,8 +347,7 @@ impl VoiceAgentTab {
             // The Hex row under this one says what is missing.
             Some(_) if engine == "hex" => String::new(),
             Some(message) => match answer["engine"]["problem"]["code"].as_str() {
-                // The key row right under this one takes it, or, for a remote computer, this
-                // row's warning card (`remote_key_card`).
+                // The key row right under this one takes it.
                 Some("noKey" | "keyUnreadable") => String::new(),
                 _ => message.to_string(),
             },
@@ -399,11 +364,14 @@ impl VoiceAgentTab {
         } else {
             format!("{subtitle}\n{status}")
         };
-        let mut spec = RowSpec::new(title).description(description);
-        if let Some((issue, press)) = issue {
-            spec = spec.issue_opens(issue, press);
-        }
-        setting_row(p, ENGINE, spec, None, control, cx)
+        setting_row(
+            p,
+            ENGINE,
+            RowSpec::new(title).description(description),
+            None,
+            control,
+            cx,
+        )
     }
 
     fn language_row(

@@ -23,7 +23,7 @@ use super::super::fields::{
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, store_gxserver_rpc};
+use super::super::store::{SettingsStore, store_gxserver_rpc, store_machine_gxserver_rpc};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
@@ -33,6 +33,8 @@ use gpui_component::input::InputState;
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 use std::time::Duration;
+
+mod remote;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Saving checks the key with the provider first, after 1Password unlocks for a reference.
@@ -132,9 +134,20 @@ pub(crate) struct VoiceAgentTab {
     fields: FieldStates,
     xai: KeyField,
     openai: KeyField,
-    /// Codex is signed in with ChatGPT on this computer (`chatgptSignInAvailable`), so OpenAI's
-    /// key row offers "Use my ChatGPT sign-in". An older gxserver doesn't say, and never sees it.
+    /// Codex is signed in with ChatGPT on the shown computer (`chatgptSignInAvailable`), so
+    /// OpenAI's key row offers "Use my ChatGPT sign-in". An older gxserver doesn't say, and never sees it.
     chatgpt_signin_available: bool,
+    /// The machine whose keys the page shows and saves (`None`: this computer), the machine
+    /// picker's at the last read.
+    keys_machine: Option<String>,
+    /// The shown remote machine's provider (`provider` of its `/api/readVoiceAgent`).
+    remote_provider: Option<String>,
+    /// The shown machine's gxserver takes `selectedProvider` (`providerChoice`).
+    provider_choice: bool,
+    /// A remote provider save is on its way.
+    provider_busy: bool,
+    /// Why the last remote provider save failed.
+    provider_note: Option<String>,
     read_error: Option<String>,
     /// The remembered last conversation (`memory` of `/api/readVoiceAgent`); `None` until read.
     memory: Option<serde_json::Value>,
@@ -227,6 +240,11 @@ impl VoiceAgentTab {
                 cx,
             ),
             chatgpt_signin_available: false,
+            keys_machine: None,
+            remote_provider: None,
+            provider_choice: false,
+            provider_busy: false,
+            provider_note: None,
             read_error: None,
             language: None,
             languages: Vec::new(),
@@ -244,10 +262,10 @@ impl VoiceAgentTab {
             memory_error: None,
         };
         tab.read_status(cx);
+        super::machine_picker::request_machine_states(&tab.store, cx);
         if dictation {
             tab.read_dictate(cx);
             tab.apply_hex_preview_state(cx);
-            super::machine_picker::request_machine_states(&tab.store, cx);
         }
         // Dictate's Add key / Check key lands with the caret in that key's field.
         let focus = match store_request_key(&tab.store, cx).as_deref() {
@@ -268,19 +286,45 @@ impl VoiceAgentTab {
         }
     }
 
-    /// Whether each provider has a key (never the key itself).
+    /// Whether each provider has a key (never the key itself), on the machine the picker shows.
     fn read_status(&mut self, cx: &mut Context<Self>) {
+        let machine = self.store.read(cx).picked_machine().map(str::to_string);
+        if machine != self.keys_machine {
+            // Another computer: nothing of the last one's keys stays on screen.
+            for provider in [Provider::Xai, Provider::OpenAi] {
+                let field = self.key(provider);
+                field.configured = None;
+                field.unreadable = false;
+                field.reference = None;
+                field.chatgpt_signin = false;
+                field.note = None;
+            }
+            self.chatgpt_signin_available = false;
+            self.remote_provider = None;
+            self.provider_choice = false;
+            self.provider_note = None;
+            self.keys_machine = machine.clone();
+        }
+        let asked = machine.clone();
         let page = cx.entity().downgrade();
-        store_gxserver_rpc(
+        store_machine_gxserver_rpc(
             &self.store,
+            machine.as_deref(),
             "/api/readVoiceAgent",
             json!({}),
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
+                    if page.keys_machine != asked {
+                        return;
+                    }
                     match result {
                         Ok(status) => {
                             page.read_error = None;
+                            page.remote_provider = asked
+                                .as_ref()
+                                .and(status["provider"].as_str().map(str::to_string));
+                            page.provider_choice = status["providerChoice"] == true;
                             for provider in [Provider::Xai, Provider::OpenAi] {
                                 let key = &status["keys"][provider.id()];
                                 let field = page.key(provider);
@@ -348,14 +392,24 @@ impl VoiceAgentTab {
         input.update(cx, |input, cx| input.set_value("", window, cx));
         // Only a reference (not a secret) is kept to show where the key is read from.
         let typed_reference = key.starts_with("op://").then(|| key.clone());
+        let machine = self.keys_machine.clone();
+        let target = machine.clone();
+        let removed = match self.keys_machine_name(cx) {
+            Some(name) => format!("Removed from {name}."),
+            None => "Removed from this computer.".to_string(),
+        };
         let page = cx.entity().downgrade();
-        store_gxserver_rpc(
+        store_machine_gxserver_rpc(
             &self.store,
+            target.as_deref(),
             "/api/setVoiceAgentKey",
             json!({ "provider": provider.id(), "apiKey": key }),
             SAVE_TIMEOUT,
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
+                    if page.keys_machine != machine {
+                        return;
+                    }
                     let field = page.key(provider);
                     field.busy = false;
                     match result {
@@ -376,7 +430,7 @@ impl VoiceAgentTab {
                                 } else if configured {
                                     format!("Saved. {} accepted the key.", provider.label())
                                 } else {
-                                    "Removed from this computer.".to_string()
+                                    removed.clone()
                                 },
                             ));
                         }
@@ -398,14 +452,20 @@ impl VoiceAgentTab {
         field.note = None;
         let input = field.input.clone();
         input.update(cx, |input, cx| input.set_value("", window, cx));
+        let machine = self.keys_machine.clone();
+        let target = machine.clone();
         let page = cx.entity().downgrade();
-        store_gxserver_rpc(
+        store_machine_gxserver_rpc(
             &self.store,
+            target.as_deref(),
             "/api/setVoiceAgentKey",
             json!({ "provider": Provider::OpenAi.id(), "chatgptSignIn": true }),
             SAVE_TIMEOUT,
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
+                    if page.keys_machine != machine {
+                        return;
+                    }
                     let field = page.key(Provider::OpenAi);
                     field.busy = false;
                     match result {
@@ -591,6 +651,10 @@ impl VoiceAgentTab {
         let chatgpt_signin = field.chatgpt_signin;
         let busy = field.busy;
         let note = field.note.clone();
+        let saved_on = match self.keys_machine_name(cx) {
+            Some(name) => format!("A key is saved on {name}."),
+            None => "A key is saved on this computer.".to_string(),
+        };
         // CDXC:VoiceMode 2026-11-16 DECISION: GitHub #629, picked by the user: OpenAI voice can use
         // the ChatGPT sign-in Codex keeps instead of a pasted key, offered beside Save whenever Codex
         // is signed in with ChatGPT here and that sign-in isn't already in use.
@@ -606,7 +670,7 @@ impl VoiceAgentTab {
             }
             (false, Some(true)) => match &reference {
                 Some(reference) => format!("Read from 1Password: {reference}").into(),
-                None => "A key is saved on this computer.".into(),
+                None => saved_on.into(),
             },
             (false, Some(false)) => "No key yet.".into(),
             (false, None) => "".into(),
@@ -709,6 +773,24 @@ impl VoiceAgentTab {
     fn dictate_machine(&self) -> Option<&str> {
         self.dictate.machine()
     }
+
+    /// The name of the remote machine whose keys the page shows; `None` for this computer.
+    fn keys_machine_name(&self, cx: &App) -> Option<String> {
+        let machine = self.keys_machine.as_deref()?;
+        Some(
+            super::machine_picker::machine_status(self.store.read(cx), machine)
+                .map(|(name, _)| name)
+                .unwrap_or_else(|| "the remote machine".to_string()),
+        )
+    }
+
+    /// The keys follow the machine picker, on both pages.
+    fn sync_keys_machine(&mut self, cx: &mut Context<Self>) {
+        let _ = super::machine_picker::picked_machine_choice(&self.store, cx);
+        if self.store.read(cx).picked_machine() != self.keys_machine.as_deref() {
+            self.read_status(cx);
+        }
+    }
 }
 
 impl Render for VoiceAgentTab {
@@ -765,7 +847,7 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Vec<PageBlock> {
         // A machine picked at the top (or one that went away): Dictate follows it.
-        let _ = super::machine_picker::picked_machine_choice(&self.store, cx);
+        self.sync_keys_machine(cx);
         self.sync_dictate_machine(cx);
         let remote = self.dictate_machine().is_some();
         let mut blocks = Vec::new();
@@ -778,7 +860,7 @@ impl VoiceAgentTab {
             &self.store.clone(),
             |shown| match shown {
                 Some(name) => format!(
-                    "Showing Dictation on {name}: its engine and language are saved there and transcribe its sessions. Its API keys are added on {name} itself."
+                    "Showing Dictation on {name}: its engine, language and API key are saved there and transcribe its sessions."
                 ),
                 None => {
                     "Pick a connected remote machine to change its Dictation engine and language."
@@ -828,6 +910,29 @@ impl VoiceAgentTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<PageBlock> {
+        self.sync_keys_machine(cx);
+        let mut blocks = Vec::new();
+        if let Some(picker) = super::machine_picker::render_machine_picker_described(
+            self,
+            p,
+            &self.store.clone(),
+            |shown| {
+                match shown {
+                Some(name) => format!(
+                    "Showing the voice agent on {name}: its provider and API key are saved there and used by calls to it. Change its call mode and language in your phone's Settings › Voice."
+                ),
+                None => "Pick a connected remote machine to give its voice agent a provider and an API key.".to_string(),
+            }
+            },
+            window,
+            cx,
+        ) {
+            blocks.push(PageBlock::section("machinePicker", picker));
+        }
+        if let Some(name) = self.keys_machine_name(cx) {
+            blocks.extend(self.remote_voice_agent_blocks(p, &name, search, window, cx));
+            return blocks;
+        }
         let provider = values.string(PROVIDER);
         let key_provider = if provider == "openai" {
             Provider::OpenAi
@@ -961,7 +1066,6 @@ impl VoiceAgentTab {
         {
             memory_rows.push(row);
         }
-        let mut blocks = Vec::new();
         if let Some(section) = settings_section(
             p,
             "Provider and voice",
