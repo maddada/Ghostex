@@ -33,6 +33,9 @@ impl Driver {
         if cfg!(target_os = "linux") {
             command.arg("control");
         }
+        // This app runs as X11 and hides WAYLAND_DISPLAY from itself; freefall-linux needs it to
+        // capture and act on the Wayland desktop (Hyprland, sway), not only on XWayland windows.
+        crate::restore_wayland_display_for_process_command(&mut command);
         command
             .args(["--brain", &launch.brain_url, "--mode", &launch.input_mode])
             .args(["--live-provider", &launch.live_model])
