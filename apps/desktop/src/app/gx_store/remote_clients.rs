@@ -44,6 +44,11 @@ const TABS_MAX_AGE: Duration = Duration::from_secs(10);
 const CLIENT_RESTART_BACKOFF_MS: [u64; 5] = [1000, 5000, 15000, 30000, 60000];
 /// A client that lived this long before its thread ended starts the backoff over.
 const CLIENT_HEALTHY_LIFETIME: Duration = Duration::from_secs(60);
+/// Coalescing window for sustained bursts of non-urgent remote presentation deltas. The first
+/// update after a quiet period flushes immediately (0 ms latency); further non-urgent remote
+/// deltas arriving within this window drain into `core` at once and flush once on a single
+/// trailing timer across all remote computers.
+const REMOTE_PUMP_COALESCE_WINDOW: Duration = Duration::from_millis(50);
 /// `normalizeRemoteMachineSettings` slices a machine's name here.
 const MACHINE_NAME_MAX_CHARS: usize = 80;
 
@@ -102,6 +107,36 @@ struct RemoteClient {
     restart_due_at: Option<Instant>,
 }
 
+/// Accumulated remote pump changes waiting for one coalesced sidebar/HUD flush.
+#[derive(Default)]
+struct PendingRemoteFlush {
+    sidebar_needed: bool,
+    tab_lists_changed: bool,
+    focus_changed: bool,
+    changed_machines: std::collections::BTreeSet<String>,
+}
+
+impl PendingRemoteFlush {
+    fn is_empty(&self) -> bool {
+        !self.sidebar_needed
+            && !self.tab_lists_changed
+            && !self.focus_changed
+            && self.changed_machines.is_empty()
+    }
+}
+
+/// What draining one remote client produced.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct RemotePumpOutcome {
+    pub(super) thread_ended: bool,
+    pub(super) any_changed: bool,
+    pub(super) sidebar_changed: bool,
+    pub(super) tab_lists_changed: bool,
+    pub(super) focus_changed: bool,
+    pub(super) urgent: bool,
+    pub(super) chat_extensions_changed: bool,
+}
+
 /// Every remote machine's client, and the machine tabs the sidebar draws.
 #[derive(Default)]
 pub(crate) struct RemoteClients {
@@ -123,6 +158,9 @@ pub(crate) struct RemoteClients {
     /// copy, which is most of them, and the answer cannot change: only the machine connecting
     /// changes what is drawn, and then the seed is refused anyway.
     last_seen_asked: std::collections::BTreeSet<String>,
+    pending_flush: PendingRemoteFlush,
+    last_flush_at: Option<Instant>,
+    flush_scheduled: bool,
     pub(super) counters: RemoteClientCounters,
 }
 
@@ -157,6 +195,15 @@ impl RemoteClients {
             .map(|remote| &remote.held_revision)
     }
 
+    /// Notes that `gx_store_update_sidebar_list` just consumed `sidebar_list.changes`, so a
+    /// pending coalesced remote flush does not run a redundant sidebar rebuild.
+    pub(super) fn note_sidebar_flushed(&mut self) {
+        if self.pending_flush.sidebar_needed {
+            self.pending_flush.sidebar_needed = false;
+            self.last_flush_at = Some(Instant::now());
+        }
+    }
+
     fn next_generation(&mut self) -> u64 {
         self.next_generation += 1;
         self.next_generation
@@ -182,16 +229,20 @@ impl RemoteClients {
 }
 
 impl GxStoreHost {
-    /// Applies what one remote client delivered. Returns whether its thread is gone and whether
-    /// anything was applied, so a wake that found nothing costs no redraw.
-    pub(super) fn pump_remote(&mut self, machine_id: &str) -> (bool, bool) {
+    /// Applies what one remote client delivered. Returns whether its thread is gone and what
+    /// changed, so a wake that found nothing (or only unchanged snapshots / diagnostics) costs no
+    /// sidebar or HUD rebuild.
+    pub(super) fn pump_remote(&mut self, machine_id: &str) -> RemotePumpOutcome {
         let Some(client) = self.remote.client(machine_id) else {
-            return (false, false);
+            return RemotePumpOutcome::default();
         };
         let outputs = client.drain();
         let thread_ended = client.thread_ended();
         if outputs.is_empty() {
-            return (thread_ended, false);
+            return RemotePumpOutcome {
+                thread_ended,
+                ..RemotePumpOutcome::default()
+            };
         }
         let machine = MachineId::Remote(machine_id.to_string());
         let mut events = Vec::with_capacity(outputs.len());
@@ -211,11 +262,26 @@ impl GxStoreHost {
                 ClientOutput::RendererCommand(_) => {}
             }
         }
+        if events.is_empty() {
+            return RemotePumpOutcome {
+                thread_ended,
+                ..RemotePumpOutcome::default()
+            };
+        }
         self.remote.counters.events += events.len() as u64;
         let output = self.core.handle_batch(events, now_ms());
         // The sidebar list derives from these, whichever machine they belong to: the selected tab
         // draws one machine's rows and every tab draws a badge counted over another's.
-        self.sidebar_list.note_changes(&output.changes);
+        // Neither `SidebarViewModel` nor `SidebarHud` reads `extension_panels` or
+        // `chat_extensions`; strip them here so updates that only touch those skip rebuilding the
+        // sidebar and HUD.
+        let mut sidebar_changes = output.changes.clone();
+        sidebar_changes.side_state.extension_panels = false;
+        sidebar_changes.side_state.chat_extensions = false;
+        let sidebar_changed = !sidebar_changes.is_empty();
+        if sidebar_changed {
+            self.sidebar_list.note_changes(&sidebar_changes);
+        }
         // The same filter the start path applies, and for the same reason: a LAST SEEN revision is
         // the previous run's and nothing may resume from it. A machine seeded from its stored copy
         // whose client then started can reach this before its first live snapshot, so without the
@@ -234,8 +300,24 @@ impl GxStoreHost {
             self.remote.counters.reloads += 1;
             self.diagnostics.remote_machine_loaded(&self.core, &machine);
         }
+        let any_changed = !output.changes.is_empty();
+        let tab_lists_changed = output.changes.tab_lists_changed();
+        let focus_changed = output.changes.focus_changed;
+        let urgent = !output.changes.machines_reloaded.is_empty()
+            || !output.changes.connection_changed.is_empty()
+            || focus_changed
+            || tab_lists_changed;
+        let chat_extensions_changed = output.changes.side_state.chat_extensions;
         self.run_effects(output.effects);
-        (thread_ended, true)
+        RemotePumpOutcome {
+            thread_ended,
+            any_changed,
+            sidebar_changed,
+            tab_lists_changed,
+            focus_changed,
+            urgent,
+            chat_extensions_changed,
+        }
     }
 
     /// Drops a machine's client and tells the core its stream is down, so the rows it holds stay on
@@ -817,10 +899,11 @@ impl GhostexGpuiApp {
         let owner = machine_id.to_string();
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
+                // Drain duplicate wake tokens queued before this turn so we enter the main-thread
+                // entity update once per wake burst.
+                while wakes.try_recv().is_ok() {}
                 let alive = this.update(cx, |this, cx| {
-                    if this.gx_store_pump_remote(&owner, cx) {
-                        this.gx_store_remote_thread_ended(&owner, generation, cx);
-                    }
+                    this.gx_store_pump_all_remote(cx);
                 });
                 if alive.is_err() {
                     return;
@@ -836,25 +919,159 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Applies what one remote client delivered and redraws what reads it.
-    fn gx_store_pump_remote(&mut self, machine_id: &str, cx: &mut gpui::Context<Self>) -> bool {
-        let (thread_ended, applied) = self.gx_store.pump_remote(machine_id);
-        // A wake whose drain came back empty (the thread woke the host and the host had already
-        // drained it) has nothing for the list to read.
-        if applied {
-            // A remote project's workspace follows its machine's frames the way this computer's
-            // follows the local ones (focus_publish.rs).
-            if self.gx_store_after_pump(true, cx) {
-                cx.notify();
+    /// Drains all active remote clients in one pass before running a single coalesced sidebar and
+    /// HUD flush. Leading updates after a quiet period flush immediately (0 ms latency); rapid
+    /// bursts of non-urgent remote deltas accumulate in `core` and flush once on a trailing timer.
+    fn gx_store_pump_all_remote(&mut self, cx: &mut gpui::Context<Self>) {
+        let active: Vec<(String, u64)> = self
+            .gx_store
+            .remote
+            .clients
+            .iter()
+            .filter(|(_, remote)| remote.client.is_some())
+            .map(|(machine_id, remote)| (machine_id.clone(), remote.generation))
+            .collect();
+        let mut ended: Vec<(String, u64)> = Vec::new();
+        let mut urgent = false;
+        let mut chat_extensions_changed = false;
+        for (machine_id, generation) in active {
+            let outcome = self.gx_store.pump_remote(&machine_id);
+            if outcome.thread_ended {
+                ended.push((machine_id.clone(), generation));
             }
+            chat_extensions_changed |= outcome.chat_extensions_changed;
+            if outcome.any_changed {
+                let pending = &mut self.gx_store.remote.pending_flush;
+                pending.sidebar_needed |= outcome.sidebar_changed;
+                pending.tab_lists_changed |= outcome.tab_lists_changed;
+                pending.focus_changed |= outcome.focus_changed;
+                pending.changed_machines.insert(machine_id);
+                urgent |= outcome.urgent;
+            }
+        }
+        if chat_extensions_changed {
+            crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
+        }
+        if !self.gx_store.remote.pending_flush.is_empty() {
+            let immediate = urgent
+                || !ended.is_empty()
+                || self.gx_store.focus_publish.unplaced.is_some()
+                || self.gx_store.local_focus.drawn_focus
+                    == super::local_focus::DrawnFocus::Unplaced
+                || self
+                    .gx_store
+                    .remote
+                    .last_flush_at
+                    .is_none_or(|at| at.elapsed() >= REMOTE_PUMP_COALESCE_WINDOW);
+            if immediate {
+                self.gx_store_flush_remote_updates(cx);
+            } else {
+                self.gx_store_schedule_remote_flush(cx);
+            }
+        }
+        for (machine_id, generation) in ended {
+            self.gx_store_remote_thread_ended(&machine_id, generation, cx);
+        }
+    }
+
+    fn gx_store_schedule_remote_flush(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.gx_store.remote.flush_scheduled {
+            return;
+        }
+        let wait = self
+            .gx_store
+            .remote
+            .last_flush_at
+            .map(|at| REMOTE_PUMP_COALESCE_WINDOW.saturating_sub(at.elapsed()))
+            .unwrap_or(Duration::ZERO)
+            .max(Duration::from_millis(1));
+        self.gx_store.remote.flush_scheduled = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store.remote.flush_scheduled = false;
+                this.gx_store_flush_remote_updates(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn gx_store_flush_remote_updates(&mut self, cx: &mut gpui::Context<Self>) {
+        let pending = std::mem::take(&mut self.gx_store.remote.pending_flush);
+        if pending.is_empty() {
+            return;
+        }
+        self.gx_store.remote.last_flush_at = Some(Instant::now());
+        let focus_relevant = pending.focus_changed
+            || !self.gx_store.focus_publish.has_published_focus()
+            || self.gx_store.focus_publish.unplaced.is_some()
+            || self.gx_store.local_focus.drawn_focus == super::local_focus::DrawnFocus::Unplaced
+            || self.gx_store.local_focus.disputed_empty_tab_list.is_some()
+            || self.gx_store_focus_uses_any_remote(&pending.changed_machines);
+        if focus_relevant && self.gx_store_after_pump(pending.tab_lists_changed, cx) {
+            cx.notify();
+        }
+        if pending.sidebar_needed {
             self.gx_store_update_sidebar_list(cx);
+        }
+        for machine_id in pending.changed_machines {
             // The rows this machine's tab draws are also the copy the NEXT run seeds from while it
             // is offline, so every frame that moves them owes the stored key an update
             // (`remote_last_seen.rs`, which debounces and skips a payload that is already stored).
-            self.gx_store_note_last_seen_change(machine_id, cx);
-            self.gx_store_note_cloud_box_sessions(machine_id, cx);
+            self.gx_store_note_last_seen_change(&machine_id, cx);
+            self.gx_store_note_cloud_box_sessions(&machine_id, cx);
         }
-        thread_ended
+    }
+
+    fn gx_store_focus_uses_any_remote(
+        &self,
+        changed_machines: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        let matches = |machine: &MachineId| {
+            machine
+                .remote_id()
+                .is_some_and(|id| changed_machines.contains(id))
+        };
+        let focus = self.gx_store.core.focus();
+        focus
+            .active_project
+            .as_ref()
+            .is_some_and(|project| matches(&project.machine))
+            || focus
+                .active_group
+                .as_ref()
+                .is_some_and(|group| match group {
+                    ghostex_gx_core::ActiveGroup::Project(project) => matches(&project.machine),
+                    ghostex_gx_core::ActiveGroup::Subgroup { project, .. } => {
+                        matches(&project.machine)
+                    }
+                })
+            || focus
+                .focused_session
+                .as_ref()
+                .is_some_and(|session| matches(&session.machine))
+            || focus
+                .visible_sessions
+                .iter()
+                .any(|session| matches(&session.machine))
+    }
+
+    /// Applies what one remote client delivered and flushes immediately (used when a remote client
+    /// thread exits so its last outputs are not lost).
+    fn gx_store_pump_remote(&mut self, machine_id: &str, cx: &mut gpui::Context<Self>) -> bool {
+        let outcome = self.gx_store.pump_remote(machine_id);
+        if outcome.chat_extensions_changed {
+            crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
+        }
+        if outcome.any_changed {
+            let pending = &mut self.gx_store.remote.pending_flush;
+            pending.sidebar_needed |= outcome.sidebar_changed;
+            pending.tab_lists_changed |= outcome.tab_lists_changed;
+            pending.focus_changed |= outcome.focus_changed;
+            pending.changed_machines.insert(machine_id.to_string());
+            self.gx_store_flush_remote_updates(cx);
+        }
+        outcome.thread_ended
     }
 
     /// The thread of a remote client is gone. Nothing to do when that client was replaced or

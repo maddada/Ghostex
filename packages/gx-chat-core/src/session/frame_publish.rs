@@ -65,6 +65,19 @@ pub fn side_state_moves(
     lifecycle_clears: bool,
     side: &ChatSideState,
 ) -> bool {
+    side_state_moves_with_folded(state, lifecycle, lifecycle_clears, side, None)
+}
+
+/// [`side_state_moves`] reusing the already-folded `resource_index` allocation (which `carried`
+/// kept equal by pointer to the previous fold when unchanged), avoiding a duplicate full JSON
+/// comparison of the whole resource index on every frame.
+pub fn side_state_moves_with_folded(
+    state: &ChatState,
+    lifecycle: Option<&TurnLifecycle>,
+    lifecycle_clears: bool,
+    side: &ChatSideState,
+    folded_resource_index: Option<&ghostex_gx_protocol::shared::Shared<Vec<Value>>>,
+) -> bool {
     let session = &state.session;
     let cleared =
         |carried: &Option<Value>, current: &Option<Value>| carried.is_some() || current.is_some();
@@ -160,10 +173,10 @@ pub fn side_state_moves(
         || side.read_ping_keys.is_some()
         || side.reminded_question_ids.is_some()
         || side.later_question_until.is_some()
-        || side
-            .resource_index
-            .as_ref()
-            .is_some_and(|index| *session.resource_index != *index)
+        || side.resource_index.as_ref().is_some_and(|index| {
+            let effective = folded_resource_index.unwrap_or(index);
+            *session.resource_index != *effective
+        })
         || nullable(&side.account_switch, &session.account_switch)
         || nullable(&side.api_retry, &session.api_retry)
         || nullable(&side.account_switch_queued, &session.account_switch_queued)

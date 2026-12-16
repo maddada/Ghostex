@@ -139,9 +139,14 @@ fn entry_of(
     state: &ChatState,
     id: &str,
 ) -> Option<crate::questions::resource_index::ResourceEntry> {
-    crate::questions::open_questions::indexed(state)
-        .into_iter()
+    state
+        .session
+        .resource_index
+        .view()
+        .records()
+        .iter()
         .find(|entry| entry.id == id)
+        .cloned()
 }
 
 /// A chart's source, from a loaded reply.

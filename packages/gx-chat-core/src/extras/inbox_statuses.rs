@@ -117,9 +117,7 @@ fn thread_title(state: &ChatState, id: &str) -> String {
         .session
         .resource_index
         .view()
-        .records()
-        .iter()
-        .find(|entry| entry.kind == "page" && entry.id.eq_ignore_ascii_case(id))
+        .page_by_id_ignore_ascii_case(id)
         .and_then(|entry| entry.from_thread.as_ref().or(entry.thread.as_ref()))
         .map(|thread| thread.title.trim().to_string())
         .unwrap_or_default()
@@ -132,9 +130,7 @@ fn is_requested_page(state: &ChatState, id: &str) -> bool {
         .session
         .resource_index
         .view()
-        .records()
-        .iter()
-        .any(|entry| entry.kind == "page" && entry.requested && entry.id.eq_ignore_ascii_case(id))
+        .is_requested_page_ignore_ascii_case(id)
 }
 
 /// When a status was sent, as its row says it: the clock time today ("2:14 PM"), "Yesterday",

@@ -126,10 +126,15 @@ pub fn apply_state_frame(
         .resource_index
         .as_ref()
         .map(|index| folded_side(state, |side| side.resource_index.as_ref()).unwrap_or(index))
-        .filter(|index| *state.session.resource_index != **index)
         .cloned()
     {
-        *state.session.resource_index = index.into();
+        if !state
+            .session
+            .resource_index
+            .share_with(|held| held.share_if_equal(index.clone()))
+        {
+            *state.session.resource_index = index.into();
+        }
     }
     apply_selected_options(state, frame.state.selected_options.as_ref());
     state.session.terminal_notice = frame.state.terminal_notice.clone();
@@ -456,7 +461,9 @@ pub fn share_side_with_fold(state: &mut ChatState) {
     }
     if let Some(index) = index {
         if !state.session.resource_index.shares(&index) {
-            state.session.resource_index.share_equal(index.into());
+            state.session.resource_index.share_with(|held| {
+                held.share_if_equal(index);
+            });
         }
     }
     if let Some(draft) = draft {
@@ -776,13 +783,14 @@ pub fn apply_authoritative(
     if let Some(until) = result.state.later_question_until.clone() {
         state.session.later_question_until = until;
     }
-    if let Some(index) = result
-        .state
-        .resource_index
-        .as_ref()
-        .filter(|index| *state.session.resource_index != **index)
-    {
-        *state.session.resource_index = index.clone().into();
+    if let Some(index) = result.state.resource_index.clone() {
+        if !state
+            .session
+            .resource_index
+            .share_with(|held| held.share_if_equal(index.clone()))
+        {
+            *state.session.resource_index = index.into();
+        }
     }
     // The status machine decides whether this becomes the working strip's activity, a transient
     // status row, the streaming bubble or the pending tool row.

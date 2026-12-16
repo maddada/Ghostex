@@ -128,10 +128,12 @@ pub struct ResourceIndex {
     /// Shared, so a kept copy (`document::AssembleCache`) is the same records and compares by
     /// address; a write copies them first.
     entries: std::sync::Arc<Vec<Value>>,
-    view: std::sync::OnceLock<std::sync::Arc<IndexView>>,
+    /// Shared behind an `Arc` so clones taken before the first [`Self::view`] call still share
+    /// one lazily built [`IndexView`] instead of rebuilding independent copies.
+    view: std::sync::Arc<std::sync::OnceLock<IndexView>>,
 }
 
-/// What the chat reads from a resource index, built once per index.
+/// What the chat reads from a resource index, built once per index in a single zero-clone pass.
 #[derive(Debug, Default)]
 pub struct IndexView {
     /// `settled_by_index(index, "form")`, owned.
@@ -140,45 +142,397 @@ pub struct IndexView {
     pages: HashMap<String, &'static str>,
     /// The forms `answered_in_transcript` holds.
     forms_in_transcript: HashSet<String>,
-    /// The records, read from JSON (an entry that does not read is left out).
+    /// Any entry with raw `status == "answered"` whose kind is neither `"form"` nor `"page"`.
+    /// Empty in normal chats; combined with `forms` and `pages` this gives O(1) `is_answered`.
+    other_answered_ids: HashSet<String>,
+    /// The records, parsed directly from `&Value` without cloning JSON objects.
     records: std::sync::Arc<Vec<ResourceEntry>>,
+    /// Indices into `records` of waiting `linked_from` pages (`add_linked_pages`).
+    waiting_linked_page_indices: Vec<usize>,
+    /// Indices into `records` of direct worker-published Live pages (`published_pages.rs`).
+    direct_published_page_indices: Vec<usize>,
+    /// Page ids with `kind == "page"` and `linked_from == Some("published")`.
+    unpasted_published_pages: HashSet<String>,
+    /// First record index for each lowercased `entry.id` with `entry.kind == "page"`.
+    first_page_by_id_lower: HashMap<String, usize>,
+    /// Lowercased page ids with `entry.kind == "page"` and `entry.requested`.
+    requested_pages_lower: HashSet<String>,
+    /// Maximum `settled_at_ms` per lowercased `entry.id`.
+    max_settled_at_by_id_lower: HashMap<String, i64>,
+    /// Deterministic 128-bit digest of everything transcript projection reads from the index
+    /// (`forms`, `pages`, and `waiting_linked_page_indices`). Unrelated resource index edits keep
+    /// the same digest and avoid re-projecting the entire transcript.
+    projection_digest: u128,
+    /// Deterministic 128-bit digest of everything [`crate::questions::forms::project`] reads from
+    /// the index (`forms`, `pages`, and `forms_in_transcript`).
+    forms_digest: u128,
+}
+
+fn fnv1a_step(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+fn fnv1a_pair(domain: &[u8], a: &str, b: &str) -> (u64, u64) {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    h1 = fnv1a_step(h1, domain);
+    h1 = fnv1a_step(h1, a.as_bytes());
+    h1 = fnv1a_step(h1, &[0xff]);
+    h1 = fnv1a_step(h1, b.as_bytes());
+    h2 = fnv1a_step(h2, b.as_bytes());
+    h2 = fnv1a_step(h2, &[0xfe]);
+    h2 = fnv1a_step(h2, a.as_bytes());
+    h2 = fnv1a_step(h2, domain);
+    // SplitMix64 finalizer so similar keys avalanche before commutative mixing.
+    let mix = |mut z: u64| {
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    (mix(h1), mix(h2))
+}
+
+fn parse_thread_ref(value: &Value) -> Option<ThreadRef> {
+    let obj = value.as_object()?;
+    let mut title = None;
+    let mut project_id = None;
+    let mut session_id = None;
+    for (k, v) in obj {
+        match k.as_str() {
+            "title" => title = Some(v.as_str()?.to_string()),
+            "projectId" => project_id = Some(v.as_str()?.to_string()),
+            "sessionId" => session_id = Some(v.as_str()?.to_string()),
+            _ => {}
+        }
+    }
+    Some(ThreadRef {
+        title: title?,
+        project_id: project_id?,
+        session_id: session_id?,
+    })
 }
 
 impl IndexView {
     fn new(index: &[Value]) -> Self {
-        let settled = |kind: &str| -> HashMap<String, &'static str> {
-            settled_by_index(index, kind)
-                .into_iter()
-                .map(|(id, status)| {
-                    let status = if status == "answered" {
-                        "answered"
-                    } else {
-                        "withdrawn"
+        if index.is_empty() {
+            return Self::default();
+        }
+        let mut forms = HashMap::new();
+        let mut pages = HashMap::new();
+        let mut forms_in_transcript = HashSet::new();
+        let mut other_answered_ids = HashSet::new();
+        let mut records = Vec::with_capacity(index.len());
+        let mut waiting_linked_page_indices = Vec::new();
+        let mut direct_published_page_indices = Vec::new();
+        let mut unpasted_published_pages = HashSet::new();
+        let mut first_page_by_id_lower = HashMap::new();
+        let mut requested_pages_lower = HashSet::new();
+        let mut max_settled_at_by_id_lower: HashMap<String, i64> = HashMap::new();
+
+        for value in index {
+            let Some(obj) = value.as_object() else {
+                continue;
+            };
+            let mut raw_id: Option<&str> = None;
+            let mut raw_kind: Option<&str> = None;
+            let mut raw_status: Option<&str> = None;
+            let mut has_answers_offset_u64 = false;
+
+            let mut title: Option<&str> = None;
+            let mut tags_val: Option<&[Value]> = None;
+            let mut at_ms: Option<i64> = None;
+            let mut url: Option<&str> = None;
+            let mut source: Option<&str> = None;
+            let mut thread: Option<ThreadRef> = None;
+            let mut from_thread: Option<ThreadRef> = None;
+            let mut offset: Option<u64> = None;
+            let mut answers_offset: Option<u64> = None;
+            let mut turn_end: Option<u64> = None;
+            let mut linked_from: Option<&str> = None;
+            let mut awaits_seen = false;
+            let mut requested = false;
+            let mut settled_at_ms: Option<i64> = None;
+            let mut parse_ok = true;
+
+            for (k, v) in obj {
+                match k.as_str() {
+                    "id" => match v.as_str() {
+                        Some(s) => raw_id = Some(s),
+                        None => parse_ok = false,
+                    },
+                    "kind" => match v.as_str() {
+                        Some(s) => raw_kind = Some(s),
+                        None => parse_ok = false,
+                    },
+                    "title" => match v.as_str() {
+                        Some(s) => title = Some(s),
+                        None => parse_ok = false,
+                    },
+                    "status" => match v.as_str() {
+                        Some(s) => raw_status = Some(s),
+                        None => parse_ok = false,
+                    },
+                    "tags" => match v.as_array() {
+                        Some(arr) => tags_val = Some(arr.as_slice()),
+                        None => parse_ok = false,
+                    },
+                    "atMs" => match v {
+                        Value::Null => {}
+                        _ => match v.as_i64() {
+                            Some(n) => at_ms = Some(n),
+                            None => parse_ok = false,
+                        },
+                    },
+                    "url" => match v {
+                        Value::Null => {}
+                        _ => match v.as_str() {
+                            Some(s) => url = Some(s),
+                            None => parse_ok = false,
+                        },
+                    },
+                    "source" => match v {
+                        Value::Null => {}
+                        _ => match v.as_str() {
+                            Some(s) => source = Some(s),
+                            None => parse_ok = false,
+                        },
+                    },
+                    "thread" => match v {
+                        Value::Null => {}
+                        _ => match parse_thread_ref(v) {
+                            Some(t) => thread = Some(t),
+                            None => parse_ok = false,
+                        },
+                    },
+                    "fromThread" => match v {
+                        Value::Null => {}
+                        _ => match parse_thread_ref(v) {
+                            Some(t) => from_thread = Some(t),
+                            None => parse_ok = false,
+                        },
+                    },
+                    "offset" => match v {
+                        Value::Null => {}
+                        _ => match v.as_u64() {
+                            Some(n) => offset = Some(n),
+                            None => parse_ok = false,
+                        },
+                    },
+                    "answersOffset" => match v {
+                        Value::Null => {}
+                        _ => match v.as_u64() {
+                            Some(n) => {
+                                has_answers_offset_u64 = true;
+                                answers_offset = Some(n);
+                            }
+                            None => parse_ok = false,
+                        },
+                    },
+                    "turnEnd" => match v {
+                        Value::Null => {}
+                        _ => match v.as_u64() {
+                            Some(n) => turn_end = Some(n),
+                            None => parse_ok = false,
+                        },
+                    },
+                    "linkedFrom" => match v {
+                        Value::Null => {}
+                        _ => match v.as_str() {
+                            Some(s) => linked_from = Some(s),
+                            None => parse_ok = false,
+                        },
+                    },
+                    "awaitsSeen" => match v.as_bool() {
+                        Some(b) => awaits_seen = b,
+                        None => parse_ok = false,
+                    },
+                    "requested" => match v.as_bool() {
+                        Some(b) => requested = b,
+                        None => parse_ok = false,
+                    },
+                    "settledAtMs" => match v {
+                        Value::Null => {}
+                        _ => match v.as_i64() {
+                            Some(n) => settled_at_ms = Some(n),
+                            None => parse_ok = false,
+                        },
+                    },
+                    _ => {}
+                }
+            }
+
+            if let Some(id) = raw_id {
+                let settled_status = match raw_status {
+                    Some("answered") => Some("answered"),
+                    Some("withdrawn") => Some("withdrawn"),
+                    _ => None,
+                };
+                if let Some(status) = settled_status {
+                    match raw_kind {
+                        Some("form") => {
+                            forms.insert(id.to_string(), status);
+                            if status == "answered" && has_answers_offset_u64 {
+                                forms_in_transcript.insert(id.to_string());
+                            }
+                        }
+                        Some("page") => {
+                            pages.insert(id.to_string(), status);
+                        }
+                        _ => {
+                            if status == "answered" {
+                                other_answered_ids.insert(id.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !parse_ok {
+                continue;
+            }
+            let (Some(id), Some(kind), Some(title)) = (raw_id, raw_kind, title) else {
+                continue;
+            };
+            let mut tags = Vec::new();
+            if let Some(items) = tags_val {
+                tags.reserve_exact(items.len());
+                for item in items {
+                    let Some(s) = item.as_str() else {
+                        parse_ok = false;
+                        break;
                     };
-                    (id.to_string(), status)
-                })
-                .collect()
-        };
-        let forms_in_transcript = index
-            .iter()
-            .filter(|entry| {
-                entry.get("kind").and_then(Value::as_str) == Some("form")
-                    && entry.get("status").and_then(Value::as_str) == Some("answered")
-                    && entry.get("answersOffset").is_some_and(Value::is_u64)
-            })
-            .filter_map(|entry| entry.get("id").and_then(Value::as_str))
-            .map(str::to_string)
-            .collect();
+                    tags.push(s.to_string());
+                }
+                if !parse_ok {
+                    continue;
+                }
+            }
+            let entry = ResourceEntry {
+                id: id.to_string(),
+                kind: kind.to_string(),
+                title: title.to_string(),
+                tags,
+                at_ms,
+                status: raw_status.unwrap_or_default().to_string(),
+                url: url.map(str::to_string),
+                source: source.map(str::to_string),
+                thread,
+                from_thread,
+                offset,
+                answers_offset,
+                turn_end,
+                linked_from: linked_from.map(str::to_string),
+                awaits_seen,
+                requested,
+                settled_at_ms,
+            };
+            let idx = records.len();
+            if entry.kind == "page" {
+                let lower = entry.id.to_ascii_lowercase();
+                if !first_page_by_id_lower.contains_key(&lower) {
+                    first_page_by_id_lower.insert(lower.clone(), idx);
+                }
+                if entry.requested {
+                    requested_pages_lower.insert(lower.clone());
+                }
+                if entry.linked_from.is_some() && entry.status == "waiting" {
+                    waiting_linked_page_indices.push(idx);
+                }
+                if entry.linked_from.as_deref() == Some("published") {
+                    unpasted_published_pages.insert(entry.id.clone());
+                    if entry.thread.is_none()
+                        && entry.from_thread.is_some()
+                        && matches!(entry.status.as_str(), "waiting" | "answered")
+                    {
+                        direct_published_page_indices.push(idx);
+                    }
+                }
+                if let Some(ms) = entry.settled_at_ms {
+                    max_settled_at_by_id_lower
+                        .entry(lower)
+                        .and_modify(|cur| *cur = (*cur).max(ms))
+                        .or_insert(ms);
+                }
+            } else if let Some(ms) = entry.settled_at_ms {
+                let lower = entry.id.to_ascii_lowercase();
+                max_settled_at_by_id_lower
+                    .entry(lower)
+                    .and_modify(|cur| *cur = (*cur).max(ms))
+                    .or_insert(ms);
+            }
+            records.push(entry);
+        }
+
+        // Order-independent digest over `forms` and `pages`, plus order-sensitive digest over
+        // `waiting_linked_page_indices` (transcript projection) and `forms_in_transcript` (forms).
+        let mut lo: u64 = 0x517c_c1b7_2722_0a95;
+        let mut hi: u64 = 0x9e37_79b9_7f4a_7c15;
+        let (mut map_xor_lo, mut map_sum_hi) = (0u64, 0u64);
+        for (id, status) in &forms {
+            let (a, b) = fnv1a_pair(b"form", id, status);
+            map_xor_lo ^= a;
+            map_sum_hi = map_sum_hi.wrapping_add(b);
+        }
+        for (id, status) in &pages {
+            let (a, b) = fnv1a_pair(b"page", id, status);
+            map_xor_lo ^= a;
+            map_sum_hi = map_sum_hi.wrapping_add(b);
+        }
+        lo = fnv1a_step(lo, &(forms.len() as u64).to_le_bytes());
+        lo = fnv1a_step(lo, &map_xor_lo.to_le_bytes());
+        hi = fnv1a_step(hi, &(pages.len() as u64).to_le_bytes());
+        hi = fnv1a_step(hi, &map_sum_hi.to_le_bytes());
+        let (mut tx_xor_lo, mut tx_sum_hi) = (0u64, 0u64);
+        for id in &forms_in_transcript {
+            let (a, b) = fnv1a_pair(b"tx", id, "");
+            tx_xor_lo ^= a;
+            tx_sum_hi = tx_sum_hi.wrapping_add(b);
+        }
+        let forms_lo = fnv1a_step(lo, &(forms_in_transcript.len() as u64).to_le_bytes());
+        let forms_lo = fnv1a_step(forms_lo, &tx_xor_lo.to_le_bytes());
+        let forms_hi = fnv1a_step(hi, &tx_sum_hi.to_le_bytes());
+        let forms_digest = ((forms_hi as u128) << 64) | (forms_lo as u128);
+
+        for &idx in &waiting_linked_page_indices {
+            let entry = &records[idx];
+            lo = fnv1a_step(lo, b"link");
+            lo = fnv1a_step(lo, entry.id.as_bytes());
+            lo = fnv1a_step(lo, &[0]);
+            lo = fnv1a_step(
+                lo,
+                entry.linked_from.as_deref().unwrap_or_default().as_bytes(),
+            );
+            lo = fnv1a_step(lo, &[0]);
+            lo = fnv1a_step(lo, entry.source.as_deref().unwrap_or_default().as_bytes());
+            lo = fnv1a_step(lo, &entry.at_ms.unwrap_or(i64::MIN).to_le_bytes());
+            lo = fnv1a_step(lo, &[u8::from(entry.awaits_seen)]);
+            hi = fnv1a_step(hi, entry.title.as_bytes());
+            hi = fnv1a_step(hi, &(entry.tags.len() as u64).to_le_bytes());
+            for tag in &entry.tags {
+                hi = fnv1a_step(hi, tag.as_bytes());
+                hi = fnv1a_step(hi, &[0]);
+            }
+        }
+        let projection_digest = ((hi as u128) << 64) | (lo as u128);
+
         Self {
-            forms: settled("form"),
-            pages: settled("page"),
+            forms,
+            pages,
             forms_in_transcript,
-            records: std::sync::Arc::new(
-                index
-                    .iter()
-                    .filter_map(|value| serde_json::from_value(value.clone()).ok())
-                    .collect(),
-            ),
+            other_answered_ids,
+            records: std::sync::Arc::new(records),
+            waiting_linked_page_indices,
+            direct_published_page_indices,
+            unpasted_published_pages,
+            first_page_by_id_lower,
+            requested_pages_lower,
+            max_settled_at_by_id_lower,
+            projection_digest,
+            forms_digest,
         }
     }
 
@@ -197,6 +551,13 @@ impl IndexView {
         self.forms.get(id) == Some(&"answered")
     }
 
+    /// Whether any entry in the index records `id` with `status == "answered"`.
+    pub fn is_answered(&self, id: &str) -> bool {
+        self.forms.get(id) == Some(&"answered")
+            || self.pages.get(id) == Some(&"answered")
+            || self.other_answered_ids.contains(id)
+    }
+
     /// [`answered_in_transcript`] for this index.
     pub fn answered_in_transcript(&self, id: &str) -> bool {
         self.forms_in_transcript.contains(id)
@@ -206,13 +567,69 @@ impl IndexView {
     pub fn records(&self) -> &std::sync::Arc<Vec<ResourceEntry>> {
         &self.records
     }
+
+    /// Indices into [`Self::records`] of direct worker-published Live pages (`published_pages.rs`).
+    pub fn direct_published_page_indices(&self) -> &[usize] {
+        &self.direct_published_page_indices
+    }
+
+    /// Whether `id` is a published Live page auto-surfaced via `linkedFrom: "published"`.
+    pub fn is_unpasted_published(&self, id: &str) -> bool {
+        self.unpasted_published_pages.contains(id)
+    }
+
+    /// First page record matching `id` ASCII case-insensitively (`inbox_statuses::thread_title`).
+    pub fn page_by_id_ignore_ascii_case(&self, id: &str) -> Option<&ResourceEntry> {
+        let lower = id.to_ascii_lowercase();
+        let &idx = self.first_page_by_id_lower.get(&lower)?;
+        self.records.get(idx)
+    }
+
+    /// Whether any page matching `id` ASCII case-insensitively has `requested: true`.
+    pub fn is_requested_page_ignore_ascii_case(&self, id: &str) -> bool {
+        if self.requested_pages_lower.is_empty() {
+            return false;
+        }
+        self.requested_pages_lower
+            .contains(&id.to_ascii_lowercase())
+    }
+
+    /// Maximum `settled_at_ms` recorded for `lower_id` (already ASCII-lowercased).
+    pub fn max_settled_at_ms_lower(&self, lower_id: &str) -> Option<i64> {
+        self.max_settled_at_by_id_lower.get(lower_id).copied()
+    }
+
+    /// Digest of everything transcript projection reads from the index.
+    pub fn projection_digest(&self) -> u128 {
+        self.projection_digest
+    }
+
+    /// Digest of everything [`crate::questions::forms::project`] reads from the index.
+    pub fn forms_digest(&self) -> u128 {
+        self.forms_digest
+    }
 }
 
 impl ResourceIndex {
     /// The lookups for the index as it stands, built on first use after a change.
     pub fn view(&self) -> &IndexView {
-        self.view
-            .get_or_init(|| std::sync::Arc::new(IndexView::new(&self.entries)))
+        self.view.get_or_init(|| IndexView::new(&self.entries))
+    }
+
+    /// Shares `entries`' allocation when its contents equal ours, preserving any built
+    /// [`IndexView`] instead of dropping and rebuilding it.
+    pub fn share_if_equal(
+        &mut self,
+        entries: ghostex_gx_protocol::shared::Shared<Vec<Value>>,
+    ) -> bool {
+        if std::sync::Arc::ptr_eq(&self.entries, &entries.0) {
+            return true;
+        }
+        if *self.entries == *entries.0 {
+            self.entries = entries.0;
+            return true;
+        }
+        false
     }
 }
 
@@ -220,7 +637,7 @@ impl From<Vec<Value>> for ResourceIndex {
     fn from(entries: Vec<Value>) -> Self {
         Self {
             entries: std::sync::Arc::new(entries),
-            view: std::sync::OnceLock::new(),
+            view: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
     }
 }
@@ -230,7 +647,7 @@ impl From<ghostex_gx_protocol::shared::Shared<Vec<Value>>> for ResourceIndex {
     fn from(entries: ghostex_gx_protocol::shared::Shared<Vec<Value>>) -> Self {
         Self {
             entries: entries.0,
-            view: std::sync::OnceLock::new(),
+            view: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
     }
 }
@@ -265,7 +682,7 @@ impl std::ops::Deref for ResourceIndex {
 impl std::ops::DerefMut for ResourceIndex {
     /// A write can change any record, so what was read from them goes.
     fn deref_mut(&mut self) -> &mut Vec<Value> {
-        self.view = std::sync::OnceLock::new();
+        self.view = std::sync::Arc::new(std::sync::OnceLock::new());
         std::sync::Arc::make_mut(&mut self.entries)
     }
 }
@@ -319,14 +736,15 @@ pub fn settle_loaded_by(askers: &mut [Asker], view: &IndexView) {
 /// marked as read. gxserver lists it in the session's index from the first click (its session
 /// learns of it no other way: no reply holds its card).
 pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
+    if view.waiting_linked_page_indices.is_empty() {
+        return;
+    }
     // When multiple waiting unpasted `published` entries share a `source` (same file republished
     // before retirement settles), lift only the newest one into `askers`.
     let mut newest_published_by_source: HashMap<&str, (i64, usize)> = HashMap::new();
-    for (idx, entry) in view.records.iter().enumerate() {
-        if entry.kind == "page"
-            && entry.status == "waiting"
-            && entry.linked_from.as_deref() == Some("published")
-        {
+    for &idx in &view.waiting_linked_page_indices {
+        let entry = &view.records[idx];
+        if entry.linked_from.as_deref() == Some("published") {
             if let Some(src) = entry.source.as_deref().filter(|s| !s.is_empty()) {
                 let rank = (entry.at_ms.unwrap_or(i64::MIN), idx);
                 let slot = newest_published_by_source.entry(src).or_insert(rank);
@@ -336,14 +754,12 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
             }
         }
     }
-    for (idx, entry) in view.records.iter().enumerate() {
+    for &idx in &view.waiting_linked_page_indices {
+        let entry = &view.records[idx];
         let Some(cover) = entry.linked_from.as_deref() else {
             continue;
         };
-        if entry.kind != "page"
-            || entry.status != "waiting"
-            || askers.iter().any(|asker| asker.id == entry.id)
-        {
+        if askers.iter().any(|asker| asker.id == entry.id) {
             continue;
         }
         if cover == "published" {
@@ -401,9 +817,7 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
 /// Whether `id` is a published Live page auto-surfaced into Needs you because its card was never
 /// pasted into the chat (`linkedFrom: "published"`, work-items review Card 2 & Q637).
 pub fn is_unpasted_published(index: &ResourceIndex, id: &str) -> bool {
-    index.view().records.iter().any(|entry| {
-        entry.kind == "page" && entry.id == id && entry.linked_from.as_deref() == Some("published")
-    })
+    index.view().is_unpasted_published(id)
 }
 
 /// Whether the index records the form's answers in the transcript itself (where its answers

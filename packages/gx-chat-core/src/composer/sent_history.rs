@@ -984,9 +984,10 @@ fn with_answered_kinds(state: &ChatState, mut items: Vec<SentItem>) -> Vec<SentI
     if items.iter().all(|item| item.answered.is_empty()) {
         return items;
     }
-    let index = crate::questions::open_questions::indexed(state);
+    let view = state.session.resource_index.view();
+    let index = view.records();
     for answered in items.iter_mut().flat_map(|item| item.answered.iter_mut()) {
-        let kind = answered_kind(state, &index, &answered.id);
+        let kind = answered_kind(state, index, &answered.id);
         answered.kind = kind.to_string();
         answered.label =
             answered_label(&answered.title, answered.visitor.as_deref(), kind == "form");

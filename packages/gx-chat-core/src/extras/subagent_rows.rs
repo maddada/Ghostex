@@ -146,7 +146,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         agent_message_deliveries: None,
         // A subagent's transcript links no Q-tags.
         answers_on_the_way: Vec::new(),
-        resource_index_stamp: 0,
+        resource_index_digest: 0,
         answered_page_ids: Default::default(),
         // A subagent's viewer has no bar of its own to share a turn's time with.
         worked_line_shown: false,
