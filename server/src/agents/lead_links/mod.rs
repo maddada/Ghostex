@@ -26,6 +26,9 @@
 //! sub-lead's workers'; unlinking a sub-lead keeps its own links; the sidebar and the phone nest
 //! both levels. Still taught only in `ghostex agents guide leads` and `agents link --help`, and
 //! still no Link menu item.
+//!
+//! CDXC:LeadLinks 2026-12-16 DECISION:
+//! User (Q1720, after the leads vs Coordinator v2 comparison for GitHub #1697): "Keep and grow". Lead links stay a supported second way beside coordinators, not frozen or retired: what lead users ask for can be added. Agents still use them only when the user says "use ghostex leads command" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs).
 //! SEE-ALSO: server/src/server/lead_runtime.rs (the watcher), server/src/storage/migrations/0084_lead_links.sql,
 //! server/src/ghostex_cli/agents/guide_leads.md, packages/gx-core/src/sidebar_view/rows.rs (nesting).
 
