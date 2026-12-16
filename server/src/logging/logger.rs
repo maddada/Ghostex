@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) const LOG_FILE_MAX_BYTES: u64 = 25 * 1024 * 1024;
 pub(super) const LOG_FILE_MAX_ROTATIONS: usize = 3;
-const LOG_FILE_MAX_LINES: usize = 25_000;
+pub(crate) const LOG_FILE_MAX_LINES: usize = 25_000;
 const LOG_RETENTION_STARTUP_DELAY_MS: u64 = 60_000;
 const DEBUGGING_MODE_CACHE_MS: u64 = 1_000;
 pub(super) const DEFAULT_LOG_QUERY_LIMIT: usize = 200;

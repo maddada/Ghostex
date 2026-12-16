@@ -183,7 +183,7 @@ fn open_database() -> anyhow::Result<Connection> {
     std::fs::create_dir_all(directory)?;
     let db = Connection::open(directory.join("browser-history.sqlite3"))?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
-    db.execute_batch("PRAGMA journal_mode=WAL;
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=524288;
         CREATE TABLE IF NOT EXISTS visits (
             id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, project_name TEXT NOT NULL,
             url TEXT NOT NULL, title TEXT NOT NULL, favicon_url TEXT, remote_machine_id TEXT, visited_at INTEGER NOT NULL

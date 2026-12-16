@@ -631,27 +631,9 @@ fn wav_bytes(audio: &Path) -> Result<Vec<u8>, Failure> {
     std::fs::read(audio).map_err(|_| gone())
 }
 
-/// `path` decoded to a 16 kHz mono WAV beside it with macOS's `afconvert`, which made it.
+/// `path` decoded to a 16 kHz mono WAV beside it with `afconvert` (macOS) or `ffmpeg`.
 fn decode_m4a(path: &Path) -> Result<PathBuf, String> {
-    let afconvert = Path::new("/usr/bin/afconvert");
-    if !afconvert.is_file() {
-        return Err("This recording is AAC, which only macOS can decode here.".to_string());
-    }
-    let wav = path.with_extension(format!("{}.16k.wav", uuid::Uuid::new_v4().simple()));
-    let status = std::process::Command::new(afconvert)
-        .args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"])
-        .arg(path)
-        .arg(&wav)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|error| format!("Couldn't decode the recording: {error}"))?;
-    if !status.success() {
-        let _ = std::fs::remove_file(&wav);
-        return Err("Couldn't decode the recording.".to_string());
-    }
-    Ok(wav)
+    crate::voice_agent::recordings::decode_m4a_to_wav(path)
 }
 
 /// How long a transcription waits for a Hex that Ghostex just opened to answer. Hex 3 answers

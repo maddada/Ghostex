@@ -58,11 +58,13 @@ impl GhostexGpuiApp {
         let timer_executor = executor.clone();
         executor
             .spawn(async move {
-                timer_executor
-                    .timer(support_logs::RETENTION_STARTUP_DELAY)
-                    .await;
-                support_logs::prune_gpui_support_logs();
-                support_logs::bound_open_ended_diagnostic_areas();
+                let mut wait = support_logs::RETENTION_STARTUP_DELAY;
+                loop {
+                    timer_executor.timer(wait).await;
+                    wait = support_logs::RETENTION_INTERVAL;
+                    support_logs::prune_gpui_support_logs();
+                    support_logs::bound_open_ended_diagnostic_areas();
+                }
             })
             .detach();
     }

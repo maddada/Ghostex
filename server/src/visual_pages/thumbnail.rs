@@ -36,12 +36,50 @@ const THUMBNAIL_MAX_BYTES: usize = 600 * 1024;
 const THUMBNAIL_MAX_SIDE: u32 = 2000;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-fn thumbnail_path(gxserver_state_dir: &Path, id: &str) -> std::path::PathBuf {
+fn thumbnail_png_path(gxserver_state_dir: &Path, id: &str) -> std::path::PathBuf {
     visual_pages_dir(gxserver_state_dir).join(format!("{id}.png"))
 }
 
-fn themed_thumbnail_path(gxserver_state_dir: &Path, id: &str, theme: &str) -> std::path::PathBuf {
+fn themed_thumbnail_png_path(
+    gxserver_state_dir: &Path,
+    id: &str,
+    theme: &str,
+) -> std::path::PathBuf {
     visual_pages_dir(gxserver_state_dir).join(format!("{id}.{theme}.png"))
+}
+
+fn thumbnail_webp_path(gxserver_state_dir: &Path, id: &str) -> std::path::PathBuf {
+    visual_pages_dir(gxserver_state_dir).join(format!("{id}.webp"))
+}
+
+fn themed_thumbnail_webp_path(
+    gxserver_state_dir: &Path,
+    id: &str,
+    theme: &str,
+) -> std::path::PathBuf {
+    visual_pages_dir(gxserver_state_dir).join(format!("{id}.{theme}.webp"))
+}
+
+fn existing_fallback_thumbnail_path(gxserver_state_dir: &Path, id: &str) -> Option<std::path::PathBuf> {
+    let webp = thumbnail_webp_path(gxserver_state_dir, id);
+    if webp.is_file() {
+        return Some(webp);
+    }
+    let png = thumbnail_png_path(gxserver_state_dir, id);
+    png.is_file().then_some(png)
+}
+
+fn existing_themed_thumbnail_path(
+    gxserver_state_dir: &Path,
+    id: &str,
+    theme: &str,
+) -> Option<std::path::PathBuf> {
+    let webp = themed_thumbnail_webp_path(gxserver_state_dir, id, theme);
+    if webp.is_file() {
+        return Some(webp);
+    }
+    let png = themed_thumbnail_png_path(gxserver_state_dir, id, theme);
+    png.is_file().then_some(png)
 }
 
 fn theme_param(params: &serde_json::Map<String, Value>) -> Option<&'static str> {
@@ -53,17 +91,84 @@ fn theme_param(params: &serde_json::Map<String, Value>) -> Option<&'static str> 
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = path.with_extension("png.tmp");
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let temporary = std::path::PathBuf::from(tmp);
     fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path))
 }
 
-/// Composites a transparent PNG onto a clean solid surface matching `theme` so older clients that
-/// read `<id>.png` without specifying a theme (including phones at 11.2.1+) always receive an
-/// opaque, legible preview even when their own theme differs from the capture theme.
-fn flatten_transparent_png(png: &[u8], theme: &str) -> Option<Vec<u8>> {
-    let rgba = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-        .ok()?
-        .to_rgba8();
+fn encode_webp_rgb(rgb: &image::RgbImage) -> Option<Vec<u8>> {
+    use image::ImageEncoder as _;
+    let mut out = Cursor::new(Vec::new());
+    image::codecs::webp::WebPEncoder::new_lossless(&mut out)
+        .write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .ok()?;
+    Some(out.into_inner())
+}
+
+fn encode_webp_rgba(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
+    use image::ImageEncoder as _;
+    let mut out = Cursor::new(Vec::new());
+    image::codecs::webp::WebPEncoder::new_lossless(&mut out)
+        .write_image(
+            rgba.as_raw(),
+            rgba.width(),
+            rgba.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .ok()?;
+    Some(out.into_inner())
+}
+
+fn encode_png_from_dynamic(decoded: &image::DynamicImage) -> Option<Vec<u8>> {
+    use image::ImageEncoder as _;
+    let mut out = Cursor::new(Vec::new());
+    let encoder = image::codecs::png::PngEncoder::new_with_quality(
+        &mut out,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Adaptive,
+    );
+    if decoded.color().has_alpha() {
+        let rgba = decoded.to_rgba8();
+        encoder
+            .write_image(
+                rgba.as_raw(),
+                rgba.width(),
+                rgba.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .ok()?;
+    } else {
+        let rgb = decoded.to_rgb8();
+        encoder
+            .write_image(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                image::ExtendedColorType::Rgb8,
+            )
+            .ok()?;
+    }
+    Some(out.into_inner())
+}
+
+/// Converts a stored WebP thumbnail back to PNG for older clients (including phones at 11.2.1+)
+/// that do not advertise `acceptWebp: true`.
+fn transcode_webp_to_png(webp: &[u8]) -> Option<Vec<u8>> {
+    let decoded = image::load_from_memory_with_format(webp, image::ImageFormat::WebP).ok()?;
+    encode_png_from_dynamic(&decoded)
+}
+
+/// Composites a transparent image onto a clean solid surface matching `theme` so older clients
+/// that read the unthemed fallback without specifying a theme (including phones at 11.2.1+) always
+/// receive an opaque, legible preview even when their own theme differs from the capture theme.
+fn flatten_transparent_image(decoded: &image::DynamicImage, theme: &str) -> image::RgbImage {
+    let rgba = decoded.to_rgba8();
     let bg: [u8; 3] = if theme == "light" {
         [0xf0, 0xf0, 0xf0]
     } else {
@@ -84,16 +189,16 @@ fn flatten_transparent_png(png: &[u8], theme: &str) -> Option<Vec<u8>> {
             image::Rgb([blend(r, bg[0]), blend(g, bg[1]), blend(b, bg[2])]),
         );
     }
-    use image::ImageEncoder as _;
-    let mut out = Cursor::new(Vec::new());
-    image::codecs::png::PngEncoder::new_with_quality(
-        &mut out,
-        image::codecs::png::CompressionType::Default,
-        image::codecs::png::FilterType::Adaptive,
-    )
-    .write_image(&rgb, width, height, image::ExtendedColorType::Rgb8)
-    .ok()?;
-    Some(out.into_inner())
+    rgb
+}
+
+fn encode_stored_webp(decoded: &image::DynamicImage, preserve_alpha: bool) -> Option<Vec<u8>> {
+    if preserve_alpha && decoded.color().has_alpha() {
+        encode_webp_rgba(&decoded.to_rgba8())
+    } else {
+        encode_webp_rgb(&decoded.to_rgb8())
+    }
+    .filter(|bytes| bytes.len() <= THUMBNAIL_MAX_BYTES)
 }
 
 /// The page was answered, or refreshed from its file (`source.rs`), after its picture was taken.
@@ -170,28 +275,72 @@ pub(crate) fn handle_store_http(
         .get("primary")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok();
     let written = (|| {
-        let fallback_path = thumbnail_path(state_dir, &id);
+        let fallback_webp = thumbnail_webp_path(state_dir, &id);
+        let fallback_png = thumbnail_png_path(state_dir, &id);
+        let fallback_exists = fallback_webp.is_file() || fallback_png.is_file();
         match theme {
             Some(theme) => {
-                let themed_path = themed_thumbnail_path(state_dir, &id, theme);
-                write_atomic(&themed_path, &png).map_err(StoreAnswersError::Io)?;
-                if primary || !fallback_path.is_file() {
-                    let fallback_bytes = if transparent {
-                        flatten_transparent_png(&png, theme)
-                            .filter(|bytes| bytes.len() <= THUMBNAIL_MAX_BYTES)
-                            .unwrap_or_else(|| png.clone())
+                let themed_webp = themed_thumbnail_webp_path(state_dir, &id, theme);
+                let themed_png = themed_thumbnail_png_path(state_dir, &id, theme);
+                if let Some(webp_bytes) = decoded
+                    .as_ref()
+                    .and_then(|img| encode_stored_webp(img, transparent))
+                {
+                    write_atomic(&themed_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
+                    let _ = fs::remove_file(&themed_png);
+                } else {
+                    write_atomic(&themed_png, &png).map_err(StoreAnswersError::Io)?;
+                    let _ = fs::remove_file(&themed_webp);
+                }
+                if primary || !fallback_exists {
+                    let fallback_webp_bytes = decoded.as_ref().and_then(|img| {
+                        if transparent {
+                            let rgb = flatten_transparent_image(img, theme);
+                            encode_webp_rgb(&rgb).filter(|bytes| bytes.len() <= THUMBNAIL_MAX_BYTES)
+                        } else {
+                            encode_stored_webp(img, false)
+                        }
+                    });
+                    if let Some(webp_bytes) = fallback_webp_bytes {
+                        write_atomic(&fallback_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
+                        let _ = fs::remove_file(&fallback_png);
                     } else {
-                        png.clone()
-                    };
-                    write_atomic(&fallback_path, &fallback_bytes).map_err(StoreAnswersError::Io)?;
+                        let fallback_png_bytes = if transparent {
+                            decoded
+                                .as_ref()
+                                .map(|img| flatten_transparent_image(img, theme))
+                                .and_then(|rgb| {
+                                    encode_png_from_dynamic(&image::DynamicImage::ImageRgb8(rgb))
+                                })
+                                .filter(|bytes| bytes.len() <= THUMBNAIL_MAX_BYTES)
+                                .unwrap_or_else(|| png.clone())
+                        } else {
+                            png.clone()
+                        };
+                        write_atomic(&fallback_png, &fallback_png_bytes)
+                            .map_err(StoreAnswersError::Io)?;
+                        let _ = fs::remove_file(&fallback_webp);
+                    }
                 }
                 note_thumbnail(state_dir, &id, answered, Some(theme), transparent)
             }
             None => {
-                write_atomic(&fallback_path, &png).map_err(StoreAnswersError::Io)?;
-                let _ = fs::remove_file(themed_thumbnail_path(state_dir, &id, "dark"));
-                let _ = fs::remove_file(themed_thumbnail_path(state_dir, &id, "light"));
+                if let Some(webp_bytes) = decoded
+                    .as_ref()
+                    .and_then(|img| encode_stored_webp(img, false))
+                {
+                    write_atomic(&fallback_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
+                    let _ = fs::remove_file(&fallback_png);
+                } else {
+                    write_atomic(&fallback_png, &png).map_err(StoreAnswersError::Io)?;
+                    let _ = fs::remove_file(&fallback_webp);
+                }
+                for old_theme in ["dark", "light"] {
+                    let _ = fs::remove_file(themed_thumbnail_png_path(state_dir, &id, old_theme));
+                    let _ = fs::remove_file(themed_thumbnail_webp_path(state_dir, &id, old_theme));
+                }
                 note_thumbnail(state_dir, &id, answered, None, false)
             }
         }
@@ -209,9 +358,11 @@ pub(crate) fn handle_store_http(
             )
         }
         Err(StoreAnswersError::NotFound) => {
-            let _ = fs::remove_file(thumbnail_path(state_dir, &id));
+            let _ = fs::remove_file(thumbnail_png_path(state_dir, &id));
+            let _ = fs::remove_file(thumbnail_webp_path(state_dir, &id));
             if let Some(theme) = theme {
-                let _ = fs::remove_file(themed_thumbnail_path(state_dir, &id, theme));
+                let _ = fs::remove_file(themed_thumbnail_png_path(state_dir, &id, theme));
+                let _ = fs::remove_file(themed_thumbnail_webp_path(state_dir, &id, theme));
             }
             not_found(endpoint_path, request_id)
         }
@@ -254,8 +405,9 @@ pub(crate) fn handle_read_http(
         );
     };
     let with_picture = params.get("withPicture").and_then(Value::as_bool) != Some(false);
+    let accept_webp = params.get("acceptWebp").and_then(Value::as_bool) == Some(true);
     let theme = theme_param(&params);
-    let result = picture_state(&state.paths.root_dir, &id, with_picture, theme);
+    let result = picture_state(&state.paths.root_dir, &id, with_picture, theme, accept_webp);
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
@@ -264,12 +416,19 @@ pub(crate) fn handle_read_http(
 }
 
 /// The read's answer for page `id` (`handle_read_http`).
-fn picture_state(state_dir: &Path, id: &str, with_picture: bool, theme: Option<&str>) -> Value {
+fn picture_state(
+    state_dir: &Path,
+    id: &str,
+    with_picture: bool,
+    theme: Option<&str>,
+    accept_webp: bool,
+) -> Value {
     match read_record(state_dir, id) {
         None => {
             json!({
                 "pageId": id,
                 "png": null,
+                "format": null,
                 "capturedAt": null,
                 "stale": false,
                 "gone": true,
@@ -279,9 +438,9 @@ fn picture_state(state_dir: &Path, id: &str, with_picture: bool, theme: Option<&
             })
         }
         Some(record) => {
-            let themed = theme
-                .map(|t| (t, themed_thumbnail_path(state_dir, id, t)))
-                .filter(|(_, path)| path.is_file());
+            let themed = theme.and_then(|t| {
+                existing_themed_thumbnail_path(state_dir, id, t).map(|path| (t, path))
+            });
             let (chosen_path, resolved_theme, transparent) = match themed {
                 Some((t, path)) => {
                     let key = if t == "light" {
@@ -290,28 +449,58 @@ fn picture_state(state_dir: &Path, id: &str, with_picture: bool, theme: Option<&
                         "thumbnailDarkTransparent"
                     };
                     let transparent = record.get(key).and_then(Value::as_bool).unwrap_or(false);
-                    (path, Some(t), transparent)
+                    (Some(path), Some(t), transparent)
                 }
-                None => (thumbnail_path(state_dir, id), None, false),
+                None => (existing_fallback_thumbnail_path(state_dir, id), None, false),
             };
             let missing_themed = theme.is_some() && resolved_theme.is_none();
-            let captured_at = record
-                .get("thumbnailAt")
-                .and_then(Value::as_str)
-                .filter(|_| chosen_path.is_file());
-            let png = captured_at
-                .filter(|_| with_picture)
-                .and_then(|_| fs::read(&chosen_path).ok())
-                .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+            let recorded_thumbnail_at = record.get("thumbnailAt").and_then(Value::as_str);
+            let never_pictured = recorded_thumbnail_at.is_none();
+            let captured_at = recorded_thumbnail_at.filter(|_| chosen_path.is_some());
+            let (png, format) = match (captured_at.filter(|_| with_picture), chosen_path.as_ref()) {
+                (Some(_), Some(path)) => match fs::read(path) {
+                    Ok(bytes) => {
+                        let is_webp = path.extension().is_some_and(|ext| ext == "webp");
+                        if is_webp && accept_webp {
+                            (
+                                Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                                Some("webp"),
+                            )
+                        } else if is_webp {
+                            match transcode_webp_to_png(&bytes) {
+                                Some(png_bytes) => (
+                                    Some(
+                                        base64::engine::general_purpose::STANDARD.encode(png_bytes),
+                                    ),
+                                    Some("png"),
+                                ),
+                                None => (None, None),
+                            }
+                        } else {
+                            (
+                                Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                                Some("png"),
+                            )
+                        }
+                    }
+                    Err(_) => (None, None),
+                },
+                _ => (None, None),
+            };
             let needs_themed = missing_themed && captured_at.is_some();
+            // Only pages never pictured yet (or needing a themed copy of an existing picture)
+            // trigger background captures: a 14-day-expired thumbnail stays quiet on scroll and
+            // re-captures only if the user opens the page again.
+            let background_picture = ((captured_at.is_none() && never_pictured) || needs_themed)
+                && record.get("pictureInBackground").and_then(Value::as_bool) == Some(true);
             json!({
                 "pageId": id,
                 "png": png,
+                "format": format,
                 "capturedAt": captured_at,
                 "stale": captured_at.is_none() || needs_themed || answered_since_picture(&record),
                 "gone": false,
-                "backgroundPicture": (captured_at.is_none() || needs_themed)
-                    && record.get("pictureInBackground").and_then(Value::as_bool) == Some(true),
+                "backgroundPicture": background_picture,
                 "needsThemedPicture": needs_themed,
                 "theme": resolved_theme,
                 "transparent": transparent,
@@ -361,7 +550,7 @@ mod tests {
         let id =
             super::super::store::write_page(dir.path(), "Page", "<p>page</p>", None, None).unwrap();
         assert_eq!(
-            picture_state(dir.path(), &id, false, None)["backgroundPicture"],
+            picture_state(dir.path(), &id, false, None, false)["backgroundPicture"],
             true
         );
         // A page published before carries no mark.
@@ -373,13 +562,18 @@ mod tests {
             .remove("pictureInBackground");
         fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         assert_eq!(
-            picture_state(dir.path(), &id, false, None)["backgroundPicture"],
+            picture_state(dir.path(), &id, false, None, false)["backgroundPicture"],
             false
         );
         // Gone.
         assert_eq!(
-            picture_state(dir.path(), "0123456789abcdef0123456789abcdef", false, None)
-                ["backgroundPicture"],
+            picture_state(
+                dir.path(),
+                "0123456789abcdef0123456789abcdef",
+                false,
+                None,
+                false
+            )["backgroundPicture"],
             false
         );
     }
@@ -389,13 +583,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let id =
             super::super::store::write_page(dir.path(), "Page", "<p>page</p>", None, None).unwrap();
-        fs::write(thumbnail_path(dir.path(), &id), b"png").unwrap();
+        fs::write(thumbnail_png_path(dir.path(), &id), b"png").unwrap();
         let path = visual_pages_dir(dir.path()).join(format!("{id}.json"));
         let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         record["thumbnailAt"] = json!("2026-11-02T00:00:00.000Z");
         fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         assert_eq!(
-            picture_state(dir.path(), &id, false, None)["backgroundPicture"],
+            picture_state(dir.path(), &id, false, None, false)["backgroundPicture"],
             false
         );
     }

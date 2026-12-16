@@ -6,19 +6,25 @@
 //! stops (`/api/saveDictationRecording`); only then is it transcribed (`transcribe.rs`). The
 //! client keeps its copy until this store answers that the whole file arrived. Each recording is
 //! `<id>.json` beside its audio (`<id>.m4a`, AAC at 32 kbit/s, about 240 KB a minute, where
-//! macOS's `afconvert` can make it; otherwise the uploaded `<id>.wav`, about 2.9 MB a minute), in
-//! `<gxserver state>/voice-agent/dictations/`. Recordings stay until the user deletes them.
+//! macOS's `afconvert` or `ffmpeg` can make it; otherwise the uploaded `<id>.wav`, about 2.9 MB a
+//! minute), in `<gxserver state>/voice-agent/dictations/`. Recordings are kept for 60 days by
+//! default (or until the user deletes them earlier).
 //!
 //! CDXC:VoiceMode 2026-10-20 DECISION:
-//! User: "i want that we never lose what the user was trying to transcribe please, if dictation fails we need to say so and allow the user to transcribe what we had recorded so far (we need to keep that voice recording basically)" and "we can't fail the dictation due to any issues with api or connection. please fully separate recording the audio from sending it to the api and getting transcription, they are not related". Recording and transcribing are two steps; a cancelled or dismissed recording is kept ("even if he cancels it we need to save so user can hover over the voice button and click Transcribe previous"), and every recording is listed in Settings > Voice's Dictation history until the user deletes it.
+//! User: "i want that we never lose what the user was trying to transcribe please, if dictation fails we need to say so and allow the user to transcribe what we had recorded so far (we need to keep that voice recording basically)" and "we can't fail the dictation due to any issues with api or connection. please fully separate recording the audio from sending it to the api and getting transcription, they are not related". Recording and transcribing are two steps; a cancelled or dismissed recording is kept ("even if he cancels it we need to save so user can hover over the voice button and click Transcribe previous"), and every recording is listed in Settings > Voice's Dictation history.
+//! CDXC:VoiceMode 2026-12-16 DECISION (Q1712):
+//! User: "keep recordings for 60 days by default not indefinite", and compress Linux/Windows WAV
+//! recordings via `ffmpeg` when available (matching macOS `afconvert` 32 kbit/s AAC `.m4a`).
 //! CDXC:VoiceMode 2026-10-20 SEE-ALSO:
 //! `transcribe.rs` (xAI's batch speech-to-text), `recordings_http.rs` (the API), the desktop's `apps/desktop/src/app/voice_agent/recorder.rs` and `dictation.rs`, the phone's `src/voice/dictation.ts` and `GhostexVoiceRecorder.kt`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -357,31 +363,214 @@ fn repair_wav_header(path: &Path) -> std::io::Result<()> {
     file.sync_all()
 }
 
-/// The WAV as AAC in an `.m4a` (a twelfth of the size) where macOS's `afconvert` exists; the WAV
-/// itself elsewhere, which xAI takes as well.
-fn compress(wav: &Path) -> PathBuf {
-    let afconvert = Path::new("/usr/bin/afconvert");
-    if !afconvert.is_file() {
-        return wav.to_path_buf();
+/// Recordings older than 60 days are pruned by the daily storage cleanup sweep (Q1712, 2026-12-16).
+const RECORDING_MAX_AGE: Duration = Duration::from_secs(60 * crate::storage_cleanup::DAY.as_secs());
+/// Abandoned `.wav.part` uploads and orphaned audio files older than 7 days are removed.
+const ORPHAN_MAX_AGE: Duration = Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
+const AUDIO_CONVERT_TIMEOUT: Duration = Duration::from_secs(60);
+const KNOWN_FFMPEG_LOCATIONS: &[&str] = &[
+    "/opt/homebrew/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "/usr/bin/ffmpeg",
+    "/run/current-system/sw/bin/ffmpeg",
+];
+
+/// Finds an `ffmpeg` binary (`GHOSTEX_FFMPEG`, `PATH`, or common install directories), cached once
+/// per gxserver process.
+pub(super) fn find_ffmpeg() -> Option<&'static Path> {
+    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let mut candidates = Vec::new();
+            if let Some(path) = std::env::var_os("GHOSTEX_FFMPEG").filter(|p| !p.is_empty()) {
+                candidates.push(PathBuf::from(path));
+            }
+            let name = if cfg!(windows) {
+                "ffmpeg.exe"
+            } else {
+                "ffmpeg"
+            };
+            if let Some(path) = std::env::var_os("PATH") {
+                for dir in std::env::split_paths(&path) {
+                    candidates.push(dir.join(name));
+                }
+            }
+            candidates.extend(KNOWN_FFMPEG_LOCATIONS.iter().map(PathBuf::from));
+            candidates.into_iter().find(|path| path.is_file())
+        })
+        .as_deref()
+}
+
+fn run_with_timeout(mut cmd: Command, limit: Duration) -> bool {
+    let Ok(mut child) = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
     }
+}
+
+/// The WAV as AAC in an `.m4a` (about a twelfth of the size) where macOS's `afconvert` or
+/// `ffmpeg` exists; the WAV itself when neither is installed or conversion fails.
+fn compress(wav: &Path) -> PathBuf {
     let m4a = wav.with_extension("m4a");
-    let converted = std::process::Command::new(afconvert)
-        .args(["-f", "m4af", "-d", "aac", "-b", "32000"])
-        .arg(wav)
-        .arg(&m4a)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-        && fs::metadata(&m4a).is_ok_and(|meta| meta.len() > 0);
-    if converted {
+    let afconvert = Path::new("/usr/bin/afconvert");
+    let converted = if afconvert.is_file() {
+        let mut cmd = Command::new(afconvert);
+        cmd.args(["-f", "m4af", "-d", "aac", "-b", "32000"])
+            .arg(wav)
+            .arg(&m4a);
+        run_with_timeout(cmd, AUDIO_CONVERT_TIMEOUT)
+    } else if let Some(ffmpeg) = find_ffmpeg() {
+        let mut cmd = crate::platform::process::background_command(ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(wav)
+            .args(["-vn", "-c:a", "aac", "-b:a", "32k", "-movflags", "+faststart"])
+            .arg(&m4a);
+        run_with_timeout(cmd, AUDIO_CONVERT_TIMEOUT)
+    } else {
+        return wav.to_path_buf();
+    };
+    if converted && fs::metadata(&m4a).is_ok_and(|meta| meta.len() > 0) {
         let _ = fs::remove_file(wav);
         m4a
     } else {
         let _ = fs::remove_file(&m4a);
         wav.to_path_buf()
     }
+}
+
+/// Decodes an `.m4a` recording to a temporary 16 kHz mono PCM WAV beside it, using macOS's
+/// `afconvert` when present and `ffmpeg` otherwise (used by Hex and Superwhisper).
+pub(super) fn decode_m4a_to_wav(path: &Path) -> Result<PathBuf, String> {
+    let wav = path.with_extension(format!("{}.16k.wav", uuid::Uuid::new_v4().simple()));
+    let afconvert = Path::new("/usr/bin/afconvert");
+    let ok = if afconvert.is_file() {
+        let mut cmd = Command::new(afconvert);
+        cmd.args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"])
+            .arg(path)
+            .arg(&wav);
+        run_with_timeout(cmd, AUDIO_CONVERT_TIMEOUT)
+    } else if let Some(ffmpeg) = find_ffmpeg() {
+        let mut cmd = crate::platform::process::background_command(ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(path)
+            .args(["-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+            .arg(&wav);
+        run_with_timeout(cmd, AUDIO_CONVERT_TIMEOUT)
+    } else {
+        return Err(
+            "This recording is AAC (.m4a), which requires afconvert or ffmpeg to decode.".to_string(),
+        );
+    };
+    if ok && fs::metadata(&wav).is_ok_and(|meta| meta.len() >= 44) {
+        Ok(wav)
+    } else {
+        let _ = fs::remove_file(&wav);
+        Err("Couldn't decode the recording.".to_string())
+    }
+}
+
+/// Prunes dictation recordings older than [`RECORDING_MAX_AGE`] (60 days), plus stale `.wav.part`
+/// uploads and orphaned audio files older than 7 days.
+pub(crate) fn prune_old_recordings(
+    paths: &GxserverPaths,
+    now: SystemTime,
+) -> crate::storage_cleanup::Tally {
+    use crate::storage_cleanup::{is_older, remove_file, Since, Tally};
+    let _guard = lock();
+    let dir = folder(paths);
+    let mut tally = Tally::default();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return tally;
+    };
+    let now_epoch_ms = now
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or_else(now_ms);
+    let cutoff_ms = now_epoch_ms.saturating_sub(RECORDING_MAX_AGE.as_millis() as i64);
+    let mut kept_audio_files: HashSet<String> = HashSet::new();
+    let mut all_paths: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let parsed = fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Recording>(&text).ok());
+            match parsed {
+                Some(recording) => {
+                    let expired = recording.status != Status::Transcribing
+                        && if recording.created_at > 0 {
+                            recording.created_at < cutoff_ms
+                        } else {
+                            is_older(&meta, Since::Modified, RECORDING_MAX_AGE, now)
+                        };
+                    if expired {
+                        bump_generation(&recording.id);
+                        if !recording.audio_file.is_empty() {
+                            let audio_path = dir.join(&recording.audio_file);
+                            if let Ok(audio_meta) = fs::symlink_metadata(&audio_path) {
+                                if audio_meta.is_file() {
+                                    remove_file(&audio_path, &audio_meta, &mut tally);
+                                }
+                            }
+                        }
+                        remove_file(&path, &meta, &mut tally);
+                    } else if !recording.audio_file.is_empty() {
+                        kept_audio_files.insert(recording.audio_file);
+                    }
+                }
+                None => {
+                    if is_older(&meta, Since::Modified, RECORDING_MAX_AGE, now) {
+                        remove_file(&path, &meta, &mut tally);
+                    }
+                }
+            }
+        } else {
+            all_paths.push(path);
+        }
+    }
+    for path in all_paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let is_orphan_part = name.ends_with(".wav.part") || name.ends_with(".tmp");
+        let is_orphan_audio =
+            (name.ends_with(".wav") || name.ends_with(".m4a")) && !kept_audio_files.contains(name);
+        if (is_orphan_part || is_orphan_audio)
+            && is_older(&meta, Since::Modified, ORPHAN_MAX_AGE, now)
+        {
+            remove_file(&path, &meta, &mut tally);
+        }
+    }
+    tally
 }
 
 /// Runs [`recover_after_restart`] once per gxserver run, before its first recordings request.

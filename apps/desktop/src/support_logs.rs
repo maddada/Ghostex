@@ -25,6 +25,9 @@ const MAX_LOG_FILE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_ROTATED_LOG_FILES: u32 = 3;
 const MAX_RETAINED_LOG_LINES: usize = 25_000;
 pub const RETENTION_STARTUP_DELAY: Duration = Duration::from_secs(60);
+/// Repeat GPUI support-log retention daily for long-running desktop sessions (Q1709, 2026-12-16).
+pub const RETENTION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+const SESSION_CHAT_SEND_FAILURES_LOG_FILE: &str = "gpui-session-chat-send-failures.jsonl";
 const MAX_SANITIZED_STRING_CHARS: usize = 120;
 const MAX_CRASH_MESSAGE_CHARS: usize = 1_000;
 #[cfg(target_os = "macos")]
@@ -401,7 +404,7 @@ pub fn append_session_chat_send_failure(details: serde_json::Value) {
     let write = || -> std::io::Result<()> {
         let directory = logs_directory();
         fs::create_dir_all(&directory)?;
-        let path = directory.join("gpui-session-chat-send-failures.jsonl");
+        let path = directory.join(SESSION_CHAT_SEND_FAILURES_LOG_FILE);
         let line = serde_json::json!({
             "ts": timestamp_now(),
             "event": "sessionChat.sendFailure",
@@ -730,25 +733,28 @@ fn redact_crash_text(text: &str, max_chars: usize) -> String {
         .collect()
 }
 
-/// One-minute-after-startup retention pass (macOS
-/// `scheduleSupportLogLineRetentionAfterStartup` parity), scoped strictly to
-/// this app's `gpui-*` files so the macOS app's writers in the same shared
+/// Startup and daily retention pass (macOS `scheduleSupportLogLineRetentionAfterStartup` parity),
+/// scoped strictly to this app's `gpui-*` files so the macOS app's writers in the same shared
 /// directory are untouched.
 pub fn prune_gpui_support_logs() {
     let logs_directory = logs_directory();
-    for log in [
-        GpuiSupportLog::HostLifecycle,
-        GpuiSupportLog::RemoteGxserverInstall,
-        GpuiSupportLog::SidebarRefresh,
-        GpuiSupportLog::TerminalFocus,
-        GpuiSupportLog::ProjectBoard,
-        GpuiSupportLog::AppModal,
-        GpuiSupportLog::ExtensionPanels,
-        GpuiSupportLog::CrashReports,
-        GpuiSupportLog::HelpChatTiming,
-        GpuiSupportLog::StartupTiming,
-    ] {
-        let retained = logs_directory.join(log.file_name());
+    let file_names = [
+        GpuiSupportLog::HostLifecycle.file_name(),
+        GpuiSupportLog::RemoteGxserverInstall.file_name(),
+        GpuiSupportLog::SidebarRefresh.file_name(),
+        GpuiSupportLog::TerminalFocus.file_name(),
+        GpuiSupportLog::SessionChat.file_name(),
+        GpuiSupportLog::ProjectBoard.file_name(),
+        GpuiSupportLog::AppModal.file_name(),
+        GpuiSupportLog::ExtensionPanels.file_name(),
+        GpuiSupportLog::CrashReports.file_name(),
+        GpuiSupportLog::Performance.file_name(),
+        GpuiSupportLog::HelpChatTiming.file_name(),
+        GpuiSupportLog::StartupTiming.file_name(),
+        SESSION_CHAT_SEND_FAILURES_LOG_FILE,
+    ];
+    for file_name in file_names {
+        let retained = logs_directory.join(file_name);
         for index in 1..=MAX_ROTATED_LOG_FILES {
             let rotated = rotated_log_path(&retained, index);
             if rotated.exists() {

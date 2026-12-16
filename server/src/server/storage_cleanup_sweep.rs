@@ -56,6 +56,7 @@ fn run_sweep(state: &AppState) {
             "logs",
             crate::storage_cleanup::prune_logs(&paths.logs_dir, now),
         ),
+        ("zmxLogs", crate::storage_cleanup::prune_zmx_logs(now)),
         (
             "backups",
             crate::storage_cleanup::prune_backups(&paths.root_dir, &paths.app_state_dir, now),
@@ -73,11 +74,23 @@ fn run_sweep(state: &AppState) {
             crate::storage_cleanup::prune_chat_mirrors(&paths.root_dir, now),
         ),
         (
+            "antigravityMirrorGzip",
+            crate::session_chat_antigravity_mirror::compress_inactive_mirrors(&paths.root_dir, now),
+        ),
+        (
+            "dictations",
+            crate::voice_agent::prune_old_dictations(paths, now),
+        ),
+        (
             "commandActions",
             crate::storage_cleanup::prune_command_actions(&paths.app_state_dir, now),
         ),
     ];
+    let _ = crate::logging::prune_gxserver_log_lines(paths, crate::logging::LOG_FILE_MAX_LINES);
     crate::zmx::remove_unused_session_hosts();
+    let worktree_prune = open_gxserver_database(paths)
+        .map(|db| crate::storage_cleanup::prune_git_worktrees(&db))
+        .unwrap_or_default();
     let sessions = remove_expired_closed_sessions(state);
     let mut total = Tally::default();
     let mut details = Map::new();
@@ -90,7 +103,16 @@ fn run_sweep(state: &AppState) {
             );
         }
     }
-    if total.files == 0 && sessions == 0 {
+    if worktree_prune.pruned_entries > 0 {
+        details.insert(
+            "worktreePrune".to_string(),
+            json!({
+                "repos": worktree_prune.repos,
+                "prunedEntries": worktree_prune.pruned_entries,
+            }),
+        );
+    }
+    if total.files == 0 && sessions == 0 && worktree_prune.pruned_entries == 0 {
         return;
     }
     details.insert("files".to_string(), json!(total.files));
