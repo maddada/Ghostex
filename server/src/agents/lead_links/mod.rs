@@ -367,6 +367,9 @@ pub(crate) struct TurnRow {
     /// Another row nobody typed that starts a turn of its own (a scheduled wake-up, a slash
     /// command, a Ghostex note): `user` is false and `text` empty.
     pub wake_up: bool,
+    /// The row holds a tool call or result: the agent's own work inside a turn (`text` keeps any
+    /// words the agent wrote beside the call).
+    pub work: bool,
 }
 
 /// A lead's message reaches its transcript a moment after the send that marked the link owed.
@@ -511,6 +514,99 @@ pub(crate) fn lead_turn_continued(
         }
     }
     false
+}
+
+/// The final messages of the lead's turns that ended before its newest one, oldest first: the
+/// lead's message started the turn (or one of the session's own linked sessions reported into it),
+/// the agent's last row in it was words, not a tool call, and the next message started a new turn.
+/// Only replies written after `since_ms` (the last reported reply) count.
+///
+/// CDXC:LeadLinks 2026-12-16 FIX:
+/// GitHub #1693 (the lead side of #1525, which was fixed for coordinators only): a link keeps one
+/// `owedSince`, the oldest lead message not reported yet, and its report quoted the turn of the
+/// lead's newest message only. When the lead's next message reached the worker in the seconds
+/// between a turn's end and its report, the worker was working again before the report went out,
+/// and that earlier turn's final message never reached the lead (6 of 6 on 13.5.0 with the next
+/// message 3.5 to 5.2 s after the turn ended). The report of the newest turn now carries every
+/// earlier lead turn that ended unreported, the way a coordinator's report does
+/// (`coordinators::append_earlier_turns`). A message folded into a running turn follows a tool
+/// row, so it never makes a progress line look like a finished turn (GitHub #1529).
+pub(crate) fn earlier_lead_turn_replies(
+    rows: &[TurnRow],
+    lead_ref: &str,
+    own_linked_refs: &[String],
+    owed_ms: i64,
+    since_ms: Option<i64>,
+) -> Vec<String> {
+    let from_lead = |row: &TurnRow| {
+        row.user && crate::coordinators::find_own_agent_message_block(&row.text, lead_ref).is_some()
+    };
+    let from_own_linked = |row: &TurnRow| {
+        row.user
+            && own_linked_refs.iter().any(|linked| {
+                crate::coordinators::find_own_agent_message_block(&row.text, linked).is_some()
+            })
+    };
+    let Some(start) = rows.iter().position(|row| {
+        from_lead(row)
+            && row
+                .at
+                .is_none_or(|at| at + LEAD_MESSAGE_SLACK_MS >= owed_ms)
+    }) else {
+        return Vec::new();
+    };
+    let mut replies: Vec<String> = Vec::new();
+    let mut lead_owns_turn = true;
+    // The turn's last row that says anything about it: words, or the agent's own work.
+    let mut last: Option<&TurnRow> = None;
+    for row in &rows[start + 1..] {
+        let starts_turn = row.user || row.wake_up;
+        if !starts_turn {
+            if row.work || row.hand_back || !row.text.trim().is_empty() {
+                last = Some(row);
+            }
+            continue;
+        }
+        let ended_with_words = last.filter(|row| !row.work && !row.hand_back);
+        if let Some(reply) = ended_with_words.filter(|_| lead_owns_turn) {
+            let new = match (since_ms, reply.at) {
+                (Some(since), Some(at)) => at > since,
+                _ => true,
+            };
+            let text = reply.text.trim();
+            if new && !text.is_empty() && !replies.iter().any(|known| known == text) {
+                replies.push(text.to_string());
+            }
+        }
+        // A report from one of its own linked sessions continues whichever turn it lands in.
+        if !from_own_linked(row) {
+            lead_owns_turn = from_lead(row);
+        }
+        last = None;
+    }
+    replies
+}
+
+/// The time (ms) of the lead's first message after the reply its last report quoted
+/// (`reported_ms`): that message started a turn the report did not cover.
+///
+/// CDXC:LeadLinks 2026-12-16 FIX:
+/// GitHub #1693: when a report went out after the lead's next message had reached the worker (the
+/// report quoting the earlier turn, as it should), settling it cleared `owedSince` (which still
+/// held the earlier message's time), so the newer turn was never reported. A lead message newer
+/// than the reported reply makes the link owed again from that message.
+pub(crate) fn lead_message_after_report(
+    rows: &[TurnRow],
+    lead_ref: &str,
+    reported_ms: i64,
+) -> Option<i64> {
+    rows.iter()
+        .filter(|row| {
+            row.user
+                && crate::coordinators::find_own_agent_message_block(&row.text, lead_ref).is_some()
+        })
+        .filter_map(|row| row.at)
+        .find(|at| *at > reported_ms)
 }
 
 /// How far a lead's message may come before `owedSince` (the send is marked after it is typed).

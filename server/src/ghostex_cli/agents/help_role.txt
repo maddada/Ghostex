@@ -19,7 +19,9 @@ DETAILS
   - Trimmed to one line, at most 600 characters; blank lines are rejected
     (use clear to remove a standing role).
   - Claude Code and Codex receive the line via their SessionStart hook on
-    clear, compact and startup (not on resume or fork).
+    clear, compact and startup (not on resume or fork). A Native Codex gets
+    it with every conversation it starts or resumes, and once more with the
+    next delivered message after a compaction.
   - ZCode, Antigravity, Kiro, CodeBuddy and Qoder receive it on SessionStart
     (agentSpawn on Kiro), skipped on resume and fork.
   - Agents whose hooks cannot inject SessionStart context on compaction and

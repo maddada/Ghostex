@@ -77,6 +77,9 @@ mod notices;
 #[path = "driver_codex_recovery.rs"]
 mod recovery;
 
+#[path = "driver_codex_standing_role.rs"]
+mod standing_role;
+
 struct CodexTransport {
     stdin: Mutex<Option<ChildStdin>>,
     next_id: AtomicU64,
@@ -1730,6 +1733,8 @@ fn spawn_and_init_codex(
         }
     };
 
+    // Every thread this start opens or resumes also carries the session's standing role.
+    let thread_instr = standing_role::thread_instructions(dev_instr.as_deref());
     let open_fresh_thread = || -> Result<Value, String> {
         let mut start_params = Map::new();
         start_params.insert("cwd".to_string(), json!(cfg.cwd));
@@ -1748,7 +1753,7 @@ fn spawn_and_init_codex(
         {
             start_params.insert("model".to_string(), json!(m));
         }
-        if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(instr) = thread_instr.as_deref() {
             start_params.insert("developerInstructions".to_string(), json!(instr));
         }
         transport.call(
@@ -1789,7 +1794,7 @@ fn spawn_and_init_codex(
                 } else if !keep_cli_default {
                     req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
                 }
-                if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
+                if let Some(instr) = thread_instr.as_deref() {
                     req_params.insert("developerInstructions".to_string(), json!(instr));
                 }
                 Value::Object(req_params)

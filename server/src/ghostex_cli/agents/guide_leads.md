@@ -14,7 +14,11 @@ reports to its coordinator, without the coordinator role:
 
 - At the end of each turn the lead started with a message, Ghostex sends the
   lead the session's final message ("Ghostex thread report: finished its
-  turn"), with the usual sender block.
+  turn"), with the usual sender block. When your next message reaches it
+  before that report goes out, the report of the newer turn also quotes the
+  final message of each earlier turn of yours that ended unreported, and a
+  turn your message started after a report was already on its way gets its
+  own report.
 - During such a turn, the lead also hears when the session waits for an answer
   (a question or an approval, which the user answers in that session), when it
   has had no new output for 8 minutes, and when it was closed before it
@@ -71,7 +75,9 @@ compaction:
 - Claude Code and Codex receive the line via their `SessionStart` hook after
   `/clear`, compaction, and fresh startup (never on resume or fork); in Native
   mode Ghostex wires Claude Code's `SessionStart` hook automatically without
-  needing global hooks installed.
+  needing global hooks installed. A Native Codex gets the line with every
+  conversation it starts or resumes (fresh startup and `/clear` included), and
+  once more with the next delivered message after a compaction.
 - `ZCode`, `Antigravity`, `Kiro`, `CodeBuddy`, and `Qoder` receive it on
   `SessionStart` (`agentSpawn` on Kiro), skipped on resume and fork.
 - Agents whose hooks cannot inject `SessionStart` context on compaction and
