@@ -11105,19 +11105,6 @@
       "agentWritable": false
     },
     {
-      "key": "freefallEnabled",
-      "title": "freefallEnabled",
-      "subtitle": "App-managed state saved with the settings; not a user preference.",
-      "tab": "about",
-      "tabTitle": "About",
-      "section": "internalState",
-      "sectionTitle": "Internal state (not user settings)",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": false,
-      "availability": "Only on macOS and Windows and Linux."
-    },
-    {
       "key": "chatPageKeepOpen",
       "title": "chatPageKeepOpen",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -14569,7 +14556,7 @@
     {
       "key": "freefall",
       "title": "Freefall",
-      "subtitle": "Say what you want done on your computer and Freefall does it: it watches the screen and clicks and types for you, live like a call or when you ask. Turn it on from its button on the rail. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license.",
+      "subtitle": "Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15123,6 +15110,19 @@
       "type": "boolean",
       "default": false,
       "agentWritable": true
+    },
+    {
+      "key": "freefallEnabled",
+      "title": "Freefall",
+      "subtitle": "Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false,
+      "availability": "Only on macOS and Windows and Linux."
     },
     {
       "key": "store",

@@ -724,6 +724,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "freefallEnabled",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Built-in",
+        title: "Freefall",
+        subtitle: "Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.",
+        options: &[],
+        user_only: true,
+    },
+    Supplemental {
         key: "defaultEditorCommand",
         tab: OPEN_TARGETS,
         group: None,
