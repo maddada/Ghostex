@@ -63,6 +63,7 @@ pub(crate) use http::{
 };
 pub(crate) use memory::recover_after_restart as recover_voice_agent_memory;
 pub(crate) use read_out::request_fields as read_out_request_fields;
+pub(crate) use recordings::prune_old_recordings as prune_old_dictations;
 pub(crate) use recordings_http::handle_dictation_recordings_http;
 pub(crate) use settings_http::handle_set_voice_agent_settings_http;
 pub(crate) use socket::handle_voice;

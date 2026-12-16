@@ -870,7 +870,8 @@ pub(super) async fn route_sessions_http(
             .await
         }
         // `ghostex clear-command`: who may clear is decided from `caller` (session_clear_http.rs).
-        super::super::session_clear_http::CLEAR_SESSION_ENDPOINT => {
+        super::super::session_clear_http::CLEAR_SESSION_ENDPOINT
+        | super::super::session_clear_http::COMPACT_SESSION_ENDPOINT => {
             super::super::session_clear_http::handle_clear_session_http(
                 &state,
                 &caller,

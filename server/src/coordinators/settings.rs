@@ -284,6 +284,10 @@ fn read_view(
         // "Use Coordinator v2" (a settings-file key the phone shows and saves with
         // `updateSettingsPatch`); a gxserver from before 2026-12-07 answers no such field.
         "useCoordinatorV2": super::new_coordinator_generation() == super::CoordinatorVersion::V2,
+        // "Continue worker threads after Ghostex closes", the same way (W541).
+        "continueWorkersAfterRestart": super::continue_workers_after_restart(
+            &crate::paths::get_gxserver_paths(None)
+        ),
     }))
 }
 

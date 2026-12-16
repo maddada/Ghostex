@@ -508,6 +508,18 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
+        if visible("coordinatorContinueWorkersAfterRestart") {
+            rows.push(toggle_field(
+                self,
+                p,
+                "coordinatorContinueWorkersAfterRestart",
+                RowSpec::new("Continue worker threads after Ghostex closes")
+                    .description("Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.")
+                    .keyed(&values, "coordinatorContinueWorkersAfterRestart"),
+                values.bool("coordinatorContinueWorkersAfterRestart"),
+                cx,
+            ));
+        }
         if visible("orchestratorPlaybook") {
             let summary = ensure_summary_loaded(self, cx);
             let rpc_available = self.rpc_available(cx);

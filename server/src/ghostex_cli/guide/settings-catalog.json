@@ -11707,6 +11707,18 @@
       "agentWritable": true
     },
     {
+      "key": "coordinatorContinueWorkersAfterRestart",
+      "title": "Continue worker threads after Ghostex closes",
+      "subtitle": "Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "orchestratorPlaybook",
       "title": "Customize coordinator",
       "subtitle": "Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.",
@@ -12184,7 +12196,7 @@
     {
       "key": "defaultPromptAgent",
       "title": "Default Prompt Agent",
-      "subtitle": "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection.",
+      "subtitle": "Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12223,7 +12235,7 @@
     {
       "key": "defaultPromptAgentId",
       "title": "Default Prompt Agent",
-      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review). Use an id from the configured agents.",
+      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. Use an id from the configured agents.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",

@@ -73,6 +73,11 @@ const CODEX_ARROW_DOWN: &str = "\u{1b}[B";
 /// One press per row of the longest reasoning list, with slack.
 const CODEX_ROW_STEP_LIMIT: usize = 12;
 const CODEX_ULTRA_CURSOR: char = '\u{00bb}';
+/// Markers a scrolled selection list paints above and below its visible rows.
+const CODEX_SCROLL_UP_MARKER: &str = "\u{2191}";
+const CODEX_SCROLL_DOWN_MARKER: &str = "\u{2193}";
+/// Arrow presses allowed while looking for a model in a long list (Codex wraps at both ends).
+const CODEX_MODEL_LIST_STEP_LIMIT: usize = 400;
 
 /// Typed as a bracketed paste; its list lives in session_chat_claude_model_list.rs.
 const CLAUDE_MODEL_COMMAND: &str = "/model";
@@ -331,10 +336,46 @@ fn codex_status_row(line: &str) -> bool {
     })
 }
 
+/// CDXC:AgentScreenDetection 2026-12-16 WHY:
+/// GitHub #1690 (Codex 0.177.4, 55 models): once the model list scrolls, Codex paints `↑`/`↓`
+/// markers and drops the row numbers, so a numbers-only read never saw the open picker and every
+/// change timed out at "open". Rows between the markers are read without numbers (number 0), and
+/// the drive moves the highlight with arrows instead of typing a digit.
 fn model_picker_rows(screen: &str) -> Option<Vec<PickerRow>> {
-    picker_rows_under(&screen_lines(screen), |line| {
-        line == CODEX_MODEL_PICKER_TITLE
-    })
+    let lines = screen_lines(screen);
+    let title = lines
+        .iter()
+        .rposition(|line| line == CODEX_MODEL_PICKER_TITLE)?;
+    let below = &lines[title + 1..];
+    let scrolled = below
+        .iter()
+        .find(|line| !line.is_empty())
+        .is_some_and(|line| line == CODEX_SCROLL_UP_MARKER);
+    if !scrolled {
+        return picker_rows_under(&lines, |line| line == CODEX_MODEL_PICKER_TITLE);
+    }
+    let rows: Vec<PickerRow> = below
+        .iter()
+        .filter(|line| !line.is_empty() && *line != CODEX_SCROLL_UP_MARKER)
+        .take_while(|line| *line != CODEX_SCROLL_DOWN_MARKER && !line.starts_with("enter "))
+        .map(|line| {
+            parse_picker_row(line).unwrap_or_else(|| {
+                let selected = line.starts_with(CODEX_CURSOR);
+                let text = line
+                    .strip_prefix(CODEX_CURSOR)
+                    .unwrap_or(line)
+                    .trim()
+                    .to_string();
+                PickerRow {
+                    number: 0,
+                    text,
+                    selected,
+                }
+            })
+        })
+        .filter(|row| !row.text.is_empty())
+        .collect();
+    (!rows.is_empty()).then_some(rows)
 }
 
 /// Whether `line` is the reasoning list's title for `model`.

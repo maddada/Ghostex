@@ -108,6 +108,7 @@ impl GpuiFeedbackModalWindow {
                     }),
                 ),
             )
+            .children(self.render_agent_row(cx))
             .when(!self.collect_with_agent, |panel| {
                 panel.child(self.render_fix_speed_note())
             })
@@ -409,6 +410,7 @@ impl Render for GpuiFeedbackModalWindow {
             FeedbackStep::Sent { number, url } => self.render_sent(*number, url),
         };
         let footer = self.render_footer(cx);
+        let menu = self.render_agent_menu(window, cx);
         modal_shell(
             &p,
             "ghostex-gpui-feedback-modal",
@@ -417,7 +419,7 @@ impl Render for GpuiFeedbackModalWindow {
             Self::on_key_down,
             content,
             footer,
-            None,
+            menu,
             cx,
         )
         .capture_action(cx.listener(Self::on_enter_action))

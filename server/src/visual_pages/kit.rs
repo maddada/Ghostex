@@ -383,14 +383,9 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-thumb>img{display:block;width:100%;height:100%;object-fit:cover}
 .gx-thumb>.gx-pill-x{position:absolute;top:3px;right:3px;width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;font-size:13px}
 .gx-thumb>.gx-pill-x:hover{background:rgba(0,0,0,.82);color:#fff}
-.gx-tally{position:fixed;right:max(var(--gx-gutter,16px),env(safe-area-inset-right,0px));bottom:max(var(--gx-gutter,16px),env(safe-area-inset-bottom,0px));left:auto;max-width:calc(100% - 2*max(var(--gx-gutter,16px),env(safe-area-inset-right,0px)));overflow:hidden;text-overflow:ellipsis;z-index:20;box-sizing:border-box;padding:3px 10px;border-radius:999px;border:1px solid var(--gx-card-border);background:var(--gx-card);color:var(--gx-muted);font:500 12px/18px var(--font-sans);font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);pointer-events:none}
-.gx-tally.gx-all{color:var(--success)}
-/* The count lives in the send bar (`.gx-send-count`, CDXC:SessionChat 2026-12-15 DECISION in kit/setup.js); the pill is only the list bar's invisible anchor. */
-.gx-tally{visibility:hidden!important}
 .gx-send-count{flex:none;font-size:12.5px;color:var(--gx-muted);white-space:nowrap}
 .gx-send-count:empty{display:none}
 .gx-send-count.gx-all{color:var(--success)}
-.gx-tally-room{display:block;height:calc(var(--gx-gutter,16px) + 34px)}
 /* A title too long for its narrow card beside the Picked button (wider than Pick, and shown from the start since recommended choices open picked, 2026-11-28) breaks inside a word rather than pushing the button past the card's edge; a title that fits lays out as before. */
 .gx-has-pick{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
 .gx-pick{display:inline-flex;flex:none;align-items:center;gap:4px;margin-left:auto;padding:2px 10px;vertical-align:middle;border:1px solid var(--gx-line-strong);border-radius:999px;background:transparent;color:var(--gx-text);font:500 12px/1.5 var(--font-sans);cursor:pointer}
@@ -405,7 +400,8 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 :where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){position:relative;background:var(--gx-card);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 :where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){max-width:calc(100% - 32px)}
 [data-question][data-choice].gx-picked:not(h1,h2,h3,h4,h5,h6){border-color:color-mix(in srgb,var(--gx-pick) 45%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gx-pick) 45%,transparent),var(--gx-glass-shadow)}
-.gx-send{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid var(--gx-card-border);border-radius:16px;background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
+/* The one bar: it floats near the bottom of the window while the page scrolls and rests at the page's end (CDXC:SessionChat 2026-12-16 DECISION in kit/setup.js). The seen footer is a `gx-questions` of its own, so it stays in place. */
+.gx-send{position:sticky;bottom:max(var(--gx-gutter,16px),env(safe-area-inset-bottom,0px));z-index:21;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid var(--gx-card-border);border-radius:16px;background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 .gx-send-button{display:inline-flex;align-items:center;gap:6px;margin-left:auto;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg);cursor:pointer}
 .gx-send-button>svg{width:14px;height:14px;flex:none}
 .gx-send-button.gx-send-seen{display:inline-grid;place-items:center}
@@ -429,7 +425,8 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-skip-keep:hover{background:color-mix(in srgb,var(--gx-fg) 10%,var(--gx-option))}
 .gx-skip-go{border:1px solid color-mix(in srgb,var(--destructive) 42%,transparent);background:color-mix(in srgb,var(--destructive) 14%,transparent);color:var(--destructive)}
 .gx-skip-go:hover{background:color-mix(in srgb,var(--destructive) 22%,transparent)}
-.gx-send-status{flex:1;min-width:0;font-size:12.5px;color:var(--gx-muted)}
+/* A flex row, so the (i) icon sits on the count's centre line instead of on the text baseline. */
+.gx-send-status{display:flex;align-items:center;flex:1;min-width:0;font-size:12.5px;color:var(--gx-muted)}
 .gx-send-status.gx-error{color:var(--destructive)}
 button.gx-review-info{position:absolute;top:max(6px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));z-index:10;width:36px;height:36px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--gx-muted);cursor:help}
 button.gx-review-info:hover,button.gx-review-info:focus-visible{background:var(--gx-option);color:var(--gx-fg)}
@@ -529,15 +526,6 @@ gx-question.gx-q-tied>.gx-choices{display:none}
 .gx-picked-chip>.gx-picked-go:only-child{padding-right:6px}
 .gx-picked-none{font-size:12.5px;color:var(--gx-muted)}
 .gx-picked-none>button{border:0;background:none;padding:0;color:var(--gx-fg);font:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
-/* The bar at the bottom while a list's rows are on screen: what is picked there, the page's count, Send. It takes the answered pill's place. */
-.gx-rowbar{position:fixed;left:50%;bottom:max(var(--gx-gutter,16px),env(safe-area-inset-bottom,0px));z-index:21;transform:translateX(-50%);box-sizing:border-box;width:min(var(--gx-text-width,720px),calc(100% - 2*var(--gx-gutter,16px)));display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:7px 7px 7px 14px;border-radius:14px;border:1px solid var(--gx-card-border);background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);color:var(--gx-muted);font:13px/18px var(--font-sans);opacity:0;visibility:hidden;transition:opacity .15s,visibility .15s}
-.gx-rowbar.gx-on{opacity:1;visibility:visible}
-.gx-rowbar-now{flex:1 1 150px;min-width:0}
-.gx-rowbar-now b{color:var(--gx-fg);font-weight:600}
-.gx-rowbar-tag{margin-right:6px;padding:0 7px;border-radius:999px;background:color-mix(in srgb,var(--gx-muted) 18%,transparent);font:500 10.5px/18px var(--font-mono);white-space:nowrap}
-.gx-rowbar-all{flex:none;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.gx-rowbar>.gx-send-button{margin-left:0}
-.gx-tally.gx-tally-off{visibility:hidden}
 /* Compact mention menu (`*` Boosts, `+` agents, `/` or `$` skills) in any editable box on a Live page. */
 #gx-mention{position:fixed;left:0;top:0;z-index:2147483647;margin:0;inset:auto;display:none;flex-direction:column;gap:2px;box-sizing:border-box;width:min(320px,calc(100vw - 16px));max-height:224px;overflow-y:auto;padding:4px;border-radius:10px;border:1px solid var(--gx-tip-border);background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);box-shadow:var(--gx-tip-shadow);font:400 12.5px/1.35 Inter,var(--font-sans);letter-spacing:0;text-align:left}
 #gx-mention.gx-m-on{display:flex}
@@ -1249,7 +1237,6 @@ function rowList(q,rows,changed){
   L.stops=function(){var s=[];L.groups.forEach(function(G){if(G.ctl&&!G.head.classList.contains("gx-row-filtered"))s.push(G.head);});rows.forEach(function(o){if(!o.node.classList.contains("gx-row-filtered"))s.push(o.node);});
     s.sort(function(a,b){return a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1;});return s;};
   L.range=function(){var top=Infinity,bottom=-Infinity;rows.forEach(function(o){if(o.node.classList.contains("gx-row-filtered"))return;var r=o.node.getBoundingClientRect();if(!r.height)return;top=Math.min(top,r.top);bottom=Math.max(bottom,r.bottom);});var t=tools.getBoundingClientRect();if(t.height)top=Math.min(top,t.top);return{top:top,bottom:bottom};};
-  L.now=function(){var on=rows.filter(function(o){return o.c.on();});return q.multiple?"<b>"+on.length+"</b> of "+rows.length+" picked":on.length?"<b>"+esc(idToken(on[0].c.label)||on[0].c.label)+"</b> picked":"Nothing picked";};
   L.sync=function(){
     rows.forEach(function(o){var hide=(onlyOn&&!o.c.on())||(!!term&&o.node.textContent.toLowerCase().indexOf(term)<0);o.node.classList.toggle("gx-row-filtered",hide);});
     L.groups.forEach(function(G){if(!G.head)return;var on=G.rows.filter(function(o){return o.c.on();}).length;G.count.textContent=q.multiple?on+" of "+G.rows.length:on?"Picked here":"";

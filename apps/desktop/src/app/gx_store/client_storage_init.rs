@@ -32,6 +32,7 @@ pub(crate) fn initialize_client_storage_at_start() {
                 || report.preferences_migrated > 0
                 || report.legacy_rows_migrated > 0
                 || report.legacy_rows_unmigrated > 0
+                || report.vacuumed
             {
                 support_logs::append(
                     GpuiSupportLog::HostLifecycle,
@@ -41,6 +42,7 @@ pub(crate) fn initialize_client_storage_at_start() {
                         "preferencesMigrated": report.preferences_migrated,
                         "legacyRowsMigrated": report.legacy_rows_migrated,
                         "legacyRowsUnmigrated": report.legacy_rows_unmigrated,
+                        "vacuumed": report.vacuumed,
                     }),
                 );
             }

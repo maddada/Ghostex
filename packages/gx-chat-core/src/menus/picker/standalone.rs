@@ -49,6 +49,32 @@ fn catalogs(catalog: &AgentModelCatalog, providers: &[ModelPickerProvider]) -> M
         if !providers.contains(&provider) {
             continue;
         }
+        // No chat has a ZCode model lineup (`session_option_catalog` answers none, so its chat
+        // keeps no model pill), so the thread pickers list the catalog's ZCode rows themselves.
+        if provider == ModelPickerProvider::Zcode {
+            if let Some(agent) = catalog.agents.get(provider.as_str()) {
+                catalogs.insert(
+                    provider.as_str().to_string(),
+                    ModelMenuCatalog {
+                        model_icon: provider.as_str().to_string(),
+                        choices: agent
+                            .models
+                            .iter()
+                            .map(|model| ModelChoice {
+                                value: model.value.clone(),
+                                label: model.label.clone(),
+                                description: model.description.clone(),
+                                legacy: model.group.as_deref()
+                                    == Some(crate::menus::catalog::LEGACY_GROUP_ID),
+                                side_list: None,
+                            })
+                            .collect(),
+                        agent_name: None,
+                    },
+                );
+            }
+            continue;
+        }
         let Some(lineup) = session_option_catalog(catalog, Some(provider.as_str())) else {
             continue;
         };

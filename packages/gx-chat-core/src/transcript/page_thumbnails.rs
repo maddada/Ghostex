@@ -71,8 +71,8 @@ pub fn load(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         .page_thumbnail_requests
         .insert(request_id, key);
     let params = match theme {
-        Some(theme) => json!({ "pageId": page_id, "theme": theme }),
-        None => json!({ "pageId": page_id }),
+        Some(theme) => json!({ "pageId": page_id, "theme": theme, "acceptWebp": true }),
+        None => json!({ "pageId": page_id, "acceptWebp": true }),
     };
     effects.push(Effect::SendRpc {
         request_id,
@@ -119,13 +119,18 @@ pub fn settle_rpc(
         outcome,
         RpcOutcome::Ok { result } if result.get("backgroundPicture").and_then(Value::as_bool) == Some(true)
     );
-    let (png, captured_at, settled, resolved_theme, transparent) = match outcome {
+    let (png, format, captured_at, settled, resolved_theme, transparent) = match outcome {
         RpcOutcome::Ok { result } => {
             let png = result
                 .get("png")
                 .and_then(Value::as_str)
                 .filter(|png| !png.is_empty())
                 .map(str::to_string);
+            let format = result
+                .get("format")
+                .and_then(Value::as_str)
+                .filter(|format| matches!(*format, "png" | "webp"))
+                .unwrap_or("png");
             let stale = result.get("stale").and_then(Value::as_bool) != Some(false);
             let gone = result.get("gone").and_then(Value::as_bool) == Some(true);
             let resolved_theme = result
@@ -139,13 +144,14 @@ pub fn settle_rpc(
                 .unwrap_or(false);
             (
                 png.clone(),
+                format,
                 result.get("capturedAt").cloned().unwrap_or(Value::Null),
                 gone || (png.is_some() && !stale),
                 resolved_theme,
                 transparent,
             )
         }
-        RpcOutcome::Err { .. } => (None, Value::Null, true, None, false),
+        RpcOutcome::Err { .. } => (None, "png", Value::Null, true, None, false),
     };
     let retry_in_ms = if settled {
         state.transcript_view.page_thumbnail_attempts.remove(&key);
@@ -170,6 +176,7 @@ pub fn settle_rpc(
         params: Box::new(json!({
             "pageId": page_id,
             "png": png,
+            "format": format,
             "capturedAt": captured_at,
             "settled": settled,
             "retryInMs": retry_in_ms,

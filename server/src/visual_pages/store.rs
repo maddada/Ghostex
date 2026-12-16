@@ -27,14 +27,71 @@ pub(super) fn visual_pages_dir(gxserver_state_dir: &Path) -> PathBuf {
 /// User chose: a published page is deleted 90 days after it was published, with its record and its card picture; its card in an old chat then no longer opens.
 const PAGE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(90 * crate::storage_cleanup::DAY.as_secs());
+/// CDXC:ServerDaemon 2026-12-16 DECISION (Q1711):
+/// Retired/superseded pages (`retiredAt` present in `<id>.json`) are deleted 7 days after
+/// retirement, and card preview thumbnails expire after 14 days (regenerated if the page is
+/// reopened).
+const RETIRED_PAGE_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
+const THUMBNAIL_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_secs(14 * crate::storage_cleanup::DAY.as_secs());
+const THUMBNAIL_EXTENSIONS: [&str; 6] = [
+    "png",
+    "dark.png",
+    "light.png",
+    "webp",
+    "dark.webp",
+    "light.webp",
+];
+const ALL_PAGE_EXTENSIONS: [&str; 8] = [
+    "html",
+    "json",
+    "png",
+    "dark.png",
+    "light.png",
+    "webp",
+    "dark.webp",
+    "light.webp",
+];
 
-/// Deletes every page published more than [`PAGE_MAX_AGE`] ago (`<id>.html`, `<id>.json`,
-/// `<id>.png`), measured from the page file, which is written once when the page is published.
+fn retired_past_limit(record_path: &Path, now: SystemTime) -> bool {
+    let Ok(bytes) = fs::read(record_path) else {
+        return false;
+    };
+    let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    let Some(raw) = record.get("retiredAt").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) else {
+        return false;
+    };
+    let Ok(millis) = u64::try_from(parsed.timestamp_millis()) else {
+        return false;
+    };
+    let retired_at = UNIX_EPOCH + std::time::Duration::from_millis(millis);
+    now.duration_since(retired_at)
+        .is_ok_and(|age| age > RETIRED_PAGE_MAX_AGE)
+}
+
+fn thumbnail_page_id(file_name: &str) -> Option<&str> {
+    THUMBNAIL_EXTENSIONS.iter().find_map(|ext| {
+        file_name
+            .strip_suffix(ext)
+            .and_then(|rest| rest.strip_suffix('.'))
+            .filter(|id| is_page_id(id))
+    })
+}
+
+/// Deletes pages published more than [`PAGE_MAX_AGE`] ago (90 days), retired pages more than
+/// [`RETIRED_PAGE_MAX_AGE`] after retirement (7 days), and preview thumbnails older than
+/// [`THUMBNAIL_MAX_AGE`] (14 days) on surviving pages, plus orphaned thumbnails.
 pub(crate) fn prune_old_pages(
     gxserver_state_dir: &Path,
     now: std::time::SystemTime,
 ) -> crate::storage_cleanup::Tally {
-    use crate::storage_cleanup::{is_older, remove_file, Since, Tally};
+    use crate::storage_cleanup::{is_older, remove_file, Since, Tally, DAY};
     let dir = visual_pages_dir(gxserver_state_dir);
     let mut tally = Tally::default();
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -43,24 +100,52 @@ pub(crate) fn prune_old_pages(
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut html_pages: Vec<(String, PathBuf)> = Vec::new();
+    let mut stray_thumbnails: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_suffix(".html").filter(|id| is_page_id(id)) else {
-            continue;
-        };
-        let page = entry.path();
+        if let Some(id) = name.strip_suffix(".html").filter(|id| is_page_id(id)) {
+            html_pages.push((id.to_string(), entry.path()));
+        } else if let Some(id) = thumbnail_page_id(&name) {
+            stray_thumbnails.push((id.to_string(), entry.path()));
+        }
+    }
+    let mut surviving_ids = std::collections::HashSet::new();
+    for (id, page) in html_pages {
         let old = fs::metadata(&page)
             .is_ok_and(|metadata| is_older(&metadata, Since::Modified, PAGE_MAX_AGE, now));
-        if !old {
+        let retired = !old && retired_past_limit(&dir.join(format!("{id}.json")), now);
+        if old || retired {
+            for extension in ALL_PAGE_EXTENSIONS {
+                let path = dir.join(format!("{id}.{extension}"));
+                if let Ok(metadata) = fs::metadata(&path) {
+                    remove_file(&path, &metadata, &mut tally);
+                    if extension == "json" {
+                        invalidate_record_cache(&path);
+                    }
+                }
+            }
             continue;
         }
-        for extension in ["html", "json", "png", "dark.png", "light.png"] {
+        surviving_ids.insert(id.clone());
+        for extension in THUMBNAIL_EXTENSIONS {
             let path = dir.join(format!("{id}.{extension}"));
-            if let Ok(metadata) = fs::metadata(&path) {
-                remove_file(&path, &metadata, &mut tally);
-                if extension == "json" {
-                    invalidate_record_cache(&path);
+            if let Ok(metadata) = fs::symlink_metadata(&path) {
+                if metadata.is_file()
+                    && is_older(&metadata, Since::Modified, THUMBNAIL_MAX_AGE, now)
+                {
+                    remove_file(&path, &metadata, &mut tally);
                 }
+            }
+        }
+    }
+    for (id, path) in stray_thumbnails {
+        if surviving_ids.contains(&id) {
+            continue;
+        }
+        if let Ok(metadata) = fs::symlink_metadata(&path) {
+            if metadata.is_file() && is_older(&metadata, Since::Modified, DAY, now) {
+                remove_file(&path, &metadata, &mut tally);
             }
         }
     }

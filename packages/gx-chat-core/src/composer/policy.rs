@@ -25,14 +25,14 @@ pub const INTERRUPTED_TOAST_TEXT: &str = "Agent was interrupted";
 
 /// CDXC:SessionChat 2026-11-24 DECISION:
 /// User: one-line desktop chat box placeholder replacing the old two-line hint:
-/// `Tab to Queue, @ files, / commands, $ skills, * boosts`.
+/// `Tab to Queue, @ files, / commands, $ skills, * boosts`; on 2026-12-16 the user asked it to also say ", + mentions agents".
 pub const DESKTOP_COMPOSER_PLACEHOLDER: &str =
-    "Tab to Queue, @ files, / commands, $ skills, * boosts";
+    "Tab to Queue, @ files, / commands, $ skills, * boosts, + mentions agents";
 
 /// The desktop placeholder while Settings > Chat > Tab to queue (`chatTabQueues`) is off, when Tab
 /// no longer queues (apps/desktop/src/app/native_chat/keyboard.rs, `tab_queues`).
 pub const DESKTOP_COMPOSER_PLACEHOLDER_WITHOUT_TAB: &str =
-    "@ files, / commands, $ skills, * boosts";
+    "@ files, / commands, $ skills, * boosts, + mentions agents";
 
 /// The desktop chat box's placeholder: the core's own text, with "Tab to Queue" left out while Tab
 /// does not queue.

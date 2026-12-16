@@ -224,6 +224,11 @@ impl GhostexGpuiApp {
             Some(name) => format!("{tooltip}\nOn {name}"),
             None => tooltip,
         };
+        // A thread under a coordinator of another project says which project it works in.
+        let tooltip = match super::threads::thread_project_label(session) {
+            Some(project) => format!("{tooltip}\nIn project {project}"),
+            None => tooltip,
+        };
         // A worktree session its parent project lists says which worktree (`worktree_badge`).
         let tooltip = match session.details.get("worktree") {
             Some(worktree) => {

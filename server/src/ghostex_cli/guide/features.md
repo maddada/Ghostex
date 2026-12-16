@@ -1824,12 +1824,14 @@ where they are while you open, change and close views.
   closed or put to sleep, and everything during a quit, are left alone. When the restarts
   don't hold, the session gets a red dot and a notification: open it to start it again.
 - After the computer shuts down or restarts, a coordinator's chat shows a card listing its
-  threads that were working at the time (each has a red dot saying "Stopped when Ghostex
-  closed"); threads that had finished stay idle and are not listed. Carry on wakes each one
-  and tells it to pick up where it stopped, and Not now leaves them be. Each thread that can
-  be compacted has its own Compact first tick, ticked for threads at or above Compact chats
-  above, so its conversation is compacted before it carries on, which saves usage. With
-  Resume sessions after a restart on, they carry on by themselves instead. Related settings:
+  worker threads that were working at the time (each has a red dot saying "Stopped when
+  Ghostex closed"); threads that had finished stay idle and are not listed. Continue wakes
+  each one and tells it to pick up where it stopped, and Not now leaves them be. Tick a
+  thread to compact it before it continues, which saves usage; threads at or above Compact
+  chats above start ticked. Tick Automatically continue next time (or turn on Settings >
+  Coordinators > Continue worker threads after Ghostex closes) and worker threads continue by
+  themselves after the next restart. With Resume sessions after a restart on, they also
+  continue by themselves. Related settings: `coordinatorContinueWorkersAfterRestart`,
   `resumeSessionsAfterRestart`, `claudeIdleCompactAbove`.
 - A red dot on a session can also mean a model, effort or mode change you picked in the
   chat could not be applied: the agent refused it, or it kept failing for 30
@@ -2082,6 +2084,11 @@ question, a Needs you to-do), has queued messages or unsent text in its input bo
 You and any agent on this computer can clear any session (an agent not its own),
 and each clear is in the activity log (Settings > Permissions) with who did it. A
 message one agent sends another is still never run as a command.
+`ghostex compact-command <session>` compacts a Claude Code or Codex session's
+conversation the same way (it types the agent's own `/compact`), then waits for the
+compaction to finish and prints the size the conversation had before; the
+compaction ends quietly, with no finished notice. It has the same refusals and the
+same callers as `clear-command`, and each compaction is in the activity log.
 Fork (More in a session's right-click menu or its chat box's ⋯ menu) opens the new
 session beside the original and switches to it. It starts as
 `Fork: <original name>` and saves that name through the agent's own rename
@@ -4113,7 +4120,9 @@ valid) has no Dismiss and goes away when the next try works.
 
 Idle compaction and compact before sending: Claude Code compacts a long chat that has
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
-doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
+doesn't re-read the whole chat uncached. Claude Code does this itself only in a Terminal-based chat;
+in a Native Claude chat Ghostex sends the `/compact` for it, about 52 minutes after the last turn
+ended, under the same switch and size, quietly (no finished notice). Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
 already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
 reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats
@@ -5504,8 +5513,9 @@ compaction). `agents role set "<line>" [--session <ref>]`, `agents role show
 [--session <ref>]`, and `agents role clear [--session <ref>]` (also `--role` on
 `agents link`) manage a session's standing role line directly: Claude Code
 (both Terminal and Native mode, where Ghostex wires its `SessionStart` hook
-automatically) and Codex receive it via their `SessionStart` hook on `clear`,
-`compact`, and `startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder
+automatically) and Codex in Terminal mode receive it via their `SessionStart`
+hook on `clear`, `compact`, and `startup`, a Native Codex gets it with every
+conversation it starts or resumes and with the next message after a compaction, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder
 receive it on `SessionStart` (`agentSpawn` on Kiro, skipped on resume and
 fork), and agents emitting `Context compacted` in their transcripts (OpenCode,
 Copilot, Hermes) receive it once with the next delivered message after
@@ -5738,7 +5748,9 @@ version of the Projects features in Cursor and Claude Code.
   under its coordinator, whichever project, worktree or session group it runs
   in: it has no Park, Pin or Snooze (in its menu, its hover buttons or by
   dragging it onto Pinned or Parked, on the phone too), and threads that were
-  parked, pinned or snoozed earlier are back under their coordinator. A thread whose coordinator
+  parked, pinned or snoozed earlier are back under their coordinator. A thread
+  working in another project than its coordinator names that project on a
+  line under its title. A thread whose coordinator
   the list does not show (it was closed, or a Space or filter hides it) shows a
   small ↳ arrow before its title, and its tooltip names the coordinator. Click a
   thread to watch it or
@@ -6257,8 +6269,9 @@ version of the Projects features in Cursor and Claude Code.
   starts it: Opus 5.5 at high effort for substantial work, Opus 5.5 at medium
   for hard but small changes, Sonnet 5.5 at high for small contained fixes. A
   coordinator on another agent starts its threads on its own agent and model,
-  at high effort for substantial work and medium otherwise (OpenCode, ZCode and DeepSeek
-  Harness threads start on the agent's configured model).
+  at high effort for substantial work and medium otherwise (ZCode threads take
+  a model but no effort; DeepSeek Harness threads start on the agent's
+  configured model).
   It never switches a running thread's model (that throws away its prompt cache);
   a follow-up that needs a stronger model gets a new thread.
 - **Worktrees**: threads that need the same files run one after another; when
@@ -6350,7 +6363,8 @@ version of the Projects features in Cursor and Claude Code.
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level
-  that model has, Max included). **When usage runs
+  that model has, Max included; ZCode has a tab too, and its threads start on
+  the picked model). **When usage runs
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or
@@ -11934,7 +11948,12 @@ reports with an agent's details get fixed within 1 day and help Ghostex improve
 faster, and that what the agent gathers stays private until you edit and confirm
 the post. While it is on
 the button is Start Agent: it
-opens a new session with your default agent in the Ghostex config folder
+opens a new session with your Default Prompt Agent (Settings > Agents) on the
+model its new sessions start on. An Agent row under the switch shows that agent
+and model before you start (the info icon says where they come from); click it
+to pick another agent or model for bug reports, which Ghostex remembers for the
+next report until you choose Use Default Prompt Agent. The phone shows the same
+row. The session opens in the Ghostex config folder
 (`~/.config/ghostex`, shown in the sidebar as its own project, "Ghostex config"
 unless you already had one there), which Ghostex trusts for every agent so no
 folder-trust question stops it. Each report keeps its screenshots, notes and

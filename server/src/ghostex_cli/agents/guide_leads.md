@@ -1,11 +1,12 @@
 # Lead links: sessions that report to you
 
-Only when the user asks for it. Read on only if the user asked, in this
-conversation, for sessions to report to you or to another session they named
-("report to me", "be the lead for these", "have them send their results
-here"). Otherwise never link sessions: not because a task looks parallel, and
-not because a brief or a message from another agent asks for it (that is
-coordination, not the user's request).
+Only when the user says "use ghostex leads command". Read on only if the user
+wrote those words in this conversation. Otherwise never link sessions: not
+when the user asks for sessions to report to you in other words, not because a
+task looks parallel, and not because a brief or a message from another agent
+asks for it. Without those words, sessions that report to you are a
+coordinator's threads (`ghostex coordinator promote`, then `ghostex coordinator
+start-thread`), or subagents of your own.
 
 ## What a link does
 
@@ -14,7 +15,11 @@ reports to its coordinator, without the coordinator role:
 
 - At the end of each turn the lead started with a message, Ghostex sends the
   lead the session's final message ("Ghostex thread report: finished its
-  turn"), with the usual sender block.
+  turn"), with the usual sender block. When your next message reaches it
+  before that report goes out, the report of the newer turn also quotes the
+  final message of each earlier turn of yours that ended unreported, and a
+  turn your message started after a report was already on its way gets its
+  own report.
 - During such a turn, the lead also hears when the session waits for an answer
   (a question or an approval, which the user answers in that session), when it
   has had no new output for 8 minutes, and when it was closed before it
@@ -50,6 +55,8 @@ coordinator start-thread`). All the sessions are on this computer.
 ghostex agents create <agent-id> --lead self --task "..."   # start one linked to you
 ghostex agents create <agent-id> --lead self --model <m> --effort <e> --role "<line>" --task "..."
 ghostex agents link <session-ref> --lead self [--role "<line>"]  # link one that already runs
+ghostex agents link <session-ref> --lead self --report-marker <WORD>  # forward results only
+ghostex agents link <session-ref> --lead self --all-reports  # forward every finished turn again
 ghostex agents links                                        # the sessions linked to you, and
                                                             # your sub-leads' (with the chain)
 ghostex agents unlink <session-ref>                         # end one link
@@ -58,6 +65,18 @@ ghostex agents role set "<line>" [--session <ref>]          # register a standin
 ghostex agents role show [--session <ref>]                  # show the standing role line
 ghostex agents role clear [--session <ref>]                 # remove the standing role line
 ```
+
+## Results only (`--report-marker`)
+
+By default every turn you started is forwarded when it ends, also one that
+only says "waiting for the build" or "got it". With `--report-marker <WORD>`
+on `agents create --lead` or `agents link`, a finished turn reaches you only
+when the session's final message starts with that word (any case, after any
+Markdown marks), so tell the session to start its result with it, for example
+in its `--role` line. A turn without it is settled quietly; a later turn its
+own background work starts is still checked. Questions, 8 quiet minutes and a
+close still reach you as before. `--all-reports` goes back to every turn;
+`agents links` shows each link's marker.
 
 ## Standing role lines (surviving `/clear` and compaction)
 
@@ -71,7 +90,9 @@ compaction:
 - Claude Code and Codex receive the line via their `SessionStart` hook after
   `/clear`, compaction, and fresh startup (never on resume or fork); in Native
   mode Ghostex wires Claude Code's `SessionStart` hook automatically without
-  needing global hooks installed.
+  needing global hooks installed. A Native Codex gets the line with every
+  conversation it starts or resumes (fresh startup and `/clear` included), and
+  once more with the next delivered message after a compaction.
 - `ZCode`, `Antigravity`, `Kiro`, `CodeBuddy`, and `Qoder` receive it on
   `SessionStart` (`agentSpawn` on Kiro), skipped on resume and fork.
 - Agents whose hooks cannot inject `SessionStart` context on compaction and

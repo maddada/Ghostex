@@ -1056,6 +1056,9 @@ fn build_session(
         "machineShortName",
         row.machine_short_name.clone(),
     );
+    // The project of a thread drawn under a coordinator of another project (gx-core
+    // `sidebar_view/thread_fold.rs`), drawn by native_sidebar/threads.rs.
+    insert_optional(&mut details, "threadProject", row.thread_project.clone());
     // The worktree of a session its parent project lists (gx-core `sidebar_view/worktree_fold.rs`),
     // drawn by native_sidebar/threads.rs.
     if let Some(worktree) = &row.worktree {

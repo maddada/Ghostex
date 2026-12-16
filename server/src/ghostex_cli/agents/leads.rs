@@ -69,24 +69,37 @@ fn local_flags(flags: &Flags) -> Flags {
 
 /// Links `linked` to `lead`. `owed`: the lead handed it a task with the link. `started_for_lead`:
 /// `agents create --lead` just made it for the lead (a lean Codex worker, agents/codex_lean.rs).
+/// `report_marker`: `--report-marker` (or "" for `--all-reports`); `None` leaves the link's as it is.
 fn link_to(
     linked: &Value,
     lead: &Value,
     owed: bool,
     started_for_lead: bool,
+    report_marker: Option<&str>,
     flags: &Flags,
 ) -> CliResult<Value> {
-    call_gxserver_rpc(
+    let mut params = json!({
+        "op": "link",
+        "projectId": linked["projectId"], "sessionId": linked["sessionId"],
+        "leadProjectId": lead["projectId"], "leadSessionId": lead["sessionId"],
+        "owed": owed,
+        "startedForLead": started_for_lead,
+    });
+    if let Some(marker) = report_marker {
+        params["reportMarker"] = json!(marker);
+    }
+    let result = call_gxserver_rpc(
         crate::agents::lead_links::LEAD_LINKS_ENDPOINT,
-        &json!({
-            "op": "link",
-            "projectId": linked["projectId"], "sessionId": linked["sessionId"],
-            "leadProjectId": lead["projectId"], "leadSessionId": lead["sessionId"],
-            "owed": owed,
-            "startedForLead": started_for_lead,
-        }),
+        &params,
         &local_flags(flags),
-    )
+    )?;
+    // A gxserver older than report markers ignores the param and forwards every turn.
+    if report_marker.is_some_and(|marker| !marker.is_empty())
+        && result.get("reportMarker").is_none()
+    {
+        return Err(CliError::Other("Linked, but this Ghostex is too old for --report-marker, so every finished turn is forwarded. Update Ghostex, then link again.".into()));
+    }
+    Ok(result)
 }
 
 /// `agents create --lead`, before anything is created: the lead `--lead` names, once gxserver
@@ -111,9 +124,10 @@ pub(super) fn link_new_session(
     linked: &Value,
     lead: &Value,
     owed: bool,
+    report_marker: Option<&str>,
     flags: &Flags,
 ) -> CliResult<Value> {
-    link_to(linked, lead, owed, true, flags)
+    link_to(linked, lead, owed, true, report_marker, flags)
 }
 
 pub(super) fn link(args: &Arguments) -> CliResult<Value> {
@@ -124,14 +138,26 @@ pub(super) fn link(args: &Arguments) -> CliResult<Value> {
         .transpose()?;
     let linked = resolve(&args.positional[0], &args.flags)?;
     let lead = resolve(args.lead.as_deref().unwrap_or("self"), &args.flags)?;
-    let result = link_to(&linked, &lead, false, false, &args.flags)?;
+    let result = link_to(
+        &linked,
+        &lead,
+        false,
+        false,
+        args.report_marker.as_deref(),
+        &args.flags,
+    )?;
+    let note = match result["reportMarker"].as_str() {
+        Some(marker) => format!("Its final message reaches the lead after each turn the lead starts with a message (ghostex agents send), only when that message starts with {marker}; questions, 8 quiet minutes and a close still reach the lead."),
+        None => "Its final message reaches the lead after each turn the lead starts with a message (ghostex agents send).".to_string(),
+    };
     let mut answer = json!({
         "ok": true,
         "status": "linked",
         "session": identity::summary(&linked),
         "lead": result["leadGlobalRef"],
         "leadTitle": result["leadTitle"],
-        "note": "Its final message reaches the lead after each turn the lead starts with a message (ghostex agents send).",
+        "reportMarker": result["reportMarker"],
+        "note": note,
     });
     if let Some(role) = standing_role.as_deref() {
         match super::role::set_session_role(&linked, role, &local_flags(&args.flags)) {
@@ -246,7 +272,7 @@ pub(super) fn print_links(result: &Value, all: bool) {
         );
         return;
     }
-    println!("REFERENCE\tTITLE\tLEADS (TOP FIRST)\tREPORT OWED");
+    println!("REFERENCE\tTITLE\tLEADS (TOP FIRST)\tREPORT OWED\tREPORT MARKER");
     let mut printed: Vec<(String, usize)> = Vec::new();
     for row in rows {
         let chain = row["leadChain"].as_array().cloned().unwrap_or_default();
@@ -259,7 +285,7 @@ pub(super) fn print_links(result: &Value, all: bool) {
                     .map(|(_, above)| above)
                     .unwrap_or_default();
                 println!(
-                    "{lead_ref}\t{} (lead)\t{}\t-",
+                    "{lead_ref}\t{} (lead)\t{}\t-\t-",
                     one_line(text(&row, "leadTitle")),
                     chain_text(above).unwrap_or_else(|| "-".to_string()),
                 );
@@ -270,7 +296,7 @@ pub(super) fn print_links(result: &Value, all: bool) {
         let indent = lead_indent + 1;
         printed.push((text(&row, "globalRef").to_string(), indent));
         println!(
-            "{}\t{}{}{}\t{}\t{}",
+            "{}\t{}{}{}\t{}\t{}\t{}",
             text(&row, "globalRef"),
             "  ".repeat(indent),
             one_line(text(&row, "title")),
@@ -285,6 +311,7 @@ pub(super) fn print_links(result: &Value, all: bool) {
             } else {
                 "no"
             },
+            row["reportMarker"].as_str().unwrap_or("-"),
         );
     }
 }

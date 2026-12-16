@@ -1037,6 +1037,10 @@ impl NativeChatView {
 /// nor a dialog, so it got the generic Dismiss too, which hid its terminal guidance while OMP still
 /// waited for the answer.
 fn notice_offers_dismiss(notice: &Value, snapshot: &Value) -> bool {
+    // A card whose own Not now closes it (gxserver's `ownsDismiss`) gets no second close button.
+    if notice["ownsDismiss"] == true && !snapshot["noticeError"].is_string() {
+        return false;
+    }
     if ghostex_gx_chat_core::questions::model::is_omp_tool_approval(
         &text(notice, "kind"),
         &text(notice, "title"),

@@ -11,8 +11,9 @@ use crate::domain::DomainStateError;
 /// The `/model` line a new ZCode or OpenCode orchestrator's chosen model goes in ahead of its first
 /// message: `/model <model>` for ZCode, `/model <provider/model> [<variant>]` for OpenCode (its send
 /// path sets both for that session only through OpenCode's server,
-/// `session_chat_opencode::Client::send`). `coordinator start-thread` queues an OpenCode thread's
-/// the same way ahead of its brief (GitHub #747, ghostex_cli/coordinator/threads.rs).
+/// `session_chat_opencode::Client::send`). `coordinator start-thread` queues an OpenCode or ZCode
+/// thread's the same way ahead of its brief (GitHub #747 and #1698,
+/// ghostex_cli/coordinator/threads.rs).
 pub fn coordinator_model_line(family: &str, params: &Map<String, Value>) -> Option<String> {
     let text = |key: &str| {
         params

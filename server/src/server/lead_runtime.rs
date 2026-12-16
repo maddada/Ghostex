@@ -19,9 +19,10 @@
 use super::*;
 
 use crate::agents::lead_links::{
-    lead_turn, lead_turn_continued, list_lead_links, mark_lead_continuation, read_lead_link,
+    earlier_lead_turn_replies, lead_message_after_report, lead_turn, lead_turn_continued,
+    list_lead_links, mark_lead_continuation, mark_lead_message_owed, read_lead_link,
     remove_lead_link, set_link_observed_working, settle_finished, settle_quiet, settle_waiting,
-    LeadLink, TurnRow, LEAD_TURN_SLACK_MS,
+    starts_with_marker, LeadLink, TurnRow, LEAD_TURN_SLACK_MS,
 };
 use crate::coordinators::{
     agent_message, classify_thread_session, report_body, SessionKey, ThreadProgress, ThreadReport,
@@ -183,13 +184,31 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                 .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
+            // A tool call or result is the agent's own work inside a turn: a message folded into a
+            // running turn follows one, while a turn that ended has words last
+            // (`earlier_lead_turn_replies`).
+            let work = message.blocks.iter().any(|block| {
+                matches!(
+                    block,
+                    SessionChatBlock::ToolCall { .. } | SessionChatBlock::ToolResult { .. }
+                )
+            });
             match message.role {
+                SessionChatRole::User if work && text.is_empty() => Some(TurnRow {
+                    user: false,
+                    text: String::new(),
+                    at: message.timestamp,
+                    hand_back: false,
+                    wake_up: false,
+                    work: true,
+                }),
                 SessionChatRole::User if is_hand_back(&text) => Some(TurnRow {
                     user: false,
                     text: String::new(),
                     at: message.timestamp,
                     hand_back: true,
                     wake_up: false,
+                    work: false,
                 }),
                 // Another row nobody typed: it starts a turn that is not the lead's
                 // (`lead_turn_continued`). A reminder row starts nothing.
@@ -200,6 +219,7 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                         at: message.timestamp,
                         hand_back: false,
                         wake_up: true,
+                        work: false,
                     })
                 }
                 SessionChatRole::User if !text.is_empty() => Some(TurnRow {
@@ -208,13 +228,15 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                     at: message.timestamp,
                     hand_back: false,
                     wake_up: false,
+                    work: false,
                 }),
-                SessionChatRole::Assistant if !text.is_empty() => Some(TurnRow {
+                SessionChatRole::Assistant if !text.is_empty() || work => Some(TurnRow {
                     user: false,
                     text,
                     at: message.timestamp,
                     hand_back: false,
                     wake_up: false,
+                    work,
                 }),
                 _ => None,
             }
@@ -245,8 +267,18 @@ struct WatchMemory {
     /// (its lead closed, a failed send retried) and a worker's report started a later turn of the
     /// sub-lead's own, the main lead got that later turn's last words instead. The reply found when
     /// the turn first looked finished (after `FINISH_STABILITY_MS`, also while the lead is closed)
-    /// is kept until it is delivered.
-    finished_replies: HashMap<SessionKey, (i64, String, Option<i64>)>,
+    /// is kept until it is delivered, with the earlier turns that ride along with it
+    /// (`earlier_lead_turn_replies`).
+    finished_replies: HashMap<SessionKey, (i64, FinishedReply)>,
+}
+
+/// A finished lead turn's report as first read: its reply, the reply's time, and the final
+/// messages of earlier lead turns that ended unreported.
+#[derive(Clone)]
+struct FinishedReply {
+    message: String,
+    reply_at: Option<i64>,
+    earlier: Vec<String>,
 }
 
 enum LeadReport {
@@ -254,6 +286,8 @@ enum LeadReport {
         message: String,
         /// When the transcript says the reply was written (ms), when it says.
         reply_at: Option<i64>,
+        /// Final messages of earlier lead turns that ended without a report of their own.
+        earlier: Vec<String>,
     },
     Waiting {
         key: String,
@@ -439,13 +473,23 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                     &lead_key.0,
                     &lead_key.1,
                 );
-            } else if let Some(reported_owed) = session
+            } else if let Some(owed_again) = session
                 .as_ref()
                 .filter(|session| running_or_sleeping(session))
                 .and_then(|session| continued_after_report(state, &db, &mut memory, &link, session))
             {
-                // Owed again from the same lead message: the next ticks report it as usual.
-                let _ = mark_lead_continuation(&db, &key, &reported_owed);
+                match owed_again {
+                    // Owed again from the same lead message: the next ticks report it as usual.
+                    OwedAgain::Continued(reported_owed) => {
+                        let _ = mark_lead_continuation(&db, &key, &reported_owed);
+                    }
+                    OwedAgain::LeadSent {
+                        reported_owed,
+                        owed_since,
+                    } => {
+                        let _ = mark_lead_message_owed(&db, &key, &reported_owed, &owed_since);
+                    }
+                }
             }
             continue;
         };
@@ -550,23 +594,80 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                     let kept = memory
                         .finished_replies
                         .get(&key)
-                        .filter(|(owed, _, _)| *owed == owed_ms)
-                        .map(|(_, reply, reply_at)| (reply.clone(), *reply_at));
+                        .filter(|(owed, _)| *owed == owed_ms)
+                        .map(|(_, reply)| reply.clone());
                     let reply = kept.or_else(|| {
                         let moved = super::coordinator_remote_runtime::activity_marker_ms(&session)
                             .is_none_or(|at| at + ACTIVITY_SLACK_MS >= owed_ms);
                         let turn = moved.then(|| lead_turn_now(&mut memory)).flatten()?;
-                        let reply = turn.reply?;
+                        let message = turn.reply?;
+                        // Lead turns that ended before this one without a report of their own
+                        // (GitHub #1693): only replies newer than the last one reported.
+                        let since = link
+                            .reported_reply_at
+                            .or_else(|| link.reported_at.as_deref().and_then(iso_ms));
+                        let rows = lead_turn_rows(
+                            memory.transcripts.entry(key.clone()).or_default(),
+                            &session,
+                            owed_ms,
+                        );
+                        let earlier = earlier_lead_turn_replies(
+                            &rows,
+                            &lead_ref,
+                            &own_linked_refs,
+                            owed_ms,
+                            since,
+                        )
+                        .into_iter()
+                        .filter(|text| text.trim() != message.trim())
+                        .collect();
+                        let reply = FinishedReply {
+                            message,
+                            reply_at: turn.reply_at,
+                            earlier,
+                        };
                         memory
                             .finished_replies
-                            .insert(key.clone(), (owed_ms, reply.clone(), turn.reply_at));
-                        Some((reply, turn.reply_at))
+                            .insert(key.clone(), (owed_ms, reply.clone()));
+                        Some(reply)
                     });
-                    reply.map(|(message, reply_at)| LeadReport::Finished { message, reply_at })
+                    reply.map(|reply| LeadReport::Finished {
+                        message: reply.message,
+                        reply_at: reply.reply_at,
+                        earlier: reply.earlier,
+                    })
                 }
             }
             _ => None,
         };
+        // A link with a report marker forwards only finished turns whose final message starts
+        // with it (earlier unreported turns included, unmarked ones dropped); with none left the
+        // report settles here as if sent, waking nobody (CDXC:LeadLinks 2026-12-16 in
+        // agents/lead_links/mod.rs). Questions, quiet stretches and closes still go.
+        let mut report = report;
+        if let (
+            Some(LeadReport::Finished {
+                message,
+                reply_at,
+                earlier,
+            }),
+            Some(marker),
+        ) = (&mut report, link.report_marker.as_deref())
+        {
+            earlier.retain(|turn| starts_with_marker(turn, marker));
+            if !starts_with_marker(message, marker) {
+                // The newest marked earlier turn stands in for an unmarked final message.
+                if let Some(newest) = earlier.pop() {
+                    *message = newest;
+                }
+            }
+            if !starts_with_marker(message, marker) {
+                let _ = settle_finished(&db, &key, Some(*reply_at));
+                memory.idle_since.remove(&key);
+                memory.finished_replies.remove(&key);
+                continue;
+            }
+        }
         if let Some(report) = report.filter(|_| lead_open) {
             let sender = sender_of(
                 state,
@@ -604,16 +705,30 @@ fn own_linked_refs(state: &AppState, db: &rusqlite::Connection, key: &SessionKey
         .collect()
 }
 
-/// BLOCKING (a transcript tail read, only when the session moved since the report). The
-/// reported turn's `owedSince` when the agent's own background work started a later turn of that
-/// same task after it was reported (`lead_turn_continued`).
+/// Why a link whose turn was reported is owed again.
+enum OwedAgain {
+    /// The agent's own background work started a later turn of the reported task: owed from the
+    /// reported turn's `owedSince` (`lead_turn_continued`).
+    Continued(String),
+    /// The lead sent again after the reported reply (`lead_message_after_report`): owed from that
+    /// message.
+    LeadSent {
+        reported_owed: String,
+        owed_since: String,
+    },
+}
+
+/// BLOCKING (a transcript tail read, only when the session moved since the report). Whether a
+/// turn after the reported one is owed: one the agent's own background work started on the same
+/// task (`lead_turn_continued`), or one the lead's next message started before the report settled
+/// (`lead_message_after_report`).
 fn continued_after_report(
     state: &AppState,
     db: &rusqlite::Connection,
     memory: &mut WatchMemory,
     link: &LeadLink,
     session: &Value,
-) -> Option<String> {
+) -> Option<OwedAgain> {
     let reported_owed = link.reported_owed_since.as_deref()?;
     let reported_owed_ms = iso_ms(reported_owed)?;
     // The reported reply's own time: a fast job can hand back before the report went out.
@@ -638,6 +753,14 @@ fn continued_after_report(
         session,
         reported_owed_ms,
     );
+    if let Some(sent_ms) = lead_message_after_report(&rows, &lead_ref, reported_ms) {
+        let owed_since = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(sent_ms)?
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        return Some(OwedAgain::LeadSent {
+            reported_owed: reported_owed.to_string(),
+            owed_since,
+        });
+    }
     lead_turn_continued(
         &rows,
         &lead_ref,
@@ -645,7 +768,7 @@ fn continued_after_report(
         reported_owed_ms,
         reported_ms,
     )
-    .then(|| reported_owed.to_string())
+    .then(|| OwedAgain::Continued(reported_owed.to_string()))
 }
 
 fn sender_of(
@@ -671,11 +794,16 @@ fn sender_of(
 
 fn report_text(report: &LeadReport, linked_ref: &str) -> String {
     match report {
-        LeadReport::Finished { message, .. } => report_body(
-            &ThreadReport::Finished {
-                message: Some(message.as_str()),
-            },
-            linked_ref,
+        LeadReport::Finished {
+            message, earlier, ..
+        } => crate::coordinators::append_earlier_turns(
+            report_body(
+                &ThreadReport::Finished {
+                    message: Some(message.as_str()),
+                },
+                linked_ref,
+            ),
+            earlier,
         ),
         LeadReport::Waiting { summary, .. } => {
             report_body(&ThreadReport::Waiting { prompt: summary }, linked_ref)

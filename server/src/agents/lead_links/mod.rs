@@ -14,7 +14,7 @@
 //! lead thing in the guide", and "agents shouldn't have unneeded info/context about this". So there
 //! is no approval step and no Link menu item; the app offers only Unlink and Stop leading, and agents
 //! learn about leads only from `ghostex agents guide leads`, which opens with "Only when the user
-//! asks for it". A session may only make itself a lead; the user's own terminal or the app may link
+//! says 'use ghostex leads command'" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs). A session may only make itself a lead; the user's own terminal or the app may link
 //! any two. Neither side may be a coordinator or a coordinator's thread (those have threads).
 //!
 //! CDXC:LeadLinks 2026-11-21 DECISION:
@@ -26,6 +26,9 @@
 //! sub-lead's workers'; unlinking a sub-lead keeps its own links; the sidebar and the phone nest
 //! both levels. Still taught only in `ghostex agents guide leads` and `agents link --help`, and
 //! still no Link menu item.
+//!
+//! CDXC:LeadLinks 2026-12-16 DECISION:
+//! User (Q1720, after the leads vs Coordinator v2 comparison for GitHub #1697): "Keep and grow". Lead links stay a supported second way beside coordinators, not frozen or retired: what lead users ask for can be added. Agents still use them only when the user says "use ghostex leads command" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs).
 //! SEE-ALSO: server/src/server/lead_runtime.rs (the watcher), server/src/storage/migrations/0084_lead_links.sql,
 //! server/src/ghostex_cli/agents/guide_leads.md, packages/gx-core/src/sidebar_view/rows.rs (nesting).
 
@@ -367,6 +370,9 @@ pub(crate) struct TurnRow {
     /// Another row nobody typed that starts a turn of its own (a scheduled wake-up, a slash
     /// command, a Ghostex note): `user` is false and `text` empty.
     pub wake_up: bool,
+    /// The row holds a tool call or result: the agent's own work inside a turn (`text` keeps any
+    /// words the agent wrote beside the call).
+    pub work: bool,
 }
 
 /// A lead's message reaches its transcript a moment after the send that marked the link owed.
@@ -513,6 +519,99 @@ pub(crate) fn lead_turn_continued(
     false
 }
 
+/// The final messages of the lead's turns that ended before its newest one, oldest first: the
+/// lead's message started the turn (or one of the session's own linked sessions reported into it),
+/// the agent's last row in it was words, not a tool call, and the next message started a new turn.
+/// Only replies written after `since_ms` (the last reported reply) count.
+///
+/// CDXC:LeadLinks 2026-12-16 FIX:
+/// GitHub #1693 (the lead side of #1525, which was fixed for coordinators only): a link keeps one
+/// `owedSince`, the oldest lead message not reported yet, and its report quoted the turn of the
+/// lead's newest message only. When the lead's next message reached the worker in the seconds
+/// between a turn's end and its report, the worker was working again before the report went out,
+/// and that earlier turn's final message never reached the lead (6 of 6 on 13.5.0 with the next
+/// message 3.5 to 5.2 s after the turn ended). The report of the newest turn now carries every
+/// earlier lead turn that ended unreported, the way a coordinator's report does
+/// (`coordinators::append_earlier_turns`). A message folded into a running turn follows a tool
+/// row, so it never makes a progress line look like a finished turn (GitHub #1529).
+pub(crate) fn earlier_lead_turn_replies(
+    rows: &[TurnRow],
+    lead_ref: &str,
+    own_linked_refs: &[String],
+    owed_ms: i64,
+    since_ms: Option<i64>,
+) -> Vec<String> {
+    let from_lead = |row: &TurnRow| {
+        row.user && crate::coordinators::find_own_agent_message_block(&row.text, lead_ref).is_some()
+    };
+    let from_own_linked = |row: &TurnRow| {
+        row.user
+            && own_linked_refs.iter().any(|linked| {
+                crate::coordinators::find_own_agent_message_block(&row.text, linked).is_some()
+            })
+    };
+    let Some(start) = rows.iter().position(|row| {
+        from_lead(row)
+            && row
+                .at
+                .is_none_or(|at| at + LEAD_MESSAGE_SLACK_MS >= owed_ms)
+    }) else {
+        return Vec::new();
+    };
+    let mut replies: Vec<String> = Vec::new();
+    let mut lead_owns_turn = true;
+    // The turn's last row that says anything about it: words, or the agent's own work.
+    let mut last: Option<&TurnRow> = None;
+    for row in &rows[start + 1..] {
+        let starts_turn = row.user || row.wake_up;
+        if !starts_turn {
+            if row.work || row.hand_back || !row.text.trim().is_empty() {
+                last = Some(row);
+            }
+            continue;
+        }
+        let ended_with_words = last.filter(|row| !row.work && !row.hand_back);
+        if let Some(reply) = ended_with_words.filter(|_| lead_owns_turn) {
+            let new = match (since_ms, reply.at) {
+                (Some(since), Some(at)) => at > since,
+                _ => true,
+            };
+            let text = reply.text.trim();
+            if new && !text.is_empty() && !replies.iter().any(|known| known == text) {
+                replies.push(text.to_string());
+            }
+        }
+        // A report from one of its own linked sessions continues whichever turn it lands in.
+        if !from_own_linked(row) {
+            lead_owns_turn = from_lead(row);
+        }
+        last = None;
+    }
+    replies
+}
+
+/// The time (ms) of the lead's first message after the reply its last report quoted
+/// (`reported_ms`): that message started a turn the report did not cover.
+///
+/// CDXC:LeadLinks 2026-12-16 FIX:
+/// GitHub #1693: when a report went out after the lead's next message had reached the worker (the
+/// report quoting the earlier turn, as it should), settling it cleared `owedSince` (which still
+/// held the earlier message's time), so the newer turn was never reported. A lead message newer
+/// than the reported reply makes the link owed again from that message.
+pub(crate) fn lead_message_after_report(
+    rows: &[TurnRow],
+    lead_ref: &str,
+    reported_ms: i64,
+) -> Option<i64> {
+    rows.iter()
+        .filter(|row| {
+            row.user
+                && crate::coordinators::find_own_agent_message_block(&row.text, lead_ref).is_some()
+        })
+        .filter_map(|row| row.at)
+        .find(|at| *at > reported_ms)
+}
+
 /// How far a lead's message may come before `owedSince` (the send is marked after it is typed).
 pub(crate) const LEAD_TURN_SLACK_MS: i64 = LEAD_MESSAGE_SLACK_MS;
 
@@ -537,6 +636,27 @@ pub(crate) fn honours_owed(session: &Value, now_ms: i64, has_reply: bool) -> boo
 }
 
 /// What an endpoint answered, plus the sessions whose sidebar rows changed.
+/// A `reportMarker` param: one word of up to 40 letters, digits, `-` or `_`, or "" to forward every
+/// finished turn again.
+///
+/// CDXC:LeadLinks 2026-12-16 DECISION:
+/// GitHub #1697, item 3 (40 to 50% of forwarded turns were not results: "waiting for the build", "got it", a sub-lead's reply to the user): the reporter asked for a link that forwards a finished turn only when its last message starts with a marker the lead sets, keeping the three trouble signals (waiting for an answer, no output for 8 minutes, closed) as they are, with today's behaviour the default. The maintainer agreed to add it, taught only to agents whose user says "use ghostex leads command" (guide_leads.md), because most people use coordinators. A turn whose final message lacks the marker settles silently, as if reported, so a later turn its own background work starts is still checked as that task's continuation.
+fn report_marker_param(value: &Value) -> Result<String, DomainStateError> {
+    let marker = value.as_str().map(str::trim).ok_or_else(|| {
+        DomainStateError::bad_request("reportMarker must be a word, or \"\" for every turn.")
+    })?;
+    if marker.chars().count() > 40
+        || !marker
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(DomainStateError::bad_request(
+            "The report marker must be one word of up to 40 letters, digits, - or _.",
+        ));
+    }
+    Ok(marker.to_string())
+}
+
 pub struct LeadLinksOutput {
     pub result: Value,
     pub changed_sessions: Vec<SessionKey>,
@@ -593,7 +713,14 @@ pub fn handle_lead_links_endpoint(
                                 .is_some(),
                         )
                     });
+            let report_marker = match params.get("reportMarker") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(report_marker_param(value)?),
+            };
             let previous = link_checked(db, caller_session.is_some(), &linked, &lead, owed)?;
+            if let Some(marker) = &report_marker {
+                set_report_marker(db, &linked, Some(marker))?;
+            }
             // `agents create --lead` made this session for the lead: it is a lean Codex worker
             // from its first start when that setting is on (agents/codex_lean.rs). Set here, once
             // the link holds, so a refused link leaves no marker behind (Opus review of #701,
@@ -623,6 +750,8 @@ pub fn handle_lead_links_endpoint(
                     "leadGlobalRef": global_ref(&lead),
                     "leadTitle": session_title(repository, &lead),
                     "owed": owed,
+                    "reportMarker": read_lead_link(db, &linked.0, &linked.1)?
+                        .and_then(|link| link.report_marker),
                 }),
                 changed_sessions: changed,
             })
@@ -728,6 +857,7 @@ pub fn handle_lead_links_endpoint(
                         "depth": chain.len(),
                         "isLead": is_lead(db, &link.project_id, &link.session_id),
                         "reportOwed": link.owed_since.is_some(),
+                        "reportMarker": link.report_marker,
                         "linkedAt": link.created_at,
                     }))
                 })

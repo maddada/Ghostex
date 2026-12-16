@@ -128,7 +128,6 @@ function setup(root){
     button.disabled=skipAll.disabled=true;
     info.remove();
     root.querySelectorAll(".gx-send-button,.gx-skip-all").forEach(function(b){b.removeAttribute("data-gx-tip");});
-    document.querySelectorAll(".gx-rowbar .gx-send-button").forEach(function(b){b.disabled=true;});
   }
   function showDelivery(){
     var failure=ghostex.deliveryFailure&&ghostex.deliveryFailure("owner");
@@ -147,40 +146,13 @@ function setup(root){
       },function(error){button.disabled=false;status.textContent=error.message;});
     };
   }
-  /* CDXC:SessionChat 2026-12-15 DECISION: User, shown the always-on pill at the window's bottom right next to the count inside the send bar, picked "B. Move it into the send bar" (Q1642), superseding the 2026-11-11 ("show number of questions answered so far in bottom right corner always") and 2026-11-15 ("Always show") decisions. The count ("3 of 10 answered", or "3 suggested" before the reader changes anything) sits at the left of the send bar; a question counts as answered when it has a pick or typed text (`gx-has-answer`), and the count turns green once the reader has answered all. The old pill stays in the page only as the invisible anchor the list bar (`gx-rowbar`) is placed by, and the room at the page's end is kept only while a list bar can show. */
-  var ownerTally=null,ownerRowbar=null;
+  /* CDXC:SessionChat 2026-12-15 DECISION: User, shown the always-on pill at the window's bottom right next to the count inside the send bar, picked "B. Move it into the send bar" (Q1642), superseding the 2026-11-11 ("show number of questions answered so far in bottom right corner always") and 2026-11-15 ("Always show") decisions. The count ("3 of 10 answered", or "3 suggested" before the reader changes anything) sits at the left of the send bar; a question counts as answered when it has a pick or typed text (`gx-has-answer`), and the count turns green once the reader has answered all. */
+  /* CDXC:SessionChat 2026-12-16 DECISION: User, of a page that showed the send bar and, below it, the list bar (`gx-rowbar`: the list's "3 of 5 picked", the count and Send) at once: "i dont know why we have 2 bars in live page.. should be just 1 floating near the bottom one. i like the content of the bar above not the one below so let's keep that." The send bar itself floats near the bottom of the window while the page scrolls (sticky, kit.rs `.gx-send`) and rests at the page's end, so it is the only bar; the list bar and the invisible pill it was placed by are gone. Supersedes the "bar at the bottom of the screen" of the 2026-11-20 DECISION on `bindRows`; what a list has picked still shows in its question's card. */
   if(questions.length&&!seen){
-    var tally=el("div","gx-tally");tally.setAttribute("role","status");tally.setAttribute("aria-live","polite");
-    /* While a list's rows are on screen, a bar takes the pill's place: that list's picks, the page's count and Send (the SessionChat 2026-11-20 DECISION on `bindRows`). `ghostex visual check` treats it as it does the pill. */
-    var rowbar=null,barNow=null,barAll=null;
-    if(lists.length){rowbar=el("div","gx-rowbar");rowbar.setAttribute("role","region");rowbar.setAttribute("aria-label","Picks");barNow=el("span","gx-rowbar-now");barAll=el("span","gx-rowbar-all");
-      var barSend=el("button","gx-send-button");barSend.type="button";barSend.append(el("span",null,root.getAttribute("submit")||"Send answers"));barSend.addEventListener("click",pressSend);rowbar.append(barNow,barAll,barSend);}
-    var barSync=function(){if(!rowbar)return;var vh=innerHeight,best=null,most=0;
-      if(!button.disabled)lists.forEach(function(L){var r=L.range();if(!isFinite(r.top))return;var vis=Math.min(r.bottom,vh*0.85)-Math.max(r.top,vh*0.15);if(vis>most){most=vis;best=L;}});
-      if(!best&&tipFor===barSend)hideTip();
-      rowbar.classList.toggle("gx-on",!!best);tally.classList.toggle("gx-tally-off",!!best);
-      if(best){var n=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;barNow.innerHTML=(best.q.tag?'<span class="gx-rowbar-tag">'+esc(best.q.tag)+"</span>":"")+best.now();barAll.textContent=countText(n);}};
-    var barQueued=false,barLater=function(){if(barQueued)return;barQueued=true;requestAnimationFrame(function(){barQueued=false;barSync();});};
     /* CDXC:SessionChat 2026-12-15 DECISION: from the approved "Live pages: the final result" page (Q1610): until the reader changes anything, the answers on the page are only the agent's suggestions, so the count reads "3 suggested" (or "2 of 3 suggested") instead of "3 of 3 answered", and turns green only once the reader has answered. */
     var countText=function(n){var N=questions.length;if(userTouched||n===0)return n+" of "+N+" answered";return n===N?n+" suggested":n+" of "+N+" suggested";};
-    var tallied=function(){var n=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length,text=countText(n);if(tally.textContent!==text){tally.textContent=text;place();}sendCount.textContent=text;sendCount.classList.toggle("gx-all",userTouched&&n===questions.length);barLater();};
-    /* The pill must sit fully on the screen the reader sees. A fixed box is placed against the layout viewport, which a phone's web view (overview mode, a wider layout than the screen, a pinch zoom) can make wider than the screen, so the stylesheet's offsets are only a first guess: this measures where the pill landed against the visual viewport and moves it by the difference, with the same margin from the right and bottom edges as the stylesheet gives. */
-    var place=function(){
-      var vv=window.visualViewport,de=document.documentElement;
-      tally.style.right=tally.style.bottom="";
-      var cs=getComputedStyle(tally),gr=parseFloat(cs.right)||16,gb=parseFloat(cs.bottom)||16,r=tally.getBoundingClientRect();
-      var dx=(vv?vv.offsetLeft+vv.width:de.clientWidth)-gr-r.right,dy=(vv?vv.offsetTop+vv.height:innerHeight)-gb-r.bottom;
-      if(Math.abs(dx)>0.5)tally.style.right=(gr-dx)+"px";
-      if(Math.abs(dy)>0.5)tally.style.bottom=(gb-dy)+"px";
-      /* The room at the page's end is the pill's own height plus its margin and a gap, measured, so a larger text size (Android's font size setting) or a wider gutter still leaves the last content clear of it. */
-      if(rowbar)rowbar.style.bottom=tally.style.bottom;
-      room.style.height=rowbar?Math.ceil(gb+Math.max(tally.getBoundingClientRect().height,rowbar.offsetHeight)+ROOM_GAP)+"px":"0px";
-    };
-    var room=el("div","gx-tally-room"),ROOM_GAP=12;
-    document.body.append(room,tally);if(rowbar){document.body.append(rowbar);addEventListener("scroll",barLater,{passive:true});addEventListener("resize",barLater);}ownerTally=tally;ownerRowbar=rowbar;tallied();place();
-    window.addEventListener("resize",place);
-    window.addEventListener("load",place);
-    if(window.visualViewport){visualViewport.addEventListener("resize",place);visualViewport.addEventListener("scroll",place);}
+    var tallied=function(){var n=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;sendCount.textContent=countText(n);sendCount.classList.toggle("gx-all",userTouched&&n===questions.length);};
+    tallied();
     new MutationObserver(tallied).observe(root,{subtree:true,attributes:true,attributeFilter:["class"]});
   }
   /* The boxes the reader types in, drawn over the kit's textareas (richBox). */
@@ -275,8 +247,6 @@ function setup(root){
       }
       hideSkipConfirm();
       setPreviewHidden(bar,true);
-      setPreviewHidden(ownerTally,true);
-      setPreviewHidden(ownerRowbar,true);
       setPreviewHidden(document.getElementById("gx-answered"),true);
       if(!outsideBanner){
         outsideBanner=el("div","gx-outside-banner");
@@ -314,8 +284,6 @@ function setup(root){
       if(outsideBanner&&outsideBanner.isConnected)outsideBanner.remove();
       if(notesTitleEl)notesTitleEl.textContent=notesOrigTitle;
       setPreviewHidden(bar,false);
-      setPreviewHidden(ownerTally,false);
-      setPreviewHidden(ownerRowbar,false);
       setPreviewHidden(document.getElementById("gx-answered"),false);
       if(snap.ownerAnswered){
         questions.forEach(function(q){q.unlock();});

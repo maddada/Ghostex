@@ -535,12 +535,12 @@ fn open(flags: OpenFlags) -> Result<Connection, &'static str> {
     )
     .map_err(|_| "open")?;
     connection.busy_timeout(BUSY_TIMEOUT).map_err(|_| "busy")?;
-    // PRAGMA synchronous is per-connection in SQLite (defaults to FULL); match WAL + NORMAL used
-    // by client-storage-native and state.db so commits write to the OS WAL without blocking on
-    // per-transaction fsync while still surviving app crashes.
+    // PRAGMA synchronous and journal_size_limit are per-connection in SQLite (defaults: FULL and
+    // unlimited); match client-storage-native and state.db so commits write to the OS WAL without
+    // per-transaction fsync and auto-checkpoints truncate the WAL back to 512 KiB (Q1709).
     if flags.contains(OpenFlags::SQLITE_OPEN_READ_WRITE) {
         connection
-            .execute_batch("PRAGMA synchronous=NORMAL;")
+            .execute_batch("PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=524288;")
             .map_err(|_| "sync")?;
     }
     Ok(connection)

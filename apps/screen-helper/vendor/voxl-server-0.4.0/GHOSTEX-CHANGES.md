@@ -19,4 +19,6 @@ stream (level 5.2), which many phones decode slowly or refuse. The same option n
 - `src/help.rs`: the option in the Windows help.
 - `src/linux/` + `build.rs` + `src/convert.rs` + `src/{lib,hub,server,video}.rs`: Linux Wayland host support (`wayland_wlroots` for Hyprland/Sway/wlroots via `zwlr_screencopy_manager_v1`, `zwlr_virtual_pointer_manager_v1`, `zwp_virtual_keyboard_manager_v1`, `zwlr_data_control_manager_v1`; `wayland_portal` for GNOME/KDE via `RemoteDesktop` + `ScreenCast` + PipeWire + persisted `restore_token`; runtime fallback to X11), pure-Rust BT.601 fallback when `libyuv` is not installed, Linux `--max-capture-pixels` downscaling, multi-monitor display switching, and HTTP `/displays` + `POST /input` endpoints for gated agent access.
 
+- `build.rs`: clears `OPUS_NO_PKG_CONFIG` before probing Opus. The Ghostex repository's `.cargo/config.toml` sets it for another crate (audiopus_sys), and cargo passes it to this build script too, where it made the pkg-config lookup of Opus abort.
+
 `.cargo-ok` was removed (a registry marker); nothing else differs from the crate.

@@ -518,6 +518,7 @@ How to use this file:
 ### Playbook
 
 - **Use Coordinator v2** `coordinatorUseV2` (boolean, default false): New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.
+- **Continue worker threads after Ghostex closes** `coordinatorContinueWorkersAfterRestart` (boolean, default false): Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.
 - **Customize coordinator** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
 - **Every effort level in coordinator pickers** `orchestratorAllEfforts` (boolean, default false): Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.
@@ -603,9 +604,9 @@ How to use this file:
 
 ### Agent roles
 
-- **Default Prompt Agent** `defaultPromptAgent` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection.
+- **Default Prompt Agent** `defaultPromptAgent` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection.
 - **Remember the agent you pick** `newSessionAgentScope` (one of project | space | everywhere; default project) [power user flag]: Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last. Option labels: project = Per project, space = Per Space, everywhere = Everywhere.
-- **Default Prompt Agent** `defaultPromptAgentId` (text, default claude) [power user flag]: Agent id used when Ghostex sends a prompt on your behalf (for example PR review). Use an id from the configured agents.
+- **Default Prompt Agent** `defaultPromptAgentId` (text, default claude) [power user flag]: Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. Use an id from the configured agents.
 ### Agents
 
 - **Turn agents on or off** `agentSwitches` (Settings UI row without a settings key; use `ghostex settings open`): Turn on the agents you use; they appear in a new chat's agent list, a project header's chat menu, and on your phone. Drag to set their order. Agents you turned off but used before stay dimmed in the list; agents you never used wait under More agents. Expand an agent that is on to edit its command, permission mode and default view; a turned-off agent's row keeps only its CLI install and update, Duplicate and, for a custom agent, Delete.

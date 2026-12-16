@@ -807,18 +807,19 @@ pub(super) fn written_limits(all: &str, text: &str, project: Option<&str>, limit
     if contains_any(all, &["gh pr merge", "git merge --ff"]) {
         limits.add(Limit::Merge);
     }
-    if contains_any(
-        all,
-        &[
-            "gh release",
-            "npm publish",
-            "cargo publish",
-            "bun publish",
-            "pnpm publish",
-            "gh workflow run",
-            "eas update",
-        ],
-    ) {
+    if releases_as_written(all)
+        || contains_any(
+            all,
+            &[
+                "npm publish",
+                "cargo publish",
+                "bun publish",
+                "pnpm publish",
+                "gh workflow run",
+                "eas update",
+            ],
+        )
+    {
         limits.add(Limit::FinishRelease);
     }
     if all.contains("git push") {
@@ -877,6 +878,23 @@ pub(super) fn written_limits(all: &str, text: &str, project: Option<&str>, limit
     {
         limits.add(Limit::DeleteOutside);
     }
+}
+
+/// Whether the text as written holds a `gh release` that is not plainly `gh release list` or
+/// `gh release view` (the next word exactly that, then a space, a separator or the end), the
+/// text test of the release limit (github.rs reads the same by words).
+fn releases_as_written(all: &str) -> bool {
+    all.match_indices("gh release").any(|(at, found)| {
+        let rest = &all[at + found.len()..];
+        let looks = ["list", "view"].iter().any(|command| {
+            rest.strip_prefix(' ')
+                .and_then(|rest| rest.strip_prefix(command))
+                .is_some_and(|after| {
+                    after.is_empty() || after.starts_with([' ', '\t', '\n', ';', '|', '&', ')'])
+                })
+        });
+        !looks
+    })
 }
 
 /// Programs that delete what they are given.

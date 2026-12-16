@@ -16,8 +16,9 @@ use std::collections::BTreeMap;
 use crate::menus::picker::agents::picker_agent;
 use crate::menus::picker::model_picker::ModelPickerProvider;
 
-/// The tab order, and the only providers a model menu can show.
-pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 15] = [
+/// The tab order, and the only providers a model menu can show. ZCode is last so the other
+/// providers keep their `inputs::shown_providers` bits, and only Thread models draws its tab.
+pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 16] = [
     ModelPickerProvider::Claude,
     ModelPickerProvider::Codex,
     ModelPickerProvider::Grok,
@@ -33,6 +34,7 @@ pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 15] = [
     ModelPickerProvider::Acp,
     ModelPickerProvider::Muse,
     ModelPickerProvider::CommandCode,
+    ModelPickerProvider::Zcode,
 ];
 pub const MODEL_MENU_FAVORITES_TAB: &str = "favorites";
 /// `AUTO_MODEL_VALUE`: the row the agent picks for you, pinned first on its own tab.

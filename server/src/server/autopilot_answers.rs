@@ -320,11 +320,22 @@ fn reads_only(tool: &str, text: &str) -> bool {
         || contains_any(
             &command,
             &[
-                ">", ";", "&", "`", "$(", "<(", "\n", " -exec", " -ok", " -delete", " -fprint",
-                " -fls", "--output", "--pre",
+                "`", "$(", "<(", "\n", " -exec", " -ok", " -delete", " -fprint", " -fls",
+                "--output", "--pre",
             ],
         )
     {
+        return false;
+    }
+    // CDXC:Autopilot 2026-12-16 WHY: The redirect and chain marks were looked for anywhere in the text, so a read-only thread could not search for `a|b` or `x > y` with rg, nor send a read's errors to its output (`rg … 2>&1 | head`), and every such read was declined (GitHub #1701). They are now looked for outside quotes, with only the harmless redirects allowed; the reader below still reads every part the way a shell does.
+    let Some(bare) = outside_quotes(&command) else {
+        return false;
+    };
+    let mut marks = bare.clone();
+    for harmless in ["2>&1", "1>&2", "2>/dev/null", ">/dev/null", ">&2"] {
+        marks = marks.replace(harmless, " ");
+    }
+    if contains_any(&marks, &[">", "<", ";", "&"]) {
         return false;
     }
     let reads = [
@@ -341,20 +352,116 @@ fn reads_only(tool: &str, text: &str) -> bool {
         "file",
         "tree",
         "which",
+        // Numbers the lines it prints; it has no option that writes a file.
+        "nl",
+        // Only `sed -n 'N,Mp' file`, the way Codex reads a file (`sed_prints_lines`).
+        "sed -n",
         "git status",
         "git diff",
         "git log",
         "git show",
         "git blame",
+        // GitHub listings and views (GitHub #1701): gh's own groups, so no alias stands in them.
+        "gh release list",
+        "gh release view",
+        "gh pr list",
+        "gh pr view",
+        "gh pr diff",
+        "gh pr checks",
+        "gh issue list",
+        "gh issue view",
+        "gh run list",
+        "gh run view",
     ];
-    let reads_as_written = command.split('|').all(|part| {
+    // Split at the pipes outside quotes: `bare` has the same characters as the command where it
+    // is not quoted.
+    let chars: Vec<char> = command.chars().collect();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (at, mark) in bare.chars().enumerate() {
+        if mark == '|' {
+            parts.push(chars[start..at].iter().collect::<String>());
+            start = at + 1;
+        }
+    }
+    parts.push(chars[start..].iter().collect::<String>());
+    let reads_as_written = parts.iter().all(|part| {
         let part = part.trim();
-        reads
+        let listed = reads
             .iter()
-            .any(|read| part == *read || part.starts_with(&format!("{read} ")))
+            .any(|read| part == *read || part.starts_with(&format!("{read} ")));
+        listed && (!part.starts_with("sed ") || sed_prints_lines(part))
     });
     // CDXC:Autopilot 2026-11-30 WHY: The tests above are on the text, so a quoted or tab-separated `find . "-delete"` or `find . '-exec' rm {} +` passed as a read and a read-only thread's Autopilot approved it. The Safe steps reader reads the command into words the way a shell does (autopilot_safe_command.rs), so every part must also be one of the reads to it: it knows a `find` action, `rg --pre` and git's `--output` however they are quoted or shortened, and refuses what it cannot follow.
     reads_as_written && super::autopilot_safe_command::every_part_safe(&command, &reads)
+}
+
+/// The command with what is quoted turned into `q`, one for each quoted character, so its
+/// characters stand where the command's do; a backslash and the character after it become `e e`
+/// the same way. `None` when a quote is left open.
+fn outside_quotes(command: &str) -> Option<String> {
+    let chars: Vec<char> = command.chars().collect();
+    let mut bare = String::with_capacity(command.len());
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => {
+                bare.push('e');
+                if i + 1 < chars.len() {
+                    bare.push('e');
+                }
+                i += 2;
+                continue;
+            }
+            quote @ ('\'' | '"') => {
+                bare.push('q');
+                let mut j = i + 1;
+                loop {
+                    let c = *chars.get(j)?;
+                    if c == '\\' && quote == '"' && j + 1 < chars.len() {
+                        bare.push_str("qq");
+                        j += 2;
+                        continue;
+                    }
+                    bare.push('q');
+                    if c == quote {
+                        break;
+                    }
+                    j += 1;
+                }
+                i = j + 1;
+                continue;
+            }
+            other => bare.push(other),
+        }
+        i += 1;
+    }
+    Some(bare)
+}
+
+/// `sed -n 'N,Mp' file…`: one script that only prints lines by number (`12p`, `1,200p`, `40,$p`),
+/// then the files it reads (none: what is piped into it), nothing else. Any other script may write a file (`w`) or run a command (`e`).
+fn sed_prints_lines(part: &str) -> bool {
+    let words: Vec<String> = part
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c| c == '\'' || c == '"').to_string())
+        .collect();
+    let [sed, n, script, files @ ..] = words.as_slice() else {
+        return false;
+    };
+    let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    let lines = script
+        .strip_suffix('p')
+        .is_some_and(|range| match range.split_once(',') {
+            Some((from, to)) => number(from) && (number(to) || to == "$"),
+            None => number(range),
+        });
+    sed == "sed"
+        && n == "-n"
+        && lines
+        && files
+            .iter()
+            .all(|file| !file.is_empty() && !file.starts_with('-'))
 }
 
 enum Verdict {

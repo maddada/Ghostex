@@ -74,6 +74,9 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .text_center()
+                    .text_size(px(
+                        crate::app::native_sidebar::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale,
+                    ))
                     .child(block.title.clone().unwrap_or_default()),
             )
             .when_some(subtitle, |column, subtitle| {

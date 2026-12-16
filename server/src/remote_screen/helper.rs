@@ -75,16 +75,32 @@ fn running() -> std::sync::MutexGuard<'static, Option<RunningHelper>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The helper gxserver starts: `GHOSTEX_SCREEN_HELPER`, else `ghostex-screen` beside gxserver.
+/// The helper gxserver starts: `GHOSTEX_SCREEN_HELPER`, else on macOS the package's
+/// `GhostexScreen.app`, else `ghostex-screen` in the package's `bin` folder.
+///
+/// CDXC:RemoteScreen 2026-12-16 WHY: on macOS gxserver runs as `GhostexServer.app/Contents/MacOS/gxserver`,
+/// so a lookup beside its own executable searched inside that bundle and never found the helper
+/// (#1702). The helper ships as `GhostexScreen.app` in the gxserver package, a bundle of its own so
+/// macOS keeps its Screen Recording and Accessibility grants across updates
+/// (package-macos-gxserver-bundles.sh), and is found from the package's `bin` folder the way the
+/// tray helper is (server/src/tray/supervisor.rs).
 pub(crate) fn helper_binary() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(HELPER_PATH_VARIABLE) {
         let path = PathBuf::from(path);
         return path.is_file().then_some(path);
     }
-    let beside = std::env::current_exe()
-        .ok()?
-        .parent()?
-        .join(format!("{HELPER_STEM}{}", std::env::consts::EXE_SUFFIX));
+    let exe = std::env::current_exe().ok()?;
+    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let bin_dir = crate::ghostex_cli::launchers::package_bin_dir(&exe)?;
+    if cfg!(target_os = "macos") {
+        let bundled = bin_dir
+            .parent()?
+            .join(format!("GhostexScreen.app/Contents/MacOS/{HELPER_STEM}"));
+        if bundled.is_file() {
+            return Some(bundled);
+        }
+    }
+    let beside = bin_dir.join(format!("{HELPER_STEM}{}", std::env::consts::EXE_SUFFIX));
     beside.is_file().then_some(beside)
 }
 

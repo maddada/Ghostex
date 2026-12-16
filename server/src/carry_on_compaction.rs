@@ -216,6 +216,12 @@ fn cache_life_ms(repository: &DomainRepository<'_>, session: &Value) -> Option<i
     }
 }
 
+/// BLOCKING (a transcript tail read). Whether the session's prompt cache lasts an hour: its last
+/// cache write went to the 1-hour cache, or nothing says otherwise (as `cache_life_ms` counts it).
+pub(crate) fn has_one_hour_cache(repository: &DomainRepository<'_>, session: &Value) -> bool {
+    cache_life_ms(repository, session) == Some(ONE_HOUR_MS)
+}
+
 /// The cache life of a Claude transcript's last cache write: 1 hour when it wrote to the 1-hour
 /// cache, 5 minutes when it wrote to the 5-minute one.
 fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {

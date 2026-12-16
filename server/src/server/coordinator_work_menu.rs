@@ -40,6 +40,12 @@ struct LineupAgent {
     provider: Option<ModelPickerProvider>,
 }
 
+/// CDXC:Coordinators 2026-12-16 DECISION:
+/// GitHub #1698, user: "we'll add ZCode to that picker" (Thread models offered only Claude Code and OpenCode for a ZCode user). A ZCode agent gets a tab here from its family, though no chat maps to ZCode's tab (`ModelPickerProvider::Zcode`), and its thread starts on the picked model through a `/model` line ahead of its brief, like an OpenCode thread (agents/launch_plan.rs).
+fn thread_only_provider(family: &str) -> Option<ModelPickerProvider> {
+    (family == "zcode").then_some(ModelPickerProvider::Zcode)
+}
+
 /// The picker's tabs: the providers of the agents that can start threads, in the picker's order.
 fn providers(agents: &[LineupAgent]) -> Vec<ModelPickerProvider> {
     MODEL_MENU_PROVIDERS
@@ -86,7 +92,8 @@ fn read_state(
         .map(|agent| LineupAgent {
             provider: model_picker_provider(Some(agent.icon.as_str()))
                 .or_else(|| model_picker_provider(Some(agent.family.as_str())))
-                .or_else(|| model_picker_provider(Some(agent.id.as_str()))),
+                .or_else(|| model_picker_provider(Some(agent.id.as_str())))
+                .or_else(|| thread_only_provider(&agent.family)),
             id: agent.id,
         })
         .collect();

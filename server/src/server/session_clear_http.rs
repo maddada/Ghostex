@@ -44,6 +44,55 @@ use crate::security::Principal;
 use super::AppState;
 
 pub(crate) const CLEAR_SESSION_ENDPOINT: &str = "/api/clearSessionConversation";
+/// `ghostex compact-command`: the same route and checks, with the agent's own `/compact`.
+pub(crate) const COMPACT_SESSION_ENDPOINT: &str = "/api/compactSessionConversation";
+
+/// Which of the agent's own conversation commands the route types.
+///
+/// CDXC:Cli 2026-12-16 DECISION:
+/// GitHub #1697, item 2 (maintainer: "Sure will add this command"): an agent had no way to compact another session (`/compact` sent with `agents send` or `send-text` arrives as ordinary text, by the 11.11.1 rule above). `ghostex compact-command <session>` types the agent's own `/compact` through this same route, with every check and refusal `clear-command` has, for the same callers, and the same activity log entry. It keeps the conversation, so nothing waits for a new conversation id; the CLI waits for the compaction's turn to end instead. Its turn ends quietly, like every `/compact` (CDXC:Notifications 2026-12-05 in agents/command_turns.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConversationCommand {
+    Clear,
+    Compact,
+}
+
+impl ConversationCommand {
+    pub(crate) fn of_endpoint(path: &str) -> Self {
+        if path == COMPACT_SESSION_ENDPOINT {
+            Self::Compact
+        } else {
+            Self::Clear
+        }
+    }
+
+    /// The verb's past tense, for "The conversation was not cleared."
+    fn done(self) -> &'static str {
+        match self {
+            Self::Clear => "cleared",
+            Self::Compact => "compacted",
+        }
+    }
+
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Compact => "compact",
+        }
+    }
+
+    fn cli(self) -> &'static str {
+        match self {
+            Self::Clear => "clear-command",
+            Self::Compact => "compact-command",
+        }
+    }
+
+    /// "The conversation was not cleared." and its like.
+    fn not_done(self) -> String {
+        format!("The conversation was not {}.", self.done())
+    }
+}
 
 /// The refusal for a screen that can't take the command yet (no input box drawn, a screen that
 /// can't be read): the only one `ghostex clear-command` asks again on after waking a session, so a
@@ -68,8 +117,12 @@ fn text<'a>(params: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// The agent's own command that starts a new conversation in the same process.
-fn clear_command_for(agent: &str) -> Option<&'static str> {
+/// The agent's own command for `kind`: the one that starts a new conversation in the same process,
+/// or the one that compacts it (`/compact` in Claude Code and Codex alike).
+fn command_for(kind: ConversationCommand, agent: &str) -> Option<&'static str> {
+    if kind == ConversationCommand::Compact {
+        return matches!(agent, "claude" | "codex").then_some("/compact");
+    }
     match agent {
         "claude" => Some("/clear"),
         // Not `/new`: Codex 6 answers `/new` in a Git folder with a "Where should the new
@@ -81,17 +134,23 @@ fn clear_command_for(agent: &str) -> Option<&'static str> {
 }
 
 /// Why `caller` may not clear session `session_id` of `project_id`, or `None` when it may.
-fn caller_refusal(caller: &Principal, project_id: &str, session_id: &str) -> Option<&'static str> {
+fn caller_refusal(
+    kind: ConversationCommand,
+    caller: &Principal,
+    project_id: &str,
+    session_id: &str,
+) -> Option<String> {
+    let verb = kind.verb();
     match caller {
         Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent => None,
         Principal::Session {
             project_id: own_project,
             session_id: own_session,
             ..
-        } => (own_project == project_id && own_session == session_id).then_some(
-            "A session can't clear its own conversation: it is in the middle of a turn whenever it runs a command. Ask the user, or another session, to clear it once this turn ends.",
-        ),
-        _ => Some("Only you and the agents on this computer can clear a session's conversation."),
+        } => (own_project == project_id && own_session == session_id).then(|| format!(
+            "A session can't {verb} its own conversation: it is in the middle of a turn whenever it runs a command. Ask the user, or another session, to {verb} it once this turn ends."
+        )),
+        _ => Some(format!("Only you and the agents on this computer can {verb} a session's conversation.")),
     }
 }
 
@@ -107,7 +166,7 @@ fn busy_refusal(
     let now = crate::presentation::now_iso();
     if crate::session_chat_queue::session_has_pending_session_chat_queue(db, project_id, session_id)
     {
-        return Some("It has queued messages; they would go into the new conversation. Send or remove them first.".into());
+        return Some("It has queued messages, which would go in right after the command. Send or remove them first.".into());
     }
     if crate::presentation::turn_end_waits_on_user(session, &now) {
         return Some("It is waiting on the user (a permission prompt, a question, a Needs you to-do or a card). Answer or dismiss it first.".into());
@@ -164,6 +223,7 @@ fn is_delivery_verdict(notice: &crate::session_chat_notice::SessionChatTerminalN
 /// for a session woken a moment ago, so the typed command was lost while Codex resumed (seen
 /// 2026-11-20).
 fn screen_refusal(
+    kind: ConversationCommand,
     state: &AppState,
     repository: &DomainRepository<'_>,
     agent: &str,
@@ -173,7 +233,7 @@ fn screen_refusal(
     let not_ready = |message: String| {
         Some(refused(
             INPUT_BOX_NOT_READY,
-            format!("The conversation was not cleared. {message}"),
+            format!("{} {message}", kind.not_done()),
         ))
     };
     let capture =
@@ -210,7 +270,10 @@ fn screen_refusal(
         Some(input) if !input.is_empty() => {
             return Some(refused(
                 "agentBusy",
-                "The conversation was not cleared. Its input box holds unsent text. Send or remove it first.",
+                format!(
+                    "{} Its input box holds unsent text. Send or remove it first.",
+                    kind.not_done()
+                ),
             ))
         }
         Some(_) => {}
@@ -226,21 +289,25 @@ enum Prepared {
         job: crate::zmx::ZmxQueuedSessionMessage,
         result: Value,
     },
-    Native(Value),
+    /// The result, and the session as read, for the compaction turn's quiet mark.
+    Native(Value, Value),
 }
 
 fn prepare_clear(
+    kind: ConversationCommand,
     state: &AppState,
     caller: &Principal,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> Result<Prepared, DomainStateError> {
-    let project_id = text(params, "projectId")
-        .ok_or_else(|| DomainStateError::bad_request("clear-command needs a projectId."))?;
-    let session_id = text(params, "sessionId")
-        .ok_or_else(|| DomainStateError::bad_request("clear-command needs a sessionId."))?;
-    if let Some(message) = caller_refusal(caller, project_id, session_id) {
+    let project_id = text(params, "projectId").ok_or_else(|| {
+        DomainStateError::bad_request(format!("{} needs a projectId.", kind.cli()))
+    })?;
+    let session_id = text(params, "sessionId").ok_or_else(|| {
+        DomainStateError::bad_request(format!("{} needs a sessionId.", kind.cli()))
+    })?;
+    if let Some(message) = caller_refusal(kind, caller, project_id, session_id) {
         return Err(refused("forbidden", message));
     }
     let session = repository
@@ -252,15 +319,21 @@ fn prepare_clear(
     if !matches!(lifecycle.as_str(), "running" | "sleeping") {
         return Err(refused(
             "conflict",
-            "The session is closed, so there is no conversation to clear.",
+            format!(
+                "The session is closed, so there is no conversation to {}.",
+                kind.verb()
+            ),
         ));
     }
     let agent =
         crate::session_chat_follower::session_chat_agent_for_session(&session).unwrap_or_default();
-    let Some(command) = clear_command_for(&agent) else {
+    let Some(command) = command_for(kind, &agent) else {
         return Err(refused(
             "unsupportedAgent",
-            "clear-command works for Claude Code and Codex sessions only.",
+            format!(
+                "{} works for Claude Code and Codex sessions only.",
+                kind.cli()
+            ),
         ));
     };
     let lifecycle_params = crate::zmx::LifecycleParams {
@@ -274,14 +347,14 @@ fn prepare_clear(
     {
         return Err(refused(
             "agentBusy",
-            format!("The conversation was not cleared. {reason}"),
+            format!("{} {reason}", kind.not_done()),
         ));
     }
     // A Native session's terminal shows Ghostex's host, never the agent's input box: its host is
     // asked instead, once the command goes (`clear_native`).
     let native = crate::acp::session_is_acp(&session);
     if let Some(refusal) = (!daemon_missing && !native)
-        .then(|| screen_refusal(state, repository, &agent, project_id, session_id))
+        .then(|| screen_refusal(kind, state, repository, &agent, project_id, session_id))
         .flatten()
     {
         return Err(refusal);
@@ -298,7 +371,7 @@ fn prepare_clear(
             if let WakeOutcome::Blocked(reason) | WakeOutcome::Failed(reason) =
                 wake_session(&owned, &pid, &sid).await
             {
-                eprintln!("[gxserver] clear-command: could not wake {pid}:{sid}: {reason}");
+                eprintln!("[gxserver] conversation command: could not wake {pid}:{sid}: {reason}");
             }
         });
         return Ok(Prepared::Waking(json!({
@@ -315,23 +388,31 @@ fn prepare_clear(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    // What the session's context held before a compaction, for the CLI to print.
+    let context_tokens = (kind == ConversationCommand::Compact)
+        .then(|| crate::carry_on_compaction::context_tokens_in(&state.paths, repository, &session))
+        .flatten();
     if native {
-        return Ok(Prepared::Native(json!({
-            "ok": true,
-            "projectId": project_id,
-            "sessionId": session_id,
-            "agent": agent,
-            "command": command,
-            "delivery": "sent",
-            "previousAgentSessionId": (!previous.is_empty()).then_some(previous),
-        })));
+        return Ok(Prepared::Native(
+            json!({
+                "ok": true,
+                "projectId": project_id,
+                "sessionId": session_id,
+                "agent": agent,
+                "command": command,
+                "delivery": "sent",
+                "previousAgentSessionId": (!previous.is_empty()).then_some(previous),
+                "contextTokens": context_tokens,
+            }),
+            session,
+        ));
     }
     let mut send = Map::new();
     send.insert("projectId".to_string(), json!(project_id));
     send.insert("sessionId".to_string(), json!(session_id));
     send.insert(
         "diagnosticInputSource".to_string(),
-        json!("session-clear-command"),
+        json!(format!("session-{}", kind.cli())),
     );
     send.insert("submit".to_string(), Value::Bool(true));
     send.insert("text".to_string(), json!(command));
@@ -346,6 +427,7 @@ fn prepare_clear(
             "command": command,
             "delivery": "sent",
             "previousAgentSessionId": (!previous.is_empty()).then_some(previous),
+            "contextTokens": context_tokens,
         }),
     })
 }
@@ -360,13 +442,13 @@ fn zmx_error(error: crate::zmx::ZmxEndpointError) -> DomainStateError {
 }
 
 /// The refusal for a typing job the send guard stopped, or that failed.
-fn send_error(error: crate::session_chat_send::SessionChatSendError) -> DomainStateError {
+fn send_error(
+    kind: ConversationCommand,
+    error: crate::session_chat_send::SessionChatSendError,
+) -> DomainStateError {
     use crate::session_chat_send::SessionChatSendFailure as Failure;
     if error.writes_pending() {
-        return refused(
-            "agentBusy",
-            format!("The conversation was not cleared. {WRITES_PENDING}"),
-        );
+        return refused("agentBusy", format!("{} {WRITES_PENDING}", kind.not_done()));
     }
     // The guard's own words ("Your message goes out once that is answered") are for chat sends,
     // which wait; this job never runs again, so they are not passed on.
@@ -383,7 +465,8 @@ fn send_error(error: crate::session_chat_send::SessionChatSendError) -> DomainSt
             "agentBusy"
         },
         format!(
-            "The conversation was not cleared: {reason} just before the command was typed, so nothing was typed. Nothing will be typed later."
+            "The conversation was not {}: {reason} just before the command was typed, so nothing was typed. Nothing will be typed later.",
+            kind.done()
         ),
     )
 }
@@ -392,6 +475,7 @@ fn send_error(error: crate::session_chat_send::SessionChatSendError) -> DomainSt
 /// token file, or your own device), so a clear an agent or the token file did is on record (Fable
 /// review of 6d5889f7f, finding 5).
 fn record_clear(
+    kind: ConversationCommand,
     state: &AppState,
     caller: &Principal,
     project_id: &str,
@@ -403,18 +487,27 @@ fn record_clear(
         project_id,
         session_id,
     );
-    crate::audit::record(
-        crate::audit::Action::new(
+    let (action, summary) = match kind {
+        ConversationCommand::Clear => (
             "chat.clearConversation",
             format!("Cleared {target}'s conversation with its {command} (ghostex clear-command)"),
-        )
-        .target(target.clone()),
+        ),
+        ConversationCommand::Compact => (
+            "chat.compactConversation",
+            format!(
+                "Compacted {target}'s conversation with its {command} (ghostex compact-command)"
+            ),
+        ),
+    };
+    crate::audit::record(
+        crate::audit::Action::new(action, summary).target(target.clone()),
         crate::audit::Actor::current(),
         crate::audit::Outcome::Done,
         None,
     );
     eprintln!(
-        "[gxserver] clear-command: {target} {command} by {}",
+        "[gxserver] {}: {target} {command} by {}",
+        kind.cli(),
         caller.kind()
     );
 }
@@ -428,9 +521,11 @@ fn record_clear(
 /// Claude Code's stream-json answers with a new conversation and Codex's host turns into a new
 /// thread (acp/driver_codex_clear.rs). The other checks are the ones above, for both modes.
 async fn clear_native(
+    kind: ConversationCommand,
     state: &AppState,
     caller: &Principal,
     result: Value,
+    session: Value,
 ) -> Result<Value, DomainStateError> {
     let (project_id, session_id, command) = (
         result["projectId"].as_str().unwrap_or_default(),
@@ -440,7 +535,7 @@ async fn clear_native(
     let not_ready = |message: &str| {
         refused(
             INPUT_BOX_NOT_READY,
-            format!("The conversation was not cleared. {message}"),
+            format!("{} {message}", kind.not_done()),
         )
     };
     if crate::acp::channel::live(project_id, session_id, "send").is_none() {
@@ -458,7 +553,10 @@ async fn clear_native(
     if snapshot["working"] != json!(false) {
         return Err(refused(
             "agentBusy",
-            "The conversation was not cleared. It is working. Try again once its turn ends.",
+            format!(
+                "{} It is working. Try again once its turn ends.",
+                kind.not_done()
+            ),
         ));
     }
     if snapshot["pendingPermissionCount"].as_u64().unwrap_or(0) > 0
@@ -466,8 +564,25 @@ async fn clear_native(
     {
         return Err(refused(
             "agentBusy",
-            "The conversation was not cleared. It is waiting on the user. Answer it first.",
+            format!(
+                "{} It is waiting on the user. Answer it first.",
+                kind.not_done()
+            ),
         ));
+    }
+    // A compaction's turn ends quietly, as a `/compact` sent from the chat does
+    // (CDXC:Notifications 2026-12-05 in agents/command_turns.rs).
+    let marked = kind == ConversationCommand::Compact;
+    if marked {
+        crate::agents::idle_compaction::write_turn_mark(
+            &state.paths,
+            project_id,
+            session_id,
+            Some(&crate::agents::idle_compaction::turn_mark(
+                &session,
+                &crate::domain::now_iso(),
+            )),
+        );
     }
     let sent = crate::acp::channel::request(
         project_id,
@@ -478,12 +593,21 @@ async fn clear_native(
     )
     .await;
     use crate::pi_chat_channel::ChannelError;
+    if marked && !matches!(sent, Ok(_) | Err(ChannelError::NoAnswer)) {
+        crate::agents::idle_compaction::write_turn_mark(&state.paths, project_id, session_id, None);
+    }
     match sent {
-        Ok(answer) => adopt_cleared_thread(state, &result, &answer),
+        Ok(answer) if kind == ConversationCommand::Clear => {
+            adopt_cleared_thread(state, &result, &answer)
+        }
+        Ok(_) => {}
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_BUSY" => {
             return Err(refused(
                 "agentBusy",
-                "The conversation was not cleared. It is working. Try again once its turn ends.",
+                format!(
+                    "{} It is working. Try again once its turn ends.",
+                    kind.not_done()
+                ),
             ))
         }
         Err(ChannelError::Unavailable(_)) => {
@@ -492,20 +616,23 @@ async fn clear_native(
         Err(ChannelError::NoAnswer) => {
             return Err(refused(
                 "dependencyUnavailable",
-                "The clear was sent but not confirmed. Check the session before trying again.",
+                format!(
+                    "The {} was sent but not confirmed. Check the session before trying again.",
+                    kind.verb()
+                ),
             ))
         }
         Err(ChannelError::Failed(message) | ChannelError::Unsupported(message)) => {
             return Err(refused(
                 "dependencyUnavailable",
-                format!("The conversation was not cleared: {message}"),
+                format!("The conversation was not {}: {message}", kind.done()),
             ))
         }
     }
     crate::session_chat_app_command::record_session_chat_app_command(
         project_id, session_id, command,
     );
-    record_clear(state, caller, project_id, session_id, command);
+    record_clear(kind, state, caller, project_id, session_id, command);
     Ok(result)
 }
 
@@ -570,6 +697,7 @@ pub(crate) async fn handle_clear_session_http(
     request_id: String,
     body: &Value,
 ) -> super::RoutedResponse {
+    let kind = ConversationCommand::of_endpoint(&endpoint_path);
     let prepared = super::http_dispatch::blocking_section(|| {
         let params = crate::domain::read_domain_rpc_params(body)?;
         let db = crate::storage::open_gxserver_database(&state.paths).map_err(|error| {
@@ -579,7 +707,7 @@ pub(crate) async fn handle_clear_session_http(
             }
         })?;
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        prepare_clear(state, caller, &db, &repository, &params)
+        prepare_clear(kind, state, caller, &db, &repository, &params)
     })
     .await;
     let outcome = match prepared {
@@ -594,12 +722,14 @@ pub(crate) async fn handle_clear_session_http(
                 crate::session_chat_app_command::record_session_chat_app_command(
                     project_id, session_id, command,
                 );
-                record_clear(state, caller, project_id, session_id, command);
+                record_clear(kind, state, caller, project_id, session_id, command);
                 Ok(result)
             }
-            Err(error) => Err(send_error(error)),
+            Err(error) => Err(send_error(kind, error)),
         },
-        Ok(Prepared::Native(result)) => clear_native(state, caller, result).await,
+        Ok(Prepared::Native(result, session)) => {
+            clear_native(kind, state, caller, result, session).await
+        }
         Err(error) => Err(error),
     };
     match outcome {

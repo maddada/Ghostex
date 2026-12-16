@@ -221,6 +221,17 @@ impl GhostexGpuiApp {
             cef::BrowserPageMetadataEvent::ContextMenuRequested(menu) => {
                 self.show_browser_page_context_menu(tab_id, menu, window, cx);
             }
+            // The page's menu never has the keyboard (CDXC:ContextMenus 2026-12-15 in
+            // cef/shell/lifecycle.rs).
+            cef::BrowserPageMetadataEvent::EscapePressed => {
+                if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::ContextMenu) {
+                    self.close_gpui_titlebar_popup(
+                        Some(GpuiTitlebarPopupKind::ContextMenu),
+                        window,
+                        cx,
+                    );
+                }
+            }
             cef::BrowserPageMetadataEvent::TitleChanged(title) => {
                 /*
                 CDXC:Browser 2026-06-22-07:23:

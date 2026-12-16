@@ -280,10 +280,20 @@ impl NativeChatView {
         if page_id.is_empty() {
             return;
         }
+        let format_hint = params["format"].as_str();
         let image = params["png"]
             .as_str()
             .and_then(|png| base64::engine::general_purpose::STANDARD.decode(png).ok())
-            .map(|bytes| Arc::new(gpui::Image::from_bytes(ImageFormat::Png, bytes)));
+            .map(|bytes| {
+                let is_webp = format_hint == Some("webp")
+                    || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP");
+                let format = if is_webp {
+                    ImageFormat::Webp
+                } else {
+                    ImageFormat::Png
+                };
+                Arc::new(gpui::Image::from_bytes(format, bytes))
+            });
         let settled = params["settled"].as_bool().unwrap_or(true);
         let retry = params["retryInMs"].as_u64();
         let response_light = match params["theme"].as_str() {
