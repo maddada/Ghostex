@@ -17,6 +17,8 @@ mod cef;
 mod cef_component_window;
 #[cfg(any(target_os = "linux", test))]
 mod cef_library_version;
+#[cfg(target_os = "macos")]
+mod cli_argument_forward;
 mod component_store;
 mod crash_report;
 mod data_url_image;
@@ -246,6 +248,9 @@ fn cap_malloc_arenas() {
 fn cap_malloc_arenas() {}
 
 fn main() {
+    // `…/Contents/MacOS/ghostex <verb>` is this app on a Mac's case-blind disk: run the CLI.
+    #[cfg(target_os = "macos")]
+    cli_argument_forward::run_cli_instead_of_app();
     cap_malloc_arenas();
     support_logs::note_launch();
     #[cfg(unix)]
