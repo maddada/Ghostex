@@ -1006,7 +1006,7 @@ impl PermissionsTab {
                             .overflow_hidden()
                             .text_ellipsis_middle()
                             .whitespace_nowrap()
-                            .child(folder.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(folder.clone())),
                     )
                     .child(remove),
             );

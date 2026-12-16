@@ -140,7 +140,7 @@ impl VoicePanelWindow {
                     let _ = panel.update(cx, |this, cx| this.run(PanelAction::ShowFocus, cx));
                 }
             })
-            .child(shown_title);
+            .child(crate::app::screenshot_mode::masked_string(shown_title));
         Some(
             h_flex()
                 .flex_shrink_0()
@@ -179,7 +179,7 @@ impl VoicePanelWindow {
                                     .truncate()
                                     .text_size(px(11.0))
                                     .text_color(colors.muted)
-                                    .child(subtitle),
+                                    .child(crate::app::screenshot_mode::masked_string(subtitle)),
                             )
                         }),
                 )

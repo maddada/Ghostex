@@ -1044,7 +1044,7 @@ impl VoicePanelWindow {
                             .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(colors.ink.opacity(0.96))
-                            .child(label),
+                            .child(crate::app::screenshot_mode::masked_string(label)),
                     )
                     .children(
                         snapshot
@@ -1561,7 +1561,13 @@ impl VoicePanelWindow {
                 .text_size(px(11.5))
                 .text_color(colors.muted)
                 .child(titlebar_svg_icon(ICON_TOOL, 12.0, colors.muted))
-                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(crate::app::screenshot_mode::masked_string(label.clone())),
+                )
                 .when(*ok == Some(true), |this| {
                     this.child(titlebar_svg_icon(ICON_CHECK, 12.0, rgba(0x4ade80ff).into()))
                 })
@@ -1573,7 +1579,7 @@ impl VoicePanelWindow {
                 .text_size(px(11.5))
                 .italic()
                 .text_color(colors.muted)
-                .child(text.clone())
+                .child(crate::app::screenshot_mode::masked_string(text.clone()))
                 .into_any_element(),
             // Drawn by `confirm_row`, which needs the panel for its buttons.
             VoiceRow::Confirm(_) => div().into_any_element(),
@@ -1692,7 +1698,7 @@ impl VoicePanelWindow {
                                 .text_size(px(12.0))
                                 .line_height(px(17.0))
                                 .text_color(colors.text)
-                                .child(problem.message),
+                                .child(crate::app::screenshot_mode::masked_string(problem.message)),
                         ),
                 )
             })
@@ -1821,7 +1827,7 @@ impl VoicePanelWindow {
                                 .text_size(px(12.0))
                                 .line_height(px(16.5))
                                 .text_color(colors.text.opacity(0.85))
-                                .child(gist),
+                                .child(crate::app::screenshot_mode::masked_string(gist)),
                         )
                         .child(
                             h_flex()
@@ -1942,7 +1948,9 @@ impl VoicePanelWindow {
                                     .text_size(px(12.0))
                                     .line_height(px(16.5))
                                     .text_color(colors.text.opacity(0.85))
-                                    .child(memory.summary.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        memory.summary.clone(),
+                                    )),
                             )
                         })
                         .into_any_element(),

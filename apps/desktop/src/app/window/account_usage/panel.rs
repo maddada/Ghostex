@@ -575,7 +575,7 @@ impl AccountUsagePanel {
                     .min_w_0()
                     .flex_1()
                     .text_color(color.opacity(0.85))
-                    .child(notice.message),
+                    .child(crate::app::screenshot_mode::masked_string(notice.message)),
             )
             .when_some(notice.button, |this, button| {
                 let run = {

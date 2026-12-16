@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
                     this.native_kanban_toggle_form_label(&value, cx);
                 }))
                 .child(titlebar_svg_icon("titlebar/tag.svg", 12.0, p.faint))
-                .child(label)
+                .child(crate::app::screenshot_mode::masked_string(label))
                 .when(selected, |this| {
                     this.child(titlebar_svg_icon("titlebar/x.svg", 11.0, p.muted))
                 })
@@ -179,15 +179,18 @@ impl GhostexGpuiApp {
                                             .child(if comment.author.is_empty() {
                                                 "Comment".to_string()
                                             } else {
-                                                comment.author.clone()
+                                                crate::app::screenshot_mode::masked_string(
+                                                    comment.author.clone(),
+                                                )
                                             }),
                                     )
                                     .when_some(agent, |this, agent| {
                                         this.child(
-                                            div()
-                                                .text_size(px(12.0))
-                                                .text_color(p.muted)
-                                                .child(format!("({agent})")),
+                                            div().text_size(px(12.0)).text_color(p.muted).child(
+                                                crate::app::screenshot_mode::masked_string(
+                                                    format!("({agent})"),
+                                                ),
+                                            ),
                                         )
                                     }),
                             )
@@ -198,7 +201,9 @@ impl GhostexGpuiApp {
                             .text_size(px(12.0))
                             .line_height(px(18.0))
                             .text_color(p.primary)
-                            .child(if body.is_empty() { comment.text } else { body }),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                if body.is_empty() { comment.text } else { body },
+                            )),
                     )
             }))
     }
@@ -344,7 +349,12 @@ impl GhostexGpuiApp {
                         self.render_native_kanban_blockers(form, p, window, cx),
                     ))
                     .when_some(people, |this, people| {
-                        this.child(div().text_size(px(12.0)).text_color(p.muted).child(people))
+                        this.child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(p.muted)
+                                .child(crate::app::screenshot_mode::masked_string(people)),
+                        )
                     })
                     .when(editing, |this| {
                         this.child(field(

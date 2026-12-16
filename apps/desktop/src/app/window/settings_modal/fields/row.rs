@@ -820,7 +820,9 @@ pub(crate) fn settings_section_heading(
                             .line_height(px(20.8))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(title),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                title.to_string(),
+                            )),
                     )
                 })
                 .children(description.map(|description| {
@@ -997,7 +999,9 @@ pub(crate) fn static_note(
         return div()
             .text_size(px(14.0))
             .text_color(hsla(p.muted))
-            .child(tr_text(value))
+            .child(crate::app::screenshot_mode::masked_string(
+                tr_text(value).to_string(),
+            ))
             .into_any_element();
     }
     // A boxed note on the page (an error, a service it can't reach) is a one-row card: the
@@ -1012,7 +1016,9 @@ pub(crate) fn static_note(
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .text_color(hsla(p.muted))
-        .child(tr_text(value))
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(value).to_string(),
+        ))
         .into_any_element()
 }
 

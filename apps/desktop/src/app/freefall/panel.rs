@@ -311,7 +311,7 @@ impl FreefallPanel {
                     .text_size(px(12.0))
                     .text_color(colors.muted)
                     .truncate()
-                    .child(status),
+                    .child(crate::app::screenshot_mode::masked_string(status)),
             )
             .when_some(menu, |this, menu| {
                 let menu = std::rc::Rc::new(std::cell::RefCell::new(Some(menu)));
@@ -374,7 +374,10 @@ impl FreefallPanel {
             .text_size(px(12.5))
             .line_height(px(18.0))
             .text_color(color)
-            .child(text.into())
+            // A failure message can name a path or a host (CDXC:ScreenshotMode).
+            .child(crate::app::screenshot_mode::masked_string(
+                text.into().to_string(),
+            ))
             .into_any_element()
     }
 
@@ -519,7 +522,10 @@ impl FreefallPanel {
                             .font_family(crate::app::window::native_modal_kit::MODAL_MONO_FONT)
                             .text_size(px(11.0))
                             .text_color(colors.muted)
-                            .children(lines.iter().map(|line| div().child(line.clone())))
+                            .children(lines.iter().map(|line| {
+                                div()
+                                    .child(crate::app::screenshot_mode::masked_string(line.clone()))
+                            }))
                             .into_any_element(),
                     );
                 }
@@ -614,7 +620,9 @@ impl FreefallPanel {
                     .line_height(px(16.0))
                     .font_family(crate::app::window::native_modal_kit::MODAL_MONO_FONT)
                     .text_color(colors.muted)
-                    .child(confirm.summary.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        confirm.summary.clone(),
+                    )),
             )
             .child(
                 h_flex()

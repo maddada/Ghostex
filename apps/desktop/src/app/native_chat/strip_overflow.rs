@@ -131,9 +131,13 @@ impl NativeChatView {
             let id = text(pill, "id");
             // A switch pill and a pill with its own rows (the model warning) open their row menu.
             let switch = super::chat_pills::opens_row_menu(pill);
-            let name = Some(text(pill, "label"))
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| text(pill, "ariaLabel"));
+            // Masked as drawn: a Live page's row carries its raw title (minimized_pages.rs); the
+            // chat's own pills come masked already, and masking twice changes nothing.
+            let name = crate::app::screenshot_mode::masked_string(
+                Some(text(pill, "label"))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| text(pill, "ariaLabel")),
+            );
             let dots: Vec<(gpui::Hsla, String)> = pill["dots"]
                 .as_array()
                 .into_iter()

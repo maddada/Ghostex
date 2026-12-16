@@ -298,7 +298,7 @@ pub(crate) fn status_strip(
                 .bg(colors.ink.opacity(0.06))
                 .text_size(px(12.0))
                 .text_color(colors.text)
-                .child(text)
+                .child(crate::app::screenshot_mode::masked_string(text.to_string()))
                 .into_any_element(),
         ),
     };

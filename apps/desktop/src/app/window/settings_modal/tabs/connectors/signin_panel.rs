@@ -196,7 +196,9 @@ impl ConnectorsTab {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
-                    .child(pending.title.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        pending.title.clone(),
+                    )),
             );
         if let Some(code) = pending.code.as_ref() {
             panel = panel.child(
@@ -206,6 +208,8 @@ impl ConnectorsTab {
                     .line_height(px(34.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
+                    // The code stays readable: the user types it on the service's page, like the
+                    // GitHub sign-in code (CDXC:ScreenshotMode).
                     .child(code.clone()),
             );
         }

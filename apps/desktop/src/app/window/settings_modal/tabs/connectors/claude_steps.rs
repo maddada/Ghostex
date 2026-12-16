@@ -368,7 +368,11 @@ impl ConnectorsTab {
                     cx,
                 ));
             }
-            let title = format!("{} of {total} · {}", steps.index + 1, login.label);
+            let title = crate::app::screenshot_mode::masked_string(format!(
+                "{} of {total} · {}",
+                steps.index + 1,
+                login.label
+            ));
             let line = steps.line.clone().unwrap_or_else(|| {
                 format!(
                     "Connect {} on claude.ai for {}, then press Check.",
@@ -405,7 +409,7 @@ impl ConnectorsTab {
         );
         settings_section(
             p,
-            format!("Add {} to your Claude logins", steps.name),
+            crate::app::screenshot_mode::masked_string(format!("Add {} to your Claude logins", steps.name)),
             Some(
                 "Each Claude login keeps its own claude.ai connectors. Ghostex opens claude.ai in each login's own browser, one after another, and checks it landed."
                     .into(),

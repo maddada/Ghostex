@@ -132,7 +132,7 @@ impl GhostexGpuiApp {
                         .text_size(px(11.5))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(titlebar_inactive_text_color())
-                        .child(project),
+                        .child(crate::app::screenshot_mode::masked_string(project)),
                 )
             })
             .child(

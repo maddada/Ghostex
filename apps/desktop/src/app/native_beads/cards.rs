@@ -232,17 +232,12 @@ impl BeadsView {
                     .flex_1()
                     .min_w_0()
                     .gap(px(4.0))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(notice.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(p.muted)
-                            .child(notice.message.clone()),
-                    )
+                    .child(div().font_weight(FontWeight::MEDIUM).child(
+                        crate::app::screenshot_mode::masked_string(notice.title.clone()),
+                    ))
+                    .child(div().text_size(px(13.0)).text_color(p.muted).child(
+                        crate::app::screenshot_mode::masked_string(notice.message.clone()),
+                    ))
                     .when(show_details, |this| {
                         this.when_some(details.clone(), |this, details| {
                             this.child(
@@ -254,7 +249,7 @@ impl BeadsView {
                                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                                     .text_size(px(11.0))
                                     .text_color(p.muted)
-                                    .child(details),
+                                    .child(crate::app::screenshot_mode::masked_string(details)),
                             )
                         })
                     }),
@@ -455,7 +450,7 @@ impl BeadsView {
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .text_size(px(11.0))
                         .text_color(p.muted)
-                        .child(raw),
+                        .child(crate::app::screenshot_mode::masked_string(raw)),
                 )
             });
         Some(card(
@@ -521,13 +516,14 @@ fn card(
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(title.to_string()),
+                        .child(crate::app::screenshot_mode::masked_string(title)),
                 )
-                .children(
-                    lines
-                        .into_iter()
-                        .map(|line| div().text_size(px(13.0)).text_color(p.muted).child(line)),
-                )
+                .children(lines.into_iter().map(|line| {
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(p.muted)
+                        .child(crate::app::screenshot_mode::masked_string(line))
+                }))
                 .children(buttons),
         )
         .into_any_element()
