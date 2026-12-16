@@ -1072,7 +1072,8 @@ done: you saw it happen yourself (the port answers now), so it leaves the user's
 drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).
 --session: the session the to-do belongs to. Without it the calling session is used, read from
 the variables every Ghostex pane exports, or, when the agent hides them (a Codex whose
-shell_environment_policy is inherit = "core"), from the Ghostex pane the agent runs in."#
+shell_environment_policy is inherit = "core"), from the Ghostex session the agent runs in, Native
+chats included."#
         .to_string()
 }
 
