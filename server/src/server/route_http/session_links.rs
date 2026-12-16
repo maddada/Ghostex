@@ -215,9 +215,12 @@ pub(super) async fn route_session_links_http(
                         .unwrap_or(true);
                     let (project_id, session_id) = ids_of(params)?;
                     let mut stored = stored_session_links(&session);
-                    let changed = stored.set_watched(&key, watched);
+                    let newly_watched = watched && !stored.is_watched(&key);
+                    // A person's choice: switched off, Watch never turns it on by itself again
+                    // (server/src/server/session_links_auto_watch.rs).
+                    let changed = stored.set_watched_by_hand(&key, watched);
                     if changed {
-                        if watched {
+                        if newly_watched {
                             if let Some(snapshot) =
                                 super::super::session_links_watch::current_watch_snapshot(
                                     &project, &session, &link,

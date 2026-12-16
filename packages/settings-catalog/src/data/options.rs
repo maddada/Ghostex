@@ -905,6 +905,14 @@ pub const SESSION_LINK_OPEN_TARGET_OPTIONS: &[Opt] = &[
     opt("System Default Browser", "external"),
 ];
 
+/// Who watches a PR or merge request by itself (`autoWatchPullRequests`, issue #1736;
+/// server/src/server/session_links_auto_watch.rs).
+pub const AUTO_WATCH_PULL_REQUESTS_OPTIONS: &[Opt] = &[
+    opt("Off", "off"),
+    opt("The session that opened it or works on it", "session"),
+    opt("Its coordinator, for a coordinator's thread", "coordinator"),
+];
+
 /// How Windows blurs Desktop and windows behind the glass; Windows draws that blur and has no radius to set.
 pub const WINDOW_GLASS_WINDOWS_BLUR_OPTIONS: &[Opt] = &[
     opt("Acrylic", "acrylic"),

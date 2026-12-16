@@ -97,6 +97,11 @@ pub(crate) fn refresh_gitlab_merge_requests(links: &[SessionLinkRef], budget: us
             continue;
         };
         let info = read_gitlab_merge_request(host, project, number);
+        if info.is_some() {
+            super::clear_link_read_error(&url);
+        } else {
+            super::note_link_read_error(&url, gitlab_read_error(host));
+        }
         if let Ok(mut cache) = cache().lock() {
             cache.insert(
                 url,
@@ -109,6 +114,41 @@ pub(crate) fn refresh_gitlab_merge_requests(links: &[SessionLinkRef], budget: us
         reads += 1;
     }
     reads
+}
+
+/// Why a merge request read got no answer, in the words a watched link shows (issue #1736). Only
+/// asked after a failed read, which waits `FAILED_READ_RETRY` before the next.
+fn gitlab_read_error(host: &str) -> String {
+    if !crate::session_git_status::glab_cli_is_available() {
+        return "GitLab CLI (glab) isn't installed on this computer.".to_string();
+    }
+    match run_glab_keeping_errors(&["auth", "status", "--hostname", host]) {
+        Err(_) => format!("glab isn't signed in to {host}. Run glab auth login --hostname {host}."),
+        Ok(_) => format!("{host} didn't answer for this merge request."),
+    }
+}
+
+/// The username `glab` is signed in as on `host`, for Watch to see "you were asked to review"
+/// (issue #1736). Read once an hour per host; a failed read is tried again after ten minutes.
+pub(crate) fn gitlab_viewer_username(host: &str) -> Option<String> {
+    static VIEWERS: OnceLock<Mutex<HashMap<String, (Option<String>, Instant)>>> = OnceLock::new();
+    let viewers = VIEWERS.get_or_init(Default::default);
+    if let Some((name, at)) = viewers.lock().ok()?.get(host).cloned() {
+        let fresh = match &name {
+            Some(_) => at.elapsed() < Duration::from_secs(60 * 60),
+            None => at.elapsed() < FAILED_READ_RETRY,
+        };
+        if fresh {
+            return name;
+        }
+    }
+    let name = glab_api(host, "user")
+        .and_then(|output| serde_json::from_str::<Value>(output.trim()).ok())
+        .and_then(|user| user.get("username")?.as_str().map(str::to_string));
+    if let Ok(mut viewers) = viewers.lock() {
+        viewers.insert(host.to_string(), (name.clone(), Instant::now()));
+    }
+    name
 }
 
 fn read_gitlab_merge_request(
@@ -208,7 +248,19 @@ pub(crate) fn parse_gitlab_merge_request(
         conflicts,
         activity: value.get("user_notes_count").and_then(Value::as_u64),
         head_sha: text("sha"),
+        reviewers: usernames(value.get("reviewers")),
+        assignees: usernames(value.get("assignees")),
     })
+}
+
+/// GitLab's users (`[{"username": "…"}]`) as the sorted names Watch compares.
+fn usernames(value: Option<&Value>) -> Option<Vec<String>> {
+    let names: Vec<Value> = value?
+        .as_array()?
+        .iter()
+        .filter_map(|user| user.get("username").cloned())
+        .collect();
+    crate::work_mode::names_of(Some(&Value::Array(names)))
 }
 
 /// Runs `glab` with its error text kept, so a refused merge says why. `Err` carries what `glab`

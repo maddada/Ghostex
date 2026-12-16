@@ -1125,6 +1125,26 @@ pub struct PresentationSessionLink {
         skip_serializing_if = "is_false"
     )]
     pub watched: bool,
+    /// Watch was turned on by itself (`autoWatchPullRequests`), not by a person (issue #1736).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub watch_auto: bool,
+    /// When a watched PR last told the agent about a change (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_sent_at: Option<String>,
+    /// Why checking a watched PR fails right now (`gh` or `glab` missing or signed out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_error: Option<String>,
+    /// The other sessions that watch this PR, by name, when this one does not.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub watched_in: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

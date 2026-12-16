@@ -93,6 +93,18 @@ fn links_section(
         window,
         cx,
     ));
+    rows.extend(page.select(
+        g,
+        s,
+        "autoWatchPullRequests",
+        "Watch pull requests automatically",
+        "Turn on Watch by itself for one session per open pull request or merge request, so its agent hears about new reviews, comments, failing checks, reviewers added and merges. The session that opened it or works on its branch watches it (or a session that linked it to review it); with Its coordinator, a coordinator's thread hands the watch to its coordinator. Other sessions on the same pull request stay unwatched, and a pull request you switched Watch off for stays off.",
+        g.options("AUTO_WATCH_PULL_REQUESTS_OPTIONS"),
+        None,
+        false,
+        window,
+        cx,
+    ));
     settings_section(&g.p, g.section_title(s, "Links"), None, None, rows)
         .map(|section| PageBlock::section(s, section))
 }
