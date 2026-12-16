@@ -85,7 +85,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("webLinkOpenTarget", J::Str("internal-browser")),
     // CDXC:SessionLinks 2026-10-24 DECISION: User: "user can pick to open in embedded or external browser in settings (default to embedded)".
     ("sessionLinkOpenTarget", J::Str("embedded")),
-    // CDXC:SessionLinks 2026-12-17 WHY in server/src/server/session_links_auto_watch.rs: Off keeps Watch opt in per PR (Q5405) until the user turns this on.
+    // CDXC:SessionLinks 2026-12-17 DECISION: Watch pull requests automatically starts Off for everyone (user, Q1768: "Keep Off"), so Watch stays opt in per PR (Q5405) until someone turns this on.
     ("autoWatchPullRequests", J::Str("off")),
     ("browserPagesInViewRow", J::Bool(false)),
     // CDXC:Browser 2026-11-16 WHY: reloading the open project's Browser tabs on launch came with the file:// tab restore (PR #624); it is an Advanced toggle, off by default, because web panes sleep until clicked so launch never loads a page nobody asked for (model/project_editor_shell.rs).
