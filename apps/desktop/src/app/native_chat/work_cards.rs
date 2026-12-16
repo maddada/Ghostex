@@ -1656,15 +1656,11 @@ impl NativeChatView {
         } else {
             counts.into_iter().filter(|(_, count)| *count > 0).collect()
         };
-        // The unread statuses (gx-chat-core `inbox_statuses`): a gray number of their own beside
-        // the pings, never among them (Q648).
-        let status_count = if open {
-            0
-        } else {
-            self.snapshot["workDock"]["statusCount"]
-                .as_u64()
-                .unwrap_or(0)
-        };
+        // CDXC:Coordinators 2026-12-16 DECISION:
+        // User, of the gray file icon and its number on the Inbox bar: "remove this 1 status icon
+        // and number here pls i dont think we need it". The bar no longer counts the unread
+        // statuses; they still show in their own section of the open Inbox (inbox_statuses.rs).
+        // Supersedes Q648's gray statuses number beside the pings.
         let name_of = |group: &str, count: u64| match group {
             "needs" if count == 1 => ASKS_GROUP_SINGULAR,
             "needs" => ASKS_GROUP_PLURAL,
@@ -1722,9 +1718,8 @@ impl NativeChatView {
                 + dock_text_width(&number, bar_font, p, cx)
                 + word.map_or(0.0, |word| 4.0 + dock_text_width(word, bar_font, p, cx))
         };
-        // What fits, tried in the order things drop: (statuses count, words, Inbox word,
-        // In progress).
-        let fits = |statuses: bool, words: bool, inbox_word: bool, moving: bool| {
+        // What fits, tried in the order things drop: (words, Inbox word, In progress).
+        let fits = |words: bool, inbox_word: bool, moving: bool| {
             let mut widths = vec![
                 HEAD_CHIP_PAD * 2.0
                     + 14.0
@@ -1744,28 +1739,20 @@ impl NativeChatView {
                     words.then(|| name_of(group, *count)),
                 ));
             }
-            if statuses && status_count > 0 {
-                widths.push(chip_width(
-                    status_count.to_string(),
-                    (words && shown.is_empty()).then_some("statuses"),
-                ));
-            }
             widths.iter().sum::<f32>() + HEAD_GAP * widths.len().saturating_sub(1) as f32 <= room
         };
-        let (show_statuses, named, show_inbox_text, show_moving) = [
-            (true, true, true, true),
-            (false, true, true, true),
-            (false, false, true, true),
-            (false, false, false, true),
+        let (named, show_inbox_text, show_moving) = [
+            (true, true, true),
+            (false, true, true),
+            (false, false, true),
         ]
         .into_iter()
-        .find(|(statuses, words, inbox_word, moving)| fits(*statuses, *words, *inbox_word, *moving))
-        .unwrap_or((false, false, false, false));
+        .find(|(words, inbox_word, moving)| fits(*words, *inbox_word, *moving))
+        .unwrap_or((false, false, false));
         let counts: Vec<(&'static str, u64)> = counts
             .into_iter()
             .filter(|(group, _)| show_moving || *group != "moving")
             .collect();
-        let status_count = if show_statuses { status_count } else { 0 };
         let chip_hover_bg = p.foreground.opacity(if p.light { 0.075 } else { 0.105 });
         let chip_active_bg = p.foreground.opacity(if p.light { 0.13 } else { 0.16 });
         let chip_hover_border = p.foreground.opacity(0.10);
@@ -1879,51 +1866,6 @@ impl NativeChatView {
                     .into_any_element()
             })
             .collect();
-        let mut marks = marks;
-        if status_count > 0 {
-            // Its word only when no ping sits beside it ("5 statuses"), else just the number.
-            let word = named && marks.is_empty();
-            let tip = if status_count == 1 {
-                "1 status".to_string()
-            } else {
-                format!("{status_count} statuses")
-            };
-            marks.push(
-                div()
-                    .id("work-dock-count:statuses")
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0 * s))
-                    .px(px(HEAD_CHIP_PAD * s))
-                    .py(px(2.0 * s))
-                    .flex_shrink_0()
-                    .text_color(p.muted)
-                    .aria_label(tip.clone())
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    })
-                    .child(
-                        svg()
-                            .path(super::inbox_statuses::STATUS_ICON)
-                            .size(px(13.0 * s))
-                            .flex_shrink_0()
-                            .text_color(p.card_muted),
-                    )
-                    .child(
-                        div()
-                            .font_features(gpui::FontFeatures(vec![("tnum".into(), 1)].into()))
-                            .child(status_count.to_string()),
-                    )
-                    .when(word, |mark| {
-                        mark.child(if status_count == 1 {
-                            "status"
-                        } else {
-                            "statuses"
-                        })
-                    })
-                    .into_any_element(),
-            );
-        }
         let inbox_badge = div()
             .id("work-dock-inbox-label")
             .flex()

@@ -4,7 +4,7 @@
 //! first, each with the thread that sent it and when it was sent. Opening one counts as reading
 //! it: its row moves to Recent, and so does one read through Read, Catch up or Mark all read
 //! ([`read_rows`]), so a status can be found again for a day. They never count among the pings, sound or notify: the dock's
-//! header shows them as a small gray number of their own (`statusCount`).
+//! header showed them as a small gray number (`statusCount`) until the user removed it on 2026-12-16 (work_cards.rs `work_dock_header`).
 //!
 //! CDXC:Coordinators 2026-12-06 DECISION:
 //! User: "can we please make these live pages that are just reports about what was done or stuff
