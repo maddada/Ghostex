@@ -380,8 +380,7 @@ ghostex show page.html
 ```
 
 The spec: `title` (the page's name, see Title below), `area` (the eyebrow),
-`summary` (the lede), `facts` or `chips` (small chips), `submit` (the send
-button's label) and `sections`, in reading order (a status page has no
+`summary` (the lede), `facts` or `chips` (small chips) and `sections`, in reading order (a status page has no
 sections; see "A status page is short"). Each section can have a `heading`,
 `text` (a string, or a list of paragraphs), a `picture` with a `caption`,
 `bullets` (Markdown links work), `cards` (`label`, `title`, `text`; a report's status cards)
@@ -892,7 +891,7 @@ A question page is the same skeleton (keep the marker) with
 and `data-choice` (first bullet below), which gives it a Pick button:
 
 ```html
-<gx-questions submit="Send to the agent">
+<gx-questions>
   <header>
     <span class="gx-eyebrow">Settings</span>
     <h1>Settings redesign</h1>

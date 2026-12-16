@@ -44,7 +44,6 @@ const EXAMPLE_SPEC: &str = r#"{
   "area": "Sidebar",
   "summary": "Archive the chat that is still working, then pick how Archive should behave.",
   "facts": ["2 decisions", "Old phones keep working"],
-  "submit": "Send decisions",
   "sections": [
     {
       "heading": "1. Try Archive",
@@ -243,8 +242,7 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
         body.push_str(&html);
     }
     let container = if asks {
-        let submit = text(spec, "submit").unwrap_or("Send answers");
-        format!("<gx-questions submit=\"{}\">", attr(submit))
+        "<gx-questions>".to_string()
     } else {
         "<gx-page>".to_string()
     };
