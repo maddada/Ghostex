@@ -2691,9 +2691,11 @@ are at. Settings > Voice Agent keeps the voice agent's own provider (xAI Grok
 Voice or OpenAI GPT Realtime), so Dictate can stay on Hex while calls use xAI
 or OpenAI; the key that provider needs sits right under it, and it is the same
 key Dictation uses. Settings > Voice Agent has the same Machine picker: with a
-remote machine picked it shows that computer's provider and its key (or Use my
-ChatGPT sign-in when Codex is signed in there), saved on that computer, which is
-how a computer that runs Ghostex's server only gets its voice key. On the phone,
+remote machine picked every voice agent setting on the page is that computer's:
+its provider and key (or Use my ChatGPT sign-in when Codex is signed in there),
+voice, speed, language, call mode, turn words, read-out and memory, all saved on
+that computer. That is how a computer that runs Ghostex's server only gets its
+voice key. On the phone,
 Settings > Voice shows the same Provider and key rows for the computer picked at
 its top. A problem with the provider or the connection never loses
 what you said: when the transcription fails, a small card above the microphone

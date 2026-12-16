@@ -142,12 +142,15 @@ pub(crate) struct VoiceAgentTab {
     keys_machine: Option<String>,
     /// The shown remote machine's provider (`provider` of its `/api/readVoiceAgent`).
     remote_provider: Option<String>,
+    /// The shown remote machine's whole `/api/readVoiceAgent` answer: its voice, speed, call mode,
+    /// "The agent answers" and read-out levels (voice_agent/remote.rs).
+    remote_status: Option<serde_json::Value>,
     /// The shown machine's gxserver takes `selectedProvider` (`providerChoice`).
     provider_choice: bool,
-    /// A remote provider save is on its way.
-    provider_busy: bool,
-    /// Why the last remote provider save failed.
-    provider_note: Option<String>,
+    /// A save on the remote machine is on its way.
+    remote_busy: bool,
+    /// Why the last save on the remote machine failed.
+    remote_note: Option<String>,
     read_error: Option<String>,
     /// The remembered last conversation (`memory` of `/api/readVoiceAgent`); `None` until read.
     memory: Option<serde_json::Value>,
@@ -242,9 +245,10 @@ impl VoiceAgentTab {
             chatgpt_signin_available: false,
             keys_machine: None,
             remote_provider: None,
+            remote_status: None,
             provider_choice: false,
-            provider_busy: false,
-            provider_note: None,
+            remote_busy: false,
+            remote_note: None,
             read_error: None,
             language: None,
             languages: Vec::new(),
@@ -301,8 +305,15 @@ impl VoiceAgentTab {
             }
             self.chatgpt_signin_available = false;
             self.remote_provider = None;
+            self.remote_status = None;
+            self.language = None;
+            self.turn_words_shown = None;
+            self.language_note = None;
+            self.turn_words_note = None;
+            self.memory = None;
+            self.memory_error = None;
             self.provider_choice = false;
-            self.provider_note = None;
+            self.remote_note = None;
             self.keys_machine = machine.clone();
         }
         let asked = machine.clone();
@@ -324,6 +335,7 @@ impl VoiceAgentTab {
                             page.remote_provider = asked
                                 .as_ref()
                                 .and(status["provider"].as_str().map(str::to_string));
+                            page.remote_status = asked.as_ref().map(|_| status.clone());
                             page.provider_choice = status["providerChoice"] == true;
                             for provider in [Provider::Xai, Provider::OpenAi] {
                                 let key = &status["keys"][provider.id()];
@@ -493,8 +505,9 @@ impl VoiceAgentTab {
         self.memory_busy = true;
         self.memory_error = None;
         let page = cx.entity().downgrade();
-        store_gxserver_rpc(
+        store_machine_gxserver_rpc(
             &self.store,
+            self.keys_machine.clone().as_deref(),
             "/api/forgetVoiceAgentMemory",
             json!({}),
             READ_TIMEOUT,
@@ -916,13 +929,12 @@ impl VoiceAgentTab {
             self,
             p,
             &self.store.clone(),
-            |shown| {
-                match shown {
+            |shown| match shown {
                 Some(name) => format!(
-                    "Showing the voice agent on {name}: its provider and API key are saved there and used by calls to it. Change its call mode and language in your phone's Settings › Voice."
+                    "Showing the voice agent on {name}: the settings below are saved there and used by calls to it."
                 ),
-                None => "Pick a connected remote machine to give its voice agent a provider and an API key.".to_string(),
-            }
+                None => "Pick a connected remote machine to change its voice agent's settings."
+                    .to_string(),
             },
             window,
             cx,
@@ -1134,8 +1146,9 @@ impl VoiceAgentTab {
         self.language_note = None;
         self.turn_words_note = None;
         let page = cx.entity().downgrade();
-        store_gxserver_rpc(
+        store_machine_gxserver_rpc(
             &self.store,
+            self.keys_machine.clone().as_deref(),
             "/api/setVoiceAgentSettings",
             params,
             READ_TIMEOUT,
