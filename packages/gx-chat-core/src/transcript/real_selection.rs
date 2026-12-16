@@ -240,52 +240,38 @@ fn code_blocks(markdown: &str) -> Vec<(usize, String)> {
 }
 
 /// The real address of link `href` drawn in `shown`, read from the same link of `real` (the field's
-/// real twin): the labelled links of both are listed in order by the chat's Markdown parser, and
-/// every drawn link with that address must pair with one same real address. A bare address, which
-/// is drawn as its own words, maps by position like a selection (`real_selection`). `None` when
-/// the two do not have as many labelled links, or the address pairs with different real ones, and
-/// the link then opens as drawn.
+/// real twin): every link the chat's Markdown parser finds in `shown` with that address (a labelled
+/// link, an autolink or a bare address) is mapped by its own position to the same bytes of `real`
+/// (`real_range`), which are parsed again for their address. The answer is that address when every
+/// such link gives the same one; `None` (the link then opens as drawn) when one can't be mapped, or
+/// two links drawn alike hold different real addresses, since a click names only the address.
 ///
 /// CDXC:ScreenshotMode 2026-12-18 WHY: the mask also covers a link's address (it is chat text a
-/// renderer may draw), so opening, copying or looking up a link needs its real address, found by
-/// position like a code block (`real_code_block`), never by looking the masked address up.
+/// renderer may draw), so opening, copying or looking up a link needs its real address. Pairing
+/// links by their order broke when the mask made a label equal its address or stopped a bare
+/// address from parsing as a link (ninth review); each link's own position does not move.
 pub fn real_link(shown: &str, real: &str, href: &str) -> Option<String> {
-    let drawn = link_urls(shown);
-    let twins = link_urls(real);
-    // A bare address is drawn as its own words (and a masked one may no longer parse as an
-    // address), so it maps by position like a selection.
-    if !drawn.iter().any(|url| url == href) {
-        return real_selection(shown, real, href);
-    }
-    if drawn.len() != twins.len() {
-        return None;
-    }
-    let mut found: Option<&String> = None;
-    for (drawn, twin) in drawn.iter().zip(&twins) {
-        if drawn == href {
-            match found {
-                Some(seen) if seen != twin => return None,
-                _ => found = Some(twin),
-            }
+    let mut found: Option<String> = None;
+    for (range, url) in link_spans(shown) {
+        if url != href {
+            continue;
         }
+        let source = real_range(shown, real, range)?;
+        let (_, real_url) = link_spans(&source).into_iter().next()?;
+        if found.as_ref().is_some_and(|seen| *seen != real_url) {
+            return None;
+        }
+        found = Some(real_url);
     }
-    found.cloned()
+    found.filter(|url| url != href)
 }
 
-/// The address of every link of `markdown` written with a label (`[label](address)`), in order;
-/// bare addresses and autolinks, which draw their address, are left out.
-fn link_urls(markdown: &str) -> Vec<String> {
-    fn walk(node: &markdown::mdast::Node, out: &mut Vec<String>) {
+/// Every link of `markdown` with where its source sits and its address, in order.
+fn link_spans(markdown: &str) -> Vec<(Range<usize>, String)> {
+    fn walk(node: &markdown::mdast::Node, out: &mut Vec<(Range<usize>, String)>) {
         if let markdown::mdast::Node::Link(link) = node {
-            let bare = matches!(
-                link.children.as_slice(),
-                [markdown::mdast::Node::Text(label)]
-                    if link.url == label.value
-                        || link.url == format!("http://{}", label.value)
-                        || link.url == format!("mailto:{}", label.value)
-            );
-            if !bare {
-                out.push(link.url.clone());
+            if let Some(position) = &link.position {
+                out.push((position.start.offset..position.end.offset, link.url.clone()));
             }
         }
         for child in node.children().into_iter().flatten() {

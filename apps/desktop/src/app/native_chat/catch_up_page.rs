@@ -151,7 +151,17 @@ impl NativeChatView {
             let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
             let flipped = self.board.catch_up_page.broadcast_loaded != broadcast;
             self.board.catch_up_page.broadcast_loaded = broadcast;
-            let url_changed = flipped || self.board.catch_up_page.load_url != load;
+            let url_changed = self.board.catch_up_page.load_url != load;
+            // Loading the same address with its `#fragment` only scrolls the page, so a flip on
+            // an unchanged address reloads it outright (keeping its drafts, as the Live page
+            // window does with `RELOAD_AFTER_FLUSH`).
+            if flipped && !url_changed {
+                surface.update(cx, |surface, _| {
+                    surface.execute_app_owned_script(
+                        "try{window.ghostex&&ghostex.__flush&&ghostex.__flush();}finally{location.reload();}",
+                    );
+                });
+            }
             if url_changed {
                 let base_changed =
                     self.board.catch_up_page.load_url.split('#').next() != load.split('#').next();

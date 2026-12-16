@@ -1372,7 +1372,9 @@ impl GpuiAddProjectModalWindow {
                             .text_ellipsis()
                             .text_size(px(12.0))
                             .text_color(hsla(skin.muted()))
-                            .child(self.tildify(&suggestion.path)),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                self.tildify(&suggestion.path),
+                            )),
                     )
                     .child(
                         div()

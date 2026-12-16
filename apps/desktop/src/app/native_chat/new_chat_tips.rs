@@ -360,7 +360,7 @@ impl NativeChatView {
                         p,
                     )
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Don't show this tip again")
+                        crate::app::screenshot_mode::tooltip("Don't show this tip again")
                             .build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.mark_new_chat_tip_read(cx))),
@@ -455,7 +455,7 @@ fn tip_icon_button(
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
         .active(|style| style.bg(p.foreground.opacity(0.12)))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
         .child(
             svg()
                 .path(icon)

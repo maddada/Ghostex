@@ -1776,7 +1776,9 @@ impl SessionLinksList {
                             .truncate()
                             .text_size(px(12.5))
                             .text_color(chrome_ink().opacity(0.92))
-                            .child(worktree.branch.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                worktree.branch.clone(),
+                            )),
                     )
                     .child(
                         div()

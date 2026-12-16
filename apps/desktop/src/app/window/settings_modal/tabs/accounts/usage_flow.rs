@@ -869,7 +869,7 @@ impl AccountsTab {
                                 div()
                                     .text_size(px(12.0))
                                     .text_color(hsla(p.muted))
-                                    .child(error)
+                                    .child(crate::app::screenshot_mode::masked_string(error))
                             }),
                     )
                     .children(

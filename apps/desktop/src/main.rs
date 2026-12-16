@@ -156,7 +156,6 @@ use gpui_component::Root;
 use gpui_component::h_flex;
 use gpui_component::menu::PopupMenu;
 use gpui_component::scroll::Scrollbar;
-use gpui_component::tooltip::Tooltip;
 use gpui_component::v_flex;
 use raw_window_handle::HasWindowHandle as _;
 use raw_window_handle::RawWindowHandle;

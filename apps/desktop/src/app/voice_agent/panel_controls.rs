@@ -116,8 +116,8 @@ pub(crate) fn hold_button(
         })
         .hover(move |this| this.bg(hover))
         .tooltip(move |window, cx| {
-            use gpui_component::tooltip::{Tooltip, TooltipRow};
-            Tooltip::new(tooltip.label.clone())
+            use gpui_component::tooltip::TooltipRow;
+            crate::app::screenshot_mode::tooltip(tooltip.label.clone())
                 .keys("Space")
                 .when_some(tooltip.hotkey.clone(), |tip, hotkey| {
                     tip.row(TooltipRow::new("While typing").keys(hotkey))
@@ -205,7 +205,7 @@ pub(crate) fn toggle_button(
         .cursor_default()
         .hover(move |this| this.bg(hover))
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
         })
         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {
             window.prevent_default();

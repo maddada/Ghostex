@@ -189,7 +189,7 @@ impl NativeChatView {
                             .bg(p.foreground.opacity(0.08))
                     })
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip).build(window, cx)
                     })
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {

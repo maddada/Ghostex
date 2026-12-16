@@ -381,7 +381,7 @@ impl NativeChatView {
                 })
                 .when(!open, |pill| {
                     pill.tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                     })
                 })
                 .child(
@@ -480,7 +480,7 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(move |style| style.bg(wash))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                     cx.stop_propagation();

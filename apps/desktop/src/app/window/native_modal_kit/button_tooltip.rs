@@ -1,6 +1,6 @@
 //! Shared by desktop and web buttons. Accessible names are independent of hover text.
 use gpui::{AnyView, App, SharedString, Window};
-use gpui_component::tooltip::{Tooltip, split_trailing_shortcut};
+use gpui_component::tooltip::split_trailing_shortcut;
 
 /// CDXC:Tooltips 2026-12-12 DECISION:
 /// User: don't repeat visible button text in tooltips anywhere. Pass an empty visible label for icons and cut labels, which still need their full name on hover.
@@ -22,7 +22,7 @@ pub(crate) fn button_tooltip(
     let detail = SharedString::from(detail.to_owned());
     let keys = SharedString::from(keys.to_owned());
     Some(move |window: &mut Window, cx: &mut App| {
-        Tooltip::new(detail.clone())
+        crate::app::screenshot_mode::tooltip(detail.clone())
             .keys(keys.clone())
             .build(window, cx)
     })

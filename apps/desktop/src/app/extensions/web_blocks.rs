@@ -264,7 +264,7 @@ impl GhostexGpuiApp {
                                     }),
                             ),
                     ),
-                    None => notice.child(error),
+                    None => notice.child(crate::app::screenshot_mode::masked_string(error)),
                 })
             })
             .into_any_element()

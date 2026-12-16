@@ -1025,7 +1025,7 @@ impl NativeChatView {
                         None,
                         Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                         move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                         },
                     ),
             );

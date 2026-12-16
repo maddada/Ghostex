@@ -354,7 +354,7 @@ impl NativeChatView {
                         .child(sent)
                         .when(!sent_title.is_empty(), |stamp| {
                             stamp.tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(sent_title.clone())
+                                crate::app::screenshot_mode::tooltip(sent_title.clone())
                                     .build(window, cx)
                             })
                         }),
@@ -380,7 +380,7 @@ impl NativeChatView {
                         .chat_cursor_pointer()
                         .hover(|style| style.bg(p.foreground.opacity(0.08)))
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(seen_label.clone())
+                            crate::app::screenshot_mode::tooltip(seen_label.clone())
                                 .build(window, cx)
                         })
                         .child(
@@ -431,7 +431,7 @@ impl NativeChatView {
                     .child(title.clone())
                     .when(title_cut, |line| {
                         line.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
                         })
                     }),
             )

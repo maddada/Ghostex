@@ -322,7 +322,7 @@ impl NativeChatView {
             }))
             .on_click(cx.listener(|chat, _, _, cx| chat.jump_to_bottom(cx)))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 div()

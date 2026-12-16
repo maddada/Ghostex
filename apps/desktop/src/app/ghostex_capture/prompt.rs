@@ -842,7 +842,9 @@ fn picker_project_row(
                 .text_size(px(12.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(c.title)
-                .child(SharedString::from(title)),
+                .child(SharedString::from(
+                    crate::app::screenshot_mode::masked_string(title),
+                )),
         )
         .child(
             div()
@@ -886,7 +888,9 @@ fn target_row(
                 .text_ellipsis()
                 .text_size(px(12.5))
                 .text_color(c.body)
-                .child(SharedString::from(title)),
+                .child(SharedString::from(
+                    crate::app::screenshot_mode::masked_string(title),
+                )),
         )
         .child(
             div()

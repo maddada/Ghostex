@@ -348,7 +348,11 @@ impl SecurityTab {
                 Some(ListItemStatus::Warning),
                 None,
                 "Couldn't read the activity log",
-                Some(div().child(error).into_any_element()),
+                Some(
+                    div()
+                        .child(crate::app::screenshot_mode::masked_string(error))
+                        .into_any_element(),
+                ),
                 Some(retry),
             )
         });

@@ -447,7 +447,7 @@ impl GhostexGpuiApp {
                 .cursor_pointer()
                 .hover(|button| button.bg(appearance.hover))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Hide (still in the ☰ menu)")
+                    crate::app::screenshot_mode::tooltip("Hide (still in the ☰ menu)")
                         .build(window, cx)
                 })
                 .on_click(cx.listener(|_, _, _, cx| {

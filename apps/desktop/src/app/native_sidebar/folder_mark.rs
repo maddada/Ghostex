@@ -488,7 +488,11 @@ impl GhostexGpuiApp {
                 )
                 .child(div().text_color(muted).child(problem.line.clone()))
                 .when_some(popover.error.clone(), |text, error| {
-                    text.child(div().text_color(danger(appearance)).child(error))
+                    text.child(
+                        div()
+                            .text_color(danger(appearance))
+                            .child(crate::app::screenshot_mode::masked_string(error)),
+                    )
                 }),
         );
         if !problem.paths.is_empty() {
@@ -521,7 +525,9 @@ impl GhostexGpuiApp {
                                     .text_size(px(11.5 * scale))
                                     .text_color(if path.gone { muted } else { fg })
                                     .when(path.gone, |text| text.line_through())
-                                    .child(path.path.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        path.path.clone(),
+                                    )),
                             )
                     })),
             );

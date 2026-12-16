@@ -920,10 +920,13 @@ impl GhostexGpuiApp {
     }
 
     /// A session's title: its tab's, falling back to "Session".
+    /// The title a popup's window, tabs, cards and Move-to rows show, masked while Broadcast mode
+    /// is on (every caller only draws it).
     pub(crate) fn session_popup_title(&self, key: &SessionKey) -> String {
         self.session_popup_shell_session(key)
             .map(|session_id| self.agents_workspace_tab_display_title(session_id))
             .filter(|title| !title.trim().is_empty())
+            .map(crate::app::screenshot_mode::masked_string)
             .unwrap_or_else(|| "Session".to_string())
     }
 

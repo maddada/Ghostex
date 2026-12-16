@@ -1553,7 +1553,9 @@ impl Render for ControlPanel {
                             .min_w_0()
                             .flex_1()
                             .text_color(hsla(p.destructive))
-                            .child(self.error.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                self.error.clone(),
+                            )),
                     )
                     .child(self.btn(
                         "reload",

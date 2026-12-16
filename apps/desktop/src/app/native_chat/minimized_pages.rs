@@ -275,7 +275,7 @@ impl NativeChatView {
                 .hover(move |style| style.bg(gpui_app_toast_close_button_hover_color(light)))
                 .cursor_default()
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Close page").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Close page").build(window, cx)
                 })
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
                     window.prevent_default();
@@ -318,7 +318,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.set_minimized_page_hover(key, false, *hovered, cx);

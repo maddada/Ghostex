@@ -593,7 +593,7 @@ impl BoostsTab {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.destructive))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
                     .into_any_element(),
             );
         }

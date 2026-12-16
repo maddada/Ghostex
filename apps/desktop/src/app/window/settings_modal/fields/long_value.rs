@@ -100,6 +100,6 @@ pub(crate) fn full_value_tooltip<E: StatefulInteractiveElement>(
         std::borrow::Cow::Owned(masked) => masked.into(),
     };
     element.tooltip(move |window, cx| {
-        gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+        crate::app::screenshot_mode::tooltip(full.clone()).build(window, cx)
     })
 }

@@ -657,7 +657,7 @@ impl NativeChatView {
                     style.bg(p.foreground.opacity(if active { 0.14 } else { 0.06 }))
                 })
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip).build(window, cx)
                 })
                 .child(
                     svg()

@@ -62,10 +62,10 @@ impl NativeChatView {
                     .text_color(tint.map_or(p.primary, |color| color.into())),
             )
             // .tooltip(move |window, cx| {
-            //     gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            //     crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             // })
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Switch to Terminal")
+                crate::app::screenshot_mode::tooltip("Switch to Terminal")
                     .keys(super::composer::hotkey_chord(Some("toggleChatView")))
                     .build(window, cx)
             })
@@ -119,7 +119,7 @@ impl NativeChatView {
             )
             .child("Copy Report")
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(
+                crate::app::screenshot_mode::tooltip(
                     "The agent's input box is not ready. Copy a report about it to send to us.",
                 )
                 .build(window, cx)

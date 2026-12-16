@@ -557,7 +557,9 @@ fn small_line(hp: &HubPalette, text: &str, color: gpui::Rgba) -> AnyElement {
         .text_size(px(11.0))
         .line_height(px(15.4))
         .text_color(hsla(color))
-        .child(SharedString::from(text.to_string()))
+        .child(SharedString::from(
+            crate::app::screenshot_mode::mask_for_screen(text).into_owned(),
+        ))
         .into_any_element()
 }
 
@@ -629,7 +631,7 @@ fn toolbar_button(
                     on_click(this, window, cx);
                 }))
         })
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
         .child(icon(glyph, 16.0, hp.muted))
         .into_any_element()
 }
@@ -658,7 +660,7 @@ fn wrap_button(
             this.toggle_word_wrap(window, cx);
         }))
         .tooltip(move |window, cx| {
-            Tooltip::new(if word_wrap {
+            crate::app::screenshot_mode::tooltip(if word_wrap {
                 "Turn off line wrapping"
             } else {
                 "Wrap long lines"
@@ -696,7 +698,9 @@ fn profile_tooltip(hp: &HubPalette, profile: &AgentsHubProfile) -> AnyElement {
             .text_size(px(11.0))
             .line_height(px(15.4))
             .text_color(hsla(color))
-            .child(SharedString::from(value.to_string()))
+            .child(SharedString::from(
+                crate::app::screenshot_mode::mask_for_screen(value).into_owned(),
+            ))
     };
     v_flex()
         .min_w(px(280.0))
@@ -711,7 +715,9 @@ fn profile_tooltip(hp: &HubPalette, profile: &AgentsHubProfile) -> AnyElement {
                         .line_height(px(16.9))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(title))
-                        .child(SharedString::from(profile.label.clone())),
+                        .child(SharedString::from(
+                            crate::app::screenshot_mode::masked_string(profile.label.clone()),
+                        )),
                 )
                 .child(path_line(&profile.file_path, text)),
         )

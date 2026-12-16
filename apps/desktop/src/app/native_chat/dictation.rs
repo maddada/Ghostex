@@ -651,7 +651,7 @@ impl NativeChatView {
                 .rounded_full()
                 .hover(|style| style.bg(p.foreground.opacity(0.08)))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(if failed {
+                    crate::app::screenshot_mode::tooltip(if failed {
                         "Dismiss (the recording is kept)"
                     } else {
                         "Escape cancels"
@@ -724,7 +724,7 @@ impl NativeChatView {
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .hover(|style| style.bg(p.foreground.opacity(0.08)))
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(
+                            crate::app::screenshot_mode::tooltip(
                                 "Transcribe the cancelled recording",
                             )
                             .build(window, cx)
@@ -1074,7 +1074,7 @@ impl NativeChatView {
                     .child(sentence_text)
                     .when_some(sentence_detail, |this, detail| {
                         this.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(detail.clone()).build(window, cx)
                         })
                     }),
             )
@@ -1140,7 +1140,7 @@ impl NativeChatView {
                     .bg(crate::app::window::toast::gpui_app_toast_close_button_hover_color(light))
             })
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(crate::app::window::round_close_button::round_close_x_icon(
                 s,

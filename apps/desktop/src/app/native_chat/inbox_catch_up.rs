@@ -1703,7 +1703,7 @@ impl CatchUpTip for gpui::Stateful<gpui::Div> {
     fn with_tip(self, tip: &str) -> Self {
         let tip = tip.to_string();
         self.tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
         })
     }
 }

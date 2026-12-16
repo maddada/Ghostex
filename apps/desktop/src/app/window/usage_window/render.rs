@@ -8,7 +8,6 @@ use gpui::{
     Styled as _, Window, deferred, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::input::Input;
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
@@ -402,7 +401,9 @@ impl UsageWindowRoot {
                     .cursor_pointer()
                     .hover(move |this| this.bg(p.raised))
                     .child(titlebar_svg_icon("titlebar/refresh.svg", 15.0, p.muted))
-                    .tooltip(|window, cx| Tooltip::new("Refresh").build(window, cx))
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip("Refresh").build(window, cx)
+                    })
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         if this.metric == Metric::Limits {
                             this.set_metric(Metric::Limits, cx);

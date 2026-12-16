@@ -271,11 +271,9 @@ impl NativeChatView {
         (selection, real)
     }
 
-    /// The message the last left press and release were both in, when they were: the selection
-    /// they made is mapped inside it alone (the main transcript and the subagent viewer). The
-    /// details of the rows drawn open ride along, since a tool row's opened output is drawn inside
-    /// its message but shipped apart (`rowDetails`); a selection matching more than one real text
-    /// is copied as drawn (`real_selection_in_scope`).
+    /// The message (or opened row, `detail_scope_row`) the last left press and release were both
+    /// in, when they were: the selection they made is mapped inside it alone (the main transcript
+    /// and the subagent viewer).
     fn selection_scope(&self) -> Option<std::sync::Arc<Value>> {
         let bar = &self.selection_bar;
         match (&bar.message_press, &bar.message_release) {
@@ -284,17 +282,26 @@ impl NativeChatView {
                     && Some(*press_at) == bar.press_at
                     && Some(*release_at) == bar.release_at =>
             {
-                if self.row_details.is_object() {
-                    Some(std::sync::Arc::new(serde_json::json!({
-                        "message": &**released,
-                        "rowDetails": &self.row_details,
-                    })))
-                } else {
-                    Some(released.clone())
-                }
+                Some(released.clone())
             }
             _ => None,
         }
+    }
+
+    /// An opened row's output or diff (`rowDetails[key]`), drawn inside its message but shipped
+    /// apart: a selection made inside it maps inside that detail alone. Its listeners run after
+    /// the message's (capture runs outside in), so the innermost scope is the one kept.
+    pub(super) fn detail_scope_row(
+        &self,
+        key: &str,
+        row: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scope = std::sync::Arc::new(serde_json::json!({
+            "id": format!("detail:{key}"),
+            "detail": &self.row_details[key],
+        }));
+        self.selection_scope_row(&scope, row, cx)
     }
 
     /// Cmd+C and Edit → Copy on a transcript selection while Broadcast mode masks it: the real text
@@ -542,7 +549,7 @@ impl NativeChatView {
                     // The chat box's button names itself; the icon-only ones say it on hover.
                     .when(!composer, |button| {
                         button.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                         })
                     })
                     .child(

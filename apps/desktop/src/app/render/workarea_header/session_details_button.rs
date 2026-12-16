@@ -76,7 +76,7 @@ impl GhostexGpuiApp {
                 )
                 .child(session_details_ring_label(label, text))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
                 .on_mouse_down(
                     MouseButton::Right,

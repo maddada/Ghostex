@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, Pixels, Point, Render, Styled as _, Window, WindowBackgroundAppearance,
     WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
-use gpui_component::{ActiveTheme as _, Root, tooltip::Tooltip};
+use gpui_component::{ActiveTheme as _, Root};
 use std::time::Duration;
 use web_time::Instant;
 
@@ -221,7 +221,7 @@ fn flash_clicked_tooltip(pointer: Point<Pixels>, label: &'static str, cx: &mut A
                 return false;
             }
             let tooltip = move |window: &mut Window, cx: &mut App| -> AnyView {
-                Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             };
             Root::flash_pressed_tooltip(window, cx, TOOLTIP_FLASH, tooltip)
                 || window.flash_hovered_tooltip(TOOLTIP_FLASH, tooltip, cx)

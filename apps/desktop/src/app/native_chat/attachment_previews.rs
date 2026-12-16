@@ -230,7 +230,7 @@ impl NativeChatView {
                             .border(px(1.5 * s))
                             .border_color(error)
                             .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                crate::app::screenshot_mode::tooltip(tooltip.clone())
                                     .build(window, cx)
                             })
                             .when_some(picture, |tile, image| {
@@ -349,7 +349,7 @@ impl NativeChatView {
             .border_1()
             .border_color(p.input_border)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             })
             .when_some(
                 match source {
@@ -526,7 +526,7 @@ impl NativeChatView {
                                 .bg(remove.fill)
                                 .hover(move |style| style.visible().bg(remove.hover))
                                 .tooltip(|window, cx| {
-                                    gpui_component::tooltip::Tooltip::new("Mark up")
+                                    crate::app::screenshot_mode::tooltip("Mark up")
                                         .build(window, cx)
                                 })
                                 .child(

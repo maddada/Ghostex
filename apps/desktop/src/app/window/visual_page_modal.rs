@@ -1098,7 +1098,7 @@ impl GpuiVisualPageModalWindow {
             .cursor_pointer()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("The page's file changed. Reload it")
+                crate::app::screenshot_mode::tooltip("The page's file changed. Reload it")
                     .build(window, cx)
             })
             .on_click(cx.listener(|this, _, _, cx| this.refresh_page(cx)))
@@ -1338,7 +1338,7 @@ impl Render for GpuiVisualPageModalWindow {
                     .justify_center()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
             });
         // The page's own backdrop runs under the band (`glass.rs`): its picture and tint, or the
         // top colour of its painted dusk or dawn.

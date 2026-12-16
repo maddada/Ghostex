@@ -887,7 +887,7 @@ pub(super) fn ask_info_hint(hint: &'static str, p: &ChatAppearance) -> AnyElemen
             gpui_component::Placement::Top.into(),
             None,
             Some(QUICK_TOOLTIP_DELAY),
-            move |window, cx| gpui_component::tooltip::Tooltip::new(hint).build(window, cx),
+            move |window, cx| crate::app::screenshot_mode::tooltip(hint).build(window, cx),
         )
         .into_any_element()
 }

@@ -773,7 +773,7 @@ impl NativeChatView {
                             .chat_cursor_pointer()
                             .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
                             .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(label.clone())
+                                crate::app::screenshot_mode::tooltip(label.clone())
                                     .build(window, cx)
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {

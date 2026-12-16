@@ -81,7 +81,7 @@ pub(super) fn action_button(
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.border.opacity(0.7)))
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
         })
         .child(
             svg()

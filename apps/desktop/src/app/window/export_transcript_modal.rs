@@ -17,7 +17,6 @@ use gpui::{
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _,
     Pixels, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -1944,7 +1943,8 @@ impl GpuiExportTranscriptModalWindow {
                                 cx,
                             )
                             .tooltip(|window, cx| {
-                                Tooltip::new(OPEN_FILE_LOCATION).build(window, cx)
+                                crate::app::screenshot_mode::tooltip(OPEN_FILE_LOCATION)
+                                    .build(window, cx)
                             }),
                         )
                     }),

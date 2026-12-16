@@ -14,7 +14,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, svg,
 };
 use gpui_component::h_flex;
-use gpui_component::tooltip::Tooltip;
 use serde_json::{Value, json};
 
 /// Where this client keeps the agent and model picked for bug reports.
@@ -430,7 +429,9 @@ impl GpuiFeedbackModalWindow {
             .flex_shrink_0()
             .cursor_default()
             .child(modal_icon("modals/settings/info-circle.svg", 14.0, p.muted))
-            .tooltip(|window, cx| Tooltip::new(INFO_TEXT).build(window, cx));
+            .tooltip(|window, cx| {
+                crate::app::screenshot_mode::tooltip(INFO_TEXT).build(window, cx)
+            });
         let label = v_flex_gap(2.0)
             .min_w_0()
             .flex_1()

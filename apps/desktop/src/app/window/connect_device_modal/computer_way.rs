@@ -708,7 +708,7 @@ impl GpuiConnectDeviceWindow {
             "Only open the other computer from here. Add the return later in Settings → Remote. Existing access stays as it is."
         };
         // Keep the direction visible on the action even with Advanced closed.
-        use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, Tooltip};
+        use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
         let more = self.pairing_more;
         let header = h_flex()
             .gap(px(6.))
@@ -750,7 +750,7 @@ impl GpuiConnectDeviceWindow {
             )
             .aria_label("What Connect both ways does")
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                Tooltip::new(help).build(window, cx)
+                crate::app::screenshot_mode::tooltip(help).build(window, cx)
             });
             let switch = h_flex()
                 .id("pair-both-ways")
@@ -997,7 +997,7 @@ impl GpuiConnectDeviceWindow {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.destructive))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
             }))
     }
 

@@ -161,7 +161,7 @@ impl GhostexGpuiApp {
         let mode_slug = strip_mode.element_slug();
         let surface_view = cx.entity().clone();
         let header = self.side_panel_window_header(
-            self.project_name.clone(),
+            crate::app::screenshot_mode::masked_string(self.project_name.clone()),
             self.render_view_tab_strip_in_window(strip_mode, true, cx),
             Vec::new(),
             window,

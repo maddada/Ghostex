@@ -589,7 +589,7 @@ impl GhostexGpuiApp {
                     .text_size(px(11.5))
                     .line_height(px(15.0))
                     .text_color(p.danger)
-                    .child(error.clone())
+                    .child(crate::app::screenshot_mode::masked_string(error.clone()))
                     .into_any_element(),
             );
         }

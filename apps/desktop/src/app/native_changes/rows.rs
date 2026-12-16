@@ -539,7 +539,7 @@ impl ChangesView {
                             this.toggle_included(&check_path, cx);
                         }))
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(if included {
+                            crate::app::screenshot_mode::tooltip(if included {
                                 "In the next commit"
                             } else {
                                 "Left out of the next commit"
@@ -962,7 +962,7 @@ impl ChangesView {
                         // A button inside a diff row must not start a line selection under it.
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(tip).build(window, cx)
                         })
                         .child(modal_icon(icon, ICON_SIZE - 2.0, s.text))
                 };
@@ -1257,7 +1257,7 @@ pub(crate) fn icon_button(
         .cursor_pointer()
         .hover(|this| this.bg(hsla(s.hover)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tooltip).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(tooltip).build(window, cx))
         .on_click(on_click)
         .child(modal_icon(icon, ICON_SIZE, s.muted))
         .into_any_element()

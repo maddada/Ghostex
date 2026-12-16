@@ -494,7 +494,7 @@ impl AccountsTab {
                         .text_size(px(12.5))
                         .line_height(px(18.5))
                         .text_color(hsla(p.destructive))
-                        .child(error.clone()),
+                        .child(crate::app::screenshot_mode::masked_string(error.clone())),
                 );
             }
             SetupStatus::Done => {

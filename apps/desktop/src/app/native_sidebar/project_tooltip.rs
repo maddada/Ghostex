@@ -91,7 +91,9 @@ pub(super) fn project_tooltip(
                                 .line_height(px(17.0 * scale))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(foreground)
-                                .child(tooltip.title.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    tooltip.title.clone(),
+                                )),
                         )
                         .children(tooltip.kind.clone().map(|kind| {
                             div()
@@ -170,7 +172,7 @@ fn text_row(row: &ProjectTooltipRow, label_width: f32, scale: f32, ink: Ink) -> 
         };
         text.push_str(gap);
         let start = text.len();
-        text.push_str(&part.text);
+        text.push_str(&crate::app::screenshot_mode::mask_for_screen(&part.text));
         highlights.push((
             start..text.len(),
             HighlightStyle {

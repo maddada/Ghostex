@@ -87,7 +87,7 @@ impl NativeChatView {
             .unwrap_or_default()
             .trim()
             .to_string();
-        let editing = editable
+        let mut editing = editable
             .then(|| {
                 self.board
                     .topic_edit
@@ -95,6 +95,23 @@ impl NativeChatView {
                     .map(|(input, _)| input.clone())
             })
             .flatten();
+        // Broadcast mode turned on while the field is open and the topic, or what is typed in it,
+        // would be masked: the field closes, keeping what was typed (it saves the real words), as
+        // it would not open now (`start_work_topic_edit`).
+        if let Some(input) = editing.as_ref()
+            && crate::app::screenshot_mode::screenshot_mode_on()
+            && (board["topic"].get("realText").is_some()
+                || matches!(
+                    crate::app::screenshot_mode::mask_for_screen(&input.read(cx).value()),
+                    std::borrow::Cow::Owned(_)
+                ))
+        {
+            editing = None;
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |view, cx| view.finish_work_topic_edit(true, cx));
+            });
+        }
         let heading = editable && (editing.is_some() || !words.is_empty());
         let lead = if !editable {
             None
@@ -198,7 +215,7 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.06)))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Click to rewrite the topic")
+                        crate::app::screenshot_mode::tooltip("Click to rewrite the topic")
                             .build(window, cx)
                     })
                     .child(div().flex_1().min_w_0().truncate().child(words))
@@ -245,7 +262,7 @@ impl NativeChatView {
             .rounded(px(6.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Close").build(window, cx))
+            .tooltip(|window, cx| crate::app::screenshot_mode::tooltip("Close").build(window, cx))
             .child(
                 svg()
                     .path("titlebar/x.svg")

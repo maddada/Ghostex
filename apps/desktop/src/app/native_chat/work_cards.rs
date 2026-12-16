@@ -1801,7 +1801,7 @@ impl NativeChatView {
                     .when(is_hovered && opens, |chip| chip.bg(chip_hover_bg))
                     .flex_shrink_0()
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .when(opens, |mark| {
                         mark.role(gpui::Role::Button)
@@ -1877,7 +1877,7 @@ impl NativeChatView {
             .px(px(HEAD_CHIP_PAD * s))
             .flex_shrink_0()
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(INBOX_FULL_NAME)
+                crate::app::screenshot_mode::tooltip(INBOX_FULL_NAME)
                     .keys(super::composer::hotkey_chord(Some("focusSessionInbox")))
                     .build(window, cx)
             })
@@ -2486,7 +2486,7 @@ impl NativeChatView {
                                 .border_color(green.opacity(0.55))
                         })
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(
+                            crate::app::screenshot_mode::tooltip(
                                 "Open Live page to preview their answers",
                             )
                             .build(window, cx)
@@ -3008,7 +3008,7 @@ impl NativeChatView {
                 })
             };
             base.tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(copy_label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(copy_label).build(window, cx)
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
@@ -3223,7 +3223,7 @@ impl NativeChatView {
                 Some("titlebar/copy.svg"),
             )
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Copy command").build(window, cx)
+                crate::app::screenshot_mode::tooltip("Copy command").build(window, cx)
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
@@ -3633,7 +3633,7 @@ impl NativeChatView {
                                 .child(command.to_string()),
                         )
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Copy command").build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Copy command").build(window, cx)
                         })
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
@@ -3783,7 +3783,7 @@ impl NativeChatView {
                 shell(format!("item-pills:{key}"))
                     .child(format!("+{}", pills.len()))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -3827,7 +3827,7 @@ impl NativeChatView {
                         pill_div.child(text(pill, "id"))
                     })
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -3887,7 +3887,7 @@ impl NativeChatView {
                 )
                 .child(div().min_w_0().truncate().child(label))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
                 .when(command.is_object(), |part| {
                     part.chat_cursor_pointer()
@@ -4204,7 +4204,7 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.08)))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(label).build(window, cx)
                     })
                     .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
                     .on_click(
@@ -4471,7 +4471,7 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .aria_label(tip)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip_text.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip_text.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -5043,7 +5043,7 @@ impl NativeChatView {
             .role(gpui::Role::Button)
             .aria_label(said)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
             })
             .child(row)
             .when(command.is_object(), |card| {
@@ -5091,7 +5091,7 @@ impl NativeChatView {
             .border_color(p.input_border.opacity(0.7))
             .text_size(px(PROSE_SIZE * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .child(
                 svg()

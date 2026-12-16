@@ -188,8 +188,7 @@ impl NativeChatView {
             .occlude()
             .chat_cursor_pointer()
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("New: two more ways to send")
-                    .build(window, cx)
+                crate::app::screenshot_mode::tooltip("New: two more ways to send").build(window, cx)
             })
             .when(lifted, |this| this.child(self.send_tip_ring.recorder()))
             .when(!lifted, |this| {

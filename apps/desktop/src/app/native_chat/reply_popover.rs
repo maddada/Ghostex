@@ -1872,7 +1872,7 @@ impl ReplyPopover {
                             .flex_shrink_0()
                             .when_some(name, |mark, name| {
                                 mark.aria_label(name.clone()).tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(name.clone())
+                                    crate::app::screenshot_mode::tooltip(name.clone())
                                         .build(window, cx)
                                 })
                             })
@@ -2022,7 +2022,7 @@ impl ReplyPopover {
             .when(live, |button| button.bg(hover))
             .hover(move |button| button.bg(hover))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 gpui::svg()
@@ -2167,7 +2167,7 @@ impl Render for ReplyPopover {
                         .tooltip({
                             let error = self.error.clone();
                             move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(error.clone())
+                                crate::app::screenshot_mode::tooltip(error.clone())
                                     .build(window, cx)
                             }
                         }),

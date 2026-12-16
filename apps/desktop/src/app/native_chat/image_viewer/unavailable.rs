@@ -231,7 +231,7 @@ impl ImageViewerWindow {
             .bg(p.input.opacity(0.5))
             .when(!shown_path.is_empty(), |block| {
                 block.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(full_path.clone()).build(window, cx)
                 })
             })
             .child(

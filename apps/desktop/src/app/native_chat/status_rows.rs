@@ -417,7 +417,7 @@ impl NativeChatView {
             )
             .children(trailing)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
             })
             .into_any_element()
     }

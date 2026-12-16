@@ -682,7 +682,9 @@ impl GhostexGpuiApp {
                                         .flex_shrink_0()
                                         .text_color(appearance.muted),
                                 )
-                                .child(div().min_w_0().truncate().child(branch_text)),
+                                .child(div().min_w_0().truncate().child(
+                                    crate::app::screenshot_mode::masked_string(branch_text),
+                                )),
                         )
                         // Its computer's icon while more than one computer is in the sidebar
                         // (native_sidebar/computer_mark.rs); the card's tooltip names it.

@@ -590,7 +590,7 @@ impl GpuiTitlebarReadingPanel {
                 this.rounded_tr(px(RESOURCE_PANEL_RADIUS - 1.0))
             })
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .when(enabled, |this| {
                 this.cursor_pointer()

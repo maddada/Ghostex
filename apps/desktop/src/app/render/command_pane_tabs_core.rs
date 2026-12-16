@@ -21,7 +21,6 @@ use gpui::relative;
 use gpui_component::h_flex;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
-use gpui_component::tooltip::Tooltip;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
@@ -577,7 +576,7 @@ impl GhostexGpuiApp {
             .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .bg(command_pane_tab_background_color(is_active, is_sleeping))
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                Tooltip::new(tab_tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tab_tooltip.clone()).build(window, cx)
             })
             .when(show_insertion_marker, |this| {
                 this.child(self.render_command_tab_insertion_marker(

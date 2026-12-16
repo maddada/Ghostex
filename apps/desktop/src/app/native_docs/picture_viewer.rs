@@ -14,7 +14,6 @@ use gpui::{
     Window, WindowBounds, WindowOptions, canvas, div, img, point, px, svg,
 };
 use gpui_component::Root;
-use gpui_component::tooltip::Tooltip;
 
 use crate::GhostexGpuiApp;
 use crate::app::native_chat::appearance::ChatAppearance;
@@ -334,7 +333,9 @@ impl DocsPictureViewer {
             .justify_center()
             .cursor_pointer()
             .hover(|style| style.bg(p.input))
-            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
+            })
             .child(
                 svg()
                     .path(if done { "titlebar/check.svg" } else { icon })
@@ -491,7 +492,8 @@ impl Render for DocsPictureViewer {
                             .text_color(crate::app::helpers::titlebar_popup_menu_foreground()),
                     )
                     .tooltip(|window, cx| {
-                        Tooltip::new("Close (or click outside the image)").build(window, cx)
+                        crate::app::screenshot_mode::tooltip("Close (or click outside the image)")
+                            .build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             );

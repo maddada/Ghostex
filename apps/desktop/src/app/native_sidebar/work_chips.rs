@@ -365,7 +365,12 @@ pub(crate) fn merged_pr_popup_card(
                         .text_size(px(11.5))
                         .text_color(muted)
                         .child(titlebar_svg_icon("titlebar/git-branch.svg", 12.0, muted))
-                        .child(div().min_w_0().truncate().child(branch))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(crate::app::screenshot_mode::masked_string(branch)),
+                        )
                 })),
         )
         .child(

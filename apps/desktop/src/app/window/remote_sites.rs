@@ -378,7 +378,7 @@ impl RemoteSitesPanel {
                     resource_row_content()
                         .text_size(px(12.0))
                         .text_color(chrome_color(0xd5ae6b, 0x8a5c16))
-                        .child(error.clone()),
+                        .child(crate::app::screenshot_mode::masked_string(error.clone())),
                 ),
             );
         }
@@ -516,7 +516,7 @@ impl RemoteSitesPanel {
             "No HTTP".into()
         };
         let detail = site.detail.clone();
-        let title = site.label();
+        let title = crate::app::screenshot_mode::masked_string(site.label());
         let full_title = title.clone();
         let address = site
             .url
@@ -524,10 +524,10 @@ impl RemoteSitesPanel {
             .unwrap_or(&site.url)
             .trim_end_matches('/')
             .to_string();
-        let subtitle = match &site.process {
+        let subtitle = crate::app::screenshot_mode::masked_string(match &site.process {
             Some(process) => format!("{address} · {process}"),
             None => address,
-        };
+        });
         let identity = h_flex()
             .flex_1()
             .min_w_0()
@@ -545,7 +545,8 @@ impl RemoteSitesPanel {
                             .id(format!("title-{key}"))
                             .child(title)
                             .tooltip(move |window, cx| {
-                                Tooltip::new(full_title.clone()).build(window, cx)
+                                crate::app::screenshot_mode::tooltip(full_title.clone())
+                                    .build(window, cx)
                             }),
                     )
                     .child(
@@ -553,7 +554,8 @@ impl RemoteSitesPanel {
                             .id(format!("subtitle-{key}"))
                             .child(subtitle.clone())
                             .tooltip(move |window, cx| {
-                                Tooltip::new(subtitle.clone()).build(window, cx)
+                                crate::app::screenshot_mode::tooltip(subtitle.clone())
+                                    .build(window, cx)
                             }),
                     ),
             );
@@ -626,7 +628,10 @@ impl RemoteSitesPanel {
                                 .text_color(chrome_ink().opacity(0.65)),
                         )
                         .tooltip(move |window, cx| {
-                            Tooltip::new(format!("Protected port: {reason}")).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(format!(
+                                "Protected port: {reason}"
+                            ))
+                            .build(window, cx)
                         }),
                 )
             } else {
@@ -649,7 +654,7 @@ impl RemoteSitesPanel {
                                 .text_color(icon_color),
                         )
                         .tooltip(move |window, cx| {
-                            Tooltip::new(if shared {
+                            crate::app::screenshot_mode::tooltip(if shared {
                                 "Shared · Manage link…"
                             } else {
                                 "Share link…"
@@ -681,10 +686,10 @@ impl RemoteSitesPanel {
                 .child(h_flex().flex_shrink_0().w(px(200.0)).gap(px(8.0))
                     .child(resource_metric(86.0).id(format!("status-{key}"))
                         .child(status_dot(color)).child(status)
-                        .when(status != status_detail, |this| this.tooltip(move |window, cx| Tooltip::new(status_detail).build(window, cx))))
+                        .when(status != status_detail, |this| this.tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(status_detail).build(window, cx))))
                     .child(resource_metric(106.0).id(format!("evidence-{key}"))
                         .child(evidence)
-                        .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx)))))
+                        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(detail.clone()).build(window, cx)))))
             .when(self.expanded.contains(&key), |row| row.child(div().pb(px(8.0)).pr(px(8.0)).pl(px(64.0))
                 .text_size(px(12.0)).text_color(chrome_ink().opacity(0.58))
                 .child(format!("{}. This TCP port is listening, but the HTTP/HTTPS check did not return a web response. It may be a non-web service or still starting.", site.detail))))
@@ -737,7 +742,7 @@ fn site_icon_button(
 ) -> gpui::Stateful<gpui::Div> {
     resource_square_button(id)
         .child(site_icon(icon, 12.0).text_color(chrome_ink().opacity(0.90)))
-        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(tooltip).build(window, cx))
 }
 
 fn site_button(id: String, label: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -817,7 +822,7 @@ impl Render for RemoteSitesPanel {
                     .cursor_pointer().hover(|this| this.bg(chrome_ink().opacity(0.14)))
                     .when(self.info_open, |this| this.bg(chrome_ink().opacity(0.14)))
                     .child(site_icon(TITLEBAR_ICON_INFO, TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE))
-                    .tooltip(|window, cx| Tooltip::new("About dev servers").build(window, cx))
+                    .tooltip(|window, cx| crate::app::screenshot_mode::tooltip("About dev servers").build(window, cx))
                     .on_click(cx.listener(|panel, _, _, cx| { panel.info_open = !panel.info_open; cx.notify(); })))
                 .child(toolbar_segment("remote-sites-refresh")
                     .when(!loading, |this| this.cursor_pointer().hover(|this| this.bg(chrome_ink().opacity(0.14))))

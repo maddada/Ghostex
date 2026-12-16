@@ -390,7 +390,7 @@ impl NativeChatView {
             .when(disabled, |button| button.opacity(0.5))
             .when(!disabled, |button| button.chat_cursor_pointer())
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
             })
             .child(
                 gpui::svg()

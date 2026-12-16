@@ -320,7 +320,7 @@ impl GhostexGpuiApp {
                 })
                 .hover(|close| close.bg(titlebar_button_hover_color()))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Bring Back").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Bring Back").build(window, cx)
                 })
                 .on_mouse_down(
                     MouseButton::Left,

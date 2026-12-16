@@ -1366,7 +1366,7 @@ pub(super) fn note_box(
                     .top(px((6.0 + (20.0 - DICTATED_INTO_GLYPH) / 2.0) * s))
                     .right(px(10.0 * s))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(DICTATED_INTO).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(DICTATED_INTO).build(window, cx)
                     })
                     .child(
                         gpui::svg()

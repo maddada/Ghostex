@@ -321,7 +321,7 @@ impl GpuiMermaidDiagramModalWindow {
             })
             .when(!enabled, |this| this.opacity(0.4))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(modal_icon(icon, 15.0, p.foreground))
             .into_any_element()

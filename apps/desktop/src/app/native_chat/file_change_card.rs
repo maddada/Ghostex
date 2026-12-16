@@ -974,6 +974,23 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let diff =
+            self.file_change_diff_unscoped(key, file, detail, review, palette, border_top, p, cx);
+        self.detail_scope_row(key, diff, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn file_change_diff_unscoped(
+        &mut self,
+        key: &str,
+        file: &Value,
+        detail: &Value,
+        review: Option<Vec<String>>,
+        palette: &Palette,
+        border_top: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let s = p.scale;
         let all_key = format!("file-all:{key}");
         let show_all = self.expanded.contains(&all_key);

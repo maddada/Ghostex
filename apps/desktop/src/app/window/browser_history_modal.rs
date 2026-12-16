@@ -661,7 +661,11 @@ impl GpuiBrowserHistoryModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SharedString::from(entry.project_name.clone()))
+                            .child(SharedString::from(
+                                crate::app::screenshot_mode::masked_string(
+                                    entry.project_name.clone(),
+                                ),
+                            ))
                     }))
                     .children((entry.visited_at > 0).then(|| {
                         div()

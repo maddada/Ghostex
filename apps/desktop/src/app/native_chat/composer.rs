@@ -35,7 +35,7 @@ impl NativeChatView {
             .rounded(px(5.0 * p.scale))
             .hover(|style| style.bg(p.border))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 gpui::svg()
@@ -490,7 +490,7 @@ impl NativeChatView {
                     "dictate" => Some("toggleDictation"),
                     _ => None,
                 };
-                gpui_component::tooltip::Tooltip::new(label)
+                crate::app::screenshot_mode::tooltip(label)
                     .keys(hotkey_chord(hotkey_id))
                     .build(window, cx)
             })

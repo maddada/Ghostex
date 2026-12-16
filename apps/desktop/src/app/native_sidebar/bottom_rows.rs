@@ -121,7 +121,7 @@ impl GhostexGpuiApp {
                         .role(gpui::Role::Button)
                         .aria_label(HIDE_LABEL)
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(HIDE_LABEL).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(HIDE_LABEL).build(window, cx)
                         })
                         .on_click(cx.listener(move |app, _, _, cx| {
                             cx.stop_propagation();

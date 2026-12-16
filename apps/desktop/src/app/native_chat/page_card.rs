@@ -799,7 +799,7 @@ impl NativeChatView {
                         .role(gpui::Role::Status)
                         .aria_label(hint.clone())
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                         })
                         .child(label),
                 )
@@ -1079,7 +1079,7 @@ fn collapse_button(
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover.opacity(0.08)))
         .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Collapse preview").build(window, cx)
+            crate::app::screenshot_mode::tooltip("Collapse preview").build(window, cx)
         })
         .child(
             svg()
@@ -1331,7 +1331,7 @@ fn page_menu_button(
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover.opacity(0.08)))
         .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Star, share or export").build(window, cx)
+            crate::app::screenshot_mode::tooltip("Star, share or export").build(window, cx)
         })
         .child(
             svg()

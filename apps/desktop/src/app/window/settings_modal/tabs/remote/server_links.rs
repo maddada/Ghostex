@@ -248,7 +248,7 @@ pub(super) fn server_links_panel(
             div()
                 .text_size(px(13.0))
                 .text_color(gpui::Hsla::from(t.p.destructive))
-                .child(error.clone()),
+                .child(crate::app::screenshot_mode::masked_string(error.clone())),
         );
     }
     Some(card.into_any_element())

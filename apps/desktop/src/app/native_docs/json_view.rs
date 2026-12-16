@@ -561,7 +561,7 @@ impl Render for DocsJsonTree {
                     div()
                         .text_size(px(12.0))
                         .text_color(p.subtle)
-                        .child(error.clone()),
+                        .child(crate::app::screenshot_mode::masked_string(error.clone())),
                 )
                 .into_any_element(),
             Ok(_) if self.rows.is_empty() => div()

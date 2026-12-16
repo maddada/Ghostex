@@ -117,6 +117,22 @@ pub(crate) fn table_preview_content(
     style.highlight_theme = super::super::markdown_style::highlight_theme(p.light);
     // The transcript's adaptive layout with more room: columns share the window's width and wrap,
     // and the table only scrolls sideways when the window is still too narrow for their floors.
+    // A link inside a masked table opens and copies its real address (`real_link`).
+    let real_href = std::sync::Arc::new({
+        let pair = real
+            .clone()
+            .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+            .map(|real| (source.clone(), real));
+        move |href: &str| -> String {
+            pair.as_ref()
+                .and_then(|(shown, real)| {
+                    ghostex_gx_chat_core::transcript::real_selection::real_link(shown, real, href)
+                })
+                .unwrap_or_else(|| href.to_owned())
+        }
+    });
+    let menu_href = real_href.clone();
+    let menu = crate::app::link_menu::text_view_link_menu();
     let table = TextView::markdown("chat-table-preview", source.clone())
         .min_w_0()
         .max_w(gpui::relative(1.0))
@@ -125,9 +141,11 @@ pub(crate) fn table_preview_content(
             if !event.standard_click() {
                 return;
             }
-            open_link(href, event.modifiers().shift, cx);
+            open_link(&real_href(href), event.modifiers().shift, cx);
         })
-        .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
+        .on_link_secondary_click(move |href, modifiers, window, cx| {
+            menu(&menu_href(href), modifiers, window, cx)
+        })
         .selectable(true)
         .style(style)
         .text_size(px(14.0 * s))

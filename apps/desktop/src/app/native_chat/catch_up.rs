@@ -117,7 +117,7 @@ impl NativeChatView {
                     "Catch Me Up"
                 })
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(
+                    crate::app::screenshot_mode::tooltip(
                         "Summarize where this session stands, from its recent messages",
                     )
                     .build(window, cx)
@@ -216,7 +216,9 @@ impl NativeChatView {
                 div()
                     .text_size(px(13.0 * s))
                     .text_color(gpui::rgb(0xef9999))
-                    .child(error.to_string())
+                    .child(crate::app::screenshot_mode::masked_string(
+                        error.to_string(),
+                    ))
                     .into_any_element(),
             );
         } else {

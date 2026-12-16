@@ -2,7 +2,6 @@
 
 use gpui::{AnyView, App, Styled, Window};
 use gpui_component::text::Text;
-use gpui_component::tooltip::Tooltip;
 
 /// A solid bubble in Ghostex Capture's own colours.
 ///
@@ -16,7 +15,7 @@ use gpui_component::tooltip::Tooltip;
 /// light mode; dark with glass off keeps #1f1f1f.
 pub(crate) fn solid_tooltip(label: impl Into<Text>, window: &mut Window, cx: &mut App) -> AnyView {
     let c = super::glass::SolidPalette::resolve();
-    Tooltip::new(label)
+    crate::app::screenshot_mode::tooltip(label)
         .bg(c.tooltip)
         .border_color(c.edge)
         .text_color(c.strong)

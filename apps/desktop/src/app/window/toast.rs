@@ -972,7 +972,9 @@ impl GpuiAppToastWindow {
             .on_hover(cx.listener(|this, hovered, _, cx| {
                 this.set_hovered_switch_button("primary", *hovered, cx);
             }))
-            .tooltip(move |window, cx| Tooltip::new(primary_tooltip.clone()).build(window, cx))
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(primary_tooltip.clone()).build(window, cx)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
@@ -1085,8 +1087,10 @@ impl GpuiAppToastWindow {
                 .cursor_pointer()
                 .hover(move |button| button.bg(secondary_hover_bg))
                 .tooltip(|window, cx| {
-                    Tooltip::new("Open, and open agents' pages without asking from now on")
-                        .build(window, cx)
+                    crate::app::screenshot_mode::tooltip(
+                        "Open, and open agents' pages without asking from now on",
+                    )
+                    .build(window, cx)
                 })
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1150,7 +1154,9 @@ impl GpuiAppToastWindow {
                 .on_hover(cx.listener(|this, hovered, _, cx| {
                     this.set_hovered_switch_button("external", *hovered, cx);
                 }))
-                .tooltip(move |window, cx| Tooltip::new(external_tooltip.clone()).build(window, cx))
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(external_tooltip.clone()).build(window, cx)
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
@@ -1383,7 +1389,9 @@ impl GpuiAppToastWindow {
             .text_color(gpui_app_toast_close_button_icon_color(light))
             .cursor_default()
             .hover(move |this| this.bg(gpui_app_toast_close_button_hover_color(light)))
-            .tooltip(|window, cx| Tooltip::new("Dismiss toast").build(window, cx))
+            .tooltip(|window, cx| {
+                crate::app::screenshot_mode::tooltip("Dismiss toast").build(window, cx)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_this, _event: &MouseDownEvent, window, cx| {

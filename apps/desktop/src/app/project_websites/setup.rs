@@ -398,7 +398,12 @@ impl GhostexGpuiApp {
             }));
         }
         if let Some(error) = error {
-            body = body.child(div().text_size(px(12.0)).text_color(p.danger).child(error));
+            body = body.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(p.danger)
+                    .child(crate::app::screenshot_mode::masked_string(error)),
+            );
         }
         // CDXC:Workarea 2026-12-08 DECISION: the user picked "Equal halves" for this page's footer:
         // Cancel and Save share the row half each and may shrink. Both were full width and

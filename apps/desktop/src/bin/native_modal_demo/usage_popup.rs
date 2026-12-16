@@ -28,7 +28,6 @@ pub(crate) mod prelude {
         AnyElement, FocusHandle, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
         ScrollHandle, StatefulInteractiveElement, Window, div, rgb,
     };
-    pub(crate) use gpui_component::tooltip::Tooltip;
     pub(crate) use gpui_component::{h_flex, v_flex};
 
     pub(crate) const TITLEBAR_POPUP_READING_HEADER_HEIGHT: f32 = 34.0;

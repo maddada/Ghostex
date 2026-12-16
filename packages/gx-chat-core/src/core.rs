@@ -566,11 +566,19 @@ impl ChatCore {
         // revision++`. It runs with no controller at all, so it is decided before the gate below
         // and replaces the document rather than assembling one.
         if let Some(error) = self.state.core.boot_error.take() {
-            self.document = crate::document::Document {
+            let mut document = crate::document::Document {
                 status: "error".to_string(),
                 error: ghostex_gx_protocol::Tri::Value(error),
                 ..Default::default()
             };
+            // The read's error can name a host, an address or a path: masked like any document.
+            if crate::transcript::screen_mask::mask_key(&self.state).is_some() {
+                crate::transcript::screen_mask::mask_document(
+                    &mut document,
+                    &mut crate::transcript::screen_mask::MaskedParts::default(),
+                );
+            }
+            self.document = document;
             self.parts = FrameParts::default();
             self.parts_items_current = false;
             self.state.transcript_view.projection_revision += 1;

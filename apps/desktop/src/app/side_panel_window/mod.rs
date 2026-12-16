@@ -456,7 +456,10 @@ impl GhostexGpuiApp {
                     self.main_window_display_id,
                 )
             });
-        let title = format!("{}: side panel", self.project_name);
+        let title = format!(
+            "{}: side panel",
+            crate::app::screenshot_mode::masked_string(self.project_name.clone())
+        );
         let options = popped_out_window_options(
             title.clone(),
             bounds,

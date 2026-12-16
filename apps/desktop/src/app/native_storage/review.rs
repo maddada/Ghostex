@@ -109,7 +109,9 @@ impl StoragePage {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .child(item.path.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    item.path.clone(),
+                                )),
                         ),
                 );
             if removable && busy.is_none() {
@@ -240,7 +242,7 @@ impl StoragePage {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.destructive))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
             }))
             .child(actions);
         Some(

@@ -207,7 +207,7 @@ impl NativeChatView {
             });
         if let Some(tooltip) = tooltip.filter(|tooltip| !tooltip.is_empty()) {
             row = row.tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             });
         }
         if let Some(action) = action {
@@ -286,7 +286,7 @@ impl NativeChatView {
                             }),
                     )
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(if stopping {
+                        crate::app::screenshot_mode::tooltip(if stopping {
                             "Stopping…"
                         } else {
                             "Stop this command"

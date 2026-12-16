@@ -89,7 +89,7 @@ impl NativeChatView {
                 .text_color(p.muted)
                 .truncate()
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(SIDE_CARD_NOTE).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(SIDE_CARD_NOTE).build(window, cx)
                 })
                 .child(SIDE_CARD_NOTE)
                 .into_any_element(),
@@ -335,7 +335,7 @@ impl NativeChatView {
             .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(
+                crate::app::screenshot_mode::tooltip(
                     "Side question · Not added to the conversation",
                 )
                 .build(window, cx)
@@ -502,7 +502,7 @@ pub(super) fn side_button(
         .when(disabled, |button| button.opacity(0.45))
         .when_some(tooltip, |button, tooltip| {
             button.tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip).build(window, cx)
             })
         })
         .when(!disabled, |button| {

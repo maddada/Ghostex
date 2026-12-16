@@ -740,7 +740,7 @@ impl NativeChatView {
             )))
             .tooltip(move |window, cx| match &card {
                 Some(card) => super::session_card::card_view(card, window, cx),
-                None => gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx),
+                None => crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx),
             })
             .when(shows_logo, |pill| {
                 pill.child(
@@ -805,7 +805,7 @@ impl NativeChatView {
             .role(gpui::Role::Status)
             .aria_label(hint.clone())
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
             })
             .into_any_element()
     }

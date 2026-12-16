@@ -344,7 +344,7 @@ impl UsageWindowRoot {
                         .mt(px(6.0))
                         .text_size(px(11.5))
                         .text_color(gpui::Hsla::from(chrome_color(0xf07171, 0xc0392b)))
-                        .child(error),
+                        .child(crate::app::screenshot_mode::masked_string(error)),
                 )
             })
             .child(

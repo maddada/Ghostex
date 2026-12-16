@@ -1032,6 +1032,12 @@ pub(crate) mod screenshot_mode {
     pub(crate) fn masked_string(text: impl Into<String>) -> String {
         text.into()
     }
+
+    pub(crate) fn tooltip(
+        text: impl Into<gpui_component::text::Text>,
+    ) -> gpui_component::tooltip::Tooltip {
+        gpui_component::tooltip::Tooltip::new(text)
+    }
 }
 
 /// Broadcast mode's private values (app/broadcast_known_values.rs): the preview registers none.

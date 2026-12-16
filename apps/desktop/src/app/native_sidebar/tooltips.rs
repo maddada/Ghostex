@@ -100,8 +100,8 @@ fn sidebar_tooltip_sized(
 /// CDXC:Tooltips 2026-10-29 DECISION: a one-line text that fits the bubble is the app's plain tooltip (`titlebar_tooltip`, the user's "please apply 2nd one everywhere that makes sense"), so a sidebar button reads exactly like a header button, its shortcut in key caps; it is frosted by the same tooltip host. Several lines, or a line too long for 320px, keep this bubble, which cuts each line short instead of wrapping.
 pub(crate) fn sidebar_style_tooltip(text: String, window: &mut Window, cx: &mut App) -> AnyView {
     // CDXC:ScreenshotMode 2026-12-16 WHY: no hover reveal (the "Seeing a hidden value" DECISION in
-    // app/screenshot_mode.rs): every sidebar tooltip (project paths, links, computer tiles, session
-    // details) shows its text masked in Broadcast mode.
+    // app/screenshot_mode.rs). The single-line case goes to `titlebar_tooltip` and the rest to
+    // `sidebar_tooltip_bubble`, which both mask; measured here masked, as it is drawn.
     let text = crate::app::screenshot_mode::masked_string(text);
     if !text.trim().contains('\n') && text_width(window, text.trim(), 12.5) <= SINGLE_LINE_MAX {
         return crate::app::helpers::titlebar_tooltip(text.trim().to_owned(), window, cx);
@@ -135,6 +135,8 @@ pub(crate) fn sidebar_style_card_tooltip(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    // Measured masked, as `sidebar_tooltip_bubble` draws it.
+    let text = crate::app::screenshot_mode::masked_string(text);
     // A bubble sized to its text collapses to its narrowest wrap, so the card is as wide as its
     // longest line (up to 340px, where the title wraps).
     let widest = text
@@ -169,6 +171,7 @@ pub(crate) fn compact_card_tooltip(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    let text = crate::app::screenshot_mode::masked_string(text);
     let widest = text
         .lines()
         .enumerate()
@@ -332,6 +335,9 @@ fn sidebar_tooltip_bubble(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    // Every sidebar bubble (session, project, link, computer, Files rows) masks its text here, as
+    // `screenshot_mode::tooltip` does for the plain tooltip.
+    let text = crate::app::screenshot_mode::masked_string(text);
     let fill_span = fill_width.is_some();
     let menu = titlebar_popup_menu_background();
     // Under glass the tooltip draws in the frosted tooltip host, so it takes the frosted menus' fill

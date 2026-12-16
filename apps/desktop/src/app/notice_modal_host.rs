@@ -9,7 +9,6 @@ use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, WindowHandle, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Root, h_flex};
 
 use crate::GhostexGpuiApp;
@@ -509,8 +508,10 @@ impl GhostexGpuiApp {
                 .child(titlebar_svg_icon("titlebar/shield-check.svg", 14.0, amber))
                 .child(label)
                 .tooltip(|window, cx| {
-                    Tooltip::new("Approvals you closed are still waiting. Click to answer them.")
-                        .build(window, cx)
+                    crate::app::screenshot_mode::tooltip(
+                        "Approvals you closed are still waiting. Click to answer them.",
+                    )
+                    .build(window, cx)
                 })
                 .on_click(cx.listener(|app, _, _, cx| app.app_notices_reopen(cx)))
                 .into_any_element(),

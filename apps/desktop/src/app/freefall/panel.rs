@@ -359,7 +359,7 @@ impl FreefallPanel {
                     .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .hover(|this| this.bg(colors.raised_hover))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Turn off Freefall").build(window, cx)
+                        crate::app::screenshot_mode::tooltip("Turn off Freefall").build(window, cx)
                     })
                     .child(titlebar_svg_icon("titlebar/x.svg", 14.0, colors.muted))
                     .on_click(move |_, _, cx| {
@@ -681,7 +681,7 @@ impl FreefallPanel {
                 })
                 .hover(move |this| this.bg(colors.raised_hover))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(mute_label).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(mute_label).build(window, cx)
                 })
                 .child(titlebar_svg_icon(
                     if muted {

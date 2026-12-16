@@ -17,7 +17,6 @@ use gpui::{
     IntoElement, KeyDownEvent, ParentElement as _, Render, Rgba, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
 
@@ -513,7 +512,9 @@ impl GpuiNoticeModalWindow {
                 .cursor_pointer()
                 .hover(move |button| button.bg(hsla(fills.hover)))
                 .active(move |button| button.bg(hsla(fills.pressed)))
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(tip).build(window, cx)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| copy(this, cx)))
                 .child(icon)
                 .into_any_element(),

@@ -102,7 +102,7 @@ impl NativeChatView {
                         // Redraws the word as the pointer crosses it, which moves the dots' fade.
                         .hover(|style| style)
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                         })
                         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                             cx.stop_propagation();

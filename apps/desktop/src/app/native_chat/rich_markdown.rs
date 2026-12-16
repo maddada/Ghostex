@@ -1152,7 +1152,7 @@ fn table_actions(
                 .when(pinned, |button| button.bg(p.border.opacity(0.7)))
                 .hover(|style| style.bg(p.border.opacity(0.7)))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("More ways to copy").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("More ways to copy").build(window, cx)
                 })
                 .child(
                     svg()

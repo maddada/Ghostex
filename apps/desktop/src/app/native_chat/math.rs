@@ -223,8 +223,7 @@ impl MarkdownPlugin for MathPlugin {
                             .chat_cursor_pointer()
                             .hover(move |style| style.bg(hover.opacity(0.7)))
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new("Copy LaTeX")
-                                    .build(window, cx)
+                                crate::app::screenshot_mode::tooltip("Copy LaTeX").build(window, cx)
                             })
                             .child(
                                 svg()

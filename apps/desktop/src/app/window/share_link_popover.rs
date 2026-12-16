@@ -641,7 +641,7 @@ impl Render for ShareLinkPopoverWindow {
                     .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.destructive))
-                    .child(error.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(error.clone())),
             );
         }
 

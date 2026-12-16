@@ -134,5 +134,9 @@ impl crate::GhostexGpuiApp {
         contribute("thisComputer", this_computer());
         contribute("savedComputers", saved_computers(snapshot.object()));
         contribute("savedAccounts", saved_accounts(&self.titlebar_accounts));
+        // The macOS menu bar's Running Agents rows are sent to AppKit masked
+        // (`status_indicator_shown_title`), and a settings change may have turned Broadcast mode
+        // on or off; it is sent again only when that changed what it shows.
+        self.apply_gpui_menu_bar_status_item_state();
     }
 }

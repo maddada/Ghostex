@@ -72,6 +72,28 @@ pub(crate) fn mask_for_screen(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// The app's text tooltip: gpui-component's `Tooltip::new` with its text masked while Broadcast
+/// mode is on. Every text tooltip of the desktop app is built here.
+///
+/// CDXC:ScreenshotMode 2026-12-18 WHY: tooltips are where a session title, a project path, a link
+/// or an error shows in full, so masking each call site kept missing some (eighth review: the
+/// sidebar, chat pills, Files rows, link chips, computer tiles). One builder masks them all; call
+/// `gpui_component::tooltip::Tooltip::new` nowhere else.
+pub(crate) fn tooltip(
+    text: impl Into<gpui_component::text::Text>,
+) -> gpui_component::tooltip::Tooltip {
+    let text = match text.into() {
+        gpui_component::text::Text::String(text) => {
+            gpui_component::text::Text::String(match mask_for_screen(&text) {
+                Cow::Owned(masked) => masked.into(),
+                Cow::Borrowed(_) => text,
+            })
+        }
+        other => other,
+    };
+    gpui_component::tooltip::Tooltip::new(text)
+}
+
 /// [`mask_for_screen`] into an owned string, for labels built from `String`s.
 pub(crate) fn masked_string(text: impl Into<String>) -> String {
     let text = text.into();

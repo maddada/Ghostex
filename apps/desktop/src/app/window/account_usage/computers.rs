@@ -355,7 +355,9 @@ impl AccountUsagePanel {
                     .tab_index(0)
                     .focus_visible(|this| this.shadow(focus_ring()))
                     .hover(|this| this.bg(chrome_ink().opacity(0.12)))
-                    .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+                    .tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(words.clone()).build(window, cx)
+                    })
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         run(cx);

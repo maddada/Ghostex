@@ -478,7 +478,7 @@ impl NativeChatView {
             .gap(px(6.0 * s))
             .rounded(px(4.0 * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .when(has_body, |this| {
                 let row = self.current_disclosure_row();
@@ -1135,6 +1135,19 @@ impl NativeChatView {
     ///
     /// CDXC:SessionChat 2026-11-29 DECISION: An opened web or file search shows its results as rows under a "Results" label row that carries the call's Copy button, which the approved drawing did not have; the user picked "Keep it" (Q144). The phone matches (`SearchResults.tsx`).
     pub(super) fn tool_detail_body(
+        &mut self,
+        key: &str,
+        message_id: &str,
+        index: usize,
+        tool: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let body = self.tool_detail_body_unscoped(key, message_id, index, tool, p, cx)?;
+        Some(self.detail_scope_row(key, body, cx))
+    }
+
+    fn tool_detail_body_unscoped(
         &mut self,
         key: &str,
         message_id: &str,

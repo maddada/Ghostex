@@ -577,7 +577,7 @@ impl GpuiTitlebarReadingPanel {
                             .when(action_label == Some("Sleep Project"), |this| {
                                 this.mt(px(8.0))
                             })
-                            .child(label),
+                            .child(crate::app::screenshot_mode::masked_string(label)),
                     )
                     .child(if hovered {
                         section_action.unwrap_or_else(|| div().into_any_element())
@@ -655,7 +655,8 @@ impl GpuiTitlebarReadingPanel {
         let url = row.url.clone();
         let action = row.action.clone();
         let action_row = row.clone();
-        let resource_detail = pending_action.unwrap_or(&row.detail).to_string();
+        let resource_detail =
+            crate::app::screenshot_mode::masked_string(pending_action.unwrap_or(&row.detail));
         let resource_name = if matches!(action, GpuiNativeResourceAction::Server) {
             if let Some(main_url) = row.url.clone() {
                 resource_name_text()
@@ -678,16 +679,22 @@ impl GpuiTitlebarReadingPanel {
                             });
                         }),
                     )
-                    .child(row.label.clone())
+                    .child(crate::app::screenshot_mode::masked_string(
+                        row.label.clone(),
+                    ))
                     .into_any_element()
             } else {
                 resource_name_text()
-                    .child(row.label.clone())
+                    .child(crate::app::screenshot_mode::masked_string(
+                        row.label.clone(),
+                    ))
                     .into_any_element()
             }
         } else {
             resource_name_text()
-                .child(row.label.clone())
+                .child(crate::app::screenshot_mode::masked_string(
+                    row.label.clone(),
+                ))
                 .into_any_element()
         };
         let avatar = if let Some(agent_icon) = row.agent_icon
@@ -946,7 +953,9 @@ impl GpuiTitlebarReadingPanel {
                                         .flex_1()
                                         .text_size(px(12.0))
                                         .text_color(chrome_ink().opacity(0.58))
-                                        .child(child.label)
+                                        .child(crate::app::screenshot_mode::masked_string(
+                                            child.label,
+                                        ))
                                         .child(
                                             div()
                                                 .ml(px(4.0))
