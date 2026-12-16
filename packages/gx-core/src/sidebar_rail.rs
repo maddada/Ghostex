@@ -96,6 +96,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("hermesWeb", "Hermes Web", "Agents"),
     item("grok", "Grok Bot", "Agents"),
     item("voiceCall", "Voice Call", "Agents"),
+    // CDXC:Freefall 2026-12-15 DECISION:
+    // User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)". Pinned by default and on saved pins once (`pin_freefall_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Freefall built-in extension is on (Mac only). A click turns Freefall on or off; the button stays lit while it is on.
+    item("freefall", "Freefall", "Agents"),
     item("theme", "Theme", "Appearance"),
 ];
 
@@ -118,6 +121,8 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     // Like Claude, Grok and Codex Web: pinned, but drawn only while its built-in extension is on
     // (CDXC:Extensions 2026-12-13 in packages/settings-catalog/src/data/official_extensions.rs).
     "hermesWeb",
+    // Drawn only while the Freefall built-in extension is on (CDXC:Freefall 2026-12-15 above).
+    "freefall",
     "usage",
     "settings",
 ];

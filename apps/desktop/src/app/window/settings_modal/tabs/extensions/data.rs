@@ -200,6 +200,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "terminal" => "modals/settings/terminal-2.svg",
         // They drew the globe below until 2026-11-09 (User, Q2037: their own icons).
         "voiceAgent" => "titlebar/headset.svg",
+        "freefall" => "titlebar/parachute.svg",
         "readAloud" => "titlebar/volume.svg",
         "sessionNotes" => "modals/settings/note.svg",
         "sessionTags" => "modals/settings/tag.svg",

@@ -809,6 +809,8 @@ impl Render for GhostexGpuiApp {
             // The app's toasts where they are drawn in the window (Linux; window/toast.rs
             // `app_toasts_draw_in_window`), bottom centre above everything.
             .children(self.render_in_window_app_toasts())
+            // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
+            .children(self.render_freefall_panel(window, cx))
             // Last child, so a resize drag in progress sees each mouse move
             // before the panes it is dragged across do.
             .child(self.render_resize_drag_pointer_tracker(cx))

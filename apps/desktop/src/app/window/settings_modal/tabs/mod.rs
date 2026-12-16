@@ -17,6 +17,7 @@ pub(crate) mod coordinators;
 pub(crate) mod customize_coordinator_modal;
 pub(crate) mod debugging;
 pub(crate) mod extensions;
+pub(crate) mod freefall;
 pub(crate) mod general;
 pub(crate) mod grok_bot;
 pub(crate) mod hotkeys;
@@ -106,6 +107,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Connectors => connectors::connectors_tab_view(store, cx),
         SettingsTabId::Dictation => voice_agent::dictation_tab_view(store, window, cx),
         SettingsTabId::VoiceAgent => voice_agent::voice_agent_tab_view(store, window, cx),
+        SettingsTabId::Freefall => freefall::freefall_tab_view(store, window, cx),
         // TAB-ARMS: one arm per page.
     }
 }

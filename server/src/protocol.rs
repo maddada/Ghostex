@@ -1136,6 +1136,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
+        // Freefall (freefall/): this computer's own clients only, since it acts on this computer's
+        // screen; install, start and keys are the user's alone (server/security_gates.rs).
+        "/api/readFreefall" | "/api/installFreefall" | "/api/startFreefall" | "/api/stopFreefall"
+        | "/api/setFreefallKey" => full_local(path),
         // Settings' Check button for an "Any ACP agent" runs the typed command on this computer;
         // the label keeps nobody out, so acp/command_check.rs checks the caller.
         crate::acp::command_check::CHECK_ENDPOINT => full_local(path),

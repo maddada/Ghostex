@@ -16,6 +16,7 @@ mod coordinators;
 mod debugging;
 mod dictation;
 mod extensions;
+mod freefall;
 mod grok_bot;
 mod integrations;
 mod open_targets;
@@ -66,5 +67,6 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         connectors::page(),
         dictation::page(),
         voice_agent::page(),
+        freefall::page(),
     ]
 }

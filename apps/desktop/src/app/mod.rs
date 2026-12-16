@@ -87,6 +87,7 @@ pub(crate) mod find_prompts_modal_lifecycle;
 pub(crate) mod floating_reveal;
 pub(crate) mod focus;
 pub(crate) mod focused_chat_hotkeys;
+pub(crate) mod freefall;
 pub(crate) mod ghostex_capture;
 pub(crate) mod gx_chat;
 pub(crate) mod gx_store;

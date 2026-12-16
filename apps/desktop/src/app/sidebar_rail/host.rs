@@ -89,6 +89,10 @@ impl GhostexGpuiApp {
                 state.available = crate::app::voice_agent::voice_agent_on();
                 state.showing = self.voice_agent.active();
             }
+            "freefall" => {
+                state.available = crate::app::freefall::freefall_on();
+                state.showing = self.freefall.active();
+            }
             _ => {}
         }
         state
@@ -291,6 +295,7 @@ impl GhostexGpuiApp {
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
+            "freefall" => self.toggle_freefall(cx),
             "usage" => self.toggle_usage_takeover(cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.
             "settings" => {

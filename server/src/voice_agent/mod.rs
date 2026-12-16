@@ -69,6 +69,25 @@ pub(crate) use settings_http::handle_set_voice_agent_settings_http;
 pub(crate) use socket::handle_voice;
 pub(crate) use speech::{dictate_uses_hex, handle_dictate_http, spawn_old_speech_models_delete};
 
+/// The OpenAI API key saved for the voice agent, for Freefall's brain (server/src/freefall/keys.rs),
+/// which shares it. `None` when none is saved, or when OpenAI uses the ChatGPT sign-in, which is
+/// not an API key the brain's other OpenAI calls take. Blocking.
+pub(crate) fn openai_api_key(
+    paths: &crate::paths::GxserverPaths,
+) -> Result<Option<String>, String> {
+    if keys::uses_chatgpt_signin(paths, provider::Provider::OpenAi) {
+        return Ok(None);
+    }
+    keys::read_key(paths, provider::Provider::OpenAi)
+}
+
+/// Whether the voice agent has an OpenAI API key Freefall can use (see [`openai_api_key`]),
+/// without opening it or asking 1Password.
+pub(crate) fn openai_api_key_saved(paths: &crate::paths::GxserverPaths) -> bool {
+    !keys::uses_chatgpt_signin(paths, provider::Provider::OpenAi)
+        && keys::key_state(paths, provider::Provider::OpenAi) == keys::KeyState::Saved
+}
+
 /// Runs one voice tool as a call about all sessions on this computer runs it, with nothing kept
 /// from an earlier call: for the end-to-end checks in `server/tests/voice_remote_sessions.rs`.
 #[cfg(test)]

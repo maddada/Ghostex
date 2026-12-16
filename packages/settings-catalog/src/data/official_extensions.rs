@@ -316,6 +316,22 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsPages", J::Arr(&[J::Str("voiceAgent")])),
         ("hotkeys", J::Arr(&[J::Str("toggleVoiceAgent"), J::Str("voiceCallAboutSession"), J::Str("holdToTalk")])),
     ]),
+    // CDXC:Freefall 2026-12-16 DECISION:
+    // User: "Please add an extension to ghostex for this: https://github.com/walidboulanouar/freefall show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have) i want it to have settings page under extensions". Q1662 ("let's do linux wayland hyperland to begin with ... i want this to be fork of freefall that we publish and use in ghostex") replaces Q1654's Mac only: listed on macOS and Linux (Hyprland and sway, through Ghostex's fork), not on Windows yet. Off by default: turning it on adds Settings > Freefall and lets the rail's Freefall button show (⋯ on the rail pins it). Freefall is third-party code (Walid Boulanouar and contributors, MIT) that Ghostex installs on first use (server/src/freefall/install.rs).
+    // SEE-ALSO: server/src/freefall/ (install, keys, brain), apps/desktop/src/app/freefall/ (rail button, panel, driver), packages/settings-catalog/src/pages/freefall.rs.
+    J::Obj(&[
+        ("description", J::Str("Say what you want done on your computer and Freefall does it: it watches the screen and clicks and types for you, live like a call or when you ask. Turn it on from its button on the rail. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license.")),
+        ("category", J::Str("features")),
+        ("id", J::Str("freefall")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("freefallEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Freefall")),
+        ("platforms", J::Arr(&[J::Str("macos"), J::Str("linux")])),
+        ("settingKeys", J::Arr(&[J::Str("freefallInstall"), J::Str("freefallStartIn"), J::Str("freefallLiveModel"), J::Str("freefallModel"), J::Str("freefallCustomModel"), J::Str("freefallDecider"), J::Str("freefallInputMode"), J::Str("freefallAllowDrive"), J::Str("freefallTargetApp"), J::Str("freefallOpenaiKey"), J::Str("freefallAnthropicKey"), J::Str("freefallGeminiKey"), J::Str("freefallOpenrouterKey")])),
+        ("settingsPages", J::Arr(&[J::Str("freefall")])),
+    ]),
     // CDXC:Chief 2026-11-24 DECISION:
     // User: "disable turning off main hub please make it always on thingy ppl can just keep it collapsed". Main Hub (with Ask Ghostex AI, GBots when enabled, and Autopilot supervisor sessions) is no longer a built-in extension switch and cannot be turned off; `mainHubHidden` is retired and ignored. Supersedes the 2026-11-08 and 2026-11-21 Main Hub extension entries.
     // CDXC:VoiceMode 2026-10-21 DECISION:

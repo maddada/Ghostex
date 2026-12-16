@@ -128,6 +128,9 @@ pub(crate) fn gate(
             TRACKER_SIGN_IN_ONLY_YOU,
         ));
     }
+    if freefall_refused(caller, endpoint_path) {
+        return Some(forbidden(endpoint_path, request_id, FREEFALL_ONLY_YOU));
+    }
     if voice_read_out_refused(caller, endpoint_path, body) {
         // A speed or a call mode sent beside `readOut` is not saved either.
         let carried_more = read_domain_rpc_params(body).is_ok_and(|params| params.len() > 1);
@@ -995,6 +998,16 @@ User, asked who may change a workspace's Jira sign-in (Q138): "Treat it as a sec
 /// Whether this caller may not set or remove a tracker's key or sign-in.
 fn tracker_sign_in_refused(caller: &Principal, endpoint_path: &str) -> bool {
     matches!(endpoint_path, "/api/setLinearApiKey" | "/api/setJiraSignIn")
+        && (!caller.has(security::Capability::OwnerSecrets)
+            || (matches!(caller, Principal::LocalAgent)
+                && crate::audit::token_file_names_session()))
+}
+
+const FREEFALL_ONLY_YOU: &str = "Only you can install or start Freefall, or change its keys: from the Freefall button on the rail or Settings > Extensions > Freefall. Agent sessions can't.";
+
+/// CDXC:Freefall 2026-12-15 WHY: Freefall sees the screen and clicks and types on it, so installing it, starting it and changing its keys take the user's own devices (`Capability::OwnerSecrets`), like the tracker sign-ins above; an agent's session token, the token file used from inside a session, other computers, extensions and guests are refused. Reading its state and stopping it stay open.
+fn freefall_refused(caller: &Principal, endpoint_path: &str) -> bool {
+    crate::freefall::owner_only(endpoint_path)
         && (!caller.has(security::Capability::OwnerSecrets)
             || (matches!(caller, Principal::LocalAgent)
                 && crate::audit::token_file_names_session()))
