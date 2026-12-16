@@ -58,6 +58,8 @@ pub enum BrowserPageContextMenuEntry {
 /// CEF's Back and Forward command ids (`cef_menu_id_t`'s MENU_ID_BACK and MENU_ID_FORWARD).
 pub const PAGE_MENU_BACK_COMMAND_ID: i32 = 100;
 pub const PAGE_MENU_FORWARD_COMMAND_ID: i32 = 101;
+/// The Inspect Element row Ghostex adds to every page's menu (`cef/shell/browser_handlers.rs`).
+pub const PAGE_MENU_INSPECT_ELEMENT_COMMAND_ID: i32 = 26_001;
 
 /// A right-click on a Browser page, for Ghostex's own menu to show: the rows to offer, where the
 /// click landed in the page's view (logical pixels from its top-left corner), and what runs the
@@ -81,12 +83,83 @@ impl BrowserPageContextMenu {
                         || *command_id == PAGE_MENU_FORWARD_COMMAND_ID
             )
         });
+        self.trim_separators();
+        self
+    }
+
+    /// The menu without Inspect Element, for a page that is not a web page a developer works on.
+    ///
+    /// CDXC:ContextMenus 2026-12-15 DECISION:
+    /// User: "pls remove "Inspect element" from the live page right click menu". Live pages hide it unless Show debug UI controls (`debuggingMode`) is on; the Browser pane keeps it, since that is a real browser.
+    pub fn without_inspect_element(mut self) -> Self {
+        self.entries.retain(|entry| {
+            !matches!(
+                entry,
+                BrowserPageContextMenuEntry::Item { command_id, .. }
+                    if *command_id == PAGE_MENU_INSPECT_ELEMENT_COMMAND_ID
+            )
+        });
+        self.trim_separators();
+        self
+    }
+
+    /// Drops separators at either end and doubled ones a removed row left behind.
+    fn trim_separators(&mut self) {
+        let mut previous_was_separator = true;
+        self.entries.retain(|entry| {
+            let separator = matches!(entry, BrowserPageContextMenuEntry::Separator);
+            let keep = !(separator && previous_was_separator);
+            previous_was_separator = separator;
+            keep
+        });
         while matches!(
-            self.entries.first(),
+            self.entries.last(),
             Some(BrowserPageContextMenuEntry::Separator)
         ) {
-            self.entries.remove(0);
+            self.entries.pop();
         }
-        self
+    }
+}
+
+#[cfg(test)]
+mod page_context_menu_tests {
+    use super::*;
+
+    fn item(command_id: i32, label: &str) -> BrowserPageContextMenuEntry {
+        BrowserPageContextMenuEntry::Item {
+            command_id,
+            label: label.to_string(),
+            enabled: true,
+        }
+    }
+
+    fn labels(menu: &BrowserPageContextMenu) -> Vec<String> {
+        menu.entries
+            .iter()
+            .map(|entry| match entry {
+                BrowserPageContextMenuEntry::Item { label, .. } => label.clone(),
+                BrowserPageContextMenuEntry::Separator => "-".to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_live_page_menu_drops_inspect_element_and_its_separator() {
+        let menu = BrowserPageContextMenu {
+            x: 0.0,
+            y: 0.0,
+            entries: vec![
+                item(PAGE_MENU_BACK_COMMAND_ID, "Back"),
+                item(PAGE_MENU_FORWARD_COMMAND_ID, "Forward"),
+                BrowserPageContextMenuEntry::Separator,
+                item(110, "Copy"),
+                item(111, "Select all"),
+                BrowserPageContextMenuEntry::Separator,
+                item(PAGE_MENU_INSPECT_ELEMENT_COMMAND_ID, "Inspect Element"),
+            ],
+            run: Rc::new(|_| {}),
+        };
+        let menu = menu.without_history().without_inspect_element();
+        assert_eq!(labels(&menu), ["Copy", "Select all"]);
     }
 }

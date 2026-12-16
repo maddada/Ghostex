@@ -104,8 +104,9 @@ pub(crate) fn register_linux_quit_detach(cx: &gpui::App) {
 }
 
 thread_local! {
-    /// What each page does when Chromium tells it the page took focus (`on_got_focus`), by native
-    /// view. Only Windows calls these (`receive_native_page_focus`).
+    /// What each page does when Chromium tells it the page took focus (`on_got_focus`) or a left
+    /// press or a scroll lands in it, by native view. Only Windows calls these (`receive_native_page_focus`,
+    /// `receive_native_page_press`).
     static PAGE_FOCUS_HANDLERS: RefCell<HashMap<usize, StdRc<dyn Fn()>>> = RefCell::new(HashMap::new());
 }
 
@@ -126,6 +127,26 @@ pub(crate) fn receive_native_page_focus(native_view: *mut c_void) {
     if let Some(handler) = handler {
         handler();
     }
+}
+
+/// A left press or a scroll landed in the page whose host is `native_view` (Windows, from the
+/// thread's mouse hook in cef/windows.rs), which the page's focus handler reports like the page taking focus. Returns whether `native_view` is a page's host. Runs inside the hook, so the
+/// handlers only schedule their work.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn receive_native_page_press(native_view: *mut c_void) -> bool {
+    if native_view.is_null() {
+        return false;
+    }
+    let Some(handler) = PAGE_FOCUS_HANDLERS.with(|handlers| {
+        let handlers = handlers.try_borrow().ok()?;
+        handlers.get(&(native_view as usize)).cloned()
+    }) else {
+        return false;
+    };
+    if !cef_native_view_is_hidden(native_view) {
+        handler();
+    }
+    true
 }
 
 pub(crate) fn remove_page_focus_handler(native_view: *mut c_void) {

@@ -37,8 +37,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LWA_ALPHA, MOUSEHOOKSTRUCT, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetParent, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, USER_DEFAULT_SCREEN_DPI,
-    WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_RBUTTONDOWN,
-    WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
+    WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOREDIRECTIONBITMAP,
 };
 
 const PUMP_WINDOW_CLASS_NAME: &str = "GhostexGpuiCefMessagePump";
@@ -195,12 +196,27 @@ unsafe extern "system" fn real_mouse_press_hook(
     if code == HC_ACTION as i32
         && matches!(
             wparam as u32,
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+            WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN
+                | WM_MBUTTONDOWN
+                | WM_XBUTTONDOWN
+                | WM_MOUSEWHEEL
+                | WM_MOUSEHWHEEL
         )
         && lparam != 0
     {
         let hwnd = unsafe { (*(lparam as *const MOUSEHOOKSTRUCT)).hwnd };
-        note_real_press_in(hwnd);
+        // A scroll is no press: it closes the page's menus (receive_scroll in
+        // linux_x11_pointer_focus.rs) but answers no file chooser.
+        if !matches!(wparam as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+            note_real_press_in(hwnd);
+        }
+        if matches!(
+            wparam as u32,
+            WM_LBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+        ) {
+            note_page_press_in(hwnd);
+        }
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
@@ -221,6 +237,19 @@ unsafe extern "system" fn real_key_press_hook(
 fn note_real_press_in(mut hwnd: HWND) {
     while !hwnd.is_null() {
         super::shell::note_real_user_press(hwnd.cast());
+        hwnd = unsafe { GetParent(hwnd) };
+    }
+}
+
+/// Reports a left press or a scroll in `hwnd` to the page whose host is it or one of its parents.
+///
+/// CDXC:ContextMenus 2026-12-15 WHY:
+/// User: right-click in a Live page, then a click on the page, and "the right click menu from before doesn't go away". The page taking focus was the only page press Windows reported (popup_dismissal::PagePointerPress), and a page keeps its focus while its own right-click menu is up (the menu window never activates), so the next click on it reported nothing. Linux reports the press itself (cef/linux_x11_pointer_focus.rs) and macOS its AppKit mouse-down; Windows now does too, from this hook. Left button and scrolls only, like Linux: the right-click that opens a menu must not count as a click away from it.
+fn note_page_press_in(mut hwnd: HWND) {
+    while !hwnd.is_null() {
+        if super::shell::receive_native_page_press(hwnd.cast()) {
+            return;
+        }
         hwnd = unsafe { GetParent(hwnd) };
     }
 }

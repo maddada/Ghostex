@@ -279,9 +279,10 @@ impl CefSurface {
             }));
         }
         {
-            // Windows: the page taking focus is the click in it that GPUI never sees, which closes
-            // the popups drawn in this window (popup_dismissal::PagePointerPress). Only Windows
-            // calls this (`receive_native_page_focus`).
+            // Windows: a left press in the page or the page taking focus is the click in it that
+            // GPUI never sees, which closes the popups drawn in this window
+            // (popup_dismissal::PagePointerPress). Only Windows calls this
+            // (`receive_native_page_press`, `receive_native_page_focus`).
             let surface = cx.entity().downgrade();
             let async_cx = cx.to_async();
             let foreground = cx.foreground_executor().clone();
