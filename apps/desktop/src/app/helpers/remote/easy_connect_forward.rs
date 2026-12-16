@@ -84,10 +84,42 @@ pub(crate) fn gpui_easy_connect_forward_port(remote_machine_id: &str) -> Option<
     })
 }
 
+/// One lock per machine, held from the look for a running forwarder until the new one is in the
+/// registry ([`gpui_start_easy_connect_forward`]).
+static EASY_CONNECT_STARTS: Mutex<Option<HashMap<String, Arc<Mutex<()>>>>> = Mutex::new(None);
+
+/*
+CDXC:RemotePairing 2026-12-16 WHY:
+W521: the Macbook 16 ran two tailcat clients for the Windows PC at once, both with the PC's one link key, and each went quiet about every 30 seconds and was replaced, so the link and its tokens were redone every 16 seconds for hours (two clients for m7-arch ran beside them). Two windows connecting at the same moment both found no forwarder, both started one (resolving the helper takes a while), and the second insert dropped the first from the registry without stopping it; a dropped `TailcatForward` keeps running, so nothing ever stopped it but quitting. Starts for one machine now wait on each other, so the second finds the first's forwarder and reuses it, and a forwarder replaced in the registry is stopped.
+*/
 /// Starts the machine's forwarder to `remote_port` there, or reuses the one running for the same
 /// address and port, and returns the loopback port to dial. `probe` is how the link checks itself
 /// (`ghostex_paths::tailcat_forward`): by what the far port is, SSH or a box's gxserver.
 pub(crate) fn gpui_start_easy_connect_forward(
+    remote_machine_id: &str,
+    address_blob: &str,
+    remote_port: u16,
+    probe: ForwardProbe,
+) -> Result<u16, String> {
+    let start_lock = {
+        let mut starts = EASY_CONNECT_STARTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(
+            starts
+                .get_or_insert_with(HashMap::new)
+                .entry(remote_machine_id.to_string())
+                .or_default(),
+        )
+    };
+    let _starting = start_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    start_easy_connect_forward_alone(remote_machine_id, address_blob, remote_port, probe)
+}
+
+/// [`gpui_start_easy_connect_forward`] while it holds the machine's start lock.
+fn start_easy_connect_forward_alone(
     remote_machine_id: &str,
     address_blob: &str,
     remote_port: u16,
@@ -147,7 +179,7 @@ pub(crate) fn gpui_start_easy_connect_forward(
     )
     .map_err(|_| "Could not start the Easy Connect forwarder.".to_string())?;
     let local_port = forward.local_port();
-    with_registry(|registry| {
+    let replaced = with_registry(|registry| {
         registry
             .last_ports
             .insert(remote_machine_id.to_string(), local_port);
@@ -158,8 +190,12 @@ pub(crate) fn gpui_start_easy_connect_forward(
                 remote_port,
                 forward,
             },
-        );
+        )
     });
+    // Dropping a forwarder doesn't stop it.
+    if let Some(replaced) = replaced {
+        replaced.forward.stop_and_wait();
+    }
     Ok(local_port)
 }
 
