@@ -346,6 +346,10 @@ fn import_one(
             runtime.insert("externalAgentHome".into(), json!(home.to_string_lossy()));
         }
     }
+    // CDXC:ChatImport 2026-12-17 WHY: an imported chat is written asleep with its daemon missing, so
+    // it starts only when opened. Written `running` with no provider state it read as awake until a
+    // probe, and the desktop's tabs started every one: 350 imported chats were 350 agents at once on
+    // Windows (GitHub #1738).
     let params = json!({
         "projectId": project_id,
         "kind": "terminal",
@@ -353,7 +357,8 @@ fn import_one(
         "agentId": candidate.agent,
         "title": candidate.title,
         "cwd": candidate.cwd,
-        "lifecycleState": "running",
+        "lifecycleState": "sleeping",
+        "providerState": { "lifecycleState": "missing", "probedAt": updated },
         "createdAt": updated,
         "lastActiveAt": updated,
         "runtimeSettings": runtime,
