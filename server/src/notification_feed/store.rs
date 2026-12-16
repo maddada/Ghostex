@@ -264,6 +264,26 @@ pub(crate) fn delete_unread_computer_load_rows(db: &Connection) -> DomainResult<
     .map_err(sql_error)
 }
 
+/// Marks the unread computer-load row read, when the user dismisses the warning.
+pub(crate) fn mark_unread_computer_load_rows_read(db: &Connection) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?2 WHERE sessionId = ?1 AND readAt IS NULL",
+        params![COMPUTER_LOAD_NOTIFICATION_SESSION_ID, now_iso()],
+    )
+    .map_err(sql_error)
+}
+
+/// The `sessionId` of one row, if it exists.
+pub(crate) fn notification_session_id(db: &Connection, id: &str) -> DomainResult<Option<String>> {
+    db.query_row(
+        "SELECT sessionId FROM notification_feed WHERE id = ?1",
+        params![id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(sql_error)
+}
+
 /// Mark the session's unread rows read. Automatic activity transitions preserve deferred rows; explicit acknowledgement includes them.
 pub(crate) fn mark_session_notifications_read(
     db: &Connection,

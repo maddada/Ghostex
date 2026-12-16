@@ -15,6 +15,9 @@ use super::appearance::SidebarAppearance;
 use crate::app::helpers::*;
 use crate::*;
 
+/// The low-room row's × (CDXC:Resources 2026-12-16 in server/src/computer_load/notice.rs).
+const HIDE_LABEL: &str = "Hide until there's room again";
+
 impl GhostexGpuiApp {
     /// One slim bottom row: 28px, the icon at 13px and the label in 12px muted text, inset like
     /// the session rows, with the hover wash while `clickable`. Callers add the click, the
@@ -68,6 +71,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
         let tooltip_delay = appearance.tooltip_delay;
+        let scale = appearance.scale;
         crate::app::computer_load_warning::current()
             .into_iter()
             .map(|warning| {
@@ -75,6 +79,7 @@ impl GhostexGpuiApp {
                     || warning.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
                 let detail = warning.detail.clone();
                 let machine_id = warning.machine_id.clone();
+                let dismiss_machine_id = warning.machine_id.clone();
                 self.native_sidebar_bottom_bar_row(
                     SharedString::from(format!(
                         "native-sidebar-computer-load-{}",
@@ -98,6 +103,35 @@ impl GhostexGpuiApp {
                     move |window, cx| {
                         super::tooltips::sidebar_style_tooltip(detail.clone(), window, cx)
                     },
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "native-sidebar-computer-load-hide-{}",
+                            warning.machine_id
+                        )))
+                        .flex_shrink_0()
+                        .size(px(20.0 * scale))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
+                        .cursor_pointer()
+                        .hover(|button| button.bg(appearance.hover))
+                        .role(gpui::Role::Button)
+                        .aria_label(HIDE_LABEL)
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new(HIDE_LABEL).build(window, cx)
+                        })
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            cx.stop_propagation();
+                            app.dismiss_computer_load_row(&dismiss_machine_id, cx);
+                        }))
+                        .child(titlebar_svg_icon(
+                            "titlebar/x.svg",
+                            11.0 * scale,
+                            appearance.muted,
+                        )),
                 )
                 .into_any_element()
             })

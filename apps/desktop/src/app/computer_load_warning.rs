@@ -5,7 +5,7 @@
 //! No project folder with gxserver's fix prompt typed in its chat box, not sent.
 //!
 //! CDXC:Resources 2026-12-16 DECISION:
-//! User: "move disk full and similar notifications to the bottom of the sidebar please and show it as notification on phone and pc also for which machine has this issue. make clicking on it start a session in "no project" folder with text written but not sent about fixing the storage being full -> safe actions done automatically, stuff not sure about it gives a live page about what can be done to fix those". One row per low computer at the sidebar's bottom (`native_sidebar/computer_load_rows.rs`), named after the computer, gone by itself once it has room again; the bell row gxserver writes (`computer:load`) starts the same fix. This supersedes Q5900's chip in the sidebar's top row. An older gxserver sends no `fixDraft`: its row still shows, and this computer's opens Resources as before.
+//! User: "move disk full and similar notifications to the bottom of the sidebar please and show it as notification on phone and pc also for which machine has this issue. make clicking on it start a session in "no project" folder with text written but not sent about fixing the storage being full -> safe actions done automatically, stuff not sure about it gives a live page about what can be done to fix those". One row per low computer at the sidebar's bottom (`native_sidebar/bottom_rows.rs`), named after the computer, gone by itself once it has room again; the bell row gxserver writes (`computer:load`) starts the same fix. This supersedes Q5900's chip in the sidebar's top row. An older gxserver sends no `fixDraft`: its row still shows, and this computer's opens Resources as before.
 //! SEE-ALSO: server/src/computer_load.rs (the reading, `fixDraft`, the bell row and the phone push), apps/desktop/src/notification_feed/computer_load_banners.rs (the system notification).
 
 use std::sync::Mutex;
@@ -38,7 +38,26 @@ pub(crate) struct ComputerLoadWarning {
     pub(crate) fix_draft: Option<String>,
 }
 
+/// What a click on the warning or its bell row needs from one reading: the prompt, and the fix
+/// session already started this episode (`fixSession`), which a second click opens.
+struct FixPlan {
+    machine_id: String,
+    draft: String,
+    session: Option<(String, String)>,
+}
+
 static CURRENT: Mutex<Vec<ComputerLoadWarning>> = Mutex::new(Vec::new());
+/// Set when a notification feed changes: its computer-load row marked read or dismissed in the bell
+/// hides the sidebar row too, so the readings are asked for again within a second.
+static REFRESH_SOON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Computers whose fix agent is being started, so a second click in the meantime starts nothing.
+static FIX_PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Rows hidden on an older gxserver that cannot keep a dismissal: `(machine id, label)`, for this
+/// run of the app; a row whose words change (memory going low too) shows again.
+static HIDDEN_HERE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// How long a click waits for the started agent to show up in the reading before a new click may
+/// start another.
+const FIX_PENDING_FOR: Duration = Duration::from_secs(20);
 
 /// One row per computer that is short of room now, this computer first.
 pub(crate) fn current() -> Vec<ComputerLoadWarning> {
@@ -46,6 +65,11 @@ pub(crate) fn current() -> Vec<ComputerLoadWarning> {
         .lock()
         .map(|current| current.clone())
         .unwrap_or_default()
+}
+
+/// Asks every computer for its reading within a second instead of at the next 30-second poll.
+pub(crate) fn refresh_soon() {
+    REFRESH_SOON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn for_machine(machine_id: &str) -> Option<ComputerLoadWarning> {
@@ -112,17 +136,44 @@ fn warning_from(machine_id: &str, name: &str, reading: &Value) -> Option<Compute
     })
 }
 
+fn fix_plan(machine_id: &str, reading: &Value) -> Option<FixPlan> {
+    let draft = reading["fixDraft"]
+        .as_str()
+        .filter(|draft| !draft.trim().is_empty())?
+        .to_string();
+    let session = reading["fixSession"]["projectId"]
+        .as_str()
+        .zip(reading["fixSession"]["sessionId"].as_str())
+        .map(|(project, session)| (project.to_string(), session.to_string()));
+    Some(FixPlan {
+        machine_id: machine_id.to_string(),
+        draft,
+        session,
+    })
+}
+
+fn hidden_here(warning: &ComputerLoadWarning) -> bool {
+    HIDDEN_HERE.lock().is_ok_and(|hidden| {
+        hidden
+            .iter()
+            .any(|(machine, label)| *machine == warning.machine_id && *label == warning.label)
+    })
+}
+
 /// One computer to ask: its id, its name, and how to reach it (`None` for this computer).
 type LoadTarget = (String, String, Option<GpuiRemoteGxserverRequestTarget>);
 
 /// A blocking read of one computer's load; run it on the background executor.
 fn read_load(target: &Option<GpuiRemoteGxserverRequestTarget>) -> Option<Value> {
+    call_load(target, "/api/readComputerLoad")
+}
+
+/// A blocking call of one of the two computer-load routes on one computer.
+fn call_load(target: &Option<GpuiRemoteGxserverRequestTarget>, path: &str) -> Option<Value> {
     let params = json!({});
     match target {
-        None => gpui_gxserver_rpc_result("/api/readComputerLoad", &params, READ_TIMEOUT),
-        Some(target) => {
-            gpui_remote_gxserver_rpc_result(target, "/api/readComputerLoad", &params, READ_TIMEOUT)
-        }
+        None => gpui_gxserver_rpc_result(path, &params, READ_TIMEOUT),
+        Some(target) => gpui_remote_gxserver_rpc_result(target, path, &params, READ_TIMEOUT),
     }
     .ok()
 }
@@ -167,6 +218,7 @@ impl GhostexGpuiApp {
                             .filter_map(|(machine_id, name, target)| {
                                 warning_from(machine_id, name, &read_load(target)?)
                             })
+                            .filter(|warning| !hidden_here(warning))
                             .collect::<Vec<_>>()
                     })
                     .await;
@@ -178,7 +230,14 @@ impl GhostexGpuiApp {
                 if changed && this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
-                cx.background_executor().timer(POLL).await;
+                let tick = Duration::from_secs(1);
+                let mut waited = Duration::ZERO;
+                while waited < POLL
+                    && !REFRESH_SOON.swap(false, std::sync::atomic::Ordering::Relaxed)
+                {
+                    cx.background_executor().timer(tick).await;
+                    waited += tick;
+                }
             }
         })
         .detach();
@@ -195,23 +254,56 @@ impl GhostexGpuiApp {
         let Some(warning) = for_machine(machine_id) else {
             return;
         };
-        match warning.fix_draft {
-            Some(draft) => self.start_computer_load_fix_session(machine_id, &draft, cx),
-            None if machine_id == LOCAL_MACHINE_ID => {
-                self.open_sidebar_menu_panel(ghostex_gx_core::MENU_PANEL_RESOURCES, window, cx);
-            }
-            None => {}
+        if warning.fix_draft.is_some() {
+            self.fix_computer_load(machine_id, cx);
+        } else if machine_id == LOCAL_MACHINE_ID {
+            self.open_sidebar_menu_panel(ghostex_gx_core::MENU_PANEL_RESOURCES, window, cx);
         }
     }
 
-    /// A click on a computer's `computer:load` bell row or system notification: the same fix as
-    /// its sidebar row, with a fresh reading when none is held yet.
-    pub(crate) fn fix_computer_load(&mut self, machine_id: &str, cx: &mut gpui::Context<Self>) {
-        if let Some(draft) = for_machine(machine_id).and_then(|warning| warning.fix_draft) {
-            self.start_computer_load_fix_session(machine_id, &draft, cx);
+    /// The row's ×: hides the warning on every client of that computer until what is low clears
+    /// (`/api/dismissComputerLoad`, CDXC:Resources 2026-12-16 in server/src/computer_load/notice.rs).
+    /// An older gxserver without the route keeps it hidden here for this run.
+    pub(crate) fn dismiss_computer_load_row(
+        &mut self,
+        machine_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(warning) = for_machine(machine_id) else {
             return;
+        };
+        if let Ok(mut current) = CURRENT.lock() {
+            current.retain(|row| row.machine_id != machine_id);
         }
-        let Some((machine_id, name, target)) = self
+        cx.notify();
+        let target = self
+            .computer_load_targets()
+            .into_iter()
+            .find(|(id, _, _)| id == machine_id)
+            .map(|(_, _, target)| target);
+        cx.spawn(async move |_, cx| {
+            let dismissed = match target {
+                Some(target) => {
+                    cx.background_executor()
+                        .spawn(async move { call_load(&target, "/api/dismissComputerLoad") })
+                        .await
+                }
+                None => None,
+            };
+            if dismissed.is_none()
+                && let Ok(mut hidden) = HIDDEN_HERE.lock()
+            {
+                hidden.push((warning.machine_id, warning.label));
+            }
+        })
+        .detach();
+    }
+
+    /// A click on a computer's row, its `computer:load` bell row or its system notification: opens
+    /// the fix agent this episode already has, else starts one, from a fresh reading. A second
+    /// click while the first is still starting does nothing.
+    pub(crate) fn fix_computer_load(&mut self, machine_id: &str, cx: &mut gpui::Context<Self>) {
+        let Some((machine_id, _, target)) = self
             .computer_load_targets()
             .into_iter()
             .find(|(id, _, _)| id == machine_id)
@@ -224,39 +316,96 @@ impl GhostexGpuiApp {
             );
             return;
         };
+        let claimed = FIX_PENDING.lock().is_ok_and(|mut pending| {
+            if pending.contains(&machine_id) {
+                return false;
+            }
+            pending.push(machine_id.clone());
+            true
+        });
+        if !claimed {
+            return;
+        }
         cx.spawn(async move |this, cx| {
-            let warning = cx
+            let reading_machine = machine_id.clone();
+            let plan = cx
                 .background_executor()
                 .spawn(async move {
-                    read_load(&target)
-                        .and_then(|reading| warning_from(&machine_id, &name, &reading))
+                    read_load(&target).and_then(|reading| fix_plan(&reading_machine, &reading))
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                match warning.and_then(|warning| Some((warning.fix_draft?, warning.machine_id))) {
-                    Some((draft, machine_id)) => {
-                        this.start_computer_load_fix_session(&machine_id, &draft, cx)
+            let started = this
+                .update(cx, |this, cx| match plan {
+                    Some(FixPlan {
+                        machine_id,
+                        session: Some((project_id, session_id)),
+                        ..
+                    }) => {
+                        this.open_computer_load_fix_session(
+                            &machine_id,
+                            project_id,
+                            session_id,
+                            cx,
+                        );
+                        false
                     }
-                    None => this.gx_store_create_toast(
-                        "info",
-                        "Enough room again",
-                        Some("Nothing needs freeing up on that computer right now."),
-                        cx,
-                    ),
-                }
-            });
+                    Some(plan) => {
+                        this.start_computer_load_fix_session(&plan.machine_id, &plan.draft, cx)
+                    }
+                    None => {
+                        this.gx_store_create_toast(
+                            "info",
+                            "Enough room again",
+                            Some("Nothing needs freeing up on that computer right now."),
+                            cx,
+                        );
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            // Once started, the agent shows up as the reading's `fixSession` within moments; until
+            // then a second click would start another.
+            if started {
+                cx.background_executor().timer(FIX_PENDING_FOR).await;
+            }
+            if let Ok(mut pending) = FIX_PENDING.lock() {
+                pending.retain(|id| *id != machine_id);
+            }
         })
         .detach();
     }
 
+    fn open_computer_load_fix_session(
+        &mut self,
+        machine_id: &str,
+        project_id: String,
+        session_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session = if machine_id == LOCAL_MACHINE_ID {
+            ghostex_gx_core::SessionKey::local(project_id, session_id)
+        } else {
+            ghostex_gx_core::SessionKey::remote(machine_id, project_id, session_id)
+        };
+        #[cfg(not(ghostex_web))]
+        self.gx_store_show_session_on_its_machine(
+            &session,
+            crate::app::gx_store::RowFocusOptions::default(),
+            cx,
+        );
+        #[cfg(ghostex_web)]
+        self.web_open_session_in_work_area(session, false, cx);
+    }
+
     /// Starts the default prompt agent in the computer's No project folder with `draft` typed in
     /// its chat box; only the user's Enter sends it.
+    /// True when the agent was asked for.
     fn start_computer_load_fix_session(
         &mut self,
         machine_id: &str,
         draft: &str,
         cx: &mut gpui::Context<Self>,
-    ) {
+    ) -> bool {
         let machine = if machine_id == LOCAL_MACHINE_ID {
             MachineId::Local
         } else {
@@ -276,7 +425,7 @@ impl GhostexGpuiApp {
                 Some("That computer's sessions haven't loaded yet. Try again in a moment."),
                 cx,
             );
-            return;
+            return false;
         };
         let agent_id = self
             .gx_store_launch_hud()
@@ -302,5 +451,6 @@ impl GhostexGpuiApp {
             Some("Read the prompt first and change it if you like."),
             cx,
         );
+        true
     }
 }

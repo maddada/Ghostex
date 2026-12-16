@@ -54,7 +54,7 @@ impl PushSounds {
             | AlertKind::OutOfMemory
             | AlertKind::UsageLow
             | AlertKind::LowDisk => &self.finished,
-            | AlertKind::ComputerLoad => &self.finished,
+            AlertKind::ComputerLoad => &self.finished,
         }
     }
 }

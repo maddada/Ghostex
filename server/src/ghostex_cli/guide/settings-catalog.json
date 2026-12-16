@@ -17806,7 +17806,7 @@
     {
       "key": "storageLowSpaceWarning",
       "title": "Warn when a computer is low on space",
-      "subtitle": "Under 20 GB free, a notice names the computer and opens Storage.",
+      "subtitle": "Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.",
       "tab": "storage",
       "tabTitle": "Storage",
       "section": "warn",

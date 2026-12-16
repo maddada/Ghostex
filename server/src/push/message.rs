@@ -79,7 +79,7 @@ impl AlertKind {
             | Self::OutOfMemory
             | Self::UsageLow
             | Self::LowDisk => "failed",
-            | Self::ComputerLoad => "failed",
+            Self::ComputerLoad => "failed",
             Self::Security | Self::ApprovalWaiting => "security",
             Self::ThreadReport => "threadReport",
         }
@@ -121,7 +121,7 @@ impl AlertKind {
             | Self::OutOfMemory
             | Self::UsageLow
             | Self::LowDisk => kinds.error,
-            | Self::ComputerLoad => kinds.error,
+            Self::ComputerLoad => kinds.error,
             // CDXC:Security 2026-11-08 WHY: the point of the notice is that the owner sees every sensitive action at once, so no per-kind switch turns it off.
             Self::Security | Self::ApprovalWaiting => true,
             // A phone older than the choices never asked for thread reports.
@@ -155,7 +155,7 @@ impl AlertKind {
             | Self::OutOfMemory
             | Self::UsageLow
             | Self::LowDisk => alerts.errors,
-            | Self::ComputerLoad => alerts.errors,
+            Self::ComputerLoad => alerts.errors,
             Self::ThreadReport => alerts.thread_reports,
             Self::Security | Self::ApprovalWaiting => match alerts.approvals_choice() {
                 AlertChoice::Off => AlertChoice::Silent,

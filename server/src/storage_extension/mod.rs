@@ -25,6 +25,12 @@ use crate::server::AppState;
 
 pub(crate) use http::{handle_storage_http, STORAGE_ENDPOINTS};
 
+/// Whether "Warn when low on space" is on, which the computer-load notice
+/// (server/src/computer_load/notice.rs) follows for its disk part too.
+pub(crate) fn low_space_warning_on(state: &AppState) -> bool {
+    settings::switch(state, settings::LOW_SPACE_WARNING)
+}
+
 /// At gxserver start: the cleanup passes (a while after start, then daily) and the low-space watch.
 pub(crate) fn start(state: Arc<AppState>) {
     cleanup::start_scheduled_cleanups(state.clone());

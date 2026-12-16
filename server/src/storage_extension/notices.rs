@@ -94,6 +94,10 @@ fn check_low_space(state: &AppState) {
     if free >= crate::computer_load::LOW_DISK_BYTES {
         return;
     }
+    // CDXC:Storage 2026-12-16 WHY: the computer-load notice (server/src/computer_load/notice.rs) already tells this disk episode once, with a click that starts a fix session; a second "low on space" notice in the bell and on the phone would tell the same thing twice.
+    if crate::computer_load::disk_episode_told() {
+        return;
+    }
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let marker = state.paths.app_state_dir.join(MARKER_FILE);
     if std::fs::read_to_string(&marker)

@@ -29,7 +29,18 @@ pub(super) async fn route_agents_http(
         "/api/readComputerLoad" => routed_json(
             Some(endpoint.path),
             StatusCode::OK,
-            rpc_success(request_id, crate::computer_load::read_endpoint_value()),
+            rpc_success(
+                request_id,
+                crate::computer_load::read_endpoint_value(&state),
+            ),
+        ),
+        "/api/dismissComputerLoad" => routed_json(
+            Some(endpoint.path),
+            StatusCode::OK,
+            rpc_success(
+                request_id,
+                crate::computer_load::dismiss_endpoint_value(&state),
+            ),
         ),
         "/api/readMemoryGuard" => routed_json(
             Some(endpoint.path),

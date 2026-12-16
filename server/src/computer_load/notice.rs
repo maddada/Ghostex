@@ -11,8 +11,9 @@ use super::{format_gigabytes, ComputerLoad};
 use crate::logging::{GxserverLogInput, LogLevel};
 use crate::notification_feed::store::{
     bounded_notification_body, delete_unread_computer_load_rows, insert_notification_feed_row,
-    NewNotificationFeedRow, COMPUTER_LOAD_NOTIFICATION_SESSION_ID,
-    COMPUTER_NOTIFICATION_PROJECT_ID, NOTIFICATION_FEED_KIND_COMPUTER_LOAD,
+    mark_unread_computer_load_rows_read, NewNotificationFeedRow,
+    COMPUTER_LOAD_NOTIFICATION_SESSION_ID, COMPUTER_NOTIFICATION_PROJECT_ID,
+    NOTIFICATION_FEED_KIND_COMPUTER_LOAD,
 };
 use crate::server::AppState;
 
@@ -29,9 +30,9 @@ const DISK_REARM_BYTES: u64 = 25 * 1024 * 1024 * 1024;
 /// CDXC:Resources 2026-12-16 WHY: memory pressure drops in and out of the warning level within minutes while agents build, so re-arming on the first calm reading would push to the phone again and again.
 const MEMORY_REARM_CALM: Duration = Duration::from_secs(30 * 60);
 
-/// Which lows were already told in the current episode.
+/// Which lows were already told in the current episode, and which the user dismissed.
 ///
-/// CDXC:Resources 2026-12-16 WHY: the latch lives in memory only, so a gxserver restart during a low episode notifies once more; the new row replaces the unread old one, so the bell still shows one.
+/// CDXC:Resources 2026-12-16 WHY: the told flags live in memory only, so a gxserver restart during a low episode notifies once more; the new row replaces the unread old one, so the bell still shows one. A dismissal is kept in `DISMISSED_FILE` instead, because a restart must not bring back a notice the user hid.
 struct Latch {
     disk: bool,
     memory: bool,
@@ -40,6 +41,11 @@ struct Latch {
     /// Whether an unread row may be up: true at start, so the first reading with nothing low
     /// clears a row the last run left behind.
     row: bool,
+    disk_dismissed: bool,
+    memory_dismissed: bool,
+    /// When the current episode began (its first notice or dismissal), in Unix milliseconds: a fix
+    /// session created since then is this episode's (`fix_session`).
+    since_ms: Option<i64>,
 }
 
 static LATCH: Mutex<Latch> = Mutex::new(Latch {
@@ -47,10 +53,106 @@ static LATCH: Mutex<Latch> = Mutex::new(Latch {
     memory: false,
     memory_calm_since: None,
     row: true,
+    disk_dismissed: false,
+    memory_dismissed: false,
+    since_ms: None,
 });
+
+/// The dismissed lows and the episode start, `{disk, memory, sinceMs}`, in gxserver's state folder.
+const DISMISSED_FILE: &str = "computer-load-dismissed.json";
+
+fn dismissed_path(state: &AppState) -> std::path::PathBuf {
+    state.paths.app_state_dir.join(DISMISSED_FILE)
+}
+
+fn save_dismissed(state: &AppState, latch: &Latch) {
+    let path = dismissed_path(state);
+    if !latch.disk_dismissed && !latch.memory_dismissed {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let value = serde_json::json!({
+        "disk": latch.disk_dismissed,
+        "memory": latch.memory_dismissed,
+        "sinceMs": latch.since_ms,
+    });
+    let _ = std::fs::write(path, value.to_string());
+}
+
+/// A dismissal the last run saved: the dismissed lows count as told, so they neither show nor
+/// notify again until they clear.
+fn load_dismissed(state: &AppState) {
+    let Some(saved) = std::fs::read_to_string(dismissed_path(state))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return;
+    };
+    if let Ok(mut latch) = LATCH.lock() {
+        latch.disk_dismissed = saved["disk"] == true;
+        latch.memory_dismissed = saved["memory"] == true;
+        latch.disk |= latch.disk_dismissed;
+        latch.memory |= latch.memory_dismissed;
+        latch.since_ms = saved["sinceMs"].as_i64();
+    }
+}
+
+/// Which lows the user dismissed for this episode: `(disk, memory)`.
+pub(crate) fn dismissed() -> (bool, bool) {
+    LATCH
+        .lock()
+        .map(|latch| (latch.disk_dismissed, latch.memory_dismissed))
+        .unwrap_or_default()
+}
+
+/// Whether this disk episode was already told (or dismissed), so the Storage extension's own
+/// low-space notice stays quiet instead of telling the same thing twice.
+pub(crate) fn disk_episode_told() -> bool {
+    LATCH.lock().is_ok_and(|latch| latch.disk)
+}
+
+/// When the current episode began, in Unix milliseconds.
+pub(crate) fn episode_since_ms() -> Option<i64> {
+    LATCH.lock().ok().and_then(|latch| latch.since_ms)
+}
+
+/// Hides what is low now until it clears (`/api/dismissComputerLoad`, or its bell row marked read
+/// or dismissed): no sidebar row, no new notice, and the unread bell row is marked read.
+///
+/// CDXC:Resources 2026-12-16 DECISION:
+/// User: "give me way to dismiss this memory low thing". A dismissal hides the warning on every client of this computer until that low clears; it comes back only when it clears and later recurs. Disk and memory are dismissed apart, so memory going low after the disk was dismissed shows again.
+pub(crate) fn dismiss(state: &AppState, mark_row_read: bool) {
+    let load = ComputerLoad::read();
+    let (disk, memory) = (load.low_disk(), load.low_memory());
+    if let Ok(mut latch) = LATCH.lock() {
+        if disk {
+            latch.disk = true;
+            latch.disk_dismissed = true;
+        }
+        if memory {
+            latch.memory = true;
+            latch.memory_dismissed = true;
+        }
+        if latch.since_ms.is_none() && (disk || memory) {
+            latch.since_ms = Some(chrono::Utc::now().timestamp_millis());
+        }
+        save_dismissed(state, &latch);
+    }
+    if mark_row_read {
+        match crate::storage::open_gxserver_database(&state.paths)
+            .map_err(|error| error.to_string())
+            .and_then(|db| mark_unread_computer_load_rows_read(&db).map_err(|error| error.message))
+        {
+            Ok(0) => {}
+            Ok(_) => crate::notification_feed::broadcast_notification_feed_changed(state),
+            Err(error) => log(state, "computerLoadNoticeFailed", error),
+        }
+    }
+}
 
 /// Called once at gxserver start: reads the load every minute.
 pub(crate) fn start(state: Arc<AppState>) {
+    load_dismissed(&state);
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         let mut delay = FIRST_TICK;
@@ -72,14 +174,20 @@ pub(crate) fn start(state: Arc<AppState>) {
 /// showing), or the unread row taken away once nothing is low.
 fn pass(state: &AppState) {
     let load = ComputerLoad::read();
-    let disk = load.low_disk();
+    // CDXC:Resources 2026-12-16 WHY: Storage's "Warn when low on space" switch (storageLowSpaceWarning) turns the disk notice off; the sidebar row still shows.
+    let disk = load.low_disk() && crate::storage_extension::low_space_warning_on(state);
     let memory = load.low_memory();
     let (new_disk, new_memory, still_told, row_up) = {
         let Ok(mut latch) = LATCH.lock() else {
             return;
         };
-        if latch.disk && !disk && load.free_disk.is_none_or(|bytes| bytes >= DISK_REARM_BYTES) {
+        let was_dismissed = (latch.disk_dismissed, latch.memory_dismissed);
+        if latch.disk
+            && !load.low_disk()
+            && load.free_disk.is_none_or(|bytes| bytes >= DISK_REARM_BYTES)
+        {
             latch.disk = false;
+            latch.disk_dismissed = false;
         }
         if latch.memory && !memory {
             let calm_since = *latch
@@ -87,10 +195,17 @@ fn pass(state: &AppState) {
                 .get_or_insert_with(std::time::Instant::now);
             if calm_since.elapsed() >= MEMORY_REARM_CALM {
                 latch.memory = false;
+                latch.memory_dismissed = false;
                 latch.memory_calm_since = None;
             }
         } else {
             latch.memory_calm_since = None;
+        }
+        if !latch.disk && !latch.memory {
+            latch.since_ms = None;
+        }
+        if was_dismissed != (latch.disk_dismissed, latch.memory_dismissed) {
+            save_dismissed(state, &latch);
         }
         // An earlier low of this episode whose row is still up: a new low only updates the row.
         let still_told = (latch.disk && disk) || (latch.memory && memory);
@@ -112,20 +227,30 @@ fn pass(state: &AppState) {
         return;
     }
     let name = crate::connected_computers::this_computer_name();
-    let (title, body) = notice_text(&name, load);
+    // A low the user dismissed is left out of the words, as it is out of the sidebar row.
+    let (disk_dismissed, memory_dismissed) = dismissed();
+    let (title, body) = notice_text(
+        &name,
+        load,
+        disk && !disk_dismissed,
+        memory && !memory_dismissed,
+    );
     if notify(state, title, body, !still_told) {
         if let Ok(mut latch) = LATCH.lock() {
             latch.disk |= new_disk;
             latch.memory |= new_memory;
             latch.row = true;
+            latch
+                .since_ms
+                .get_or_insert_with(|| chrono::Utc::now().timestamp_millis());
         }
     }
 }
 
 /// The bell row's title and body: what is low and on which computer, then what a click does.
-fn notice_text(name: &str, load: ComputerLoad) -> (String, String) {
+fn notice_text(name: &str, load: ComputerLoad, disk: bool, memory: bool) -> (String, String) {
     let free = load.free_disk.map(format_gigabytes).unwrap_or_default();
-    match (load.low_disk(), load.low_memory()) {
+    match (disk, memory) {
         (true, true) => (
             format!("Memory and disk low on {name}"),
             format!("Only {free} of disk space left and memory is short. Open this to have an agent free up room."),

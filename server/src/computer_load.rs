@@ -7,7 +7,7 @@
 
 mod notice;
 
-pub(crate) use notice::start;
+pub(crate) use notice::{disk_episode_told, dismiss, start};
 
 use serde_json::{json, Value};
 
@@ -77,21 +77,88 @@ impl ComputerLoad {
 }
 
 /// The reading the apps show: `{computerName, memoryPressure, lowMemory, freeDiskBytes, lowDisk,
-/// lowDiskBytes, fixDraft}`. `fixDraft` is the unsent message a click on the warning starts a No
-/// project session with, null while nothing is low.
-pub(crate) fn read_endpoint_value() -> Value {
+/// lowDiskBytes, fixDraft, fixSession}`. `lowMemory` and `lowDisk` are false for a low the user
+/// dismissed (`notice::dismiss`), so every client hides it, older ones too. `fixDraft` is the
+/// unsent message a click on the warning or its bell row starts a No project session with, null
+/// while nothing is low; `fixSession` (`{projectId, sessionId}`) is the session such a click
+/// already started this episode, which a second click opens instead of starting another.
+pub(crate) fn read_endpoint_value(state: &crate::server::AppState) -> Value {
     let load = ComputerLoad::read();
     let name = crate::connected_computers::this_computer_name();
+    let (disk_dismissed, memory_dismissed) = notice::dismissed();
+    let draft = fix_draft(&name, load);
+    let fix_session = draft
+        .as_ref()
+        .and_then(|_| existing_fix_session(state, &name, load));
     json!({
         "computerName": name,
         "memoryPressure": load.pressure.map(|level| level.as_str()),
-        "lowMemory": load.low_memory(),
+        "lowMemory": load.low_memory() && !memory_dismissed,
         "freeDiskBytes": load.free_disk,
-        "lowDisk": load.low_disk(),
+        "lowDisk": load.low_disk() && !disk_dismissed,
         "lowDiskBytes": LOW_DISK_BYTES,
-        "fixDraft": fix_draft(&name, load),
+        "fixDraft": draft,
+        "fixSession": fix_session,
     })
 }
+
+/// `/api/dismissComputerLoad`: hides what is low now until it clears, then answers the new reading.
+pub(crate) fn dismiss_endpoint_value(state: &crate::server::AppState) -> Value {
+    notice::dismiss(state, true);
+    read_endpoint_value(state)
+}
+
+/// The session a click on the warning started this episode, found by the fix message it was
+/// created with.
+///
+/// CDXC:Resources 2026-12-16 WHY: the fix session is recognised by its staged draft (its message, see `fix_draft_ending`) rather than recorded at launch, because the desktop, the web build and the phone each start it through the ordinary create-agent call, which knows nothing of the warning; only sessions created since the episode began count, so an old fix chat never stands in for a new episode.
+fn existing_fix_session(
+    state: &crate::server::AppState,
+    name: &str,
+    load: ComputerLoad,
+) -> Option<Value> {
+    let ending = fix_draft_ending(load.low_disk(), load.low_memory());
+    let since = notice::episode_since_ms()?;
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    repository
+        .list_sessions(None)
+        .ok()?
+        .into_iter()
+        .filter(|session| {
+            session["createdAt"]
+                .as_str()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| at.timestamp_millis() >= since)
+        })
+        .find(|session| {
+            crate::agents::helpers::read_first_user_input_draft(session)
+                .is_some_and(|draft| draft.starts_with(name) && draft.ends_with(ending))
+        })
+        .map(|session| {
+            json!({
+                "projectId": session["projectId"],
+                "sessionId": session["sessionId"],
+            })
+        })
+}
+
+/// The last sentence of [`fix_draft`]'s message for these lows: a fix session counts for the
+/// episode only while its message covers what is low now, so memory going low after a disk fix
+/// started gets a session that frees memory too.
+fn fix_draft_ending(disk: bool, memory: bool) -> &'static str {
+    match (disk, memory) {
+        (true, true) => FIX_DRAFT_ENDINGS[0],
+        (true, false) => FIX_DRAFT_ENDINGS[1],
+        _ => FIX_DRAFT_ENDINGS[2],
+    }
+}
+
+const FIX_DRAFT_ENDINGS: [&str; 3] = [
+    "End by saying how much disk space and memory are free now.",
+    "End by saying how much space is free now.",
+    "End by saying how much memory is free now.",
+];
 
 /// A size in the GB the warning uses (1024³ bytes), with one decimal under 10 GB.
 pub(crate) fn format_gigabytes(bytes: u64) -> String {
@@ -141,10 +208,6 @@ pub(crate) fn fix_draft(name: &str, load: ComputerLoad) -> Option<String> {
         (true, false) => "Put everything you left alone on a Live page made with `ghostex show`: for each item, its size, what it is and how to remove it, so I can choose.",
         _ => "Put everything you left alone on a Live page made with `ghostex show`: for each item, how much memory it uses, what it is and how to close it, so I can choose.",
     };
-    let ending = match (disk, memory) {
-        (true, true) => "End by saying how much disk space and memory are free now.",
-        (true, false) => "End by saying how much space is free now.",
-        _ => "End by saying how much memory is free now.",
-    };
+    let ending = fix_draft_ending(disk, memory);
     Some(format!("{opening}\n\n{steps}\n\n{page}\n\n{ending}"))
 }
