@@ -121,7 +121,10 @@ pub(crate) fn auto_park_reason(
             let parked_for = record
                 .and_then(|record| record.get("pullRequest"))
                 .and_then(Value::as_str);
-            if parked_for != Some(key.as_str()) {
+            let saw_open = record
+                .and_then(|record| record.get("openPullRequest"))
+                .and_then(Value::as_str);
+            if parked_for != Some(key.as_str()) && saw_open == Some(key.as_str()) {
                 return Some(AutoParkReason::Merged(key));
             }
         }
@@ -221,21 +224,54 @@ fn is_coordinator_or_thread(db: &rusqlite::Connection, project_id: &str, session
             .is_some()
 }
 
-/// The chat's own linked PR, when work mode shows it merged: its key (work_mode/cleanup.rs).
-fn merged_pull_request(project: Option<&Value>, session: &Value) -> Option<String> {
+/// The chat's own linked PR as work mode shows it: its key (work_mode/cleanup.rs) and whether it
+/// merged.
+fn linked_pull_request(project: Option<&Value>, session: &Value) -> Option<(String, bool)> {
     let pull_request = presentation_session_work(project?, session)?
         .get("pullRequest")
-        .cloned()
-        .filter(|pull_request| {
-            pull_request.get("state").and_then(Value::as_str) == Some("merged")
-        })?;
-    Some(work_cleanup_pull_request_key(
+        .cloned()?;
+    let state = pull_request.get("state").and_then(Value::as_str)?;
+    let key = work_cleanup_pull_request_key(
         pull_request
             .get("number")
             .and_then(Value::as_u64)
             .unwrap_or_default(),
         pull_request.get("url").and_then(Value::as_str),
-    ))
+    );
+    Some((key, state == "merged"))
+}
+
+/// CDXC:Sessions 2026-12-17 WHY:
+/// Issue #1746: a chat started minutes earlier came up Parked. Its folder was on a branch whose
+/// PR had merged long before, so the merge rule parked it at its first quiet minute. A merged PR
+/// parks only a chat the pass saw while that PR was still open (`autoPark.openPullRequest`), so
+/// "the PR merged" means it merged while this chat worked on it.
+fn remember_open_pull_request(
+    db: &rusqlite::Connection,
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+) -> Result<(), DomainStateError> {
+    let seen = session
+        .pointer("/runtimeSettings/autoPark/openPullRequest")
+        .and_then(Value::as_str);
+    if seen == Some(key) {
+        return Ok(());
+    }
+    let mut record = session
+        .pointer("/runtimeSettings/autoPark")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    record.insert("openPullRequest".to_string(), json!(key));
+    db.execute(
+        "UPDATE sessions SET runtimeSettingsJson = json_set(COALESCE(runtimeSettingsJson, '{}'), '$.autoPark', json(?1)) \
+         WHERE projectId = ?2 AND sessionId = ?3",
+        rusqlite::params![Value::Object(record).to_string(), project_id, session_id],
+    )
+    .map_err(db_error)?;
+    Ok(())
 }
 
 /// One pass. Blocking: runs on the lifecycle sweep's worker.
@@ -276,7 +312,14 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
                 .session_used_at_ms(project_id, session_id);
             save_used_at(&db, &session, project_id, session_id, used_at_ms)?;
         let merged = match rules.on_merge {
-            true => merged_pull_request(project, &session),
+            true => match linked_pull_request(project, &session) {
+                Some((key, true)) => Some(key),
+                Some((key, false)) => {
+                    remember_open_pull_request(&db, &session, project_id, session_id, &key)?;
+                    None
+                }
+                None => None,
+            },
             false => None,
         };
         let Some(reason) = auto_park_reason(
@@ -311,6 +354,10 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
             "reason": reason_text,
             "activityAt": activity_at,
             "pullRequest": pull_request,
+            "openPullRequest": session
+                .pointer("/runtimeSettings/autoPark/openPullRequest")
+                .cloned()
+                .unwrap_or(Value::Null),
         });
         db.execute(
             "UPDATE sessions SET runtimeSettingsJson = json_set(COALESCE(runtimeSettingsJson, '{}'), '$.autoPark', json(?1)) \
