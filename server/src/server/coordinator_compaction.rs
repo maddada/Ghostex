@@ -341,13 +341,27 @@ impl CoordinatorCompactionTracker {
         now: i64,
         now_iso: &str,
     ) -> Vec<CompactionStart> {
-        let active_keys: HashSet<SessionKey> = coordinators
+        let mut tracked: Vec<coordinators::CoordinatorKeyLifecycle> = coordinators.to_vec();
+        let mut active_keys: HashSet<SessionKey> = tracked
             .iter()
             .map(|coordinator| coordinator.key.clone())
             .collect();
+        // Active leads (local or remote workers) share the same idle compaction and report-holding
+        // gate so busy Claude leads compact cleanly between worker reports.
+        for lead_key in crate::agents::lead_links::list_active_lead_keys(db) {
+            if active_keys.insert(lead_key.clone()) {
+                let lifecycle_state = sessions
+                    .get(&lead_key)
+                    .map(|session| effective_lifecycle_state(&session));
+                tracked.push(coordinators::CoordinatorKeyLifecycle {
+                    key: lead_key,
+                    lifecycle_state,
+                });
+            }
+        }
         self.entries.retain(|key, _| active_keys.contains(key));
         sync_gate_pruned(&active_keys);
-        if coordinators.is_empty() {
+        if tracked.is_empty() {
             return Vec::new();
         }
 
@@ -356,7 +370,7 @@ impl CoordinatorCompactionTracker {
         );
         let mut starts = Vec::new();
 
-        for record in coordinators {
+        for record in &tracked {
             let key = &record.key;
             if matches!(record.lifecycle_state.as_deref(), None | Some("stopped")) {
                 self.release_without_compact(key);
@@ -889,7 +903,7 @@ pub(super) async fn run_coordinator_compaction(
 }
 
 /// Whether the coordinator session is actively compacting right now (CLI screen marker or ACP).
-fn coordinator_is_compacting(session: &Value) -> bool {
+pub(super) fn coordinator_is_compacting(session: &Value) -> bool {
     if crate::session_chat_compacting::session_chat_compacting_detected_at(session).is_some() {
         return true;
     }

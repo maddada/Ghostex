@@ -219,12 +219,16 @@ pub(crate) fn create_agent_session_params_for_project(
             json!(true),
         );
     }
-    // `coordinator start-thread` marks its thread, for Lean Codex workers (codex_lean.rs); only
-    // that param sets the marker, so a copy of a thread is the user's own session. A lead's
-    // session gets its own marker from its link, never from a create (lead_links `link`), so a
-    // copy of one starts without it.
+    // `coordinator start-thread` marks its thread, for Lean Codex workers (codex_lean.rs), and
+    // `ghostex lead start` / `agents create --lead --worktree|--computer` marks a lead worker via
+    // the top-level param so worktree and remote creates start lean on turn 1. Only those top-level
+    // params set the markers, so a copy or fork of a session starts without them.
     let coordinator_thread = params
         .get(super::codex_lean::COORDINATOR_THREAD_KEY)
+        .and_then(Value::as_bool)
+        == Some(true);
+    let lead_worker = params
+        .get(super::codex_lean::LEAD_WORKER_KEY)
         .and_then(Value::as_bool)
         == Some(true);
     runtime_settings.remove(super::codex_lean::COORDINATOR_THREAD_KEY);
@@ -234,6 +238,9 @@ pub(crate) fn create_agent_session_params_for_project(
             super::codex_lean::COORDINATOR_THREAD_KEY.to_string(),
             json!(true),
         );
+    }
+    if lead_worker {
+        runtime_settings.insert(super::codex_lean::LEAD_WORKER_KEY.to_string(), json!(true));
     }
     let thread_marked_handovers =
         params.get("markedHandovers").and_then(Value::as_bool) == Some(true);

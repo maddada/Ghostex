@@ -573,10 +573,46 @@ pub(crate) async fn send_session_chat_message_with_draft(
     }
     // The forms and pages this message answers count as answered from now on, before the send
     // waits for the session's lock and types; a send that fails takes them back below.
-    let answered = if !users_own_words(state, project_id, session_id, text, source) {
+    let is_own_words = users_own_words(state, project_id, session_id, text, source);
+    let answered = if !is_own_words {
         Vec::new()
     } else {
         crate::session_chat_open_questions::mark_answers_sent(state, project_id, session_id, text)
+    };
+    // Lead Boost / explicit `ghostex lead` consent gate (CDXC:LeadLinks 2026-12-16):
+    // unlock Lead commands on this chat (and attach a compaction-safe standing lead role when
+    // `*Lead` was invoked on a chat without a custom role) before submitting the prompt so turn 1
+    // has zero race, rolling back below if the send fails.
+    let lead_consent_grant = if is_own_words
+        && matches!(
+            source,
+            SessionChatMessageSource::Composer
+                | SessionChatMessageSource::AutomaticQueue
+                | SessionChatMessageSource::ManualQueue
+        )
+        && crate::agents::lead_links::user_message_grants_lead(text)
+    {
+        let attach_auto_role = crate::agents::lead_links::user_message_uses_lead_boost(text);
+        let paths = state.paths.clone();
+        let server_id = state.metadata.server_id.clone();
+        let key = (project_id.to_string(), session_id.to_string());
+        tokio::task::spawn_blocking(move || {
+            let db = crate::storage::open_gxserver_database(&paths).ok()?;
+            let repo = DomainRepository::new(&db, server_id.as_str());
+            let session = repo.get_session(&key.0, &key.1).ok().flatten();
+            crate::agents::lead_links::grant_lead_consent(
+                &db,
+                &key,
+                attach_auto_role,
+                session.as_ref(),
+            )
+            .ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
     };
     let lock = session_send_lock(project_id, session_id);
     let _owned = lock.lock().await;
@@ -640,6 +676,16 @@ pub(crate) async fn send_session_chat_message_with_draft(
             }
         }
     } else {
+        if let Some(grant) = lead_consent_grant {
+            let paths = state.paths.clone();
+            let key = (project_id.to_string(), session_id.to_string());
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                    crate::agents::lead_links::rollback_lead_consent(&db, &key, grant);
+                }
+            })
+            .await;
+        }
         crate::session_chat_send::put_back_held_with_next(state, project_id, session_id, &held);
         crate::session_chat_open_questions::take_back_answers_sent(
             state, project_id, session_id, &answered,

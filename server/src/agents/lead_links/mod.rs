@@ -32,9 +32,15 @@
 //! SEE-ALSO: server/src/server/lead_runtime.rs (the watcher), server/src/storage/migrations/0084_lead_links.sql,
 //! server/src/ghostex_cli/agents/guide_leads.md, packages/gx-core/src/sidebar_view/rows.rs (nesting).
 
+mod consent;
+mod held;
 mod records;
+mod remote;
 
+pub(crate) use consent::*;
+pub(crate) use held::*;
 pub(crate) use records::*;
+pub(crate) use remote::*;
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -694,6 +700,9 @@ pub fn handle_lead_links_endpoint(
                         "A session can only link sessions to itself (--lead self). Only the user can link a session to another lead.",
                     ));
                 }
+                if let Some(refusal) = lead_consent_refusal(db, &lead)? {
+                    return Err(DomainStateError::bad_request(refusal));
+                }
             }
             for (key, what) in [(&linked, "session to link"), (&lead, "lead")] {
                 if repository.get_session(&key.0, &key.1)?.is_none() {
@@ -771,6 +780,11 @@ pub fn handle_lead_links_endpoint(
                     "A session can only link sessions to itself (--lead self). Only the user can link a session to another lead.",
                 ));
             }
+            if caller_session.is_some() {
+                if let Some(refusal) = lead_consent_refusal(db, &lead)? {
+                    return Err(DomainStateError::bad_request(refusal));
+                }
+            }
             if repository.get_session(&lead.0, &lead.1)?.is_none() {
                 return Err(DomainStateError::not_found(
                     "The lead was not found on this computer.",
@@ -782,6 +796,133 @@ pub fn handle_lead_links_endpoint(
             Ok(LeadLinksOutput {
                 result: json!({ "allowed": true, "leadTitle": session_title(repository, &lead) }),
                 changed_sessions: Vec::new(),
+            })
+        }
+        "checkRemote" => {
+            let lead = ids(params, "leadProjectId", "leadSessionId")?;
+            if matches!(who, LinkCaller::Peer { .. } | LinkCaller::Refused) {
+                return Err(DomainStateError::bad_request(NOT_ALLOWED));
+            }
+            if caller_session
+                .as_ref()
+                .is_some_and(|caller| caller != &lead)
+            {
+                return Err(DomainStateError::bad_request(
+                    "A session can only link sessions to itself (--lead self). Only the user can link a session to another lead.",
+                ));
+            }
+            if caller_session.is_some() {
+                if let Some(refusal) = lead_consent_refusal(db, &lead)? {
+                    return Err(DomainStateError::bad_request(refusal));
+                }
+            }
+            if repository.get_session(&lead.0, &lead.1)?.is_none() {
+                return Err(DomainStateError::not_found(
+                    "The lead was not found on this computer.",
+                ));
+            }
+            if let Some(refusal) = new_link_refusal(db, &lead)? {
+                return Err(DomainStateError::bad_request(refusal));
+            }
+            Ok(LeadLinksOutput {
+                result: json!({ "allowed": true, "leadTitle": session_title(repository, &lead) }),
+                changed_sessions: Vec::new(),
+            })
+        }
+        "linkRemote" => {
+            let remote_server_id = text(params, "serverId").ok_or_else(|| {
+                DomainStateError::bad_request("linkRemote needs serverId.")
+            })?;
+            let linked = ids(params, "projectId", "sessionId")?;
+            let lead = ids(params, "leadProjectId", "leadSessionId")?;
+            if matches!(who, LinkCaller::Peer { .. } | LinkCaller::Refused) {
+                return Err(DomainStateError::bad_request(NOT_ALLOWED));
+            }
+            if let Some(caller) = &caller_session {
+                if caller != &lead {
+                    return Err(DomainStateError::bad_request(
+                        "A session can only link sessions to itself (--lead self). Only the user can link a session to another lead.",
+                    ));
+                }
+                if let Some(refusal) = lead_consent_refusal(db, &lead)? {
+                    return Err(DomainStateError::bad_request(refusal));
+                }
+            }
+            if repository.get_session(&lead.0, &lead.1)?.is_none() {
+                return Err(DomainStateError::not_found(
+                    "The lead was not found on this computer.",
+                ));
+            }
+            if let Some(refusal) = new_link_refusal(db, &lead)? {
+                return Err(DomainStateError::bad_request(refusal));
+            }
+            let report_marker = match params.get("reportMarker") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(report_marker_param(value)?),
+            };
+            let title = text(params, "title").unwrap_or_default();
+            let owed = params.get("owed").and_then(Value::as_bool) == Some(true);
+            let remote_key = (remote_server_id.clone(), linked.0.clone(), linked.1.clone());
+            if let Some(existing) = read_remote_lead_link(db, &remote_key.0, &remote_key.1, &remote_key.2) {
+                if caller_session.is_some() && existing.lead_key() != lead {
+                    return Err(DomainStateError::bad_request(
+                        "That remote session is already linked to another lead. Only the user can move it.",
+                    ));
+                }
+            }
+            let saved = write_remote_lead_link(
+                db,
+                &remote_key,
+                &lead,
+                &title,
+                owed,
+                report_marker.as_deref(),
+            )?;
+            let remote_ref = create_global_session_ref(&remote_server_id, &linked.0, &linked.1);
+            Ok(LeadLinksOutput {
+                result: json!({
+                    "linked": true,
+                    "remote": true,
+                    "serverId": remote_server_id,
+                    "globalRef": remote_ref,
+                    "leadGlobalRef": global_ref(&lead),
+                    "leadTitle": session_title(repository, &lead),
+                    "owed": saved.owed_since.is_some(),
+                    "reportMarker": saved.report_marker,
+                }),
+                changed_sessions: vec![lead],
+            })
+        }
+        "unlinkRemote" => {
+            let remote_server_id = text(params, "serverId").ok_or_else(|| {
+                DomainStateError::bad_request("unlinkRemote needs serverId.")
+            })?;
+            let linked = ids(params, "projectId", "sessionId")?;
+            if !may_unlink {
+                return Err(DomainStateError::bad_request(NOT_ALLOWED));
+            }
+            let remote_key = (remote_server_id.clone(), linked.0.clone(), linked.1.clone());
+            let Some(existing) = read_remote_lead_link(db, &remote_key.0, &remote_key.1, &remote_key.2) else {
+                return Err(DomainStateError::not_found(
+                    "That remote session is not linked to a lead.",
+                ));
+            };
+            if let Some(caller) = &caller_session {
+                if caller != &existing.lead_key() {
+                    return Err(DomainStateError::bad_request(
+                        "Only its lead or the user can unlink it.",
+                    ));
+                }
+            }
+            delete_remote_lead_link(db, &remote_key)?;
+            Ok(LeadLinksOutput {
+                result: json!({
+                    "unlinked": true,
+                    "remote": true,
+                    "globalRef": create_global_session_ref(&remote_server_id, &linked.0, &linked.1),
+                    "leadGlobalRef": global_ref(&existing.lead_key()),
+                }),
+                changed_sessions: vec![existing.lead_key()],
             })
         }
         "unlink" => {
@@ -824,7 +965,9 @@ pub fn handle_lead_links_endpoint(
                 }
             }
             let mut changed = remove_links_of_lead(db, &lead.0, &lead.1)?;
-            let count = changed.len();
+            let remote_removed = delete_remote_links_of_lead(db, &lead)?;
+            clear_auto_lead_standing_role(db, &lead);
+            let count = changed.len() + remote_removed.len();
             changed.push(lead);
             Ok(LeadLinksOutput {
                 result: json!({ "unlinked": count }),
@@ -843,31 +986,97 @@ pub fn handle_lead_links_endpoint(
             let entry = |key: &SessionKey| json!({ "globalRef": global_ref(key), "title": session_title(repository, key) });
             // Each row's leads from the top one down to its own (#701: `agents links` shows the
             // chain), and how many links down it is.
-            let rows = links
+            let mut rows = links
                 .iter()
                 .map(|link| {
                     let mut chain = leads_above(db, &link.key())?;
                     chain.reverse();
+                    let session_row = repository
+                        .get_session(&link.project_id, &link.session_id)
+                        .ok()
+                        .flatten();
+                    let state = session_row
+                        .as_ref()
+                        .map(|session| {
+                            if session.get("lifecycleState").and_then(Value::as_str)
+                                == Some("sleeping")
+                            {
+                                "sleeping"
+                            } else if session
+                                .get("awaitingApproval")
+                                .and_then(Value::as_bool)
+                                == Some(true)
+                            {
+                                "waiting"
+                            } else {
+                                session
+                                    .get("activity")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("idle")
+                            }
+                        })
+                        .unwrap_or("closed");
                     Ok(json!({
                         "globalRef": global_ref(&link.key()),
                         "title": session_title(repository, &link.key()),
+                        "state": state,
                         "leadGlobalRef": global_ref(&link.lead_key()),
                         "leadTitle": session_title(repository, &link.lead_key()),
                         "leadChain": chain.iter().map(entry).collect::<Vec<_>>(),
                         "depth": chain.len(),
-                        "isLead": is_lead(db, &link.project_id, &link.session_id),
+                        "isLead": is_lead(db, &link.project_id, &link.session_id)
+                            || has_remote_links_of_lead(db, &link.project_id, &link.session_id),
                         "reportOwed": link.owed_since.is_some(),
                         "reportMarker": link.report_marker,
                         "linkedAt": link.created_at,
                     }))
                 })
                 .collect::<Result<Vec<_>, DomainStateError>>()?;
+            let remote_links = match &asking {
+                Some(lead) => {
+                    let mut wanted_leads = vec![lead.clone()];
+                    for link in &links {
+                        wanted_leads.push(link.key());
+                    }
+                    list_remote_lead_links(db)
+                        .into_iter()
+                        .filter(|remote| wanted_leads.contains(&remote.lead_key()))
+                        .collect::<Vec<_>>()
+                }
+                None => list_remote_lead_links(db),
+            };
+            for link in &remote_links {
+                let mut chain = leads_above(db, &link.lead_key())?;
+                chain.reverse();
+                chain.push(link.lead_key());
+                let computer = crate::connected_computers::find(&link.server_id)
+                    .map(|c| c.name)
+                    .unwrap_or_default();
+                rows.push(json!({
+                    "globalRef": create_global_session_ref(&link.server_id, &link.project_id, &link.session_id),
+                    "serverId": link.server_id,
+                    "computer": computer,
+                    "remote": true,
+                    "state": link.state(),
+                    "title": link.title,
+                    "leadGlobalRef": global_ref(&link.lead_key()),
+                    "leadTitle": session_title(repository, &link.lead_key()),
+                    "leadChain": chain.iter().map(entry).collect::<Vec<_>>(),
+                    "depth": chain.len(),
+                    "isLead": false,
+                    "reportOwed": link.owed_since.is_some(),
+                    "reportMarker": link.report_marker,
+                    "linkedAt": link.created_at,
+                }));
+            }
             let mut result = json!({ "links": rows });
             // The asking session's own leads, top first, when it is linked itself.
             if let Some(lead) = &asking {
                 let mut above = leads_above(db, lead)?;
                 above.reverse();
                 result["reportsTo"] = json!(above.iter().map(entry).collect::<Vec<_>>());
+                result["leadEnabled"] = json!(is_lead_enabled(db, lead));
             }
             Ok(LeadLinksOutput {
                 result,
@@ -875,7 +1084,7 @@ pub fn handle_lead_links_endpoint(
             })
         }
         other => Err(DomainStateError::bad_request(format!(
-            "Unknown lead link op \"{other}\": use link, check, unlink, stopLeading or list."
+            "Unknown lead link op \"{other}\": use link, check, linkRemote, checkRemote, unlink, unlinkRemote, stopLeading or list."
         ))),
     }
 }
@@ -958,18 +1167,16 @@ fn insert_projection(session: &mut Value, links: &[LeadLink]) {
 
 /// Adds the lead link fields to every session of a presentation snapshot.
 pub fn insert_lead_presentation_payload(snapshot: &mut Value, db: &Connection) {
-    let Ok(links) = list_lead_links(db) else {
-        return;
-    };
-    if links.is_empty() {
-        return;
-    }
+    let links = list_lead_links(db).unwrap_or_default();
     let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
         return;
     };
-    for session in sessions {
-        insert_projection(session, &links);
+    if !links.is_empty() {
+        for session in sessions.iter_mut() {
+            insert_projection(session, &links);
+        }
     }
+    insert_remote_lead_presentation_payload(db, sessions);
 }
 
 /// The same fields on one presentation session (a delta).
@@ -979,4 +1186,5 @@ pub fn insert_lead_session_projection(session: &mut Value, db: &Connection) {
             insert_projection(session, &links);
         }
     }
+    insert_remote_lead_presentation_payload(db, std::slice::from_mut(session));
 }

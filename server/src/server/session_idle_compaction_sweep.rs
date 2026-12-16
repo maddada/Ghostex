@@ -249,6 +249,7 @@ fn chat_qualifies(
     }
     let key = (project_id.to_string(), session_id.to_string());
     if crate::coordinators::thread_owes_work(project_id, session_id)
+        || crate::agents::lead_links::session_owes_lead_work(db, project_id, session_id)
         || coordinator_compaction::is_holding_reports(&key)
         || crate::acp::channel::is_switching(project_id, session_id)
         || crate::connectors::waiting_connector_card(session).is_some()
@@ -277,12 +278,15 @@ fn chat_qualifies(
     }) {
         return None;
     }
-    // A Native Claude coordinator is compacted by its own pass (coordinator_compaction.rs).
+    // A Native Claude coordinator or active lead is compacted by its own pass
+    // (coordinator_compaction.rs) so incoming reports are held cleanly while it compacts.
     if agent == IdleCompactAgent::Claude
-        && crate::coordinators::read_coordinator(db, project_id, session_id)
+        && (crate::coordinators::read_coordinator(db, project_id, session_id)
             .ok()
             .flatten()
             .is_some()
+            || crate::agents::lead_links::is_lead(db, project_id, session_id)
+            || crate::agents::lead_links::has_remote_links_of_lead(db, project_id, session_id))
     {
         return None;
     }

@@ -869,6 +869,10 @@ pub fn usage() -> String {
             "Run a coordinator: one agent you talk to that starts, supervises, and reports on thread sessions",
         ),
         format_help_command(
+            "lead --help",
+            "Run a hands-on area lead with linked worker agents (unlocked via the *Lead Boost or explicit request)",
+        ),
+        format_help_command(
             "role --help",
             "Register, resolve, and point stable role addresses (role:...) for coordinators, Chiefs, and GBots",
         ),

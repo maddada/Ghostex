@@ -26,6 +26,33 @@ Guides (each printed by this Ghostex, so it always matches it):
     .to_string()
 }
 
+pub fn lead_usage() -> String {
+    "Ghostex Lead - run a hands-on area lead with cross-harness worker agents
+
+Usage:
+  ghostex lead guide
+  ghostex lead start <agent-id> --title <title> [--task <text>|--body-file <path>]
+                     [--worktree [--base-branch <branch>]] [--computer <name>]
+                     [--project-id <id>|--path <folder>] [--model <m>] [--effort <e>]
+                     [--role <line>] [--report-marker <word>|--all-reports] [--chrome]
+                     [--allow-hidden] [--json]
+  ghostex lead link <session-ref> [--computer <name>] [--role <line>]
+                    [--report-marker <word>|--all-reports] [--json]
+  ghostex lead status [--all] [--json]
+  ghostex lead unlink <session-ref> [--json]
+  ghostex lead stop [--lead <session-ref>] [--json]
+  ghostex lead role set \"<line>\" [--session <ref>] | show [--session <ref>] | clear [--session <ref>] [--json]
+
+Behavior:
+  Unlocked only when the user invokes the *Lead Boost or asks for `ghostex lead`
+  (\"use ghostex leads command\"). Stays a regular chat where you discuss and
+  build directly with the user while spinning up workers whose final results,
+  approvals, secret cards and Live pages route back to you.
+  `ghostex leads` is an alias for `ghostex lead`.
+"
+    .to_string()
+}
+
 pub fn extensions_usage() -> String {
     "Ghostex Extensions - browse, install, and manage gxserver extensions
 

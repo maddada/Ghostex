@@ -101,7 +101,7 @@ pub struct Boost {
     /// One line on what the agent does, for the menu, the picker and the callout.
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
-    /// `triage`, `form`, `app`, `web`, `browser`, `shots`, `second`, `workers`, `swarm`,
+    /// `triage`, `form`, `app`, `web`, `browser`, `shots`, `second`, `lead`, `workers`, `swarm`,
     /// `balance`, `worktree`, `ship`, `docs`, `steps`, `needs-you`, `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
@@ -119,7 +119,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 22] = [
+pub const BOOSTS: [Boost; 23] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -240,11 +240,20 @@ Check open requests in scope. For messages, read since the last successful triag
 Put everything on one Live page with Requests and Messages sections and one card per item. Open every card with who posted it: avatar, name and @login linked, their relation to the project (owner, member, contributor, first-time, bot), how many issues they opened here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and `gh api "search/issues?q=repo:<owner>/<repo>+type:issue+author:<login>"` their past issues. Then one plain sentence on what they hit. Keep that, your recommendation and the choices in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show the sender's avatar, name, handle and send time. Then give each card a link, short bullets on what it asks for, your recommendation and choices I can click to decide. Show a useful visual for a request where it helps. For messages, surface open mentions, DMs, promises and unanswered asks, drop settled items, group cards by urgency, and include a suggested reply and a note box. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it."#,
     },
     Boost {
+        id: "lead",
+        label: "Lead",
+        icon: "titlebar/users.svg",
+        category: "work",
+        description: "Stay hands-on here, discuss freely, and spin up cross-harness worker agents.",
+        preview: "lead",
+        prompt: "Act as a hands-on Lead in this regular chat (do not promote to a Coordinator; keep discussing tradeoffs, designing, and editing directly with me here). Run `ghostex lead guide` first, then spin up linked worker agents for parallel or specialized pieces with `ghostex lead start <agent> [--worktree] [--computer <name>] --task \"...\"` (check status with `ghostex lead status`, unlink with `ghostex lead unlink`, stop leading with `ghostex lead stop`). Keep track of your open workers and synthesize their results for me here.",
+    },
+    Boost {
         id: "workers",
         label: "Plan with workers",
         icon: "titlebar/users-group.svg",
         category: "work",
-        description: "A coordinator splits the job, runs workers on it and sends you one report.",
+        description: "Hands-off Coordinator with Inbox, work board and structured reports.",
         preview: "workers",
         prompt: "Treat this as a bigger job for workers: unless this session already is a coordinator, make it one with `ghostex coordinator promote`, split the work into threads with `ghostex coordinator start-thread`, and send me one report when they finish. Read `ghostex coordinator --help` first.",
     },

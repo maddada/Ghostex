@@ -1,11 +1,15 @@
-Lead links: sessions that report to a lead. Use them only when the user says
-"use ghostex leads command"; read `ghostex agents guide leads` first.
+Lead links: sessions that report to a lead. Use them only when the user invokes
+the *Lead Boost or explicitly asks for "ghostex lead" / "use ghostex leads command".
+Read `ghostex lead guide` (or `ghostex agents guide leads`) first.
 
 USAGE
-  ghostex agents create <agent-id> --lead <session-ref|self> [--model <m>] [--effort <e>]
-                       [--role <line>] [--task <text>] ...
-  ghostex agents link <session-ref> --lead <session-ref|self> [--role <line>]
-                     [--report-marker <word> | --all-reports]
+  ghostex lead guide | start | link | status | unlink | stop | role  (see ghostex lead --help)
+  ghostex agents create <agent-id> --lead <session-ref|self> [--worktree [--base-branch <b>]]
+                       [--computer <name>] [--model <m>] [--effort <e>]
+                       [--role <line>] [--report-marker <word> | --all-reports]
+                       [--task <text> | --body-file <path>] ...
+  ghostex agents link <session-ref> --lead <session-ref|self> [--computer <name>]
+                     [--role <line>] [--report-marker <word> | --all-reports]
   ghostex agents links [--all] [--json]
   ghostex agents unlink <session-ref>
   ghostex agents unlink --all [--lead <session-ref>]
@@ -15,20 +19,20 @@ USAGE
   the lead started with a message (ghostex agents send, or --queue; a
   --with-next note starts no turn, so it is not reported), and the lead hears
   when it waits for an answer, goes quiet for 8 minutes or is closed during
-  such a turn. A turn its own background job's result starts after such a
-  turn is reported too. Turns the user starts in it are not forwarded.
+  such a turn. Short mid-task progress lines (like "starting build...") are
+  held and folded into the real result instead of waking the lead early.
+  Worker approvals, secret cards and Live pages surface right in the lead chat.
+  Turns the user starts in the worker are not forwarded.
 
-  --report-marker <word> (on create --lead or link) forwards a finished turn
-  only when its final message starts with the word; questions, quiet stretches
-  and closes still go. --all-reports forwards every finished turn again.
+  --report-marker <word> (on create --lead, lead start, or link) forwards a
+  finished turn only when its final message starts with the word; questions,
+  quiet stretches and closes still go. --all-reports forwards every finished
+  turn again.
 
-  --lead self is the calling session; a session can only link others to
-  itself. From the user's own terminal, --lead takes any session ref.
-  links lists the sessions linked to you and to your sub-leads, each with its
-  chain of leads, and whom you report to (--all: every link on this computer).
-  unlink --all ends every link to you (from your own terminal, to the lead
-  --lead names); unlinking a sub-lead keeps its own links. Links go at most
-  two levels deep (a lead, its sub-leads, their sessions; never a loop), and
-  a lead hears only the turns it started in its own linked sessions (a message
-  to a sub-lead's session is not reported to anyone). All sessions must be on this
-  computer; a coordinator or a coordinator's thread can't be linked or lead.
+  --lead self is the calling session; a session can only link others to itself
+  after the user unlocks Lead mode with the *Lead Boost or "ghostex lead".
+  From the user's own terminal, --lead takes any local session ref.
+  Remote workers on connected computers (`--computer <name>`) link to a local
+  lead and report back to it. Links go at most two levels deep (a lead, its
+  sub-leads, their sessions; never a loop). A coordinator or a coordinator's
+  thread can't be linked or lead.

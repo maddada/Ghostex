@@ -381,7 +381,8 @@ pub(crate) async fn relay(
         bytes
     };
     // A message to a done thread of a coordinator here reopens it once the other computer took it
-    // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`).
+    // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`), and a message from a local
+    // lead to one of its remote linked workers arms `owedSince` (`agents/lead_links/remote.rs`).
     let reopen_target = (forwarded == "/api/sendSessionChatMessage" && is_chat_message(&bytes))
         .then(|| super::thread_scope::session_ids(&bytes))
         .flatten()
@@ -391,6 +392,23 @@ pub(crate) async fn relay(
                 crate::coordinators::now_iso(),
             )
         });
+    let remote_lead_send_target = ((forwarded == "/api/sendSessionChatMessage"
+        && is_chat_message(&bytes))
+        || forwarded == "/api/queueSessionChatPrompt")
+        .then(|| {
+            let with_next = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|body| {
+                    body.pointer("/params/withNext")
+                        .and_then(serde_json::Value::as_bool)
+                })
+                == Some(true);
+            (!with_next)
+                .then(|| super::thread_scope::session_ids(&bytes))
+                .flatten()
+        })
+        .flatten()
+        .map(|(project_id, session_id)| (server_id.to_string(), project_id, session_id));
     // The mark rides in a header only this relay sets, so an older sender's body can't pass it.
     let user_send = crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&forwarded)
         && crate::session_chat_send::sender_mark::is_users_caller(caller);
@@ -454,6 +472,19 @@ pub(crate) async fn relay(
                     let db = crate::storage::open_gxserver_database(&paths).ok()?;
                     crate::coordinators::reopen_messaged_remote_thread(&db, &key, &caller, &sent_at)
                         .ok()
+                })
+                .await;
+            }
+            if let Some((sid, pid, sess_id)) =
+                remote_lead_send_target.filter(|_| (200..300).contains(&status))
+            {
+                let (paths, caller) = (paths.clone(), caller.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                        crate::agents::lead_links::note_remote_lead_send(
+                            &db, &caller, &sid, &pid, &sess_id,
+                        );
+                    }
                 })
                 .await;
             }

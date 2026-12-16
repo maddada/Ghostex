@@ -21,6 +21,49 @@ pub(super) fn types(args: &Arguments) -> CliResult<Value> {
     )
 }
 
+/// Matches a project by name on another computer when `--lead --computer` omits `--project-id`.
+fn remote_project_like(
+    lead_row: &Value,
+    flags: &crate::ghostex_cli::args::Flags,
+) -> CliResult<String> {
+    let wanted = text(lead_row, "projectName").to_lowercase();
+    let projects = call_gxserver_rpc("/api/listProjects", &json!({}), flags)?;
+    let projects: Vec<(String, String)> = projects
+        .get("projects")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|project| {
+            let id = project
+                .get("projectId")
+                .and_then(Value::as_str)?
+                .to_string();
+            let name = project
+                .get("name")
+                .or_else(|| project.get("title"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            Some((id, name))
+        })
+        .collect();
+    if let Some((id, _)) = projects
+        .iter()
+        .find(|(_, name)| !wanted.is_empty() && name.to_lowercase() == wanted)
+    {
+        return Ok(id.clone());
+    }
+    Err(CliError::Other(format!(
+        "That computer has no project called \"{}\". Pass --project-id (or --path) with one of its projects: {}.",
+        text(lead_row, "projectName"),
+        projects
+            .iter()
+            .map(|(id, name)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )))
+}
+
 /// CDXC:Cli 2026-09-17 DECISION:
 /// User: agents help must explain how to choose and create agents and close other sessions. Reuse configured launcher types and the existing provider startup and close operations.
 pub(super) fn create(args: &Arguments) -> CliResult<Value> {
@@ -43,15 +86,39 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
     } else {
         None
     };
-    let flags = if args.project_id.is_none() {
+    let flags = if args.project_id.is_none() && !args.flags.contains("computer") {
         identity::inventory_flags(&args.flags, text(caller.as_ref().unwrap(), "globalRef"))?
     } else {
         args.flags.clone()
     };
-    let project = args
-        .project_id
+    let mut local_flags = flags.clone();
+    local_flags.0.remove("computer");
+    let remote_server_id = flags
+        .contains("computer")
+        .then(|| crate::ghostex_cli::rpc::resolve_gxserver_server_target(&flags, &json!({})))
+        .transpose()?
+        .and_then(|target| target.server_id);
+    // `--lead`: the link rules (including consent) are checked before anything is created.
+    let lead = args
+        .lead
         .as_deref()
-        .unwrap_or_else(|| text(caller.as_ref().unwrap(), "projectId"));
+        .map(|lead| {
+            super::leads::lead_for_new_session(lead, remote_server_id.is_some(), &args.flags)
+        })
+        .transpose()?;
+    let project: String = if let Some(project_id) = &args.project_id {
+        project_id.clone()
+    } else if args.path.is_some() || args.flags.truthy("noProject") {
+        String::new()
+    } else if remote_server_id.is_some() {
+        let mut lead_row = lead.clone().or_else(|| caller.clone()).ok_or_else(|| {
+            CliError::Other("Pass --project-id or --path for another computer.".into())
+        })?;
+        identity::resolve_names(std::slice::from_mut(&mut lead_row), &local_flags);
+        remote_project_like(&lead_row, &flags)?
+    } else {
+        text(caller.as_ref().unwrap(), "projectId").to_string()
+    };
     let message = body
         .as_ref()
         .map(|body| identity::message(caller.as_ref().unwrap(), body));
@@ -96,22 +163,13 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
     if args.chrome {
         payload[crate::acp::claude_chrome::CLAUDE_CHROME_PARAM] = json!(true);
     }
-    // `--lead`: the link rules are checked before anything is created.
-    let lead = args
-        .lead
-        .as_deref()
-        .map(|lead| super::leads::lead_for_new_session(lead, &args.flags))
-        .transpose()?;
+    if let Some(base_branch) = &args.base_branch {
+        payload["baseBranch"] = json!(base_branch);
+    }
+    if lead.is_some() && (args.worktree || remote_server_id.is_some()) {
+        payload[crate::agents::codex_lean::LEAD_WORKER_KEY] = json!(true);
+    }
     let send_request_id = uuid::Uuid::new_v4().to_string();
-    // A create on another computer that runs past the CLI's wait is finished by this computer's
-    // gxserver (coordinator/threads.rs `created_or_late`, GitHub #789).
-    let mut local_flags = flags.clone();
-    local_flags.0.remove("computer");
-    let remote_server_id = flags
-        .contains("computer")
-        .then(|| crate::ghostex_cli::rpc::resolve_gxserver_server_target(&flags, &json!({})))
-        .transpose()?
-        .and_then(|target| target.server_id);
     // A coordinator starting a session on another computer through `agents create --computer`
     // stamps the same thread markers as `coordinator start-thread --computer`, so that computer
     // suppresses finished-turn notifications and keeps the thread out of user session lists
@@ -143,23 +201,37 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
     let late_start = remote_server_id.as_deref().map(|server_id| {
         let coordinator = caller.clone().or_else(|| identity::caller().ok());
         let ids = |key: &str| coordinator.as_ref().map(|caller| caller[key].clone());
+        let mut watch = json!({
+            "coordinatorProjectId": ids("projectId"),
+            "coordinatorSessionId": ids("sessionId"),
+            "link": !args.standalone && lead.is_none(),
+            "title": args.title.as_deref().unwrap_or_default(),
+            "task": body.as_deref().unwrap_or_default(),
+            "message": message,
+            "sendRequestId": send_request_id,
+        });
+        if let Some(lead) = &lead {
+            watch["leadLink"] = json!(true);
+            watch["leadProjectId"] = lead["projectId"].clone();
+            watch["leadSessionId"] = lead["sessionId"].clone();
+            if let Some(marker) = &args.report_marker {
+                watch["reportMarker"] = json!(marker);
+            }
+        }
         crate::ghostex_cli::coordinator::LateStart {
             server_id,
             computer: &computer_name,
             local_flags: &local_flags,
-            watch: json!({
-                "coordinatorProjectId": ids("projectId"),
-                "coordinatorSessionId": ids("sessionId"),
-                "link": !args.standalone && lead.is_none(),
-                "title": args.title.as_deref().unwrap_or_default(),
-                "task": body.as_deref().unwrap_or_default(),
-                "message": message,
-                "sendRequestId": send_request_id,
-            }),
+            watch,
         }
     });
+    let create_endpoint = if args.worktree {
+        "/api/createWorktreeSession"
+    } else {
+        "/api/createAgentSession"
+    };
     let created = match crate::ghostex_cli::coordinator::created_or_late(
-        call_gxserver_rpc("/api/createAgentSession", &payload, &flags),
+        call_gxserver_rpc(create_endpoint, &payload, &flags),
         late_start,
     )? {
         Ok(created) => created,
@@ -173,11 +245,37 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
             }));
         }
     };
-    let session = created.get("session").ok_or_else(|| {
-        CliError::Other(
-            "Create response has no session. Inspect agents list before retrying.".into(),
-        )
-    })?;
+    let synthetic_worktree_session = if args.worktree {
+        let project_id = text(&created, "projectId");
+        let session_id = text(&created, "sessionId");
+        if project_id.is_empty() || session_id.is_empty() {
+            return Err(CliError::Other(
+                "Worktree create response lacks projectId or sessionId. Inspect agents list before retrying.".into(),
+            ));
+        }
+        let server_id = remote_server_id
+            .clone()
+            .or_else(crate::ghostex_cli::rpc::local_gxserver_server_id)
+            .unwrap_or_else(|| "local".to_string());
+        let global_ref = crate::ids::create_global_session_ref(&server_id, project_id, session_id);
+        Some(json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "globalRef": global_ref,
+            "title": args.title.as_deref().unwrap_or(""),
+            "agentId": agent_id,
+        }))
+    } else {
+        None
+    };
+    let session = match &synthetic_worktree_session {
+        Some(session) => session,
+        None => created.get("session").ok_or_else(|| {
+            CliError::Other(
+                "Create response has no session. Inspect agents list before retrying.".into(),
+            )
+        })?,
+    };
     let reference = text(session, "globalRef");
     if text(session, "sessionId").is_empty() || reference.is_empty() {
         return Err(CliError::Other(
@@ -185,28 +283,42 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
                 .into(),
         ));
     }
-    // `--lead`: linked before its first start, so the link can make it a lean Codex worker
-    // (agents/codex_lean.rs) and the turn its task starts is the lead's.
+    // `--lead`: linked before its first turn is queued, so the turn its task starts is the lead's.
     let lead_link = lead.as_ref().map(|lead| {
-        super::leads::link_new_session(
-            session,
-            lead,
-            body.is_some(),
-            args.report_marker.as_deref(),
-            &args.flags,
-        )
-        .map_err(
-            |error| {
-                let error = error.to_string();
-                format!(
-                    "Created {reference}, but linking it to the lead failed: {}. Do not create another session.",
-                    error.trim_end_matches('.')
-                )
-            },
-        )
+        let linked = if let Some(server_id) = remote_server_id.as_deref() {
+            super::leads::link_new_remote_session(
+                server_id,
+                text(session, "projectId"),
+                text(session, "sessionId"),
+                args.title
+                    .as_deref()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| text(session, "title")),
+                lead,
+                body.is_some(),
+                args.report_marker.as_deref(),
+                &args.flags,
+            )
+        } else {
+            super::leads::link_new_session(
+                session,
+                lead,
+                body.is_some(),
+                args.report_marker.as_deref(),
+                &args.flags,
+            )
+        };
+        linked.map_err(|error| {
+            let error = error.to_string();
+            format!(
+                "Created {reference}, but linking it to the lead failed: {}. Do not create another session.",
+                error.trim_end_matches('.')
+            )
+        })
     });
-    // `--role`: stored atomically by `/api/createAgentSession` on current gxservers; fall back to
-    // `/api/sessionStandingRole` only if an older remote gxserver ignored `standingRole`.
+    // `--role`: stored atomically by `/api/createAgentSession` and `/api/createWorktreeSession` on
+    // current gxservers; fall back to `/api/sessionStandingRole` only if an older remote gxserver
+    // ignored `standingRole`.
     let role_set = if let Some(saved) = created.get("standingRole").and_then(Value::as_str) {
         Some(Ok(json!({ "role": saved })))
     } else {
@@ -221,24 +333,36 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
         })
     };
     // Retain the created identity if startup fails so a retry does not create a duplicate.
-    // An agent start on another computer that runs past the CLI's wait goes on there: the task is
-    // queued behind it and the answer says the agent is still starting (GitHub #789).
+    // `/api/createWorktreeSession` already started the provider, so only `/api/createAgentSession`
+    // needs `/api/startSessionProvider`.
     let mut slow_start = None;
-    let provider = match call_gxserver_rpc("/api/startSessionProvider", &json!({
-        "globalRef": reference, "projectId": session["projectId"], "sessionId": session["sessionId"],
-    }), &flags) {
-        Ok(provider) => provider,
-        Err(CliError::Timeout { message, .. }) if remote_server_id.is_some() => {
-            slow_start = Some(message);
-            Value::Null
+    let provider = if args.worktree {
+        Value::Null
+    } else {
+        match call_gxserver_rpc("/api/startSessionProvider", &json!({
+            "globalRef": reference, "projectId": session["projectId"], "sessionId": session["sessionId"],
+        }), &flags) {
+            Ok(provider) => provider,
+            Err(CliError::Timeout { message, .. }) if remote_server_id.is_some() => {
+                slow_start = Some(message);
+                Value::Null
+            }
+            Err(error) => return Err(CliError::Other(format!("Created {reference}, but provider startup failed or is uncertain: {error}. Inspect this session before retrying; do not create another session."))),
         }
-        Err(error) => return Err(CliError::Other(format!("Created {reference}, but provider startup failed or is uncertain: {error}. Inspect this session before retrying; do not create another session."))),
     };
     let live_session = provider
         .get("session")
         .filter(|value| value.is_object())
         .unwrap_or(session);
     let mut result = json!({"ok": true, "status": "created", "globalRef": reference, "session": identity::summary(live_session)});
+    if args.worktree {
+        if let Some(branch) = created.get("branch").and_then(Value::as_str) {
+            result["branch"] = json!(branch);
+        }
+        if let Some(path) = created.get("worktreePath").and_then(Value::as_str) {
+            result["worktreePath"] = json!(path);
+        }
+    }
     if let Some(why) = slow_start {
         result["status"] = json!("starting");
         result["note"] = json!(format!(

@@ -13,21 +13,27 @@ use crate::ghostex_cli::{
 };
 use serde_json::{json, Value};
 
-/// The session a ref names on this computer (`self` is the calling session).
-fn resolve(reference: &str, flags: &Flags) -> CliResult<Value> {
-    if reference == "self" {
-        return identity::caller().map_err(|_| {
-            CliError::Other(
-                "--lead self works only inside a Ghostex session. From your own terminal, name the lead's session ref.".into(),
-            )
-        });
+/// Parses a global ref belonging to another computer (`S...:P...:G...`), or `None` for local.
+fn parse_remote_ref(reference: &str) -> Option<(String, String, String)> {
+    if !crate::ghostex_cli::rpc::is_gxserver_global_session_ref(reference) {
+        return None;
     }
-    let flags = identity::inventory_flags(flags, reference)?;
-    if names_another_computer(&flags) {
-        return Err(CliError::Other(ANOTHER_COMPUTER.into()));
+    let mut parts = reference.splitn(3, ':');
+    let (server_id, project_id, session_id) = (parts.next()?, parts.next()?, parts.next()?);
+    if crate::ghostex_cli::rpc::local_gxserver_server_id().as_deref() == Some(server_id) {
+        return None;
     }
-    let rows = sessions::fetch_session_list(&flags, false)?;
-    let session = selector::resolve_one_listed_session(reference, &rows, &flags)?;
+    Some((
+        server_id.to_string(),
+        project_id.to_string(),
+        session_id.to_string(),
+    ))
+}
+
+/// The session a ref names on the computer `flags` selects (local or connected remote).
+fn resolve_on(reference: &str, flags: &Flags) -> CliResult<Value> {
+    let rows = sessions::fetch_session_list(flags, false)?;
+    let session = selector::resolve_one_listed_session(reference, &rows, flags)?;
     if !identity::is_agent(&session) {
         return Err(CliError::Other(format!(
             "{reference} is not an agent session."
@@ -36,29 +42,42 @@ fn resolve(reference: &str, flags: &Flags) -> CliResult<Value> {
     Ok(session)
 }
 
-/// The session `agents unlink` names: a live one first, else a closed one.
+/// The session a ref names on this computer (`self` is the calling session).
+fn resolve_local(reference: &str, flags: &Flags) -> CliResult<Value> {
+    if reference == "self" {
+        return identity::caller().map_err(|_| {
+            CliError::Other(
+                "--lead self works only inside a Ghostex session. From your own terminal, name the lead's session ref.".into(),
+            )
+        });
+    }
+    let local = local_flags(flags);
+    let inv = identity::inventory_flags(&local, reference)?;
+    if names_another_computer(&inv) {
+        return Err(CliError::Other(
+            "A lead must live on this computer; remote sessions can be linked as workers under a local lead.".into(),
+        ));
+    }
+    resolve_on(reference, &inv)
+}
+
+/// The session `agents unlink` names on this computer: a live one first, else a closed one.
 ///
 /// CDXC:LeadLinks 2026-12-03 WHY: GitHub #985: a closed session keeps its link (a lead's message
 /// resumes it and its turn still reports), but `agents unlink <its ref>` looked only among the
 /// live sessions and answered "No matching session found", so the link could not be ended.
-fn resolve_linked(reference: &str, flags: &Flags) -> CliResult<Value> {
+fn resolve_linked_local(reference: &str, flags: &Flags) -> CliResult<Value> {
     if reference == "self" {
-        return resolve(reference, flags);
+        return resolve_local(reference, flags);
     }
-    let flags = identity::inventory_flags(flags, reference)?;
-    if names_another_computer(&flags) {
-        return Err(CliError::Other(ANOTHER_COMPUTER.into()));
-    }
-    selector::resolve_live_or_closed_session(reference, &flags)
+    let inv = identity::inventory_flags(&local_flags(flags), reference)?;
+    selector::resolve_live_or_closed_session(reference, &inv)
 }
 
 /// A full ref of this computer's own session reads as `--server local`.
 fn names_another_computer(flags: &Flags) -> bool {
     flags.contains("computer") || flags.text("server").is_some_and(|server| server != "local")
 }
-
-const ANOTHER_COMPUTER: &str =
-    "Lead links work on this computer only; that ref names another computer's session.";
 
 fn local_flags(flags: &Flags) -> Flags {
     let mut flags = flags.clone();
@@ -102,15 +121,18 @@ fn link_to(
     Ok(result)
 }
 
-/// `agents create --lead`, before anything is created: the lead `--lead` names, once gxserver
-/// says a new session may be linked under it (a bad ref, a coordinator, a lead two levels down or
-/// another session's lead is refused here, so nothing is created; Opus review of #701, finding 2).
-/// A gxserver older than the `check` op only resolves the lead; its link still checks the rules.
-pub(super) fn lead_for_new_session(lead_ref: &str, flags: &Flags) -> CliResult<Value> {
-    let lead = resolve(lead_ref, flags)?;
+/// `agents create --lead` / `ghostex lead start`, before anything is created: the lead `--lead`
+/// names, once gxserver says a new session (local or remote) may be linked under it.
+pub(super) fn lead_for_new_session(
+    lead_ref: &str,
+    remote: bool,
+    flags: &Flags,
+) -> CliResult<Value> {
+    let lead = resolve_local(lead_ref, flags)?;
+    let op = if remote { "checkRemote" } else { "check" };
     match call_gxserver_rpc(
         crate::agents::lead_links::LEAD_LINKS_ENDPOINT,
-        &json!({ "op": "check", "leadProjectId": lead["projectId"], "leadSessionId": lead["sessionId"] }),
+        &json!({ "op": op, "leadProjectId": lead["projectId"], "leadSessionId": lead["sessionId"] }),
         &local_flags(flags),
     ) {
         Err(CliError::Rpc { message, .. }) if message.contains("Unknown lead link op") => Ok(lead),
@@ -119,7 +141,7 @@ pub(super) fn lead_for_new_session(lead_ref: &str, flags: &Flags) -> CliResult<V
     }
 }
 
-/// Links a session `agents create --lead` just made to `lead` (from `lead_for_new_session`).
+/// Links a local session `agents create --lead` just made to `lead`.
 pub(super) fn link_new_session(
     linked: &Value,
     lead: &Value,
@@ -130,14 +152,100 @@ pub(super) fn link_new_session(
     link_to(linked, lead, owed, true, report_marker, flags)
 }
 
+/// Links a remote session (on another connected computer) to a local `lead`.
+pub(super) fn link_new_remote_session(
+    server_id: &str,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    lead: &Value,
+    owed: bool,
+    report_marker: Option<&str>,
+    flags: &Flags,
+) -> CliResult<Value> {
+    let mut params = json!({
+        "op": "linkRemote",
+        "serverId": server_id,
+        "projectId": project_id,
+        "sessionId": session_id,
+        "title": title,
+        "leadProjectId": lead["projectId"],
+        "leadSessionId": lead["sessionId"],
+        "owed": owed,
+    });
+    if let Some(marker) = report_marker {
+        params["reportMarker"] = json!(marker);
+    }
+    let result = call_gxserver_rpc(
+        crate::agents::lead_links::LEAD_LINKS_ENDPOINT,
+        &params,
+        &local_flags(flags),
+    )?;
+    if report_marker.is_some_and(|marker| !marker.is_empty())
+        && result.get("reportMarker").is_none()
+    {
+        return Err(CliError::Other("Linked, but this Ghostex is too old for --report-marker, so every finished turn is forwarded. Update Ghostex, then link again.".into()));
+    }
+    Ok(result)
+}
+
 pub(super) fn link(args: &Arguments) -> CliResult<Value> {
     let standing_role = args
         .role
         .as_deref()
         .map(super::role::validate_role)
         .transpose()?;
-    let linked = resolve(&args.positional[0], &args.flags)?;
-    let lead = resolve(args.lead.as_deref().unwrap_or("self"), &args.flags)?;
+    let target_ref = &args.positional[0];
+    let target_flags = identity::inventory_flags(&args.flags, target_ref)?;
+    let is_remote = parse_remote_ref(target_ref).is_some() || names_another_computer(&target_flags);
+    let lead = resolve_local(args.lead.as_deref().unwrap_or("self"), &args.flags)?;
+    if is_remote {
+        let linked = resolve_on(target_ref, &target_flags)?;
+        let global_ref = text(&linked, "globalRef");
+        let server_id = global_ref
+            .split(':')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| CliError::Other("Remote session lacks a server id.".into()))?;
+        let result = link_new_remote_session(
+            server_id,
+            text(&linked, "projectId"),
+            text(&linked, "sessionId"),
+            text(&linked, "title"),
+            &lead,
+            false,
+            args.report_marker.as_deref(),
+            &args.flags,
+        )?;
+        let note = match result["reportMarker"].as_str() {
+            Some(marker) => format!("Its final message reaches the lead after each turn the lead starts with a message (ghostex agents send), only when that message starts with {marker}."),
+            None => "Its final message reaches the lead after each turn the lead starts with a message (ghostex agents send).".to_string(),
+        };
+        let mut answer = json!({
+            "ok": true,
+            "status": "linked",
+            "remote": true,
+            "session": identity::summary(&linked),
+            "lead": result["leadGlobalRef"],
+            "leadTitle": result["leadTitle"],
+            "reportMarker": result["reportMarker"],
+            "note": note,
+        });
+        if let Some(role) = standing_role.as_deref() {
+            match super::role::set_session_role(&linked, role, &target_flags) {
+                Ok(saved) => answer["role"] = saved["role"].clone(),
+                Err(error) => {
+                    answer["roleError"] = json!(format!(
+                        "Linked {}, but setting its standing role failed: {}.",
+                        global_ref,
+                        error.to_string().trim_end_matches('.')
+                    ));
+                }
+            }
+        }
+        return Ok(answer);
+    }
+    let linked = resolve_local(target_ref, &args.flags)?;
     let result = link_to(
         &linked,
         &lead,
@@ -177,7 +285,7 @@ pub(super) fn link(args: &Arguments) -> CliResult<Value> {
 pub(super) fn unlink(args: &Arguments) -> CliResult<Value> {
     let flags = local_flags(&args.flags);
     if args.all {
-        let lead = resolve(args.lead.as_deref().unwrap_or("self"), &args.flags).map_err(|_| {
+        let lead = resolve_local(args.lead.as_deref().unwrap_or("self"), &args.flags).map_err(|_| {
             CliError::Other("unlink --all ends the links to the calling session; from your own terminal, name the lead with --lead <session-ref>.".into())
         })?;
         let result = call_gxserver_rpc(
@@ -187,7 +295,52 @@ pub(super) fn unlink(args: &Arguments) -> CliResult<Value> {
         )?;
         return Ok(json!({ "ok": true, "status": "unlinked", "count": result["unlinked"] }));
     }
-    let linked = resolve_linked(&args.positional[0], &args.flags)?;
+    let target_ref = &args.positional[0];
+    // Remote refs unlink locally even if the remote computer is offline.
+    if let Some((server_id, project_id, session_id)) = parse_remote_ref(target_ref) {
+        let result = call_gxserver_rpc(
+            crate::agents::lead_links::LEAD_LINKS_ENDPOINT,
+            &json!({
+                "op": "unlinkRemote",
+                "serverId": server_id,
+                "projectId": project_id,
+                "sessionId": session_id,
+            }),
+            &flags,
+        )?;
+        return Ok(json!({
+            "ok": true,
+            "status": "unlinked",
+            "remote": true,
+            "globalRef": result["globalRef"],
+            "lead": result["leadGlobalRef"],
+        }));
+    }
+    if names_another_computer(&args.flags) {
+        let inv = identity::inventory_flags(&args.flags, target_ref)?;
+        let linked = resolve_on(target_ref, &inv)?;
+        let global_ref = text(&linked, "globalRef");
+        if let Some((server_id, project_id, session_id)) = parse_remote_ref(global_ref) {
+            let result = call_gxserver_rpc(
+                crate::agents::lead_links::LEAD_LINKS_ENDPOINT,
+                &json!({
+                    "op": "unlinkRemote",
+                    "serverId": server_id,
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                }),
+                &flags,
+            )?;
+            return Ok(json!({
+                "ok": true,
+                "status": "unlinked",
+                "remote": true,
+                "session": identity::summary(&linked),
+                "lead": result["leadGlobalRef"],
+            }));
+        }
+    }
+    let linked = resolve_linked_local(target_ref, &args.flags)?;
     let result = call_gxserver_rpc(
         crate::agents::lead_links::LEAD_LINKS_ENDPOINT,
         &json!({ "op": "unlink", "projectId": linked["projectId"], "sessionId": linked["sessionId"] }),
@@ -295,16 +448,24 @@ pub(super) fn print_links(result: &Value, all: bool) {
         };
         let indent = lead_indent + 1;
         printed.push((text(&row, "globalRef").to_string(), indent));
+        let suffix = if row["isLead"] == json!(true) {
+            " (sub-lead)".to_string()
+        } else if row["remote"] == json!(true) {
+            let computer = text(&row, "computer");
+            if computer.is_empty() {
+                " (remote)".to_string()
+            } else {
+                format!(" (on {computer})")
+            }
+        } else {
+            String::new()
+        };
         println!(
             "{}\t{}{}{}\t{}\t{}\t{}",
             text(&row, "globalRef"),
             "  ".repeat(indent),
             one_line(text(&row, "title")),
-            if row["isLead"] == json!(true) {
-                " (sub-lead)"
-            } else {
-                ""
-            },
+            suffix,
             chain_text(&chain).unwrap_or_else(|| one_line(text(&row, "leadTitle"))),
             if row["reportOwed"] == json!(true) {
                 "yes"

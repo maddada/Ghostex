@@ -117,6 +117,9 @@ struct PendingStartWatch {
     /// The coordinator told when the start fails, and linked to the thread when `link` is set.
     coordinator: Option<(String, String)>,
     link: bool,
+    /// Optional local lead to link the remote session under (`leadLink: true`), plus optional
+    /// `--report-marker`.
+    lead_link: Option<((String, String), Option<String>)>,
     title: String,
     task: String,
     message: Option<String>,
@@ -512,9 +515,46 @@ pub(crate) async fn handle_watch_start(
             );
         }
     }
+    let lead_link = if flag("leadLink") {
+        match (text("leadProjectId"), text("leadSessionId")) {
+            (Some(project_id), Some(session_id)) => {
+                if let Principal::Session {
+                    project_id: caller_pid,
+                    session_id: caller_sid,
+                    ..
+                } = caller
+                {
+                    if (caller_pid, caller_sid) != (&project_id, &session_id) {
+                        return refuse(
+                            StatusCode::FORBIDDEN,
+                            "forbidden",
+                            "A session can only link workers to itself.",
+                            request_id,
+                        );
+                    }
+                }
+                let marker = params
+                    .get("reportMarker")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                Some(((project_id, session_id), marker))
+            }
+            _ => {
+                return refuse(
+                    StatusCode::BAD_REQUEST,
+                    "badRequest",
+                    "leadLink requires leadProjectId and leadSessionId.",
+                    request_id,
+                );
+            }
+        }
+    } else {
+        None
+    };
     let watch = PendingStartWatch {
         coordinator,
         link: flag("link"),
+        lead_link,
         title: clipped(
             &text("title").unwrap_or_default().replace(['\n', '\r'], " "),
             MAX_TITLE_CHARS,
@@ -640,12 +680,17 @@ impl StartWatchRun {
                 ))
                 .await;
         }
-        // A link that failed is said in the one line the coordinator gets, whatever it says.
-        let link_note = match self.watch.link {
-            true => self.link(&created).await.err().map(|why| {
+        // A link that failed is said in the one line the coordinator or lead gets, whatever it says.
+        let link_note = if self.watch.lead_link.is_some() {
+            self.link_remote_lead(&created).await.err().map(|why| {
+                format!("It is not linked to you ({why}); link it with `ghostex lead link {reference}`.")
+            })
+        } else if self.watch.link {
+            self.link(&created).await.err().map(|why| {
                 format!("It is not linked to you ({why}); link it with `ghostex coordinator link {reference}`.")
-            }),
-            false => None,
+            })
+        } else {
+            None
         };
         let with_link_note = |line: String| match &link_note {
             Some(note) => format!("{line} {note}"),
@@ -687,14 +732,49 @@ impl StartWatchRun {
         }
         // CDXC:Coordinators 2026-12-03 WHY:
         // A `start-thread --computer` that answered "starting" printed no ref, so its coordinator could not message the thread or check it, and the late start said nothing once it went well. It now names the thread's ref when the start ends, as a start the CLI waited for prints it.
-        let linked = match (self.watch.link, &link_note) {
-            (true, None) => ", linked to you as your thread",
-            _ => "",
+        let linked = if self.watch.lead_link.is_some() && link_note.is_none() {
+            ", linked to you as your worker"
+        } else if self.watch.link && link_note.is_none() {
+            ", linked to you as your thread"
+        } else {
+            ""
         };
         self.tell_coordinator(with_link_note(format!(
             "{thread} started on {computer} as {reference}{linked}; its task is queued."
         )))
         .await;
+    }
+
+    /// Links the remote session to its local lead (`lead_links::write_remote_lead_link`).
+    async fn link_remote_lead(&self, created: &CreatedSessionInfo) -> Result<(), String> {
+        let Some((lead, report_marker)) = self.watch.lead_link.clone() else {
+            return Ok(());
+        };
+        let state = self.state.clone();
+        let key = (
+            self.server_id.clone(),
+            created.project_id.clone(),
+            created.session_id.clone(),
+        );
+        let title = self.watch.title.clone();
+        let owed = self.watch.message.is_some();
+        tokio::task::spawn_blocking(move || {
+            let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
+            crate::agents::lead_links::write_remote_lead_link(
+                &db,
+                &key,
+                &lead,
+                &title,
+                owed,
+                report_marker.as_deref(),
+            )
+            .map_err(|error| error.to_string())?;
+            let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+            let _ = schedule_presentation_session_delta(&state, &db, &repository, &lead.0, &lead.1);
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     /// Links the thread to its coordinator, as `/api/linkRemoteCoordinatorThread` does with
@@ -779,15 +859,21 @@ impl StartWatchRun {
         })
     }
 
-    /// One line into the coordinator's chat, delivered at most once per watched call.
+    /// One line into the coordinator's or lead's chat, delivered at most once per watched call.
     async fn tell_coordinator(&self, message: String) {
-        let Some(coordinator) = &self.watch.coordinator else {
+        let Some(target) = self
+            .watch
+            .lead_link
+            .as_ref()
+            .map(|(lead, _)| lead)
+            .or(self.watch.coordinator.as_ref())
+        else {
             return;
         };
         let line = clipped(&message.replace(['\n', '\r'], " "), MAX_ERROR_CHARS);
         let _ = crate::server::send_to_coordinator(
             &self.state,
-            coordinator,
+            target,
             &line,
             &format!("late-start:{}", self.request_id),
         )

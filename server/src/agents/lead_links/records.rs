@@ -120,6 +120,51 @@ pub fn is_lead(db: &Connection, project_id: &str, session_id: &str) -> bool {
     .is_some()
 }
 
+pub fn has_links_of_lead(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<bool, DomainStateError> {
+    Ok(db
+        .query_row(
+            "SELECT 1 FROM lead_links WHERE leadProjectId = ?1 AND leadSessionId = ?2 LIMIT 1",
+            params![project_id, session_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(sql_error)?
+        .is_some())
+}
+
+/// Whether a local linked worker currently owes a turn report to its lead (used by idle
+/// compaction so a worker owing a report is not compacted mid-turn).
+pub fn session_owes_lead_work(db: &Connection, project_id: &str, session_id: &str) -> bool {
+    read_lead_link(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some_and(|link| link.owed_since.is_some())
+}
+
+/// Distinct `(projectId, sessionId)` keys of every session currently leading at least one local
+/// or remote worker.
+pub fn list_active_lead_keys(db: &Connection) -> Vec<SessionKey> {
+    let mut keys: Vec<SessionKey> = Vec::new();
+    let mut push = |key: SessionKey| {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    };
+    if let Ok(local) = list_lead_links(db) {
+        for link in local {
+            push(link.lead_key());
+        }
+    }
+    for link in super::list_remote_lead_links(db) {
+        push(link.lead_key());
+    }
+    keys
+}
+
 /// Links a session to a lead (moving it when it had another). `owed` says the lead handed it a
 /// task with the link, so the turn that task starts is reported. Linking it again to the same lead
 /// keeps what is owed and reported; a new lead starts afresh, so nothing owed to the old lead (a
@@ -371,6 +416,36 @@ pub fn settle_quiet(
     db.execute(
         "UPDATE lead_links SET reportedQuietSince = ?3, updatedAt = ?4 WHERE projectId = ?1 AND sessionId = ?2",
         params![linked.0, linked.1, quiet_since, now_iso()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+/// Reads an optional JSON blob from SQLite `metadata` for lead-link side tables.
+pub(super) fn read_json_metadata(
+    db: &Connection,
+    key: &str,
+) -> Result<Option<serde_json::Value>, DomainStateError> {
+    let raw: Option<String> = db
+        .query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(sql_error)?;
+    Ok(raw.and_then(|text| serde_json::from_str(&text).ok()))
+}
+
+/// Writes a JSON blob into SQLite `metadata` for lead-link side tables.
+pub(super) fn write_json_metadata(
+    db: &Connection,
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<(), DomainStateError> {
+    let serialized = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        params![key, serialized, now_iso()],
     )
     .map_err(sql_error)?;
     Ok(())

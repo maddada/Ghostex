@@ -158,7 +158,8 @@ fn republish(
 }
 
 /// Resolves the live coordinator chat that owns `(project_id, session_id)`, when it is an open
-/// worker thread. Runs in `spawn_blocking` on request creation so frame emission stays pure in-memory.
+/// worker thread, or else the local Lead chat it is linked under (`ghostex lead link`), so a
+/// linked worker's card reaches its Lead the same way a thread's reaches its coordinator. Runs in `spawn_blocking` on request creation so frame emission stays pure in-memory.
 fn resolve_forwarded_target(
     paths: &crate::paths::GxserverPaths,
     server_id: &str,
@@ -166,11 +167,17 @@ fn resolve_forwarded_target(
     session_id: &str,
 ) -> Option<ForwardedSecretTarget> {
     let db = open_gxserver_database(paths).ok()?;
-    let thread = crate::coordinators::read_thread(&db, project_id, session_id)
+    let open_thread = crate::coordinators::read_thread(&db, project_id, session_id)
         .ok()
         .flatten()
-        .filter(|thread| !thread.is_resolved())?;
-    let (coord_project, coord_session) = thread.coordinator_key();
+        .filter(|thread| !thread.is_resolved());
+    let (coord_project, coord_session) = match open_thread {
+        Some(thread) => thread.coordinator_key(),
+        None => crate::agents::lead_links::read_lead_link(&db, project_id, session_id)
+            .ok()
+            .flatten()?
+            .lead_key(),
+    };
     if coord_project == project_id && coord_session == session_id {
         return None;
     }
