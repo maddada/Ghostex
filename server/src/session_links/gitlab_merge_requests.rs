@@ -84,7 +84,15 @@ pub(crate) fn gitlab_merge_request_read_due(
     };
     match cache.get(&url) {
         None => true,
-        Some(cached) if cached.info.is_none() => cached.fetched_at.elapsed() >= FAILED_READ_RETRY,
+        // A list just opened (`max_age` of a wanted session) checks again at once, so signing
+        // `glab` back in clears a watched link's error without waiting the full retry.
+        Some(cached) if cached.info.is_none() => {
+            let retry = match max_age {
+                Some(max_age) if max_age <= crate::work_mode::WANTED_MAX_AGE => max_age,
+                _ => FAILED_READ_RETRY,
+            };
+            cached.fetched_at.elapsed() >= retry
+        }
         Some(cached) => max_age.is_some_and(|max_age| cached.fetched_at.elapsed() >= max_age),
     }
 }

@@ -98,7 +98,7 @@ fn links_section(
         s,
         "autoWatchPullRequests",
         "Watch pull requests automatically",
-        "Turn on Watch by itself for one session per open pull request or merge request, so its agent hears about new reviews, comments, failing checks, reviewers added and merges. The session that opened it or works on its branch watches it (or a session that linked it to review it); with Its coordinator, a coordinator's thread hands the watch to its coordinator. Other sessions on the same pull request stay unwatched, and a pull request you switched Watch off for stays off.",
+        "Turn on Watch by itself for one session per open pull request or merge request, so its agent hears about new reviews, comments, failing checks, reviewers added and merges. Owning session: the session that opened it or works on its branch watches it (or a session that linked it to review it). Its coordinator: the same, but a coordinator's thread hands the watch to its coordinator. Other sessions on the same pull request stay unwatched, and a pull request you switched Watch off for stays off.",
         g.options("AUTO_WATCH_PULL_REQUESTS_OPTIONS"),
         None,
         false,
