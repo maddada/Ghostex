@@ -186,6 +186,8 @@ impl GhostexGpuiApp {
     /// Hides the pages Broadcast mode now covers and shows the ones it no longer does.
     pub(crate) fn refresh_broadcast_covered_pages(&mut self, cx: &mut gpui::Context<Self>) {
         self.update_active_mode_cef_child_visibility(cx);
+        // Browser pages get or lose the in-page mask (app/broadcast_page_mask.rs).
+        self.sync_browser_page_masks(cx);
         // Claude cloud chat panes are shown and hidden by the chat reconcile.
         self.reconcile_agents_pane_surfaces(cx);
         // Extension popups and modals draw in windows of their own, which redraw on this.

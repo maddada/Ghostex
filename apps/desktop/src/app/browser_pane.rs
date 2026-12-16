@@ -870,6 +870,15 @@ impl GhostexGpuiApp {
                 _ => None,
             };
             let navigation = matches!(&event, cef::BrowserPageMetadataEvent::AddressChanged(_));
+            // A new document while Broadcast mode is on gets its mask (app/broadcast_page_mask.rs).
+            let remask = navigation
+                || matches!(
+                    &event,
+                    cef::BrowserPageMetadataEvent::LoadingStateChanged {
+                        is_loading: false,
+                        ..
+                    }
+                );
             let save_metadata = navigation
                 || matches!(
                     &event,
@@ -910,6 +919,9 @@ impl GhostexGpuiApp {
                         }
                         if let Some(url) = remote_favicon_url {
                             this.fetch_remote_tab_favicon(runtime_key, tab_id, url, cx);
+                        }
+                        if remask {
+                            this.reapply_browser_page_mask(tab_id, cx);
                         }
                     });
                 })
