@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 use ghostex_gx_chat_core::protocol::ChatRole;
 use ghostex_gx_chat_core::transcript::message_numbers::{is_own_prompt, shown_text};
@@ -36,6 +36,9 @@ const FULL_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_IDLE_FULL_INTERVAL: Duration = Duration::from_secs(300);
 const COLD_FALLBACK: Duration = Duration::from_secs(45);
 const MAX_IDLE_COLD_FALLBACK: Duration = Duration::from_secs(300);
+/// Maximum time a cached missing-transcript entry suppresses re-statting before revalidating even
+/// when its parent directory's mtime appears unchanged (guards coarse filesystem mtime granularity).
+const MISSING_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
 const SHUTDOWN_POLL_SLICE: Duration = Duration::from_secs(5);
 const READER_IDLE_TTL: Duration = Duration::from_secs(60);
 const MAX_OPEN_READERS: usize = 32;
@@ -104,20 +107,26 @@ fn parse_unix_dev_ino(identity: &str) -> Option<(u64, u64)> {
     Some((dev.parse().ok()?, ino.parse().ok()?))
 }
 
-fn dir_mtime_ns(dir: &Path) -> Option<u128> {
-    std::fs::metadata(dir)
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|elapsed| elapsed.as_nanos())
+fn dir_mtime(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir).ok()?.modified().ok()
+}
+
+/// Cached miss for a transcript path that returned `NotFound`: `parent_mtime` is always sampled
+/// strictly *before* confirming absence so a concurrent creation cannot be cached as a miss, and
+/// `checked_at` bounds how long equal timestamps can suppress revalidation.
+struct MissingTranscript {
+    parent: PathBuf,
+    parent_mtime: Option<SystemTime>,
+    checked_at: Instant,
 }
 
 #[derive(Clone, Copy, Default)]
 struct SweepOutcome {
     rows_changed: bool,
     indexed_any: bool,
+    /// `true` only when the sweep ran its transcript pass to completion (not aborted by DB error
+    /// or shutdown), so `note_full_sweep` never reports an unread index as ready.
+    completed: bool,
 }
 
 pub(super) struct Indexer {
@@ -134,9 +143,9 @@ pub(super) struct Indexer {
     live_indices: Vec<usize>,
     /// Whether `cached_rows` changed since the last full sweep pruned deleted sessions.
     rows_dirty_for_full: bool,
-    /// Transcripts whose file was missing (`NotFound`), paired with their parent directory and its
-    /// mtime when observed missing so sweeps skip re-statting until the directory changes.
-    missing_transcripts: HashMap<i64, (PathBuf, Option<u128>)>,
+    /// Transcripts whose file was missing (`NotFound`), paired with their parent directory, its
+    /// pre-check mtime, and check instant so sweeps skip redundant stats without missing creations.
+    missing_transcripts: HashMap<i64, MissingTranscript>,
     /// Open readers of recently active transcripts, keyed by transcript id with last-used instant
     /// so idle readers are evicted instead of accumulating indefinitely.
     readers: HashMap<i64, (SessionChatIncrementalState, Instant)>,
@@ -228,7 +237,7 @@ impl Indexer {
                 let outcome = self.sweep(full);
                 self.evict_idle_readers();
                 last_sweep = Instant::now();
-                if full {
+                if full && outcome.completed {
                     self.last_full = Some(started);
                     super::note_full_sweep(started.elapsed());
                 }
@@ -237,7 +246,8 @@ impl Indexer {
                     full_interval = FULL_INTERVAL;
                 } else if dirty && !was_first {
                     cold_interval = COLD_FALLBACK;
-                } else if !was_first {
+                    full_interval = FULL_INTERVAL;
+                } else if outcome.completed && !was_first {
                     if cold_due && !full {
                         cold_interval = (cold_interval * 2).min(MAX_IDLE_COLD_FALLBACK);
                     }
@@ -245,8 +255,9 @@ impl Indexer {
                         full_interval = (full_interval * 2).min(MAX_IDLE_FULL_INTERVAL);
                     }
                 }
-                // Brief coalesce pause after a dirty sweep so rapid streaming bursts batch cleanly.
-                if dirty && !self.shutting_down() {
+                // Brief coalesce pause after a dirty sweep (or aborted scan) so bursts batch and
+                // transient DB errors never spin in a tight loop.
+                if (dirty || !outcome.completed) && !self.shutting_down() {
                     std::thread::sleep(HOT_INTERVAL);
                 }
                 continue;
@@ -321,7 +332,10 @@ impl Indexer {
             }
             Vec::new()
         } else {
-            let Some(rows) = self.session_rows(stamp.outside_chats) else {
+            let Ok(domain) = open_gxserver_database(&self.state.paths) else {
+                return outcome;
+            };
+            let Some(rows) = self.session_rows(&domain, stamp.outside_chats) else {
                 return outcome;
             };
             let live_indices: Vec<usize> = rows
@@ -336,14 +350,14 @@ impl Indexer {
             if full && self.forget_deleted_from_cached() {
                 self.rows_dirty_for_full = false;
             }
-            let Some(changed) = self.resolve_changed_cached() else {
+            let Some(changed) = self.resolve_changed_cached(&domain) else {
                 return outcome;
             };
             self.rows_stamp = Some(stamp);
             changed
         };
 
-        let mut dir_mtime_cache: HashMap<PathBuf, Option<u128>> = HashMap::new();
+        let mut dir_mtime_cache: HashMap<PathBuf, Option<SystemTime>> = HashMap::new();
         let mut done: HashSet<i64> = HashSet::new();
 
         if !full {
@@ -368,6 +382,7 @@ impl Indexer {
                     outcome.indexed_any = true;
                 }
             }
+            outcome.completed = true;
             return outcome;
         }
 
@@ -380,11 +395,14 @@ impl Indexer {
                 super::note_progress(position, total);
             }
             if last_live.elapsed() >= HOT_INTERVAL {
-                // A backfill takes minutes: the running chats stay current meanwhile.
+                // A backfill takes minutes: the running chats stay current meanwhile. Give each
+                // live check a fresh directory-mtime cache so newly created live transcripts are
+                // picked up immediately during long backfills.
                 if self.shutting_down() {
                     return outcome;
                 }
-                if self.catch_up_live(&mut dir_mtime_cache) {
+                let mut live_dir_mtime_cache = HashMap::new();
+                if self.catch_up_live(&mut live_dir_mtime_cache) {
                     outcome.indexed_any = true;
                 }
                 last_live = Instant::now();
@@ -405,11 +423,15 @@ impl Indexer {
             }
         }
         super::note_progress(total, total);
+        outcome.completed = true;
         outcome
     }
 
     /// Reads what the live sessions' transcripts gained.
-    fn catch_up_live(&mut self, dir_mtime_cache: &mut HashMap<PathBuf, Option<u128>>) -> bool {
+    fn catch_up_live(
+        &mut self,
+        dir_mtime_cache: &mut HashMap<PathBuf, Option<SystemTime>>,
+    ) -> bool {
         let mut indexed_any = false;
         let live_indices = self.live_indices.clone();
         for idx in live_indices {
@@ -428,9 +450,9 @@ impl Indexer {
 
     /// Every agent session row, newest first, with only the columns the sweep compares. While Read
     /// chats from outside Ghostex is off, conversations imported from outside Ghostex are left out
-    /// (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
-    fn session_rows(&self, outside_chats: bool) -> Option<Vec<SessionRow>> {
-        let db = open_gxserver_database(&self.state.paths).ok()?;
+    /// (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs). Returns `None` if any row fails
+    /// to read so a partial scan is never cached or used to prune deletions.
+    fn session_rows(&self, db: &Connection, outside_chats: bool) -> Option<Vec<SessionRow>> {
         let mut statement = db
             .prepare_cached(
                 "SELECT projectId, sessionId, updatedAt, lifecycleState FROM sessions
@@ -450,15 +472,15 @@ impl Indexer {
                 })
             })
             .ok()?
-            .flatten()
-            .collect();
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .ok()?;
         Some(rows)
     }
 
     /// Resolves every row in `self.cached_rows` that is new or changed since the last sweep
     /// (`resolve`) and returns their indices for the sweep to read. `None` when gxserver is
     /// shutting down.
-    fn resolve_changed_cached(&mut self) -> Option<Vec<usize>> {
+    fn resolve_changed_cached(&mut self, domain: &Connection) -> Option<Vec<usize>> {
         let changed: Vec<usize> = self
             .cached_rows
             .iter()
@@ -472,9 +494,6 @@ impl Indexer {
         if changed.is_empty() {
             return Some(changed);
         }
-        let Ok(domain) = open_gxserver_database(&self.state.paths) else {
-            return None;
-        };
         let mut resolved = Vec::with_capacity(changed.len());
         for batch in changed.chunks(RESOLVE_COMMIT_EVERY) {
             if self.shutting_down() {
@@ -485,7 +504,7 @@ impl Indexer {
                 let project_id = self.cached_rows[idx].project_id.clone();
                 let session_id = self.cached_rows[idx].session_id.clone();
                 let updated_at = self.cached_rows[idx].updated_at.clone();
-                self.resolve(&domain, &project_id, &session_id, &updated_at);
+                self.resolve(domain, &project_id, &session_id, &updated_at);
                 resolved.push(idx);
             }
             let _ = self.db.execute_batch("COMMIT");
@@ -512,13 +531,11 @@ impl Indexer {
                 let id =
                     store::insert_transcript(&self.db, &path.to_string_lossy(), agent_label(agent))
                         .ok()?;
-                self.transcripts.entry(id).or_insert_with(|| {
-                    let row = store::transcript_by_id(&self.db, id)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default();
-                    CachedTranscript::from_row(row)
-                });
+                if !self.transcripts.contains_key(&id) {
+                    if let Ok(Some(row)) = store::transcript_by_id(&self.db, id) {
+                        self.transcripts.insert(id, CachedTranscript::from_row(row));
+                    }
+                }
                 Some((id, path, agent))
             });
         let _ = self
@@ -608,20 +625,45 @@ impl Indexer {
         self.transcripts.get(&id)
     }
 
+    /// Records a missing transcript only after sampling its parent directory mtime *before*
+    /// confirming absence via `symlink_metadata`, eliminating the TOCTOU window where a file
+    /// created between `NotFound` and the directory stat would be cached under the post-creation
+    /// directory mtime.
+    fn record_missing_transcript(&mut self, id: i64, path: &Path) {
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        let parent_mtime = dir_mtime(parent);
+        if std::fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            self.missing_transcripts.insert(
+                id,
+                MissingTranscript {
+                    parent: parent.to_path_buf(),
+                    parent_mtime,
+                    checked_at: Instant::now(),
+                },
+            );
+        }
+    }
+
     /// Indexes what `path` gained since the last read. Returns whether it read anything.
     fn catch_up(
         &mut self,
         id: i64,
         path: &Path,
         agent: SessionChatTranscriptAgent,
-        dir_mtime_cache: &mut HashMap<PathBuf, Option<u128>>,
+        dir_mtime_cache: &mut HashMap<PathBuf, Option<SystemTime>>,
     ) -> bool {
-        if let Some((parent, recorded_mtime)) = self.missing_transcripts.get(&id) {
-            let current_mtime = *dir_mtime_cache
-                .entry(parent.clone())
-                .or_insert_with(|| dir_mtime_ns(parent));
-            if current_mtime == *recorded_mtime {
-                return false;
+        if let Some(missing) = self.missing_transcripts.get(&id) {
+            if missing.checked_at.elapsed() < MISSING_RECHECK_INTERVAL {
+                let current_mtime = *dir_mtime_cache
+                    .entry(missing.parent.clone())
+                    .or_insert_with(|| dir_mtime(&missing.parent));
+                if current_mtime == missing.parent_mtime {
+                    return false;
+                }
             }
             self.missing_transcripts.remove(&id);
         }
@@ -633,17 +675,8 @@ impl Indexer {
             let metadata = match std::fs::metadata(path) {
                 Ok(metadata) => metadata,
                 Err(error) => {
-                    if error.kind() == std::io::ErrorKind::NotFound
-                        && std::fs::symlink_metadata(path)
-                            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                    {
-                        if let Some(parent) = path.parent() {
-                            let parent_buf = parent.to_path_buf();
-                            let mtime = *dir_mtime_cache
-                                .entry(parent_buf.clone())
-                                .or_insert_with(|| dir_mtime_ns(parent));
-                            self.missing_transcripts.insert(id, (parent_buf, mtime));
-                        }
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        self.record_missing_transcript(id, path);
                     }
                     return false;
                 }
@@ -677,17 +710,8 @@ impl Indexer {
         let version = match read_transcript_file_version(path) {
             Ok(version) => version,
             Err(error) => {
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && std::fs::symlink_metadata(path)
-                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                {
-                    if let Some(parent) = path.parent() {
-                        let parent_buf = parent.to_path_buf();
-                        let mtime = *dir_mtime_cache
-                            .entry(parent_buf.clone())
-                            .or_insert_with(|| dir_mtime_ns(parent));
-                        self.missing_transcripts.insert(id, (parent_buf, mtime));
-                    }
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    self.record_missing_transcript(id, path);
                 }
                 return false;
             }

@@ -389,10 +389,121 @@ fn extract_result_slice(bytes: &[u8]) -> Option<&[u8]> {
     Some(&bytes[pos + 1..])
 }
 
+/// Scans past a JSON string literal starting at `bytes[start] == b'"'`, returning the index right
+/// after its closing unescaped quote.
+fn skip_json_string(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Scans past any JSON value starting at `bytes[start]`, returning the index right after the value.
+fn skip_json_value(bytes: &[u8], start: usize) -> Option<usize> {
+    let first = *bytes.get(start)?;
+    match first {
+        b'"' => skip_json_string(bytes, start),
+        b'{' | b'[' => {
+            let mut i = start + 1;
+            let mut depth = 1usize;
+            while i < bytes.len() && depth > 0 {
+                match bytes[i] {
+                    b'"' => i = skip_json_string(bytes, i)?,
+                    b'{' | b'[' => {
+                        depth += 1;
+                        i += 1;
+                    }
+                    b'}' | b']' => {
+                        depth -= 1;
+                        i += 1;
+                    }
+                    _ => i += 1,
+                }
+            }
+            (depth == 0).then_some(i)
+        }
+        _ => {
+            let mut i = start;
+            while i < bytes.len()
+                && !matches!(bytes[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+            {
+                i += 1;
+            }
+            (i > start).then_some(i)
+        }
+    }
+}
+
+/// Finds the byte range `(val_start, val_end)` of the top-level `snapshot.generatedAt` JSON string
+/// value inside `"result":{"snapshot":{...}}` so unchanged idle snapshots rebuilt after the remote
+/// 5-second snapshot cache TTL still hit the zero-parse fingerprint shortcut while every field that
+/// can affect tray state remains hashed.
+fn locate_snapshot_generated_at_value(result_slice: &[u8]) -> Option<(usize, usize)> {
+    const PREFIX: &[u8] = b"\"result\":{\"snapshot\":{";
+    if !result_slice.starts_with(PREFIX) {
+        return None;
+    }
+    let mut i = PREFIX.len();
+    let skip_ws = |idx: &mut usize| {
+        while *idx < result_slice.len()
+            && matches!(result_slice[*idx], b' ' | b'\t' | b'\r' | b'\n')
+        {
+            *idx += 1;
+        }
+    };
+    loop {
+        skip_ws(&mut i);
+        match result_slice.get(i)? {
+            b'}' => return None,
+            b',' => {
+                i += 1;
+                continue;
+            }
+            b'"' => {
+                let key_start = i + 1;
+                let key_after = skip_json_string(result_slice, i)?;
+                let key = &result_slice[key_start..key_after - 1];
+                i = key_after;
+                skip_ws(&mut i);
+                if result_slice.get(i) != Some(&b':') {
+                    return None;
+                }
+                i += 1;
+                skip_ws(&mut i);
+                if key == b"generatedAt" && result_slice.get(i) == Some(&b'"') {
+                    let val_end = skip_json_string(result_slice, i)?;
+                    return Some((i, val_end));
+                }
+                i = skip_json_value(result_slice, i)?;
+            }
+            _ => return None,
+        }
+    }
+}
+
 fn fingerprint_result(slice: &[u8]) -> ResultFingerprint {
+    let mut hasher = Sha256::new();
+    let normalized_len =
+        if let Some((val_start, val_end)) = locate_snapshot_generated_at_value(slice) {
+            hasher.update(&slice[..val_start]);
+            hasher.update(b"\"\"");
+            hasher.update(&slice[val_end..]);
+            slice.len() - (val_end - val_start) + 2
+        } else {
+            hasher.update(slice);
+            slice.len()
+        };
     ResultFingerprint {
-        len: slice.len(),
-        sha256: Sha256::digest(slice).into(),
+        len: normalized_len,
+        sha256: hasher.finalize().into(),
     }
 }
 
