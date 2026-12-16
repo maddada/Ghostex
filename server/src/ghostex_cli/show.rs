@@ -282,7 +282,13 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .filter(|title| !title.is_empty())
         .unwrap_or(title.as_str());
     let url = format!("{}{page_path}", target.base_url.trim_end_matches('/'));
-    let file_name = path
+    // A Windows path read on another computer (`--computer`) splits on either slash.
+    let identity = if computer.is_some() {
+        crate::visual_pages::with_forward_slashes_if_windows_path(&path)
+    } else {
+        path.clone()
+    };
+    let file_name = identity
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -301,7 +307,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         title,
         &url,
         &file_name,
-        &source_key(&path),
+        &source_key(&identity),
         popup,
         effective_tags,
         awaits_seen,

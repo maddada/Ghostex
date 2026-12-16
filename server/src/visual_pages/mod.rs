@@ -65,7 +65,8 @@ pub(crate) use forward::{
     forward_unpasted_thread_pages, forwarded_note,
     handle_read_http as handle_read_visual_page_http, has_page_blocks,
     is_full_path_on_some_computer, note_forwarded_thread_pages, page_blocks, page_question_tags,
-    read_forwarded_thread_pages, stored_page, ForwardPage, READ_VISUAL_PAGE_ENDPOINT,
+    read_forwarded_thread_pages, stored_page, with_forward_slashes_if_windows_path, ForwardPage,
+    READ_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use guards::{
     generic_title_refusal, internal_id_title_refusal, page_look_refusal, question_placement_refusal,

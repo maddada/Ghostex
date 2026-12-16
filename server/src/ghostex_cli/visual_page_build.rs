@@ -197,7 +197,6 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
     } else {
         &folder
     })
-    .map(|canonical| PathBuf::from(without_verbatim_prefix(&canonical.to_string_lossy())))
     .unwrap_or(folder);
     let html = build_page(&spec, &folder).map_err(CliError::Other)?;
     let out = out.unwrap_or_else(|| spec_path.with_extension("html"));
@@ -605,7 +604,7 @@ fn slug(title: &str) -> String {
 /// `\\?\UNC\host\share\…` becomes `\\host\share\…`. Other paths come back unchanged.
 ///
 /// CDXC:SessionChat 2026-12-16 WHY:
-/// `fs::canonicalize` on Windows returns verbatim paths, and a page whose pictures were written as `\\?\C:\…` could not have them included by `ghostex visual check` or `ghostex show`.
+/// `fs::canonicalize` on Windows returns verbatim paths, and a page whose pictures were written as `\\?\C:\…` could not have them included by `ghostex visual check` or `ghostex show`. Only the paths written into the page drop it: reads keep the verbatim folder, which keeps a folder name ending in a dot or space.
 fn without_verbatim_prefix(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{rest}");

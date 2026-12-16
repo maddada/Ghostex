@@ -157,13 +157,29 @@ pub(crate) fn handle_read_http(
 /// CDXC:Coordinators 2026-12-16 WHY:
 /// `ghostex show --computer <windows computer> C:\…` was refused on Linux and macOS because the path was checked by this computer's rules; the computer that holds the file decides (`local_file_path`).
 pub(crate) fn is_full_path_on_some_computer(file: &str) -> bool {
+    // `/…` is a full path on Linux and macOS, and the Git Bash spelling of one on Windows.
+    Path::new(file).is_absolute() || file.starts_with('/') || is_windows_full_path(file)
+}
+
+/// `C:\…`, `C:/…` or `\\host\share\…`.
+fn is_windows_full_path(file: &str) -> bool {
     let bytes = file.as_bytes();
-    Path::new(file).is_absolute()
-        || (bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && matches!(bytes[2], b'\\' | b'/'))
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
         || file.starts_with("\\\\")
+}
+
+/// A Windows path with `/` for `\`, so its file name splits on any computer and `C:\a\p.html` and
+/// `C:/a/p.html` name the same page; other paths come back unchanged.
+pub(crate) fn with_forward_slashes_if_windows_path(path: &Path) -> std::path::PathBuf {
+    let text = path.to_string_lossy();
+    if is_windows_full_path(&text) {
+        std::path::PathBuf::from(text.replace('\\', "/"))
+    } else {
+        path.to_path_buf()
+    }
 }
 
 /// The path on this computer for a file named by another one: on Windows, the Git Bash and MSYS
