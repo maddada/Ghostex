@@ -113,6 +113,9 @@ struct OwnerSession {
     /// When that computer last answered a quiet check (`askOwner: false`) with "not an owner here
     /// yet": quiet checks skip it until [`QUIET_RECHECK_AFTER`] passes ([`quiet_open_owner_session`]).
     quiet_refused_at: Option<Instant>,
+    /// Advanced whenever `quiet_refused_at` is cleared, so a refusal that arrives after a newer
+    /// clear (an approval, the user's ask) isn't recorded over it.
+    quiet_generation: u64,
 }
 
 /// A door session is opened again after this, well before gxserver lets it lapse (12 hours,
@@ -318,7 +321,7 @@ fn ask_again_after_lapse(transport: &Transport) {
     with_session(&transport.key(), |session| {
         if session.gave_up && session.lapsed {
             session.gave_up = false;
-            session.quiet_refused_at = None;
+            clear_quiet_refusal(session);
             session.lapsed = false;
             session.last_attempt = None;
         }
@@ -1381,12 +1384,12 @@ pub(crate) fn old_key_unlock_offer(
         return None;
     }
     let waiting = with_session(&key, |session| session.waiting_approval.clone());
-    let still_waiting = waiting.is_some_and(|id| {
-        matches!(
-            in_security_flow(|| request_state(&transport, &id)),
-            RequestState::Pending(_)
-        )
-    });
+    let state = waiting.map(|id| in_security_flow(|| request_state(&transport, &id)));
+    let still_waiting = matches!(state, Some(RequestState::Pending(_)));
+    if matches!(state, Some(RequestState::Approved)) {
+        // An approval read here lifts a quiet refusal, as an approval this app hears of does.
+        with_session(&key, clear_quiet_refusal);
+    }
     if !still_waiting {
         // Nothing of this app's waits there: the key may be in already (its session opens
         // quietly), else no card until the user's own click there asks (opening that computer's
@@ -2032,26 +2035,38 @@ fn quiet_owner_session(transport: &Transport) -> Option<String> {
 CDXC:Security 2026-12-16 WHY:
 W521: the Windows PC's server refused `/api/enrollOwnerKey` (403, `ownerApprovalNeeded`) about every 33 seconds. The Macbook 16's app isn't an owner there, which is right, but its quiet checks (listing that computer's requests, the old-key unlock offer, who can answer a card) ran on every registration, and a flapping link registered every 16 seconds. A "not an owner here yet" answer is now remembered for ten minutes; an approval this app hears of, or the user's own click that asks (`ask_to_manage`, a lapse asked again), clears it at once. Other failures (an unreachable computer) aren't remembered.
 */
+/// Forgets a quiet check's "not an owner here yet" ([`quiet_open_owner_session`]).
+fn clear_quiet_refusal(session: &mut OwnerSession) {
+    session.quiet_refused_at = None;
+    session.quiet_generation = session.quiet_generation.wrapping_add(1);
+}
+
 /// Opens the owner session on `transport` without asking anyone, unless that computer said "not
 /// an owner here yet" to a quiet check in the last [`QUIET_RECHECK_AFTER`].
 fn quiet_open_owner_session(transport: &Transport) -> Option<String> {
     let key = transport.key();
-    if with_session(&key, |session| {
-        session
-            .quiet_refused_at
-            .is_some_and(|at| at.elapsed() < QUIET_RECHECK_AFTER)
-    }) {
+    let (refused, generation) = with_session(&key, |session| {
+        (
+            session
+                .quiet_refused_at
+                .is_some_and(|at| at.elapsed() < QUIET_RECHECK_AFTER),
+            session.quiet_generation,
+        )
+    });
+    if refused {
         return None;
     }
     match in_security_flow(|| open_owner_session(transport, false)) {
         Ok(token) => {
-            with_session(&key, |session| session.quiet_refused_at = None);
+            with_session(&key, clear_quiet_refusal);
             Some(token)
         }
         Err(error) => {
             if error == NOT_OWNER_YET_ERROR {
                 with_session(&key, |session| {
-                    session.quiet_refused_at = Some(Instant::now())
+                    if session.quiet_generation == generation {
+                        session.quiet_refused_at = Some(Instant::now());
+                    }
                 });
             }
             None
@@ -2068,7 +2083,7 @@ Live, 17 Nov: the user approved m7-arch's app's "show the pairing code of <the M
 pub(crate) fn note_owner_key_approved(transport: &Transport) {
     with_session(&transport.key(), |session| {
         session.gave_up = false;
-        session.quiet_refused_at = None;
+        clear_quiet_refusal(session);
         session.lapsed = false;
         session.last_attempt = None;
     });
@@ -2090,7 +2105,7 @@ pub(crate) fn ask_to_manage(
     let key = transport.key();
     with_session(&key, |session| {
         session.gave_up = false;
-        session.quiet_refused_at = None;
+        clear_quiet_refusal(session);
         session.lapsed = false;
     });
     match in_security_flow(|| open_owner_session(&transport, true)) {
