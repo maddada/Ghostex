@@ -107,6 +107,8 @@ fn linear_workspace_list() -> Value {
             conflicts: None,
             activity: None,
             head_sha: None,
+            reviewers: None,
+            assignees: None,
         }],
     );
     stable_list(build_work_list(&projects, &plan))

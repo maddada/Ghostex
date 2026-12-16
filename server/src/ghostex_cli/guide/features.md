@@ -10082,7 +10082,22 @@ links lead a Pinned group at the top of the list, pinned issues and Linear ticke
 first, then pinned pull requests, and the
 sidebar always shows them under every Session links choice but Off (with Badge, the
 badge names the pinned link). Click the pin again to unpin.
-`ghostex link pin <link>` and `ghostex link unpin <link>` do the same. The pin and the
+`ghostex link pin <link>` and `ghostex link unpin <link>` do the same. **Watch this PR**
+in a pull request's ⋯ menu (on the phone, touch and hold it) has Ghostex message the
+session's agent when the pull request changes: checks fail or pass, someone reviews,
+comments or asks for changes, it is approved, its branch starts to conflict, it goes from
+Draft to Ready, someone is asked to review it or it is assigned (it says so when that is
+the account `gh` or `glab` is signed in as), there are new commits on a branch the session
+is not on, or it is merged or closed. A watched pull request shows a small eye after its
+number, on the Links pill and on the sidebar's badge; its row says Watching and when it last
+told the agent, or why checking it fails (such as `glab` not signed in). When the same pull
+request is linked to several sessions, the ones that don't watch it say Watched in and the
+name of the session that does. Watch is off until you turn it on, unless **Watch pull
+requests automatically** (Settings > Browser > Links) picks one session per open pull
+request: the one whose agent opened it, else one on its branch, else one that linked it to
+review it; Its coordinator hands a coordinator's thread's watch to its coordinator. A pull
+request you switched Watch off for is never watched again by itself.
+`ghostex link watch <link>` and `ghostex link unwatch <link>` do the same. The pin and the
 × show when the pointer is on a link (a pinned link always shows its filled pin). Each
 link keeps what was last read about it, so its title and state show right away after
 Ghostex restarts; a link not read yet says Loading… until its state is known. A Linear
@@ -10129,7 +10144,7 @@ checked.
 `ghostex link list [--session <session>]` prints a session's links and
 `ghostex link remove <link>` removes one and `ghostex link restore <link>` brings it back. Settings: `sessionLinkOpenTarget`
 (`embedded` or `external`), `sidebarSessionLinks` (`always`, `selected`, `badge`,
-`open` or `off`).
+`open` or `off`), `autoWatchPullRequests` (`off`, `session` or `coordinator`).
 
 To start a piece of work from a new ticket, open the project's "…" menu and choose
 Create Linear Ticket… (it shows once a Linear key applies to the project; in a

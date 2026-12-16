@@ -42,6 +42,11 @@ pub(crate) struct WorkPullRequestInfo {
     /// The commit the PR's branch is at, which Watch compares between reads to see new commits;
     /// `None` when the read did not say (GitHub reads; a GitLab merge request's `sha`).
     pub(crate) head_sha: Option<String>,
+    /// Who is asked to review it (logins, or a team's slug), which Watch compares between reads
+    /// to see a reviewer added; `None` when the read did not say.
+    pub(crate) reviewers: Option<Vec<String>>,
+    /// Who it is assigned to (logins); `None` when the read did not say.
+    pub(crate) assignees: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -381,7 +386,25 @@ pub(super) fn parse_pull_request_value(value: &Value) -> Option<WorkPullRequestI
         },
         activity: value.get("activity").and_then(Value::as_u64),
         head_sha: None,
+        reviewers: names_of(value.get("reviewers")),
+        assignees: names_of(value.get("assignees")),
     })
+}
+
+/// A list of names (`["octocat", "core-team"]`), sorted, as Watch compares it; `None` when the
+/// read did not carry the list at all.
+pub(crate) fn names_of(value: Option<&Value>) -> Option<Vec<String>> {
+    let mut names: Vec<String> = value?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    names.sort();
+    names.dedup();
+    Some(names)
 }
 
 /// One word for all of a PR's checks: any failure fails it, anything unfinished keeps it pending.

@@ -589,6 +589,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "agentPreviewBrowser",
             "webLinkOpenTarget",
             "sessionLinkOpenTarget",
+            "autoWatchPullRequests",
             "browserPagesInViewRow",
             "reloadBrowserTabsOnStartup",
             "autoSleepBrowserIdleMinutes",
@@ -804,7 +805,11 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     ),
     (
         "browserLinks",
-        &["webLinkOpenTarget", "sessionLinkOpenTarget"],
+        &[
+            "webLinkOpenTarget",
+            "sessionLinkOpenTarget",
+            "autoWatchPullRequests",
+        ],
     ),
     (
         "browserPages",
@@ -1157,6 +1162,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "agentPreviewBrowser",
             "webLinkOpenTarget",
             "sessionLinkOpenTarget",
+            "autoWatchPullRequests",
             "browserPagesInViewRow",
             "reloadBrowserTabsOnStartup",
             "autoSleepBrowserIdleMinutes",

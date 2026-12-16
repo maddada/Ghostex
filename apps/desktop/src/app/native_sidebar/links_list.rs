@@ -75,6 +75,8 @@ const SECTION_HEIGHT: f32 = 24.0;
 const ROW_HEIGHT: f32 = 46.0;
 /// A row with nothing on its second line.
 const ONE_LINE_ROW_HEIGHT: f32 = 30.0;
+/// The watch line under a PR's row ("Watching · told the agent 5 min ago", issue #1736).
+const WATCH_LINE_HEIGHT: f32 = 15.0;
 /// Every button a row carries; it sits 6px under the row's top, so it fits a one-line row.
 const BUTTON_HEIGHT: f32 = 20.0;
 const ROW_TOP_PADDING: f32 = 6.0;
@@ -269,13 +271,28 @@ pub(crate) fn session_links_max_height(window_height: f32) -> f32 {
     (window_height / 2.0).max(80.0)
 }
 
-/// An entry's row: two lines, or one when its second line has nothing to say.
+/// An entry's row: two lines, or one when its second line has nothing to say, and the watch line
+/// under them when the PR is watched here or elsewhere.
 fn entry_height(link: &SessionLink) -> f32 {
-    if link.detail_line().is_empty() {
+    let lines = if link.detail_line().is_empty() {
         ONE_LINE_ROW_HEIGHT
     } else {
         ROW_HEIGHT
+    };
+    match link.watch_line(watch_clock_ms()) {
+        // An error wraps to a second line, so the command that fixes it is never cut off.
+        Some((_, true)) => lines + 2.0 * WATCH_LINE_HEIGHT,
+        Some(_) => lines + WATCH_LINE_HEIGHT,
+        None => lines,
     }
+}
+
+/// Now, for the watch line's "told the agent 5 min ago" (web_time, so the web build has a clock).
+fn watch_clock_ms() -> i64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or_default()
 }
 
 /// The link groups in list order: id and title. Pinned leads (CDXC:SessionLinks 2026-10-24 in
@@ -964,6 +981,7 @@ impl SessionLinksList {
         let detail = crate::app::screenshot_mode::masked_string(link.detail_line());
         let failing = link.detail_is_bad();
         let watched = link.watched;
+        let watch_line = link.watch_line(watch_clock_ms());
         let row_key = link.key.clone();
         let card_text = link.hover_card_text();
         let row_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -1105,6 +1123,29 @@ impl SessionLinksList {
                                     chrome_ink().opacity(0.55).into()
                                 })
                                 .child(detail),
+                        )
+                    })
+                    // Issue #1736: whether Watch checks it and when the agent last heard, why
+                    // checking fails, or which other session watches it.
+                    .when_some(watch_line, |lines, (text, bad)| {
+                        // No eye of its own: the watched eye already follows the number.
+                        lines.child(
+                            div()
+                                .map(|line| {
+                                    if bad {
+                                        line.line_clamp(2).text_ellipsis()
+                                    } else {
+                                        line.truncate()
+                                    }
+                                })
+                                .text_size(px(11.0))
+                                .line_height(px(WATCH_LINE_HEIGHT))
+                                .text_color(if bad {
+                                    red
+                                } else {
+                                    chrome_ink().opacity(0.5).into()
+                                })
+                                .child(text),
                         )
                     }),
             )

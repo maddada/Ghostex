@@ -68,8 +68,16 @@ pub struct SessionLink {
     pub base: Option<String>,
     /// An open PR whose branch conflicts with its base.
     pub conflicts: bool,
-    /// A person switched Watch on for this PR (opt in per PR, Q5405).
+    /// A person switched Watch on for this PR (opt in per PR, Q5405), or the setting did.
     pub watched: bool,
+    /// The setting turned Watch on, not a person (issue #1736).
+    pub watch_auto: bool,
+    /// When the agent was last told about a change (RFC 3339).
+    pub watch_sent_at: Option<String>,
+    /// Why checking it fails right now.
+    pub watch_error: Option<String>,
+    /// The other sessions that watch it, by name, when this one does not.
+    pub watched_in: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +179,10 @@ impl SessionLinks {
                     base: item.base.clone(),
                     conflicts: item.conflicts,
                     watched: item.watched,
+                    watch_auto: item.watch_auto,
+                    watch_sent_at: item.watch_sent_at.clone(),
+                    watch_error: item.watch_error.clone(),
+                    watched_in: item.watched_in.clone(),
                 })
                 .collect(),
             suggested: links.suggested.iter().map(other_link).collect(),
@@ -265,6 +277,7 @@ impl SessionLinks {
                 tone: SessionLinkTone::Draft,
                 suggested: true,
                 aria_label: format!("Links, {count} suggested"),
+                watched: false,
             });
         }
         let (label, more) = self.badge_label()?;
@@ -272,12 +285,15 @@ impl SessionLinks {
             .badge_link()
             .map(SessionLink::summary)
             .unwrap_or_default();
+        let watched = self.watches_open_link();
         Some(SessionLinksChatPill {
-            aria_label: if more > 0 {
-                format!("Links, {summary} and {more} more")
-            } else {
-                format!("Links, {summary}")
+            aria_label: match (more > 0, watched) {
+                (true, true) => format!("Links, {summary} and {more} more, watched"),
+                (true, false) => format!("Links, {summary} and {more} more"),
+                (false, true) => format!("Links, {summary}, watched"),
+                (false, false) => format!("Links, {summary}"),
             },
+            watched,
             label,
             more,
             tone: self.most_pressing_tone(),
@@ -297,6 +313,8 @@ pub struct SessionLinksChatPill {
     /// Only suggestions: drawn quietly (muted, dashed).
     pub suggested: bool,
     pub aria_label: String,
+    /// An open link here is watched: the pill draws a small eye after its text (issue #1736).
+    pub watched: bool,
 }
 
 impl SessionLink {
@@ -402,6 +420,47 @@ impl SessionLink {
             .filter(|part| !part.trim().is_empty())
             .collect::<Vec<_>>()
             .join(" · ")
+    }
+
+    /// The watch line under a PR's row (issue #1736): "Watching · told the agent 5 min ago", why
+    /// checking it fails (`true`: drawn in red), or for a PR this session does not watch, which
+    /// session does ("Watched in Fix login"). `now_ms` is the clock's time in milliseconds.
+    ///
+    /// CDXC:SessionLinks 2026-12-17 WHY:
+    /// Issue #1736: Watch was only a small eye in the open list, so nobody could tell whether a watched PR was being checked, when the agent last heard of it, or which of several sessions on the same PR would react. The phone's `sessionLinkWatchLine` (apps/mobile/app/src/chat/native/sessionLinks.ts) says the same words.
+    pub fn watch_line(&self, now_ms: i64) -> Option<(String, bool)> {
+        if self.watched {
+            if let Some(error) = self
+                .watch_error
+                .as_deref()
+                .filter(|error| !error.is_empty())
+            {
+                return Some((format!("Watch can't check it: {error}"), true));
+            }
+            let head = if self.watch_auto {
+                "Watching automatically"
+            } else {
+                "Watching"
+            };
+            let sent = self
+                .watch_sent_at
+                .as_deref()
+                .and_then(crate::beads_view::parse_bd_time_ms)
+                .map(|at| {
+                    let clock = crate::beads_view::BeadsClock {
+                        now_ms,
+                        offset_ms: 0,
+                    };
+                    format!(
+                        "told the agent {}",
+                        crate::beads_view::relative_ago(at, &clock)
+                    )
+                })
+                .unwrap_or_else(|| "nothing to tell the agent yet".to_string());
+            return Some((format!("{head} · {sent}"), false));
+        }
+        (!self.watched_in.is_empty() && !self.finished)
+            .then(|| (format!("Watched in {}", self.watched_in.join(", ")), false))
     }
 
     /// "Conflicts with main" for an open PR whose branch conflicts with its base.
@@ -587,6 +646,10 @@ impl SuggestedSessionLink {
             base: None,
             conflicts: false,
             watched: false,
+            watch_auto: false,
+            watch_sent_at: None,
+            watch_error: None,
+            watched_in: Vec::new(),
         }
     }
 }
@@ -646,6 +709,8 @@ pub struct SessionLinksBadge {
     pub label: String,
     /// The other linked links, drawn "+N" in a lighter weight after the ID; 0 draws none.
     pub more: usize,
+    /// An open link here is watched: the badge draws a small eye after its text (issue #1736).
+    pub watched: bool,
 }
 
 /// What one sidebar row shows of its links.
@@ -660,6 +725,12 @@ pub struct SessionLinksRow {
 }
 
 impl SessionLinks {
+    /// Whether this session watches any of its open links: the badge and the Links pill show a
+    /// small eye (issue #1736: "watched mark on the Links pill and the sidebar badge").
+    pub fn watches_open_link(&self) -> bool {
+        self.items.iter().any(|link| link.watched && !link.finished)
+    }
+
     /// The colour of the most pressing link: failing checks or changes asked for, then a review
     /// asked for or checks still running, then open work, then a draft; grey once every link is
     /// merged or closed.
@@ -746,6 +817,7 @@ impl SessionLinks {
                     suggested: true,
                     label: self.suggested.len().to_string(),
                     more: 0,
+                    watched: false,
                 }),
                 hover_card: true,
             };
@@ -774,6 +846,7 @@ impl SessionLinks {
                     suggested: false,
                     label,
                     more,
+                    watched: self.watches_open_link(),
                 }),
             ),
             SessionLinksDisplay::OpenOnly => (
@@ -850,6 +923,10 @@ mod tests {
             base: None,
             conflicts: false,
             watched: false,
+            watch_auto: false,
+            watch_sent_at: None,
+            watch_error: None,
+            watched_in: Vec::new(),
         }
     }
 
@@ -1031,6 +1108,7 @@ mod tests {
                 suggested: false,
                 label: "#1".to_string(),
                 more: 2,
+                watched: false,
             })
         );
     }
@@ -1158,6 +1236,7 @@ mod tests {
                 suggested: false,
                 label: "#3".to_string(),
                 more: 1,
+                watched: false,
             })
         );
         // One open link beside the merged ones keeps the open colour.

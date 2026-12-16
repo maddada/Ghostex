@@ -307,6 +307,13 @@ pub(crate) fn run_session_links_refresh_once(
             }
         }
         forget_session_link_mentions_except(&open_sessions);
+        // One owner per open PR watches it by itself when the setting asks (issue #1736).
+        super::session_links_auto_watch::run_pull_request_auto_watch(
+            state,
+            &db,
+            &projects_by_id,
+            &sessions,
+        )?;
 
         // Re-read: the stored links may have changed above.
         let mut sessions = Vec::new();
@@ -325,6 +332,14 @@ pub(crate) fn run_session_links_refresh_once(
             &projects_by_id,
             &sessions,
         );
+        // Who watches what, for the "Watched in …" line of the sessions that only share a PR. Read
+        // after Watch, which may have stopped watching a merged one.
+        let mut watched_now = Vec::new();
+        for project_id in projects_by_id.keys() {
+            watched_now.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
+        }
+        crate::session_links::remember_session_link_watchers(&watched_now);
+        let sessions = watched_now;
 
         let mut changed = Vec::new();
         if let Ok(mut published) = published_links().lock() {
@@ -610,14 +625,28 @@ fn refresh_link_caches(
                     && github_read_due(read, github_read_max_age(read.pull_request, false, false)))
         })
         .count();
-    let calls = if due.is_empty() || !gh_cli_is_available() {
+    let gh_ready = gh_cli_is_available();
+    let calls = if due.is_empty() || !gh_ready {
         0
     } else {
         refresh_github_reads(&due, MAX_GH_CALLS_PER_PASS)
     };
+    // Unread because `gh` is missing or signed out: a watched PR says so (issue #1736).
+    if !due.is_empty() && !gh_ready {
+        let links: Vec<SessionLinkRef> = due
+            .iter()
+            .filter_map(|read| parse_pull_request_or_issue_url(&read.selector))
+            .collect();
+        crate::session_links::note_cli_unavailable(&links);
+    }
     log_session_link_reads(state, reads.len(), due_before, due.len(), calls);
-    if !gitlab_due.is_empty() && glab_cli_is_available() {
-        refresh_gitlab_merge_requests(&gitlab_due, MAX_GLAB_READS_PER_PASS);
+    if !gitlab_due.is_empty() {
+        if glab_cli_is_available() {
+            refresh_gitlab_merge_requests(&gitlab_due, MAX_GLAB_READS_PER_PASS);
+        } else {
+            // Unread because `glab` is missing or signed out (issue #1736).
+            crate::session_links::note_cli_unavailable(&gitlab_due);
+        }
     }
 }
 

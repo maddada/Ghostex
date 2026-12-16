@@ -3741,6 +3741,32 @@
       "agentWritable": true
     },
     {
+      "key": "autoWatchPullRequests",
+      "title": "Watch pull requests automatically",
+      "subtitle": "Turn on Watch by itself for one session per open pull request or merge request, so its agent hears about new reviews, comments, failing checks, reviewers added and merges. Owning session: the session that opened it or works on its branch watches it (or a session that linked it to review it). Its coordinator: the same, but a coordinator's thread hands the watch to its coordinator. Other sessions on the same pull request stay unwatched, and a pull request you switched Watch off for stays off.",
+      "tab": "browser",
+      "tabTitle": "Browser",
+      "section": "browserLinks",
+      "sectionTitle": "Links",
+      "type": "enum",
+      "default": "off",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "Owning session",
+          "value": "session"
+        },
+        {
+          "label": "Its coordinator",
+          "value": "coordinator"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "browserPagesInViewRow",
       "title": "Browser pages",
       "subtitle": "Beside the views: each page is a tab beside the views in the side panel's tab bar. In their own row: the Browser is one tab there, with its pages as a row of tabs under it. Pages open, close, sleep and drag as before either way.",

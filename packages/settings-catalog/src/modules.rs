@@ -598,6 +598,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 SESSION_LINK_OPEN_TARGET_OPTIONS.to_json(),
             ),
             (
+                "AUTO_WATCH_PULL_REQUESTS_OPTIONS",
+                AUTO_WATCH_PULL_REQUESTS_OPTIONS.to_json(),
+            ),
+            (
                 "SIDEBAR_SESSION_LINKS_OPTIONS",
                 SIDEBAR_SESSION_LINKS_OPTIONS.to_json(),
             ),

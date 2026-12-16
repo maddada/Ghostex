@@ -191,6 +191,7 @@ fn session_links_badge_body(
     more: usize,
     color: Hsla,
     dashed: bool,
+    watched: bool,
     scale: f32,
 ) -> gpui::Div {
     let label = crate::app::screenshot_mode::masked_string(label);
@@ -200,9 +201,19 @@ fn session_links_badge_body(
             .flex()
             .flex_shrink_0()
             .items_center()
+            .gap(px(2.0 * scale))
             .text_size(px(super::threads::BADGE_TEXT_SIZE * scale))
             .text_color(color)
             .whitespace_nowrap()
+            // A watched link here: the links list's small eye (issue #1736), before the number so
+            // the right-aligned number stays where it was.
+            .when(watched, |badge| {
+                badge.child(titlebar_svg_icon(
+                    "titlebar/eye-filled.svg",
+                    10.0 * scale,
+                    color.opacity(0.8),
+                ))
+            })
             .child(text);
     }
     div()
@@ -394,6 +405,7 @@ impl GhostexGpuiApp {
             badge.more,
             color,
             badge.suggested,
+            badge.watched,
             appearance.scale,
         );
         Some(if badge.suggested {
