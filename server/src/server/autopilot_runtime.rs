@@ -658,6 +658,25 @@ fn minutes_text(minutes: i64) -> String {
 }
 
 /// The words of a failed call's answer: its `message` when it is gxserver's JSON error.
+/// What the log says when an answer arrived after its card had gone (`Outcome::Stale`).
+const STALE_DID: &str = "Skipped: the card was already answered, closed or replaced when Autopilot's answer arrived, so nothing was sent.";
+
+/// Whether the answer path refused an answer because the card it names is no longer the one
+/// waiting (answered by a rule or the user, closed, or replaced by a newer one): it sent nothing,
+/// so this is no failure (log.rs `Outcome::Stale`).
+fn card_gone(error: &str) -> bool {
+    let text = error_text(error);
+    text == crate::session_chat_send::prompt_changed().message
+        || [
+            "changed before your answer",
+            "changed before the answer could be sent",
+            "is no longer on screen",
+            "has no pending question prompt",
+        ]
+        .iter()
+        .any(|phrase| text.contains(phrase))
+}
+
 fn error_text(error: &str) -> String {
     serde_json::from_str::<Value>(error)
         .ok()
@@ -1195,6 +1214,10 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                     }
                     mark_prompt_done(&memory, &key);
                 }
+                Err(error) if card_gone(&error) => {
+                    log(&state, &plan, STALE_DID, Outcome::Stale);
+                    mark_prompt_done(&memory, &key);
+                }
                 Err(error) => log(
                     &state,
                     &plan,
@@ -1337,11 +1360,17 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             // An agent that refuses a message while its own approval or question card is open is
             // not a failure: the card waits for the user, so the log says that.
             let waiting = text.starts_with("Answer the pending ");
+            let stale = matches!(plan.act, Act::Answer { .. }) && card_gone(&text);
+            if stale {
+                mark_prompt_done(&memory, &key);
+            }
             let (did, outcome) = if waiting {
                 (
                     "Waiting for you: an approval or question is open, and the agent takes no new message until it is answered.".to_string(),
                     Outcome::Parked,
                 )
+            } else if stale {
+                (STALE_DID.to_string(), Outcome::Stale)
             } else {
                 (format!("Tried, but it failed: {text}"), Outcome::Failed)
             };
