@@ -1,7 +1,9 @@
 # Asking the user for a secret
 
 Ghostex shows the user a private card above the chat box; what they type goes
-to an owner-only file that your commands can read. The value never appears in
+to an owner-only file that your commands can read. In a coordinator worker
+thread, the card also forwards directly onto the coordinator's main chat so the
+user can answer it there without switching threads. The value never appears in
 the chat, the transcript or your context, as long as you never print it.
 
 ## Ask

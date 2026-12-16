@@ -85,11 +85,36 @@ pub fn receive(state: &mut ChatState, requests: Value) {
     state.session.secret_requests = Some(requests);
 }
 
+/// Whether the current chat already carries an open (pending) secret request forwarded from the
+/// local worker thread `(project_id, session_id)`. Used by `work_cards::dock` to avoid drawing a
+/// redundant "Open thread" Inbox row while the live password card is already open above the box.
+pub(crate) fn has_open_forwarded_from(
+    state: &ChatState,
+    project_id: &str,
+    session_id: &str,
+) -> bool {
+    if project_id.is_empty() || session_id.is_empty() {
+        return false;
+    }
+    state
+        .session
+        .secret_requests
+        .as_ref()
+        .and_then(Value::as_array)
+        .is_some_and(|rows| {
+            rows.iter().any(|row| {
+                text(row, "status") == "pending"
+                    && text(row, "fromProjectId") == project_id
+                    && text(row, "fromSessionId") == session_id
+            })
+        })
+}
+
 /// The cards, oldest first: `[{ id, label, reason, placeholder, status, open, saved, dismissible,
 /// busy, error, note, closedLabel, closeLabel, keepChoice, keep, keepLabel, keepValueLabel,
-/// keepMenu }]`. `keepMenu` rows are `{ value, label, checked, command }`, `command` being the
-/// action that picks the row. Answered cards linger briefly so a second
-/// client sees them close; a saved one closes for good on its Got it.
+/// keepMenu, fromThread? }]`. `keepMenu` rows are `{ value, label, checked, command }`, `command`
+/// being the action that picks the row. Answered cards linger briefly so a second client sees them
+/// close; a saved one closes for good on its Got it.
 pub fn project(state: &ChatState) -> Value {
     let panels = &state.extras.panels;
     let rows = state
@@ -124,10 +149,20 @@ pub fn project(state: &ChatState) -> Value {
                 .and_then(|value| keep_choice(value))
                 .unwrap_or(&KEEP_CHOICES[0]);
             let saved_for = keep_choice(text(row, "keep"));
-            let note = if keep_choice_shown {
+            let from_title = text(row, "fromThreadTitle").trim();
+            let from_project = text(row, "fromProjectId").trim();
+            let from_session = text(row, "fromSessionId").trim();
+            let from_global_ref = text(row, "fromGlobalRef").trim();
+            let forwarded = !from_title.is_empty() || !from_session.is_empty();
+            let raw_note = if keep_choice_shown {
                 picked.2
             } else {
                 LEGACY_PRIVACY_NOTE
+            };
+            let note = if forwarded {
+                raw_note.replace("only this agent's commands", "only that thread's commands")
+            } else {
+                raw_note.to_string()
             };
             let keep_menu: Vec<Value> = KEEP_CHOICES
                 .iter()
@@ -144,16 +179,26 @@ pub fn project(state: &ChatState) -> Value {
                     })
                 })
                 .collect();
-            let closed_label = match status {
+            let base_closed = match status {
                 "saved" => saved_for.map_or("Saved privately", |choice| choice.3),
                 "declined" => "Declined",
                 "timedOut" => "Timed out: the agent stopped waiting",
                 "cancelled" => "Ended: the agent stopped waiting",
                 _ => "",
             };
-            json!({
+            let title = if from_title.is_empty() {
+                "Secret requested".to_string()
+            } else {
+                format!("Secret requested \u{b7} {from_title}")
+            };
+            let closed_label = if base_closed.is_empty() || from_title.is_empty() {
+                base_closed.to_string()
+            } else {
+                format!("{base_closed} \u{b7} {from_title}")
+            };
+            let mut card = json!({
                 "id": id,
-                "title": "Secret requested",
+                "title": title,
                 "label": text(row, "label"),
                 "reason": text(row, "reason"),
                 "placeholder": placeholder,
@@ -174,7 +219,16 @@ pub fn project(state: &ChatState) -> Value {
                 "declineLabel": "Decline",
                 "closedLabel": closed_label,
                 "acceptsReference": accepts_reference,
-            })
+            });
+            if forwarded {
+                card["fromThread"] = json!({
+                    "title": from_title,
+                    "projectId": from_project,
+                    "sessionId": from_session,
+                    "globalRef": from_global_ref,
+                });
+            }
+            card
         })
         .collect();
     Value::Array(cards)

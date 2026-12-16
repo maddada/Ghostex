@@ -324,6 +324,10 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
     let (icon, color) = status_look(&status, p);
     if kind == "threadWait" {
         return match text(row, "waitKind").as_str() {
+            "secret" => (
+                "titlebar/lock.svg",
+                gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into(),
+            ),
             "approval" => (
                 "titlebar/shield-alert.svg",
                 gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into(),

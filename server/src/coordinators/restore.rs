@@ -96,5 +96,6 @@ pub fn carry_coordinator_to_restored_session(
         )
         .map_err(sql_error)?;
     transaction.commit().map_err(sql_error)?;
+    crate::secret_requests::repoint_coordinator(&from.0, &from.1, &to.0, &to.1);
     Ok(())
 }

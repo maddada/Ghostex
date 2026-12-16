@@ -435,14 +435,13 @@ fn item_row(all_items: &[&Value], item: &Value, group: &str, status: &str, now_m
         for key in ["projectId", "sessionId", "serverId"] {
             row[key] = thread.get(key).cloned().unwrap_or(json!(""));
         }
-        let kind = if thread["needsApproval"] == true || text(thread, "waitKind") == "approval" {
-            "approval"
-        } else {
-            match text(thread, "waitKind") {
-                "signIn" => "signIn",
-                "usageLimit" => "usageLimit",
-                _ => "question",
-            }
+        let kind = match text(thread, "waitKind") {
+            "secret" => "secret",
+            "approval" => "approval",
+            "signIn" => "signIn",
+            "usageLimit" => "usageLimit",
+            _ if thread["needsApproval"] == true => "approval",
+            _ => "question",
         };
         row["waiting"] = json!(kind);
         row["needsApproval"] = json!(kind == "approval");
