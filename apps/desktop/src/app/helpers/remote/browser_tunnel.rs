@@ -30,8 +30,9 @@ enum BrowserTransport {
         /// (GitHub #496).
         forward: Mutex<Option<GpuiRemoteSharedSshForward>>,
     },
-    /// The machine's gxserver connector, which the proxy dials for each connection.
-    Gxserver,
+    /// The machine's gxserver connector, which the proxy dials for each connection through any
+    /// of `routes`.
+    Gxserver { routes: tcp_proxy::GxserverRoutes },
 }
 
 impl RemoteBrowserTunnel {
@@ -41,6 +42,18 @@ impl RemoteBrowserTunnel {
     }
     pub(crate) fn is_alive(&self) -> bool {
         self.proxy.is_alive() && self.transport.is_alive()
+    }
+    /// A window that uses this shared tunnel to a Windows computer adds its own connection to the
+    /// computer's gxserver, tried first, so the tunnel keeps working after the window that started
+    /// it closes. SSH tunnels own their transport and ignore this.
+    pub(crate) fn use_gxserver_route(&self, target: &GpuiRemoteGxserverRequestTarget) {
+        let BrowserTransport::Gxserver { routes } = &self.transport else {
+            return;
+        };
+        if let Ok(mut routes) = routes.lock() {
+            routes.retain(|route| route.local_port != target.local_port);
+            routes.insert(0, target.clone());
+        }
     }
 }
 impl Drop for RemoteBrowserTunnel {
@@ -64,7 +77,7 @@ impl BrowserTransport {
                     forward.take();
                 }
             }
-            BrowserTransport::Gxserver => {}
+            BrowserTransport::Gxserver { .. } => {}
         }
     }
     fn is_alive(&self) -> bool {
@@ -76,7 +89,7 @@ impl BrowserTransport {
                     None => true,
                 }
             }),
-            BrowserTransport::Gxserver => true,
+            BrowserTransport::Gxserver { .. } => true,
         }
     }
 }
@@ -97,9 +110,14 @@ pub(crate) fn start_remote_browser_tunnel(
     config: &GpuiRemoteMachineConfig,
     target: &GpuiRemoteGxserverRequestTarget,
     route: RemoteBrowserRoute,
+    previous_port: Option<u16>,
 ) -> Result<RemoteBrowserTunnel, String> {
-    // The proxy's own port, held open until the proxy listens on it.
-    let reservation = TcpListener::bind(("127.0.0.1", 0))
+    // The proxy's own port, held open until the proxy listens on it. A reconnect asks for the
+    // port the computer's last tunnel had, so the saved Browser profile's proxy still points at
+    // it (CDXC:Browser 2026-12-16 in cef/shell/remote_browser.rs re-points it when it is taken).
+    let reservation = previous_port
+        .and_then(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+        .map_or_else(|| TcpListener::bind(("127.0.0.1", 0)), Ok)
         .map_err(|_| "Could not reserve a browser tunnel port.")?;
     let port = reservation
         .local_addr()
@@ -121,10 +139,11 @@ pub(crate) fn start_remote_browser_tunnel(
                     .into(),
             );
         }
+        let routes: tcp_proxy::GxserverRoutes = Arc::new(Mutex::new(vec![target.clone()]));
         return start_proxy(
             reservation,
-            tcp_proxy::BrowserUpstream::Gxserver(target.clone()),
-            BrowserTransport::Gxserver,
+            tcp_proxy::BrowserUpstream::Gxserver(routes.clone()),
+            BrowserTransport::Gxserver { routes },
         );
     }
     // SSH's dynamic forward listens on a port of its own; only the proxy talks to it.
@@ -292,6 +311,7 @@ pub(crate) fn start_remote_browser_tunnel(
     _: &GpuiRemoteMachineConfig,
     _: &GpuiRemoteGxserverRequestTarget,
     _: RemoteBrowserRoute,
+    _: Option<u16>,
 ) -> Result<RemoteBrowserTunnel, String> {
     Err("Remote SSH browsing is not available on this desktop platform yet.".into())
 }
