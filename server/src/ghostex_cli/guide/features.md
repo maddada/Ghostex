@@ -2084,6 +2084,11 @@ question, a Needs you to-do), has queued messages or unsent text in its input bo
 You and any agent on this computer can clear any session (an agent not its own),
 and each clear is in the activity log (Settings > Permissions) with who did it. A
 message one agent sends another is still never run as a command.
+`ghostex compact-command <session>` compacts a Claude Code or Codex session's
+conversation the same way (it types the agent's own `/compact`), then waits for the
+compaction to finish and prints the size the conversation had before; the
+compaction ends quietly, with no finished notice. It has the same refusals and the
+same callers as `clear-command`, and each compaction is in the activity log.
 Fork (More in a session's right-click menu or its chat box's ⋯ menu) opens the new
 session beside the original and switches to it. It starts as
 `Fork: <original name>` and saves that name through the agent's own rename
@@ -4115,7 +4120,9 @@ valid) has no Dismiss and goes away when the next try works.
 
 Idle compaction and compact before sending: Claude Code compacts a long chat that has
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
-doesn't re-read the whole chat uncached. Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
+doesn't re-read the whole chat uncached. Claude Code does this itself only in a Terminal-based chat;
+in a Native Claude chat Ghostex sends the `/compact` for it, about 52 minutes after the last turn
+ended, under the same switch and size, quietly (no finished notice). Agent Auto Sleep (and Ghostex's own idle stop of a Native chat)
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
 already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
 reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats

@@ -19,6 +19,10 @@ fn db() -> Connection {
         "../../storage/migrations/0091_lead_links_reported_turn.sql"
     ))
     .unwrap();
+    db.execute_batch(include_str!(
+        "../../storage/migrations/0105_lead_links_report_marker.sql"
+    ))
+    .unwrap();
     db
 }
 

@@ -14,7 +14,7 @@
 //! lead thing in the guide", and "agents shouldn't have unneeded info/context about this". So there
 //! is no approval step and no Link menu item; the app offers only Unlink and Stop leading, and agents
 //! learn about leads only from `ghostex agents guide leads`, which opens with "Only when the user
-//! asks for it". A session may only make itself a lead; the user's own terminal or the app may link
+//! says 'use ghostex leads command'" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs). A session may only make itself a lead; the user's own terminal or the app may link
 //! any two. Neither side may be a coordinator or a coordinator's thread (those have threads).
 //!
 //! CDXC:LeadLinks 2026-11-21 DECISION:
@@ -26,6 +26,9 @@
 //! sub-lead's workers'; unlinking a sub-lead keeps its own links; the sidebar and the phone nest
 //! both levels. Still taught only in `ghostex agents guide leads` and `agents link --help`, and
 //! still no Link menu item.
+//!
+//! CDXC:LeadLinks 2026-12-16 DECISION:
+//! User (Q1720, after the leads vs Coordinator v2 comparison for GitHub #1697): "Keep and grow". Lead links stay a supported second way beside coordinators, not frozen or retired: what lead users ask for can be added. Agents still use them only when the user says "use ghostex leads command" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs).
 //! SEE-ALSO: server/src/server/lead_runtime.rs (the watcher), server/src/storage/migrations/0084_lead_links.sql,
 //! server/src/ghostex_cli/agents/guide_leads.md, packages/gx-core/src/sidebar_view/rows.rs (nesting).
 
@@ -633,6 +636,27 @@ pub(crate) fn honours_owed(session: &Value, now_ms: i64, has_reply: bool) -> boo
 }
 
 /// What an endpoint answered, plus the sessions whose sidebar rows changed.
+/// A `reportMarker` param: one word of up to 40 letters, digits, `-` or `_`, or "" to forward every
+/// finished turn again.
+///
+/// CDXC:LeadLinks 2026-12-16 DECISION:
+/// GitHub #1697, item 3 (40 to 50% of forwarded turns were not results: "waiting for the build", "got it", a sub-lead's reply to the user): the reporter asked for a link that forwards a finished turn only when its last message starts with a marker the lead sets, keeping the three trouble signals (waiting for an answer, no output for 8 minutes, closed) as they are, with today's behaviour the default. The maintainer agreed to add it, taught only to agents whose user says "use ghostex leads command" (guide_leads.md), because most people use coordinators. A turn whose final message lacks the marker settles silently, as if reported, so a later turn its own background work starts is still checked as that task's continuation.
+fn report_marker_param(value: &Value) -> Result<String, DomainStateError> {
+    let marker = value.as_str().map(str::trim).ok_or_else(|| {
+        DomainStateError::bad_request("reportMarker must be a word, or \"\" for every turn.")
+    })?;
+    if marker.chars().count() > 40
+        || !marker
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(DomainStateError::bad_request(
+            "The report marker must be one word of up to 40 letters, digits, - or _.",
+        ));
+    }
+    Ok(marker.to_string())
+}
+
 pub struct LeadLinksOutput {
     pub result: Value,
     pub changed_sessions: Vec<SessionKey>,
@@ -689,7 +713,14 @@ pub fn handle_lead_links_endpoint(
                                 .is_some(),
                         )
                     });
+            let report_marker = match params.get("reportMarker") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(report_marker_param(value)?),
+            };
             let previous = link_checked(db, caller_session.is_some(), &linked, &lead, owed)?;
+            if let Some(marker) = &report_marker {
+                set_report_marker(db, &linked, Some(marker))?;
+            }
             // `agents create --lead` made this session for the lead: it is a lean Codex worker
             // from its first start when that setting is on (agents/codex_lean.rs). Set here, once
             // the link holds, so a refused link leaves no marker behind (Opus review of #701,
@@ -719,6 +750,8 @@ pub fn handle_lead_links_endpoint(
                     "leadGlobalRef": global_ref(&lead),
                     "leadTitle": session_title(repository, &lead),
                     "owed": owed,
+                    "reportMarker": read_lead_link(db, &linked.0, &linked.1)?
+                        .and_then(|link| link.report_marker),
                 }),
                 changed_sessions: changed,
             })
@@ -824,6 +857,7 @@ pub fn handle_lead_links_endpoint(
                         "depth": chain.len(),
                         "isLead": is_lead(db, &link.project_id, &link.session_id),
                         "reportOwed": link.owed_since.is_some(),
+                        "reportMarker": link.report_marker,
                         "linkedAt": link.created_at,
                     }))
                 })

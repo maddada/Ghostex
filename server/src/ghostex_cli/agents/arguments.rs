@@ -62,6 +62,9 @@ pub(super) struct Arguments {
     pub lead: Option<String>,
     /// `--role <line>`: standing role line set by create or link (agents/standing_role).
     pub role: Option<String>,
+    /// `--report-marker <word>` (or `--all-reports`, as ""): the link forwards a finished turn only
+    /// when its final message starts with the word (CDXC:LeadLinks 2026-12-16).
+    pub report_marker: Option<String>,
     /// `--session <session-ref>`: target session for `agents role set|show|clear`.
     pub session: Option<String>,
     /// `create --model <model>` and `--effort <level>`: the new session's model and effort, as
@@ -103,6 +106,7 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
         as_user: false,
         lead: None,
         role: None,
+        report_marker: None,
         session: None,
         model: None,
         effort: None,
@@ -126,6 +130,13 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
             "--chrome" => parsed.chrome = true,
             "--main-coordinator" => parsed.main_coordinator = true,
             "--as-user" => parsed.as_user = true,
+            "--all-reports" => {
+                if parsed.report_marker.replace(String::new()).is_some() {
+                    return Err(CliError::Other(
+                        "Choose --report-marker or --all-reports, once.".into(),
+                    ));
+                }
+            }
             "--if-none" => {
                 let value = args.next().map(String::as_str).unwrap_or_default();
                 parsed.if_none = Some(match value {
@@ -155,7 +166,8 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
             }
             "--body-file" | "--server" | "--computer" | "--task" | "--title" | "--project-id"
             | "--path" | "--request-id" | "--account" | "--lead" | "--role" | "--session"
-            | "--contains" | "--timeout" | "--after" | "--model" | "--effort" => {
+            | "--contains" | "--timeout" | "--after" | "--model" | "--effort"
+            | "--report-marker" => {
                 let value = args
                     .next()
                     .filter(|value| !value.starts_with("--") && !value.is_empty())
@@ -170,6 +182,7 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
                     "--account" => Some(&mut parsed.account),
                     "--lead" => Some(&mut parsed.lead),
                     "--role" => Some(&mut parsed.role),
+                    "--report-marker" => Some(&mut parsed.report_marker),
                     "--session" => Some(&mut parsed.session),
                     "--contains" => Some(&mut parsed.contains),
                     "--timeout" => Some(&mut parsed.timeout),
@@ -237,6 +250,13 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
     if parsed.lead.is_some() && parsed.flags.contains("computer") {
         return Err(CliError::Other(
             "Lead links work on this computer only: --lead can't go with --computer.".into(),
+        ));
+    }
+    if parsed.report_marker.is_some()
+        && !(matches!(parsed.command.as_str(), "create" | "link") && parsed.lead.is_some())
+    {
+        return Err(CliError::Other(
+            "--report-marker and --all-reports go with create --lead or link --lead.".into(),
         ));
     }
     if parsed.role.is_some() && !matches!(parsed.command.as_str(), "create" | "link") {

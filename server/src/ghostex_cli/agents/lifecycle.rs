@@ -188,7 +188,14 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
     // `--lead`: linked before its first start, so the link can make it a lean Codex worker
     // (agents/codex_lean.rs) and the turn its task starts is the lead's.
     let lead_link = lead.as_ref().map(|lead| {
-        super::leads::link_new_session(session, lead, body.is_some(), &args.flags).map_err(
+        super::leads::link_new_session(
+            session,
+            lead,
+            body.is_some(),
+            args.report_marker.as_deref(),
+            &args.flags,
+        )
+        .map_err(
             |error| {
                 let error = error.to_string();
                 format!(

@@ -27,6 +27,7 @@ mod cleanup;
 mod clear_command;
 mod cloud_attach;
 mod cloud_cli;
+mod compact_command;
 mod computer_code;
 mod computers;
 mod connectors;
@@ -242,6 +243,7 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "account-login",
     "app",
     "clear-command",
+    "compact-command",
     "theme",
     "chief",
     "cleanup",
@@ -580,6 +582,7 @@ fn is_known_command(name: &str) -> bool {
         "wait-for-text",
         "rename-command",
         "clear-command",
+        "compact-command",
         "set-visible-count",
         "set-view-mode",
         "open-browser",
@@ -1243,6 +1246,8 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         }
         // A session's agent starts a new conversation in place (GitHub #685, clear_command.rs).
         "clear-command" => clear_command::clear_command(args),
+        // A session's agent compacts its conversation (GitHub #1697, compact_command.rs).
+        "compact-command" => compact_command::compact_command(args),
         "set-visible-count" => {
             run_bridge_action("setVisibleCount", Parser::VisibleCount, plain, args)
         }
