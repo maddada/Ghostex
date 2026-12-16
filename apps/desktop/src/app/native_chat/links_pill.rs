@@ -127,6 +127,17 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .text_color(color),
             )
+            // A watched link here: the list's small eye (issue #1736), before the number so the
+            // right-aligned pill's number stays where it was.
+            .when(pill.watched, |row| {
+                row.child(
+                    svg()
+                        .path("titlebar/eye-filled.svg")
+                        .size(px(12.0 * s))
+                        .flex_shrink_0()
+                        .text_color(color.opacity(0.8)),
+                )
+            })
             .child(
                 div()
                     .when(!pill.suggested, |id| {
@@ -139,16 +150,6 @@ impl NativeChatView {
                         pill.label.clone()
                     }),
             )
-            // A watched link here: the list's small eye (issue #1736).
-            .when(pill.watched, |row| {
-                row.child(
-                    svg()
-                        .path("titlebar/eye-filled.svg")
-                        .size(px(12.0 * s))
-                        .flex_shrink_0()
-                        .text_color(color.opacity(0.8)),
-                )
-            })
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
                 // The list opens above the chat box lined up with this pill, as the other pills'

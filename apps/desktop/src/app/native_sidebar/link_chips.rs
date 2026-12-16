@@ -205,15 +205,16 @@ fn session_links_badge_body(
             .text_size(px(super::threads::BADGE_TEXT_SIZE * scale))
             .text_color(color)
             .whitespace_nowrap()
-            .child(text)
-            // A watched link here: the links list's small eye (issue #1736).
+            // A watched link here: the links list's small eye (issue #1736), before the number so
+            // the right-aligned number stays where it was.
             .when(watched, |badge| {
                 badge.child(titlebar_svg_icon(
                     "titlebar/eye-filled.svg",
                     10.0 * scale,
                     color.opacity(0.8),
                 ))
-            });
+            })
+            .child(text);
     }
     div()
         .flex()
