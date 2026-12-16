@@ -92,6 +92,9 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/pairedDevices",
     "/api/removePairedDevice",
     "/api/signComputerConnectBack",
+    // The owner has this computer connect to another (CDXC:RemotePairing 2026-12-17 in
+    // remote_access/connect_back.rs).
+    crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT,
     // The owner's same-click Approve of a server link's way back (remote_access/server_link_back.rs).
     crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT,
     // Settings > Connectors: Executor CLI install/sign-in/sign-out/cleanup, connector rules and
