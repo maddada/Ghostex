@@ -241,7 +241,9 @@ impl GhostexGpuiApp {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(job.words.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                job.words.clone(),
+                            )),
                     );
                 }
             }

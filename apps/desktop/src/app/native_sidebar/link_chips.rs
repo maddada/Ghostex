@@ -53,7 +53,11 @@ pub(crate) fn ui_text_width(text_system: &WindowTextSystem, text: &str, size: f3
 /// How wide `session_link_chip_body` draws, unscaled: glyph, gap, label, and a PR's checks mark.
 fn link_chip_width(text_system: &WindowTextSystem, link: &SessionLink, text_size: f32) -> f32 {
     12.0 + 3.0
-        + ui_text_width(text_system, &link.label, text_size)
+        + ui_text_width(
+            text_system,
+            &crate::app::screenshot_mode::masked_string(link.label.clone()),
+            text_size,
+        )
         + if link.checks.is_some() {
             3.0 + 12.0
         } else {
@@ -160,7 +164,9 @@ pub(crate) fn session_link_chip_body(
             12.0 * scale,
             session_link_badge_color(tone),
         ))
-        .child(link.label.clone())
+        .child(crate::app::screenshot_mode::masked_string(
+            link.label.clone(),
+        ))
         .when_some(link.checks_mark(), |chip, (glyph, tone)| {
             chip.child(titlebar_svg_icon(
                 session_link_glyph_icon(glyph),
@@ -187,11 +193,8 @@ fn session_links_badge_body(
     dashed: bool,
     scale: f32,
 ) -> gpui::Div {
-    let text = if more > 0 {
-        format!("{label}+")
-    } else {
-        label.to_string()
-    };
+    let label = crate::app::screenshot_mode::masked_string(label);
+    let text = if more > 0 { format!("{label}+") } else { label };
     if !dashed {
         return div()
             .flex()

@@ -174,7 +174,7 @@ impl GpuiGbotSettingsModalWindow {
                                 .text_size(px(12.5))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
-                                .child(detail),
+                                .child(crate::app::screenshot_mode::masked_string(detail)),
                         )
                     }),
             )

@@ -1239,7 +1239,7 @@ impl GpuiConnectDeviceWindow {
                     } else {
                         p.muted
                     }))
-                    .child(text),
+                    .child(crate::app::screenshot_mode::masked_string(text)),
             )
             .into_any_element()
     }

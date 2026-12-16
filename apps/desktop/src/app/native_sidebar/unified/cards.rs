@@ -427,7 +427,7 @@ impl GhostexGpuiApp {
                 None | Some(UnifiedStatus::Working | UnifiedStatus::Waiting)
             );
         // CDXC:Sidebar 2026-10-31 DECISION: User (Q849): under a project header a card drops its project line. With nothing left on that line, its status or time and its hover strip move up beside the title. (The computer's name moved to the branch line, CDXC:Sidebar 2026-11-06 above.)
-        let project = card.repo_label.clone();
+        let project = crate::app::screenshot_mode::masked_string(card.repo_label.clone());
         let one_line = one_line_cards(hud);
         let title_line_only = card.in_group || one_line;
         // The strip of the Unified sidebar, or the status when the user turned every button off.

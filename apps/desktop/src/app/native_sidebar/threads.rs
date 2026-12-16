@@ -482,7 +482,7 @@ pub(crate) fn worktree_branch_line(
                     .truncate()
                     .text_size(px(11.5 * scale))
                     .text_color(appearance.muted)
-                    .child(label),
+                    .child(crate::app::screenshot_mode::masked_string(label)),
             )
             .into_any_element(),
     )

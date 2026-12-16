@@ -258,7 +258,7 @@ pub(super) fn network(
                     .truncate()
                     .text_size(px(12.))
                     .text_color(node.color)
-                    .child(node.status),
+                    .child(crate::app::screenshot_mode::masked_string(node.status)),
             )
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();

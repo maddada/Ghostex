@@ -225,7 +225,11 @@ impl GpuiAddProjectModalWindow {
                     }))
             })
             .children(icon.map(|icon| modal_icon(icon, 13.0, text)))
-            .child(label.into())
+            .child(crate::app::screenshot_mode::masked_string(Into::<
+                SharedString,
+            >::into(
+                label
+            )))
             .into_any_element()
     }
 
@@ -297,7 +301,16 @@ impl GpuiAddProjectModalWindow {
                     .flex_shrink_0()
                     .child(modal_icon(icon, 14.0, skin.muted())),
             )
-            .child(div().flex_1().min_w_0().child(text.into()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(crate::app::screenshot_mode::masked_string(Into::<
+                        SharedString,
+                    >::into(
+                        text
+                    ))),
+            )
             .children(buttons)
             .into_any_element()
     }
@@ -763,7 +776,7 @@ impl GpuiAddProjectModalWindow {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .child(item.label),
+                                .child(crate::app::screenshot_mode::masked_string(item.label)),
                         )
                         .children(item.note.map(|note| {
                             div()
@@ -774,7 +787,7 @@ impl GpuiAddProjectModalWindow {
                                 .text_ellipsis()
                                 .text_size(px(11.5))
                                 .text_color(hsla(skin.muted()))
-                                .child(note)
+                                .child(crate::app::screenshot_mode::masked_string(note))
                         }))
                         .children(unpin)
                         .into_any_element(),
@@ -856,7 +869,9 @@ impl GpuiAddProjectModalWindow {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(entry.name.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        entry.name.clone(),
+                    )),
             )
             .when(entry.git, |this| {
                 this.child(div().flex_shrink_0().child(modal_icon(
@@ -1231,7 +1246,7 @@ impl GpuiAddProjectModalWindow {
                                 .line_height(px(20.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(hsla(skin.fg()))
-                                .child(name.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(name.clone())),
                         )
                         .when(!path.is_empty(), |this| {
                             this.child(
@@ -1239,7 +1254,9 @@ impl GpuiAddProjectModalWindow {
                                     .text_size(px(12.0))
                                     .line_height(px(16.0))
                                     .text_color(hsla(skin.muted()))
-                                    .child(self.tildify(&path)),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        self.tildify(&path),
+                                    )),
                             )
                         }),
                 )
@@ -1261,7 +1278,7 @@ impl GpuiAddProjectModalWindow {
                             .flex_1()
                             .min_w_0()
                             .text_color(hsla(skin.fg()))
-                            .child(value),
+                            .child(crate::app::screenshot_mode::masked_string(value)),
                     )
             }))
             .when(d.will_create_project_path, |this| {
@@ -1362,7 +1379,9 @@ impl GpuiAddProjectModalWindow {
                                     .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(hsla(skin.fg()))
-                                    .child(suggestion.name.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        suggestion.name.clone(),
+                                    )),
                             ),
                     )
                     .child(
@@ -1383,7 +1402,7 @@ impl GpuiAddProjectModalWindow {
                             .text_ellipsis()
                             .text_size(px(12.0))
                             .text_color(hsla(skin.muted()))
-                            .child(details),
+                            .child(crate::app::screenshot_mode::masked_string(details)),
                     )
                     .child(
                         h_flex()

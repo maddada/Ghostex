@@ -413,7 +413,7 @@ fn job_row<V: 'static>(
             .text_size(px(12.0))
             .line_height(px(17.0))
             .text_color(color)
-            .child(text)
+            .child(crate::app::screenshot_mode::masked_string(text))
     };
     let mut body = v_flex()
         .flex_1()
@@ -435,11 +435,11 @@ fn job_row<V: 'static>(
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.ink(0.95))
-                        .child(if failed {
+                        .child(crate::app::screenshot_mode::masked_string(if failed {
                             row.failed_title.clone()
                         } else {
                             row.title.clone()
-                        }),
+                        })),
                 )
                 .child(buttons),
         )
@@ -451,7 +451,7 @@ fn job_row<V: 'static>(
                 .text_size(px(12.0))
                 .line_height(px(17.0))
                 .text_color(p.danger())
-                .child(reason.clone()),
+                .child(crate::app::screenshot_mode::masked_string(reason.clone())),
         ),
         _ => body
             .child(

@@ -498,10 +498,10 @@ impl Render for ShareLinkPopoverWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
         let surface = popup_menu_frame();
-        let title_label = match &self.target {
+        let title_label = crate::app::screenshot_mode::masked_string(match &self.target {
             ShareLinkTarget::Page { title, .. } => title.clone(),
             ShareLinkTarget::Port { port, title } => format!("{title} (:{port})"),
-        };
+        });
         let privacy_note = match &self.target {
             ShareLinkTarget::Page { .. } => {
                 "Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name."

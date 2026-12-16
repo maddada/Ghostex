@@ -448,7 +448,9 @@ impl Render for GpuiWorkLinkPickerModalWindow {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(SharedString::from(title)),
+                            .child(SharedString::from(
+                                crate::app::screenshot_mode::masked_string(title),
+                            )),
                     )
                     .child(quick_access_search_bar(
                         &p,
@@ -533,7 +535,10 @@ impl GpuiWorkLinkPickerModalWindow {
                     .text_center()
                     .text_size(px(QUICK_ACCESS_ITEM_FONT_SIZE))
                     .text_color(hsla(color))
-                    .child(SharedString::from(text))
+                    // An error or notice can name a host or a path (CDXC:ScreenshotMode).
+                    .child(SharedString::from(
+                        crate::app::screenshot_mode::masked_string(text),
+                    ))
                     .into_any_element(),
             );
         }
@@ -613,7 +618,9 @@ impl GpuiWorkLinkPickerModalWindow {
                     .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
                     .text_color(hsla(p.muted))
                     .whitespace_nowrap()
-                    .child(SharedString::from(label)),
+                    .child(SharedString::from(
+                        crate::app::screenshot_mode::masked_string(label),
+                    )),
             )
             .child(
                 div()
@@ -624,7 +631,11 @@ impl GpuiWorkLinkPickerModalWindow {
                     .text_ellipsis()
                     .text_size(px(QUICK_ACCESS_ROW_FONT_SIZE))
                     .text_color(hsla(p.foreground))
-                    .child(SharedString::from(row.title.clone())),
+                    // The forge's title and detail, masked while drawn; linking uses the row's
+                    // real value (CDXC:ScreenshotMode).
+                    .child(SharedString::from(
+                        crate::app::screenshot_mode::masked_string(row.title.clone()),
+                    )),
             )
             .children(row.detail.clone().map(|detail| {
                 div()
@@ -635,7 +646,9 @@ impl GpuiWorkLinkPickerModalWindow {
                     .text_ellipsis()
                     .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
                     .text_color(hsla(p.muted))
-                    .child(SharedString::from(detail))
+                    .child(SharedString::from(
+                        crate::app::screenshot_mode::masked_string(detail),
+                    ))
             }))
             .when(row.linked && !multi, |this| {
                 this.child(

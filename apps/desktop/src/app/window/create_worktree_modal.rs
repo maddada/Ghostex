@@ -957,7 +957,7 @@ impl GpuiCreateWorktreeModalWindow {
             .text_size(px(12.0))
             .line_height(px(18.0))
             .text_color(hsla(self.palette.muted))
-            .child(text)
+            .child(crate::app::screenshot_mode::masked_string(text))
             .into_any_element()
     }
 

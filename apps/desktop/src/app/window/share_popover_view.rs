@@ -487,7 +487,11 @@ fn hint(p: Palette, path: &'static str, text: &str, centered: bool) -> AnyElemen
         .when(!path.is_empty(), |this| {
             this.child(div().mt(px(2.0)).child(icon(p, path, 12.0, 0.58)))
         })
-        .child(div().min_w_0().child(text.to_string()))
+        .child(
+            div()
+                .min_w_0()
+                .child(crate::app::screenshot_mode::masked_string(text)),
+        )
         .into_any_element()
 }
 
@@ -1371,7 +1375,7 @@ pub(crate) fn render_share_popover<V: 'static>(
                         .py(px(12.0))
                         .text_size(px(12.5))
                         .text_color(p.ink(0.82))
-                        .child(line),
+                        .child(crate::app::screenshot_mode::masked_string(line)),
                 )
                 .child(
                     footer(p)
@@ -1429,7 +1433,7 @@ pub(crate) fn render_share_popover<V: 'static>(
                 .pb(px(11.0))
                 .text_size(px(12.0))
                 .text_color(p.danger())
-                .child(text),
+                .child(crate::app::screenshot_mode::masked_string(text)),
         );
     }
     panel.into_any_element()

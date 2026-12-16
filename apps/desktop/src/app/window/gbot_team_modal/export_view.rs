@@ -164,14 +164,22 @@ impl GpuiGbotTeamModalWindow {
                                                 div()
                                                     .text_size(px(13.0))
                                                     .font_weight(FontWeight::MEDIUM)
-                                                    .child(name),
+                                                    .child(
+                                                        crate::app::screenshot_mode::masked_string(
+                                                            name,
+                                                        ),
+                                                    ),
                                             )
                                             .when(!detail.is_empty(), |column| {
                                                 column.child(
                                                     div()
                                                         .text_size(px(12.0))
                                                         .text_color(p.muted)
-                                                        .child(detail),
+                                                        .child(
+                                                        crate::app::screenshot_mode::masked_string(
+                                                            detail,
+                                                        ),
+                                                    ),
                                                 )
                                             }),
                                     )

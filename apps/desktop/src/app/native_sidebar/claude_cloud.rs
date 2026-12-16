@@ -55,7 +55,9 @@ fn cloud_tooltip(cloud: &Value) -> String {
     {
         let shown = |value: &str| {
             if crate::app::screenshot_mode::account_emails_hidden() {
-                ghostex_gx_core::mask_account_text(value)
+                crate::app::screenshot_mode::masked_string(ghostex_gx_core::mask_account_text(
+                    value,
+                ))
             } else {
                 value.to_owned()
             }

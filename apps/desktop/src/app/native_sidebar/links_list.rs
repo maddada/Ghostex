@@ -953,12 +953,15 @@ impl SessionLinksList {
         let red = session_link_tone_color(SessionLinkTone::Closed);
         let open = open_session_link_command(link, &self.key.to_sidebar_session_id());
         let loading = link.loading && link.title.is_none();
+        // A PR, issue or ticket's title, label and second line are the forge's text (a title or
+        // a failing check can hold a host, a path or a key): masked while drawn, like their hover
+        // card; opening and copying the link use the real one (CDXC:ScreenshotMode).
         let title = if loading {
             "Loading…".to_string()
         } else {
-            link.title.clone().unwrap_or_default()
+            crate::app::screenshot_mode::masked_string(link.title.clone().unwrap_or_default())
         };
-        let detail = link.detail_line();
+        let detail = crate::app::screenshot_mode::masked_string(link.detail_line());
         let failing = link.detail_is_bad();
         let watched = link.watched;
         let row_key = link.key.clone();
@@ -1049,7 +1052,9 @@ impl SessionLinksList {
                                 div()
                                     .flex_shrink_0()
                                     .text_color(chrome_ink().opacity(0.96))
-                                    .child(link.label.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        link.label.clone(),
+                                    )),
                             )
                             // A watched PR (Q5912): a small eye after its number.
                             .when(watched, |line| {
@@ -1785,7 +1790,7 @@ impl SessionLinksList {
                             .truncate()
                             .text_size(px(11.5))
                             .text_color(chrome_ink().opacity(0.55))
-                            .child(detail),
+                            .child(crate::app::screenshot_mode::masked_string(detail)),
                     ),
             )
             .when(hovered, |row| {

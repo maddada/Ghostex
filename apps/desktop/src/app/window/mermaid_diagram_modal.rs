@@ -139,7 +139,9 @@ impl GpuiMermaidDiagramModalWindow {
         let (mode, diagram) = match unsupported_note(&source, light) {
             Some(note) => (Mode::Source, Diagram::Unavailable(note.to_string())),
             None => {
-                let text = source.clone();
+                // The picture is drawn from the text the screen may show (as the chat's card draws
+                // its fence), so Broadcast mode masks the labels inside it too.
+                let text = crate::app::screenshot_mode::masked_string(source.clone());
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {
                     let result = background
@@ -439,7 +441,7 @@ impl GpuiMermaidDiagramModalWindow {
                 div()
                     .text_color(hsla(if strong { p.foreground } else { p.muted }))
                     .when(strong, |this| this.font_weight(gpui::FontWeight::MEDIUM))
-                    .child(text)
+                    .child(crate::app::screenshot_mode::masked_string(text))
             }))
             .into_any_element()
     }
@@ -565,7 +567,7 @@ impl GpuiMermaidDiagramModalWindow {
                     .px(px(VIEWPORT_PADDING))
                     .pt(px(VIEWPORT_PADDING))
                     .text_color(hsla(p.muted))
-                    .child(note)
+                    .child(crate::app::screenshot_mode::masked_string(note))
             }))
             .child(
                 div()
@@ -583,7 +585,7 @@ impl GpuiMermaidDiagramModalWindow {
                         div().whitespace_nowrap().child(if line.is_empty() {
                             " ".to_string()
                         } else {
-                            line.to_string()
+                            crate::app::screenshot_mode::masked_string(line)
                         })
                     })),
             )

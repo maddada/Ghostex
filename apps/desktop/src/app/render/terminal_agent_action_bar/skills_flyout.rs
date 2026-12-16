@@ -101,7 +101,10 @@ impl GhostexGpuiApp {
             SKILLS_FLYOUT_WIDTH,
         );
         for (index, row) in rows.iter().enumerate() {
-            let label = row["label"].as_str().unwrap_or_default().to_owned();
+            // A status line can carry the read's error (a path); masked like the other flyouts.
+            let label = crate::app::screenshot_mode::masked_string(
+                row["label"].as_str().unwrap_or_default(),
+            );
             let Some(invocation) = row["invocation"].as_str().map(str::to_owned) else {
                 // A status line: loading, nothing installed, or the read failed.
                 flyout = flyout.child(
@@ -114,7 +117,9 @@ impl GhostexGpuiApp {
                 );
                 continue;
             };
-            let description = row["description"].as_str().map(str::to_owned);
+            let description = row["description"]
+                .as_str()
+                .map(crate::app::screenshot_mode::masked_string);
             flyout = flyout.child(
                 v_flex()
                     .id(format!(

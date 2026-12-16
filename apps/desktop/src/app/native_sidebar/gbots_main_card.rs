@@ -505,14 +505,14 @@ impl GhostexGpuiApp {
                     .text_size(px(12.5 * scale))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(appearance.foreground)
-                    .child(title.to_string()),
+                    .child(crate::app::screenshot_mode::masked_string(title)),
             )
             .when(!line.is_empty(), |card| {
                 card.child(
                     div()
                         .mt(px(3.0 * scale))
                         .text_color(appearance.muted)
-                        .child(line),
+                        .child(crate::app::screenshot_mode::masked_string(line)),
                 )
             })
             .when_some(rows, |card, rows| {
@@ -528,14 +528,14 @@ impl GhostexGpuiApp {
                                     .flex_1()
                                     .min_w_0()
                                     .text_color(appearance.foreground)
-                                    .child(name),
+                                    .child(crate::app::screenshot_mode::masked_string(name)),
                             )
                             .child(
                                 div()
                                     .flex_none()
                                     .whitespace_nowrap()
                                     .text_color(appearance.muted)
-                                    .child(state),
+                                    .child(crate::app::screenshot_mode::masked_string(state)),
                             )
                     },
                 )))

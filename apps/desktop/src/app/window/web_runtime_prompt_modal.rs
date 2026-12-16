@@ -118,7 +118,9 @@ impl Render for GpuiWebRuntimePromptModalWindow {
                 .text_size(px(13.0))
                 .line_height(px(20.15))
                 .text_color(hsla(p.muted))
-                .child(self.content.message.clone())
+                .child(crate::app::screenshot_mode::masked_string(
+                    self.content.message.clone(),
+                ))
                 .into_any_element(),
         ];
         if let Some(label) = self.content.try_again {

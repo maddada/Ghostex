@@ -87,7 +87,8 @@ impl GhostexGpuiApp {
                 appearance.chrome_icon,
             ),
         };
-        let title = row.title.clone().unwrap_or_default();
+        let title =
+            crate::app::screenshot_mode::masked_string(row.title.clone().unwrap_or_default());
         let click_place = place.clone();
         let click_block = block_id.to_string();
         let click_item = row.id.clone();
@@ -119,7 +120,7 @@ impl GhostexGpuiApp {
                                 .truncate()
                                 .text_size(px(11.0 * scale))
                                 .text_color(appearance.muted)
-                                .child(subtitle),
+                                .child(crate::app::screenshot_mode::masked_string(subtitle)),
                         )
                     }),
             )
@@ -128,7 +129,7 @@ impl GhostexGpuiApp {
                     div()
                         .flex_shrink_0()
                         .text_color(appearance.muted)
-                        .child(trailing),
+                        .child(crate::app::screenshot_mode::masked_string(trailing)),
                 )
             })
             .when_some(row.badge.clone(), |frame, badge| {
@@ -139,7 +140,7 @@ impl GhostexGpuiApp {
                         .rounded_full()
                         .bg(appearance.hover)
                         .text_size(px(11.0 * scale))
-                        .child(badge),
+                        .child(crate::app::screenshot_mode::masked_string(badge)),
                 )
             })
             .when_some(row.action.clone(), |frame, action| {

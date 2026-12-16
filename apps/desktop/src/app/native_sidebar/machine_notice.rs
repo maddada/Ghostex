@@ -162,7 +162,7 @@ impl GhostexGpuiApp {
                             .text_size(px(12.5 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
-                            .child(notice.title.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(notice.title.clone())),
                     )
                     .child(
                         h_flex()
@@ -202,7 +202,7 @@ impl GhostexGpuiApp {
                                 super::tooltips::sidebar_style_tooltip(detail.clone(), window, cx)
                             }
                         })
-                        .child(detail),
+                        .child(crate::app::screenshot_mode::masked_string(detail)),
                 )
             })
             .child(
@@ -320,7 +320,9 @@ impl GhostexGpuiApp {
                             }))
                     })
                     .child(mark)
-                    .child(div().min_w_0().truncate().child(notice.title.clone())),
+                    .child(div().min_w_0().truncate().child(
+                        crate::app::screenshot_mode::masked_string(notice.title.clone()),
+                    )),
             )
             .into_any_element()
     }

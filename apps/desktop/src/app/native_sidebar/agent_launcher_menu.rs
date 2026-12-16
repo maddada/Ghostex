@@ -198,7 +198,9 @@ impl GhostexGpuiApp {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
         for (item_index, item) in panel.items.iter().enumerate() {
-            let label = item["label"].as_str().unwrap_or_default().to_owned();
+            let label = crate::app::screenshot_mode::masked_string(
+                item["label"].as_str().unwrap_or_default(),
+            );
             let row = match LauncherRow::of(item) {
                 LauncherRow::Separator => div()
                     .w_full()
@@ -311,7 +313,7 @@ impl GhostexGpuiApp {
                                 .flex_shrink_0()
                                 .text_size(scaled(11.0))
                                 .text_color(palette.muted)
-                                .child(suffix.to_owned()),
+                                .child(crate::app::screenshot_mode::masked_string(suffix)),
                         )
                     },
                 ))
@@ -325,7 +327,7 @@ impl GhostexGpuiApp {
                                 .text_size(scaled(11.0))
                                 .line_height(scaled(USAGE_LINE_HEIGHT))
                                 .text_color(palette.muted)
-                                .child(usage.to_owned()),
+                                .child(crate::app::screenshot_mode::masked_string(usage)),
                         )
                     },
                 )

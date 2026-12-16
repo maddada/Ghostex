@@ -365,7 +365,7 @@ impl GpuiRenameWorktreeModalWindow {
                     .text_size(px(12.0))
                     .line_height(px(17.4))
                     .text_color(hsla(lp.text(0.94)))
-                    .child(code),
+                    .child(crate::app::screenshot_mode::masked_string(code)),
             )
             .into_any_element()
     }
@@ -468,7 +468,7 @@ impl GpuiRenameWorktreeModalWindow {
             } else {
                 lp.text(0.84)
             }))
-            .child(text)
+            .child(crate::app::screenshot_mode::masked_string(text))
             .into_any_element()
     }
 
@@ -572,7 +572,7 @@ impl Render for GpuiRenameWorktreeModalWindow {
                     .text_size(px(13.0))
                     .line_height(px(20.15))
                     .text_color(hsla(lp.text(0.78)))
-                    .child(subject),
+                    .child(crate::app::screenshot_mode::masked_string(subject)),
             );
         let body = self.render_body(&preview, window, cx);
         let footer = self.render_footer(&preview, cx);

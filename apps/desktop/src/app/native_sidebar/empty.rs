@@ -174,7 +174,9 @@ impl GhostexGpuiApp {
             .text_size(px(super::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale))
             .text_color(appearance.muted)
             .font_weight(FontWeight::NORMAL)
-            .child(state["copy"].as_str().unwrap_or_default().to_owned())
+            .child(crate::app::screenshot_mode::masked_string(
+                state["copy"].as_str().unwrap_or_default(),
+            ))
             .when(!detail.is_empty(), |column| {
                 column.child(
                     div()
@@ -182,7 +184,7 @@ impl GhostexGpuiApp {
                         .text_size(px(12.5 * scale))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(appearance.muted.opacity(0.8))
-                        .child(detail),
+                        .child(crate::app::screenshot_mode::masked_string(detail)),
                 )
             })
             .when(clearing, |column| {

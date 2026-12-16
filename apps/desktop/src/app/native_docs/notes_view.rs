@@ -980,7 +980,9 @@ impl GhostexGpuiApp {
                                                     .truncate()
                                                     .text_size(px(11.0))
                                                     .text_color(p.muted)
-                                                    .child(attachment.name.clone()),
+                                                    .child(crate::app::screenshot_mode::masked_string(
+                                                        attachment.name.clone(),
+                                                    )),
                                             )
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
@@ -1213,7 +1215,9 @@ impl GhostexGpuiApp {
                     .max_h(px(12.0 * 1.4 * 2.0))
                     .overflow_hidden()
                     .text_color(p.text.opacity(0.9))
-                    .child(note.preview_text()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        note.preview_text(),
+                    )),
             )
             .child(
                 div()

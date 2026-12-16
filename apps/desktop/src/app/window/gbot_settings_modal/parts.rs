@@ -51,7 +51,7 @@ pub(super) fn page_header(p: &SettingsPalette, title: &str, intro: &str) -> AnyE
                 .text_size(px(13.5))
                 .line_height(px(19.0))
                 .text_color(hsla(p.muted))
-                .child(intro.to_string()),
+                .child(crate::app::screenshot_mode::masked_string(intro)),
         )
         .into_any_element()
 }
@@ -96,7 +96,7 @@ fn row_label(p: &SettingsPalette, label: &str) -> gpui::Div {
         .text_size(px(14.0))
         .line_height(px(18.9))
         .text_color(hsla(p.foreground))
-        .child(label.to_string())
+        .child(crate::app::screenshot_mode::masked_string(label))
 }
 
 /// A row with its label on the left and its control on the right.
@@ -142,7 +142,7 @@ pub(super) fn wide_row(
                 .text_size(px(12.5))
                 .line_height(px(17.5))
                 .text_color(hsla(p.muted))
-                .child(note)
+                .child(crate::app::screenshot_mode::masked_string(note.to_string()))
         }))
         .into_any_element()
 }
@@ -152,7 +152,9 @@ pub(super) fn read_only(p: &SettingsPalette, text: impl Into<SharedString>) -> A
     div()
         .text_size(px(14.0))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(crate::app::screenshot_mode::masked_string(
+            text.into().to_string(),
+        ))
         .into_any_element()
 }
 
@@ -195,7 +197,7 @@ pub(super) fn notice(p: &SettingsPalette, title: &str, message: &str) -> AnyElem
                         .text_size(px(13.0))
                         .line_height(px(18.5))
                         .text_color(hsla(p.muted))
-                        .child(message.to_string()),
+                        .child(crate::app::screenshot_mode::masked_string(message)),
                 ),
         )
         .into_any_element()

@@ -793,7 +793,11 @@ impl GpuiConnectDeviceWindow {
             .text_size(px(13.0))
             .line_height(px(19.0))
             .text_color(hsla(self.palette.muted))
-            .child(text.into())
+            .child(crate::app::screenshot_mode::masked_string(Into::<
+                SharedString,
+            >::into(
+                text
+            )))
     }
 
     /// A word that does something inside a line of text: the foreground colour, underlined on hover.
@@ -881,7 +885,7 @@ impl GpuiConnectDeviceWindow {
                     .text_size(px(13.0))
                     .line_height(px(19.0))
                     .text_color(hsla(p.destructive))
-                    .child(message),
+                    .child(crate::app::screenshot_mode::masked_string(message)),
             )
             .child(div().w(px(140.0)).child(modal_action_button(
                 &p,
@@ -949,7 +953,7 @@ impl GpuiConnectDeviceWindow {
                     .text_size(px(13.0))
                     .line_height(px(19.0))
                     .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                    .child(explanation),
+                    .child(crate::app::screenshot_mode::masked_string(explanation)),
             )
             .child(div().pt(px(4.0)).w(px(180.0)).child(modal_action_button(
                 &p,
@@ -1257,7 +1261,7 @@ impl GpuiConnectDeviceWindow {
                     } else {
                         p.muted
                     }))
-                    .child(explanation),
+                    .child(crate::app::screenshot_mode::masked_string(explanation)),
             )
             .children(self.ssh_install_command_row(cx))
             .child(
@@ -1518,7 +1522,7 @@ impl Render for GpuiConnectDeviceWindow {
             .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
             .line_height(px(19.5))
             .text_color(hsla(p.foreground))
-            .child(self.title())
+            .child(crate::app::screenshot_mode::masked_string(self.title()))
             .into_any_element();
         modal_shell_scrolling(
             &p,

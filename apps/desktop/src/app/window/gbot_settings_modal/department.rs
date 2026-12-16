@@ -156,7 +156,7 @@ impl GpuiGbotSettingsModalWindow {
             .on_press(cx, |this: &mut Self, window, cx| {
                 this.select_tab(super::window::GbotSettingsTab::Department, window, cx)
             })
-            .child(label)
+            .child(crate::app::screenshot_mode::masked_string(label))
             .child(
                 svg()
                     .path("titlebar/chevron-right.svg")
@@ -420,7 +420,7 @@ impl GpuiGbotSettingsModalWindow {
                             .line_height(px(19.0))
                             .when(chosen, |this| this.font_weight(FontWeight::MEDIUM))
                             .text_color(hsla(p.foreground))
-                            .child(name),
+                            .child(crate::app::screenshot_mode::masked_string(name)),
                     )
                     .when(!detail.is_empty(), |this| {
                         this.child(
@@ -428,7 +428,7 @@ impl GpuiGbotSettingsModalWindow {
                                 .text_size(px(12.5))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
-                                .child(detail),
+                                .child(crate::app::screenshot_mode::masked_string(detail)),
                         )
                     }),
             )
@@ -571,7 +571,7 @@ impl GpuiGbotSettingsModalWindow {
                                 .text_size(px(12.5))
                                 .line_height(px(17.5))
                                 .text_color(hsla(p.muted))
-                                .child(note),
+                                .child(crate::app::screenshot_mode::masked_string(note)),
                         )
                         .into_any_element(),
                     row(

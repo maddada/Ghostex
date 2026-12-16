@@ -463,8 +463,12 @@ impl GhostexGpuiApp {
                             .child(
                                 v_flex()
                                     .min_w_0()
-                                    .child(div().text_color(fg).child(title.clone()))
-                                    .child(div().text_color(muted).child(detail.clone())),
+                                    .child(div().text_color(fg).child(
+                                        crate::app::screenshot_mode::masked_string(title.clone()),
+                                    ))
+                                    .child(div().text_color(muted).child(
+                                        crate::app::screenshot_mode::masked_string(detail.clone()),
+                                    )),
                             ),
                     ),
                     scale,
@@ -475,26 +479,31 @@ impl GhostexGpuiApp {
         let local = ProjectKey::parse_sidebar_group_id(&group.group_id)
             .is_some_and(|project| project.machine.is_local());
         let busy = popover.busy;
-        let mut card = card.child(
-            v_flex()
-                .px(px(8.0 * scale))
-                .gap(px(3.0 * scale))
-                .child(
-                    div()
-                        .text_size(px(13.5 * scale))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(fg)
-                        .child(problem.title.clone()),
-                )
-                .child(div().text_color(muted).child(problem.line.clone()))
-                .when_some(popover.error.clone(), |text, error| {
-                    text.child(
+        let mut card =
+            card.child(
+                v_flex()
+                    .px(px(8.0 * scale))
+                    .gap(px(3.0 * scale))
+                    .child(
                         div()
-                            .text_color(danger(appearance))
-                            .child(crate::app::screenshot_mode::masked_string(error)),
+                            .text_size(px(13.5 * scale))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(crate::app::screenshot_mode::masked_string(
+                                problem.title.clone(),
+                            )),
                     )
-                }),
-        );
+                    .child(div().text_color(muted).child(
+                        crate::app::screenshot_mode::masked_string(problem.line.clone()),
+                    ))
+                    .when_some(popover.error.clone(), |text, error| {
+                        text.child(
+                            div()
+                                .text_color(danger(appearance))
+                                .child(crate::app::screenshot_mode::masked_string(error)),
+                        )
+                    }),
+            );
         if !problem.paths.is_empty() {
             card = card.child(
                 v_flex()
@@ -564,7 +573,7 @@ impl GhostexGpuiApp {
                     .child(div().min_w_0().truncate().child(if busy {
                         "Moving…".to_string()
                     } else {
-                        label
+                        crate::app::screenshot_mode::masked_string(label)
                     }))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.folder_popover_disarm_remove();

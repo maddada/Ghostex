@@ -1470,7 +1470,9 @@ impl GpuiExportTranscriptModalWindow {
                     .truncate()
                     .text_size(px(13.0))
                     .line_height(px(20.0))
-                    .child(self.destination_summary()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        self.destination_summary(),
+                    )),
             )
             .child(
                 h_flex()

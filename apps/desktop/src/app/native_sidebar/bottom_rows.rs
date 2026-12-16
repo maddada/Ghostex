@@ -59,7 +59,7 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(label.into()),
+                    .child(crate::app::screenshot_mode::masked_string(label.into())),
             )
     }
 

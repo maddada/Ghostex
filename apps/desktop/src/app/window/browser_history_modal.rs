@@ -486,7 +486,7 @@ impl GpuiBrowserHistoryModalWindow {
                 .text_center()
                 .text_size(px(QUICK_ACCESS_ITEM_FONT_SIZE))
                 .text_color(hsla(if *destructive { p.destructive } else { p.muted }))
-                .child(text.clone())
+                .child(crate::app::screenshot_mode::masked_string(text.clone()))
                 .into_any_element(),
             BrowserHistoryListItem::LoadMore => {
                 // A neutral filled button (CDXC:AppModal 2026-10-14 on `neutral_button_fills`).

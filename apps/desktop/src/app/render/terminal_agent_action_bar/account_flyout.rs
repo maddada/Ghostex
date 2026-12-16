@@ -97,8 +97,14 @@ impl GhostexGpuiApp {
                 flyout = flyout.child(place.separator());
                 continue;
             }
-            let label = row["label"].as_str().unwrap_or_default().to_owned();
-            let detail = row["detail"].as_str().map(str::to_owned);
+            // The rows are gx-core's Switch Account items (account names, daemon errors), drawn
+            // masked like the sidebar's menu rows (native_sidebar/menus.rs `menu_text`).
+            let label = crate::app::screenshot_mode::masked_string(
+                row["label"].as_str().unwrap_or_default(),
+            );
+            let detail = row["detail"]
+                .as_str()
+                .map(crate::app::screenshot_mode::masked_string);
             let checked = row["checked"] == true;
             let command = row
                 .get("command")

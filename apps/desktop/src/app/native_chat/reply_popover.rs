@@ -1742,7 +1742,9 @@ impl ReplyPopover {
                 .text_size(px(11.0 * s))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
-                .child(text.to_uppercase())
+                .child(crate::app::screenshot_mode::masked_string(
+                    text.to_uppercase(),
+                ))
         };
         let mut list = div()
             .id("reply-mention-list")
@@ -1770,7 +1772,7 @@ impl ReplyPopover {
                     .items_center()
                     .text_size(px(12.0 * s))
                     .text_color(p.muted)
-                    .child(status.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(status.clone())),
             );
         }
         for (index, row) in menu.rows.iter().enumerate() {
@@ -1850,7 +1852,7 @@ impl ReplyPopover {
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(12.5 * s))
                         .text_color(p.foreground)
-                        .child(label),
+                        .child(crate::app::screenshot_mode::masked_string(label)),
                 )
                 .child(
                     div()
@@ -1863,7 +1865,7 @@ impl ReplyPopover {
                         } else {
                             p.muted
                         })
-                        .child(detail),
+                        .child(crate::app::screenshot_mode::masked_string(detail)),
                 )
                 .when_some(computer_mark, |el, (icon, name)| {
                     el.child(
@@ -2163,7 +2165,9 @@ impl Render for ReplyPopover {
                         .px(px(4.0 * s))
                         .truncate()
                         .text_color(error_color)
-                        .child(self.error.clone())
+                        .child(crate::app::screenshot_mode::masked_string(
+                            self.error.clone(),
+                        ))
                         .tooltip({
                             let error = self.error.clone();
                             move |window, cx| {
@@ -2215,7 +2219,7 @@ impl Render for ReplyPopover {
                             .text_size(px(12.0 * s))
                             .when_some(status, |line, (status, error)| {
                                 line.text_color(if error { error_color } else { p.muted })
-                                    .child(status)
+                                    .child(crate::app::screenshot_mode::masked_string(status))
                             }),
                     )
                     .child(self.action_button(

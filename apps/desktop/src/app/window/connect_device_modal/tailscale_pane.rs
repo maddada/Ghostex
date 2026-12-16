@@ -132,7 +132,9 @@ impl GpuiConnectDeviceWindow {
                             .text_size(px(12.0))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
-                            .child(check.detail.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                check.detail.clone(),
+                            )),
                     ),
             )
             .into_any_element()

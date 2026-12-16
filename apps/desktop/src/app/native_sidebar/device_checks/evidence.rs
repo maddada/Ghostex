@@ -109,7 +109,11 @@ impl GhostexGpuiApp {
                     .items_center()
                     .gap(px(10.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_color(state.1).child(state.0.to_owned()))
+                    .child(
+                        div()
+                            .text_color(state.1)
+                            .child(crate::app::screenshot_mode::masked_string(state.0)),
+                    )
                     .child(div().flex_1())
                     .child(
                         button("", 1000 + n, Look::Quiet, Some("titlebar/copy.svg"))
@@ -126,7 +130,11 @@ impl GhostexGpuiApp {
                             })),
                     ),
             )
-            .child(div().child(sentence(r, stale)))
+            .child(
+                div().child(crate::app::screenshot_mode::masked_string(sentence(
+                    r, stale,
+                ))),
+            )
             .child(muted(format!(
                 "Last contact: {seen} · Route: {}",
                 text(r, "route")

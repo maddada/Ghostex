@@ -153,11 +153,17 @@ fn stamp(v: &Value) -> String {
         })
         .unwrap_or_else(|_| "Unknown".into())
 }
+/// A Devices line of quiet text: every status line, hint, error and caption of the page goes
+/// through here, so it is masked while Broadcast mode is on.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: these lines carry gxserver's own words (link errors, route
+/// and check details, removal notices) next to computer names; masking the one builder covers them
+/// all. A computer's name only changes if it contains a private value itself.
 fn muted(s: impl Into<gpui::SharedString>) -> gpui::Div {
     div()
         .text_size(px(13.))
         .text_color(titlebar_active_text_color().opacity(0.72))
-        .child(s.into())
+        .child(crate::app::screenshot_mode::masked_string(s.into()))
 }
 impl GhostexGpuiApp {
     /// The rail's Devices button (and older saved pins named Remote) opens Settings > Devices.
@@ -596,7 +602,11 @@ impl GhostexGpuiApp {
                             .flex_wrap()
                             .gap(px(10.))
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                            .child(div().text_color(color).child(state.to_owned())),
+                            .child(
+                                div()
+                                    .text_color(color)
+                                    .child(crate::app::screenshot_mode::masked_string(state)),
+                            ),
                     )
                     .child(fact("Last contact", seen.clone()));
                 body = body.child(item);
@@ -711,7 +721,9 @@ impl GhostexGpuiApp {
                     ))
                 }
                 if let Some(outcome) = checks.outcomes.get(&i) {
-                    card = card.child(format!("{outcome} · Recheck before another test."))
+                    card = card.child(crate::app::screenshot_mode::masked_string(format!(
+                        "{outcome} · Recheck before another test."
+                    )))
                 }
                 body = body.child(card.when(has_tools, |card| card.child(tools)));
             }
