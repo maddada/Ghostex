@@ -188,11 +188,21 @@ pub struct SessionGitRefreshInput {
 
 #[derive(Clone, Debug)]
 pub(super) struct CwdStampSnapshot {
-    pub(super) canonical_root: std::path::PathBuf,
+    pub(super) layout: git_stamp::RepoLayout,
+    /// Canonicalized `cwd` used to deduplicate probes within a pass without collapsing a nested
+    /// subdirectory onto its worktree root (preserving `diff.relative=true`).
+    pub(super) dedup_key: std::path::PathBuf,
     pub(super) git_meta: u64,
     pub(super) full_stamp: Option<u64>,
     pub(super) walked_all: bool,
     pub(super) invalidation_gen: u64,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum CwdStampState {
+    Supported(CwdStampSnapshot),
+    NotARepo,
+    Unsupported,
 }
 
 pub(super) fn idle_git_backoff_ms(unchanged_streak: u32, walked_all: bool) -> i64 {
@@ -217,7 +227,10 @@ pub(super) struct SessionGitStatusEntry {
     pub(super) last_repo_stamp: Option<u64>,
     pub(super) last_walked_all: bool,
     pub(super) last_invalidation_gen: u64,
-    pub(super) last_tier: SessionGitPollTier,
+    /// Set whenever the planner observes this entry in `Sleeping` (even if no probe runs) and
+    /// cleared only when a non-sleeping Git probe completes, so waking within idle backoff always
+    /// triggers a fresh Git probe.
+    pub(super) slept_since_git_probe: bool,
 }
 
 #[derive(Debug)]
@@ -228,7 +241,7 @@ pub(super) struct SessionGitStatusRefreshTarget {
     /// checkout, so the pass reuses the cached branch/diff counts with zero `git` spawns.
     pub(super) git_due: bool,
     pub(super) stamp_changed: bool,
-    pub(super) canonical_root: Option<std::path::PathBuf>,
+    pub(super) pre_stamp: Option<CwdStampSnapshot>,
     pub(super) previous: Option<SessionGitStatusEntry>,
 }
 
@@ -266,7 +279,7 @@ impl SessionGitStatusCache {
                 last_repo_stamp: None,
                 last_walked_all: false,
                 last_invalidation_gen: 0,
-                last_tier: SessionGitPollTier::Working,
+                slept_since_git_probe: false,
             },
         );
     }
@@ -281,7 +294,7 @@ impl SessionGitStatusCache {
         &mut self,
         inputs: &[SessionGitRefreshInput],
         monotonic_now_ms: i64,
-        stamps: Option<&HashMap<String, Option<CwdStampSnapshot>>>,
+        stamps: Option<&HashMap<String, CwdStampState>>,
     ) -> Vec<SessionGitStatusRefreshTarget> {
         let mut wanted: Vec<String> = Vec::new();
         let mut tiers: HashMap<String, SessionGitPollTier> = HashMap::new();
@@ -309,9 +322,9 @@ impl SessionGitStatusCache {
             String,
             SessionGitPollTier,
             bool,
-            Option<std::path::PathBuf>,
+            Option<CwdStampSnapshot>,
         )> = Vec::new();
-        let mut pr_only_stale: Vec<(i64, String, SessionGitPollTier, Option<std::path::PathBuf>)> =
+        let mut pr_only_stale: Vec<(i64, String, SessionGitPollTier, Option<CwdStampSnapshot>)> =
             Vec::new();
 
         for cwd in wanted {
@@ -319,16 +332,20 @@ impl SessionGitStatusCache {
                 .get(&cwd)
                 .copied()
                 .unwrap_or(SessionGitPollTier::Working);
-            let snap = stamps
-                .and_then(|map| map.get(&cwd))
-                .and_then(Option::as_ref);
-            let canonical_root = snap.map(|s| s.canonical_root.clone());
+            let stamp_state = stamps.and_then(|map| map.get(&cwd));
+            let snap_opt = match stamp_state {
+                Some(CwdStampState::Supported(snap)) => Some(snap.clone()),
+                _ => None,
+            };
 
-            match self.entries.get(&cwd) {
+            match self.entries.get_mut(&cwd) {
                 None => {
-                    git_stale.push((i64::MIN, cwd, tier, true, canonical_root));
+                    git_stale.push((i64::MIN, cwd, tier, true, snap_opt));
                 }
                 Some(entry) => {
+                    if tier == SessionGitPollTier::Sleeping {
+                        entry.slept_since_git_probe = true;
+                    }
                     let Some(stamps_map) = stamps else {
                         let ttl = if entry.status.is_some() {
                             GIT_STATUS_TTL_MS
@@ -336,100 +353,125 @@ impl SessionGitStatusCache {
                             NON_REPOSITORY_STATUS_TTL_MS
                         };
                         if monotonic_now_ms - entry.git_probed_at_ms >= ttl {
-                            git_stale.push((
-                                entry.git_probed_at_ms,
-                                cwd,
-                                tier,
-                                false,
-                                canonical_root,
-                            ));
+                            git_stale.push((entry.git_probed_at_ms, cwd, tier, false, None));
                         }
                         continue;
                     };
-                    let snap = stamps_map.get(&cwd).and_then(Option::as_ref);
-                    if entry.status.is_none() {
-                        // Cached non-repository entry: only re-probe immediately if a `.git`
-                        // directory appeared, else wait out the negative TTL.
-                        if snap.is_some()
-                            || monotonic_now_ms - entry.git_probed_at_ms
+                    let state = stamps_map.get(&cwd).unwrap_or(&CwdStampState::NotARepo);
+                    match state {
+                        CwdStampState::Unsupported => {
+                            let ttl = if entry.status.is_some() {
+                                GIT_STATUS_TTL_MS
+                            } else {
+                                NON_REPOSITORY_STATUS_TTL_MS
+                            };
+                            if monotonic_now_ms - entry.git_probed_at_ms >= ttl {
+                                git_stale.push((entry.git_probed_at_ms, cwd, tier, false, None));
+                            } else if entry
+                                .status
+                                .as_ref()
+                                .and_then(|s| s.branch.as_deref())
+                                .is_some()
+                                && entry.pull_request_probed_at_ms.is_none_or(|probed_at_ms| {
+                                    monotonic_now_ms - probed_at_ms >= PULL_REQUEST_TTL_MS
+                                })
+                            {
+                                pr_only_stale.push((
+                                    entry.pull_request_probed_at_ms.unwrap_or(i64::MIN),
+                                    cwd,
+                                    tier,
+                                    None,
+                                ));
+                            }
+                            continue;
+                        }
+                        CwdStampState::NotARepo => {
+                            if entry.status.is_some() {
+                                // Directory or `.git` vanished since last probe.
+                                git_stale.push((entry.git_probed_at_ms, cwd, tier, true, None));
+                            } else if monotonic_now_ms - entry.git_probed_at_ms
                                 >= NON_REPOSITORY_STATUS_TTL_MS
-                        {
-                            git_stale.push((
-                                entry.git_probed_at_ms,
-                                cwd,
-                                tier,
-                                snap.is_some(),
-                                canonical_root,
-                            ));
+                            {
+                                git_stale.push((entry.git_probed_at_ms, cwd, tier, false, None));
+                            }
+                            continue;
                         }
-                        continue;
-                    }
+                        CwdStampState::Supported(snap) => {
+                            if entry.status.is_none() {
+                                // A `.git` directory appeared in a previously non-repo cwd.
+                                git_stale.push((
+                                    entry.git_probed_at_ms,
+                                    cwd,
+                                    tier,
+                                    true,
+                                    Some(snap.clone()),
+                                ));
+                                continue;
+                            }
 
-                    let Some(snap) = snap else {
-                        // Directory or `.git` vanished since last probe.
-                        git_stale.push((entry.git_probed_at_ms, cwd, tier, true, None));
-                        continue;
-                    };
+                            let invalidation_changed =
+                                snap.invalidation_gen != entry.last_invalidation_gen;
+                            let git_meta_changed = entry.last_git_meta_stamp != Some(snap.git_meta);
+                            let full_stamp_changed = snap.full_stamp.is_some()
+                                && entry.last_repo_stamp != snap.full_stamp;
+                            let woke_from_sleep =
+                                tier != SessionGitPollTier::Sleeping && entry.slept_since_git_probe;
+                            let stamp_changed =
+                                invalidation_changed || git_meta_changed || full_stamp_changed;
 
-                    let invalidation_changed = snap.invalidation_gen != entry.last_invalidation_gen;
-                    let git_meta_changed = entry.last_git_meta_stamp != Some(snap.git_meta);
-                    let full_stamp_changed =
-                        snap.full_stamp.is_some() && entry.last_repo_stamp != snap.full_stamp;
-                    let woke_from_sleep = entry.last_tier == SessionGitPollTier::Sleeping
-                        && tier != SessionGitPollTier::Sleeping;
-                    let stamp_changed =
-                        invalidation_changed || git_meta_changed || full_stamp_changed;
+                            let git_due = match tier {
+                                SessionGitPollTier::Sleeping => {
+                                    invalidation_changed || git_meta_changed
+                                }
+                                SessionGitPollTier::Idle => {
+                                    if stamp_changed || woke_from_sleep {
+                                        true
+                                    } else {
+                                        let ttl = idle_git_backoff_ms(
+                                            entry.unchanged_streak,
+                                            snap.walked_all || entry.last_walked_all,
+                                        );
+                                        monotonic_now_ms - entry.git_probed_at_ms >= ttl
+                                    }
+                                }
+                                SessionGitPollTier::Working => {
+                                    if stamp_changed || woke_from_sleep {
+                                        true
+                                    } else if snap.walked_all {
+                                        monotonic_now_ms - entry.git_probed_at_ms
+                                            >= COMPLETE_STAMP_IDLE_TTL_MS
+                                    } else {
+                                        monotonic_now_ms - entry.git_probed_at_ms
+                                            >= GIT_STATUS_TTL_MS
+                                    }
+                                }
+                            };
 
-                    let git_due = match tier {
-                        SessionGitPollTier::Sleeping => invalidation_changed || git_meta_changed,
-                        SessionGitPollTier::Idle => {
-                            if stamp_changed || woke_from_sleep {
-                                true
-                            } else {
-                                let ttl = idle_git_backoff_ms(
-                                    entry.unchanged_streak,
-                                    snap.walked_all || entry.last_walked_all,
-                                );
-                                monotonic_now_ms - entry.git_probed_at_ms >= ttl
+                            if git_due {
+                                git_stale.push((
+                                    entry.git_probed_at_ms,
+                                    cwd,
+                                    tier,
+                                    stamp_changed,
+                                    Some(snap.clone()),
+                                ));
+                            } else if entry
+                                .status
+                                .as_ref()
+                                .and_then(|s| s.branch.as_deref())
+                                .is_some()
+                                && entry.pull_request_probed_at_ms.is_none_or(|probed_at_ms| {
+                                    monotonic_now_ms - probed_at_ms >= PULL_REQUEST_TTL_MS
+                                })
+                            {
+                                pr_only_stale.push((
+                                    entry.pull_request_probed_at_ms.unwrap_or(i64::MIN),
+                                    cwd,
+                                    tier,
+                                    Some(snap.clone()),
+                                ));
                             }
                         }
-                        SessionGitPollTier::Working => {
-                            if stamp_changed || woke_from_sleep {
-                                true
-                            } else if snap.walked_all {
-                                monotonic_now_ms - entry.git_probed_at_ms
-                                    >= COMPLETE_STAMP_IDLE_TTL_MS
-                            } else {
-                                monotonic_now_ms - entry.git_probed_at_ms >= GIT_STATUS_TTL_MS
-                            }
-                        }
-                    };
-
-                    if git_due {
-                        git_stale.push((
-                            entry.git_probed_at_ms,
-                            cwd,
-                            tier,
-                            stamp_changed,
-                            canonical_root,
-                        ));
-                    } else if entry
-                        .status
-                        .as_ref()
-                        .and_then(|s| s.branch.as_deref())
-                        .is_some()
-                        && entry.pull_request_probed_at_ms.is_some_and(|probed_at_ms| {
-                            monotonic_now_ms - probed_at_ms >= PULL_REQUEST_TTL_MS
-                        })
-                    {
-                        pr_only_stale.push((
-                            entry
-                                .pull_request_probed_at_ms
-                                .unwrap_or(entry.git_probed_at_ms),
-                            cwd,
-                            tier,
-                            canonical_root,
-                        ));
                     }
                 }
             }
@@ -443,13 +485,13 @@ impl SessionGitStatusCache {
             .into_iter()
             .take(MAX_GIT_PROBES_PER_PASS)
             .map(
-                |(_, cwd, tier, stamp_changed, canonical_root)| SessionGitStatusRefreshTarget {
+                |(_, cwd, tier, stamp_changed, pre_stamp)| SessionGitStatusRefreshTarget {
                     previous: self.entries.get(&cwd).cloned(),
                     cwd,
                     tier,
                     git_due: true,
                     stamp_changed,
-                    canonical_root,
+                    pre_stamp,
                 },
             )
             .collect();
@@ -458,16 +500,14 @@ impl SessionGitStatusCache {
             pr_only_stale
                 .into_iter()
                 .take(MAX_PULL_REQUEST_PROBES_PER_PASS)
-                .map(
-                    |(_, cwd, tier, canonical_root)| SessionGitStatusRefreshTarget {
-                        previous: self.entries.get(&cwd).cloned(),
-                        cwd,
-                        tier,
-                        git_due: false,
-                        stamp_changed: false,
-                        canonical_root,
-                    },
-                ),
+                .map(|(_, cwd, tier, pre_stamp)| SessionGitStatusRefreshTarget {
+                    previous: self.entries.get(&cwd).cloned(),
+                    cwd,
+                    tier,
+                    git_due: false,
+                    stamp_changed: false,
+                    pre_stamp,
+                }),
         );
 
         planned

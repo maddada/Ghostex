@@ -20,6 +20,10 @@ use super::DefaultBranch;
 /// plus adaptive backoff.
 const MAX_WORKTREE_STAT_ENTRIES: usize = 256;
 
+/// Upper bound on total raw `read_dir` entries scanned across a worktree walk so flat
+/// directories with tens of thousands of entries abort before allocating or sorting.
+const MAX_WORKTREE_ENUM_ENTRIES: usize = 512;
+
 /// Maximum previously-observed dirty relative paths tracked per worktree for instant edit
 /// detection at arbitrary nesting depths.
 pub(crate) const MAX_TRACKED_DIRTY_PATHS: usize = 64;
@@ -70,6 +74,19 @@ pub(crate) struct RepoLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RepoLayoutProbe {
+    /// Confirmed standard Git worktree layout supported by the pure-Rust stamp/fast path.
+    Found(RepoLayout),
+    /// Confirmed non-repository path (either does not exist, or has no `.git` component and no
+    /// `.git` entry in any ancestor).
+    NotARepo,
+    /// Path or repository layout cannot be classified safely without running Git (e.g. `.git`
+    /// path component, unreadable/non-standard `.git` entry, or explicit `GIT_DIR` /
+    /// `GIT_WORK_TREE` override). Callers should fall back to Git without stamp caching.
+    Unsupported,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeadInfo {
     /// Checked-out branch name (`None` on detached HEAD).
     pub branch: Option<String>,
@@ -100,13 +117,25 @@ pub(crate) struct RepoStamp {
 #[derive(Clone, Debug)]
 pub(crate) struct WorktreeTrackedFact {
     pub stamp: u64,
+    pub walked_all: bool,
+    pub paths_complete: bool,
     pub invalidation_gen: u64,
     pub head_oid: Option<String>,
     pub tracked_clean: bool,
-    /// Exact `(additions, deletions, file_count)` from `git diff --numstat --ignore-submodules=dirty HEAD`.
+    /// Exact `(additions, deletions, file_count)` from
+    /// `git diff --numstat --ignore-submodules=dirty HEAD` run at the worktree root.
     pub head_diff_numstat: Option<(i64, i64, i64)>,
     pub dirty_paths: Vec<String>,
     pub observed_at: Instant,
+}
+
+/// Filesystem and invalidation snapshot captured immediately BEFORE a Git read so post-read
+/// validation can reject answers overlapped by an external edit or invalidation.
+#[derive(Clone, Debug)]
+pub(crate) struct PreReadStamp {
+    pub stamp: RepoStamp,
+    pub invalidation_gen: u64,
+    pub watched_paths: Vec<String>,
 }
 
 fn path_contains_dot_git_component(path: &Path) -> bool {
@@ -138,53 +167,96 @@ fn read_git_pointer_dir(file: &Path, base: &Path, prefix: &str) -> Option<PathBu
     resolved.is_dir().then(|| canonical_or_owned(&resolved))
 }
 
-/// Resolves `(worktree_root, git_dir, common_dir)` by walking ancestors without spawning `git`.
-/// Returns `None` if `path` does not exist, sits inside `.git`, or has no `.git` ancestor.
-pub(crate) fn resolve_repo_layout(path: &Path) -> Option<RepoLayout> {
-    if path.as_os_str().is_empty() || !path.exists() || path_contains_dot_git_component(path) {
-        return None;
+/// Classifies `path` into a standard Git worktree layout (`Found`), a confirmed non-repository
+/// (`NotARepo`), or a path/layout that must be left to Git (`Unsupported`).
+pub(crate) fn probe_repo_layout(path: &Path) -> RepoLayoutProbe {
+    if path.as_os_str().is_empty()
+        || std::env::var_os("GIT_DIR").is_some()
+        || std::env::var_os("GIT_WORK_TREE").is_some()
+    {
+        return RepoLayoutProbe::Unsupported;
     }
-    let canonical = canonical_or_owned(path);
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return RepoLayoutProbe::NotARepo;
+        }
+        Err(_) => return RepoLayoutProbe::Unsupported,
+    }
+    if path_contains_dot_git_component(path) {
+        return RepoLayoutProbe::Unsupported;
+    }
+    let Ok(canonical) = std::fs::canonicalize(path) else {
+        return RepoLayoutProbe::Unsupported;
+    };
     if path_contains_dot_git_component(&canonical) {
-        return None;
+        return RepoLayoutProbe::Unsupported;
     }
     let start = if canonical.is_file() {
-        canonical.parent()?
+        let Some(parent) = canonical.parent() else {
+            return RepoLayoutProbe::Unsupported;
+        };
+        parent
     } else {
         canonical.as_path()
     };
     for dir in start.ancestors() {
         let dot_git = dir.join(".git");
+        match std::fs::symlink_metadata(&dot_git) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return RepoLayoutProbe::Unsupported,
+            Ok(_) => {}
+        }
         if dot_git.is_dir() {
             if !dot_git.join("HEAD").is_file() {
-                continue;
+                return RepoLayoutProbe::Unsupported;
             }
             let git_dir = canonical_or_owned(&dot_git);
-            return Some(RepoLayout {
+            return RepoLayoutProbe::Found(RepoLayout {
                 worktree_root: dir.to_path_buf(),
                 git_dir: git_dir.clone(),
                 common_dir: git_dir,
             });
         }
         if dot_git.is_file() {
-            let git_dir = read_git_pointer_dir(&dot_git, dir, "gitdir:")?;
+            let Some(git_dir) = read_git_pointer_dir(&dot_git, dir, "gitdir:") else {
+                return RepoLayoutProbe::Unsupported;
+            };
             if !git_dir.join("HEAD").is_file() {
-                continue;
+                return RepoLayoutProbe::Unsupported;
             }
             let commondir_file = git_dir.join("commondir");
             let common_dir = if commondir_file.is_file() {
-                read_git_pointer_dir(&commondir_file, &git_dir, "")?
+                let Some(common) = read_git_pointer_dir(&commondir_file, &git_dir, "") else {
+                    return RepoLayoutProbe::Unsupported;
+                };
+                common
             } else {
                 git_dir.clone()
             };
-            return Some(RepoLayout {
+            return RepoLayoutProbe::Found(RepoLayout {
                 worktree_root: dir.to_path_buf(),
                 git_dir,
                 common_dir,
             });
         }
+        return RepoLayoutProbe::Unsupported;
     }
-    None
+    RepoLayoutProbe::NotARepo
+}
+
+/// Resolves `(worktree_root, git_dir, common_dir)` by walking ancestors without spawning `git`.
+/// Returns `None` if `path` is not a repository or uses a layout left to Git.
+pub(crate) fn resolve_repo_layout(path: &Path) -> Option<RepoLayout> {
+    match probe_repo_layout(path) {
+        RepoLayoutProbe::Found(layout) => Some(layout),
+        RepoLayoutProbe::NotARepo | RepoLayoutProbe::Unsupported => None,
+    }
+}
+
+/// Canonicalized `PathBuf` preserving subdirectory distinction.
+pub(crate) fn canonical_path_buf(path: &Path) -> PathBuf {
+    canonical_or_owned(path)
 }
 
 /// Canonical deduplication key for a repository/worktree path (its canonical `worktree_root` when
@@ -415,6 +487,26 @@ pub(crate) fn compute_git_meta_stamp(layout: &RepoLayout) -> u64 {
         .map(str::trim);
     let active_branch = active_ref.and_then(|r| r.strip_prefix("refs/heads/"));
 
+    let origin_head_text =
+        std::fs::read_to_string(layout.common_dir.join("refs/remotes/origin/HEAD"))
+            .ok()
+            .or_else(|| {
+                (layout.common_dir != layout.git_dir)
+                    .then(|| {
+                        std::fs::read_to_string(layout.git_dir.join("refs/remotes/origin/HEAD"))
+                            .ok()
+                    })
+                    .flatten()
+            });
+    origin_head_text.hash(&mut hasher);
+    let origin_head_target = origin_head_text.as_deref().and_then(|text| {
+        text.lines()
+            .next()
+            .and_then(|line| line.trim().strip_prefix("ref:"))
+            .map(str::trim)
+            .filter(|target| !target.is_empty())
+    });
+
     let dirs: Vec<&Path> = if layout.common_dir == layout.git_dir {
         vec![layout.git_dir.as_path()]
     } else {
@@ -423,6 +515,18 @@ pub(crate) fn compute_git_meta_stamp(layout: &RepoLayout) -> u64 {
     for dir in dirs {
         hash_path_meta(&mut hasher, &dir.join("index"));
         hash_path_meta(&mut hasher, &dir.join("packed-refs"));
+        hash_path_meta(&mut hasher, &dir.join("shallow"));
+        let reftable_dir = dir.join("reftable");
+        if let Ok(meta) = std::fs::symlink_metadata(&reftable_dir) {
+            hash_metadata(&mut hasher, &meta);
+            let tables_list = reftable_dir.join("tables.list");
+            hash_path_meta(&mut hasher, &tables_list);
+            if let Ok(tables_text) = std::fs::read_to_string(&tables_list) {
+                tables_text.hash(&mut hasher);
+            }
+        } else {
+            false.hash(&mut hasher);
+        }
         hash_path_meta(&mut hasher, &dir.join("FETCH_HEAD"));
         hash_path_meta(&mut hasher, &dir.join("MERGE_HEAD"));
         hash_path_meta(&mut hasher, &dir.join("REBASE_HEAD"));
@@ -439,6 +543,9 @@ pub(crate) fn compute_git_meta_stamp(layout: &RepoLayout) -> u64 {
         hash_path_meta(&mut hasher, &dir.join("refs/remotes/origin/master"));
         hash_path_meta(&mut hasher, &dir.join("refs/heads/main"));
         hash_path_meta(&mut hasher, &dir.join("refs/heads/master"));
+        if let Some(target_ref) = origin_head_target {
+            hash_path_meta(&mut hasher, &dir.join(target_ref));
+        }
         if let Some(ref_name) = active_ref {
             hash_path_meta(&mut hasher, &dir.join(ref_name));
         }
@@ -462,18 +569,32 @@ pub(crate) fn compute_repo_stamp(layout: &RepoLayout, extra_watch_paths: &[Strin
     hash_path_meta(&mut hasher, &layout.worktree_root.join(".gitignore"));
 
     // Bounded breadth-first walk of the worktree skipping `.git` and common build directories.
+    // Directory enumeration is bounded before collecting or sorting so flat directories with
+    // tens of thousands of entries abort immediately without hashing an order-dependent sample.
     let mut queue = VecDeque::new();
     queue.push_back(layout.worktree_root.clone());
     let mut visited = 0usize;
+    let mut raw_seen = 0usize;
     let mut walked_all = true;
     while let Some(dir) = queue.pop_front() {
         let Ok(read_dir) = std::fs::read_dir(&dir) else {
             walked_all = false;
             continue;
         };
-        let mut entries: Vec<_> = read_dir.flatten().collect();
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
+        let remaining = MAX_WORKTREE_STAT_ENTRIES.saturating_sub(visited);
+        let mut entries = Vec::new();
+        let mut dir_overflowed = false;
+        for entry_res in read_dir {
+            raw_seen += 1;
+            if raw_seen > MAX_WORKTREE_ENUM_ENTRIES {
+                walked_all = false;
+                dir_overflowed = true;
+                break;
+            }
+            let Ok(entry) = entry_res else {
+                walked_all = false;
+                continue;
+            };
             let file_name = entry.file_name();
             if let Some(name) = file_name.to_str() {
                 if name == ".git" {
@@ -486,11 +607,22 @@ pub(crate) fn compute_repo_stamp(layout: &RepoLayout, extra_watch_paths: &[Strin
                     continue;
                 }
             }
-            visited += 1;
-            if visited > MAX_WORKTREE_STAT_ENTRIES {
+            if entries.len() >= remaining {
                 walked_all = false;
+                dir_overflowed = true;
                 break;
             }
+            entries.push(entry);
+        }
+        if dir_overflowed {
+            false.hash(&mut hasher);
+            break;
+        }
+        entries.sort_by_key(|entry| entry.file_name());
+        entries.len().hash(&mut hasher);
+        for entry in entries {
+            visited += 1;
+            let file_name = entry.file_name();
             let path = entry.path();
             file_name.hash(&mut hasher);
             match std::fs::symlink_metadata(&path) {
@@ -502,9 +634,6 @@ pub(crate) fn compute_repo_stamp(layout: &RepoLayout, extra_watch_paths: &[Strin
                 }
                 Err(_) => false.hash(&mut hasher),
             }
-        }
-        if !walked_all && visited > MAX_WORKTREE_STAT_ENTRIES {
-            break;
         }
     }
 
@@ -529,13 +658,71 @@ pub(crate) fn compute_repo_stamp(layout: &RepoLayout, extra_watch_paths: &[Strin
     }
 }
 
-/// Computes `(RepoStamp, invalidation_gen)` for `layout` using its currently known dirty paths,
-/// ensuring consistent stamp hashing across `project_git_state` and `session_git_status`.
-pub(crate) fn compute_current_repo_stamp(layout: &RepoLayout) -> (RepoStamp, u64) {
-    let dirty_paths = known_dirty_paths(&layout.worktree_root);
-    let stamp = compute_repo_stamp(layout, &dirty_paths);
-    let gen = invalidation_generation(layout);
-    (stamp, gen)
+/// Captures a pre-read stamp and invalidation generation using the currently known dirty paths
+/// for `layout.worktree_root`.
+pub(crate) fn capture_pre_read_stamp(layout: &RepoLayout) -> PreReadStamp {
+    let watched_paths = known_dirty_paths(&layout.worktree_root);
+    capture_pre_read_stamp_with_paths(layout, watched_paths)
+}
+
+/// Captures a pre-read stamp and invalidation generation using an explicit set of watched paths.
+pub(crate) fn capture_pre_read_stamp_with_paths(
+    layout: &RepoLayout,
+    mut watched_paths: Vec<String>,
+) -> PreReadStamp {
+    watched_paths.sort();
+    watched_paths.dedup();
+    watched_paths.truncate(MAX_TRACKED_DIRTY_PATHS);
+    let invalidation_gen = invalidation_generation(layout);
+    let stamp = compute_repo_stamp(layout, &watched_paths);
+    PreReadStamp {
+        stamp,
+        invalidation_gen,
+        watched_paths,
+    }
+}
+
+/// Validates that neither the invalidation generation nor any filesystem state observed in `pre`
+/// changed while a Git read ran. Returns `Some((validated_stamp, watched_paths))` safe to pair
+/// with the read's answer, or `None` if an edit or invalidation overlapped the read (or an
+/// unmonitored deep path became dirty, in which case its path hint is remembered for next time).
+pub(crate) fn validate_post_read_stamp(
+    layout: &RepoLayout,
+    pre: &PreReadStamp,
+    new_dirty_paths: Option<Vec<String>>,
+) -> Option<(RepoStamp, Vec<String>)> {
+    if invalidation_generation(layout) != pre.invalidation_gen {
+        return None;
+    }
+    let post_check = compute_repo_stamp(layout, &pre.watched_paths);
+    if post_check != pre.stamp {
+        return None;
+    }
+    let Some(mut next_paths) = new_dirty_paths else {
+        return Some((pre.stamp, pre.watched_paths.clone()));
+    };
+    next_paths.sort();
+    next_paths.dedup();
+    next_paths.truncate(MAX_TRACKED_DIRTY_PATHS);
+    if next_paths == pre.watched_paths {
+        return Some((pre.stamp, next_paths));
+    }
+    let all_covered = pre.stamp.walked_all
+        || next_paths
+            .iter()
+            .all(|path| pre.watched_paths.contains(path));
+    if !all_covered {
+        remember_dirty_path_hints(&layout.worktree_root, next_paths);
+        return None;
+    }
+    let final_stamp = compute_repo_stamp(layout, &next_paths);
+    if invalidation_generation(layout) != pre.invalidation_gen
+        || compute_repo_stamp(layout, &pre.watched_paths) != pre.stamp
+    {
+        return None;
+    }
+    remember_dirty_path_hints(&layout.worktree_root, next_paths.clone());
+    Some((final_stamp, next_paths))
 }
 
 // ---------------------------------------------------------------------------
@@ -577,16 +764,9 @@ pub(crate) fn invalidation_generation(layout: &RepoLayout) -> u64 {
     wt.max(common)
 }
 
-/// Invalidates cached git polling state for `path`'s worktree (and, when `include_common_dir` is
-/// true, sibling worktrees sharing the same repository refs).
-pub(crate) fn invalidate_git_caches_for_path(path: &str, include_common_dir: bool) {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    let Some(layout) = resolve_repo_layout(Path::new(trimmed)) else {
-        return;
-    };
+/// Invalidates cached git polling state for an already-resolved repository layout (safe to call
+/// even after a worktree move or removal deletes the original directory).
+pub(crate) fn invalidate_git_caches_for_layout(layout: &RepoLayout, include_common_dir: bool) {
     let gen = next_invalidation_gen();
     if let Ok(mut state) = invalidation_state().lock() {
         if state.worktree_gens.len() > MAX_INVALIDATION_ENTRIES {
@@ -605,6 +785,19 @@ pub(crate) fn invalidate_git_caches_for_path(path: &str, include_common_dir: boo
     if let Ok(mut facts) = worktree_facts().lock() {
         facts.remove(&layout.worktree_root);
     }
+}
+
+/// Invalidates cached git polling state for `path`'s worktree (and, when `include_common_dir` is
+/// true, sibling worktrees sharing the same repository refs).
+pub(crate) fn invalidate_git_caches_for_path(path: &str, include_common_dir: bool) {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Some(layout) = resolve_repo_layout(Path::new(trimmed)) else {
+        return;
+    };
+    invalidate_git_caches_for_layout(&layout, include_common_dir);
 }
 
 /// Records that an agent turn just finished in `path`, immediately invalidating cached git state
@@ -672,24 +865,54 @@ fn worktree_facts() -> &'static Mutex<HashMap<PathBuf, WorktreeTrackedFact>> {
     CACHE.get_or_init(Default::default)
 }
 
+fn dirty_path_hints() -> &'static Mutex<HashMap<PathBuf, Vec<String>>> {
+    static HINTS: OnceLock<Mutex<HashMap<PathBuf, Vec<String>>>> = OnceLock::new();
+    HINTS.get_or_init(Default::default)
+}
+
+/// Remembers observed dirty relative paths for `worktree_root` so future pre-read stamps monitor
+/// already-dirty files at any directory depth even on large repositories.
+pub(crate) fn remember_dirty_path_hints(worktree_root: &Path, mut paths: Vec<String>) {
+    paths.sort();
+    paths.dedup();
+    paths.truncate(MAX_TRACKED_DIRTY_PATHS);
+    let Ok(mut hints) = dirty_path_hints().lock() else {
+        return;
+    };
+    if paths.is_empty() {
+        hints.remove(worktree_root);
+        return;
+    }
+    if hints.len() >= MAX_FACT_CACHE_ENTRIES && !hints.contains_key(worktree_root) {
+        hints.clear();
+    }
+    hints.insert(worktree_root.to_path_buf(), paths);
+}
+
 /// Records the latest observed tracked-clean / `diff --numstat HEAD` / dirty-paths facts for a
 /// canonical worktree so `project_git_state` and `session_git_status` can reuse them without
-/// spawning duplicate `git diff` subprocesses. Recomputes the stamp with the normalized
-/// `dirty_paths` so subsequent readers using `compute_current_repo_stamp` match identically.
+/// spawning duplicate `git diff` subprocesses. Only publishes a reusable fact when the pre/post
+/// stamp check proves nothing changed during the read AND the stamp covered the entire worktree
+/// (`walked_all && paths_complete`).
 pub(crate) fn record_worktree_tracked_fact(
     layout: &RepoLayout,
-    invalidation_gen: u64,
+    pre: &PreReadStamp,
     head_oid: Option<String>,
     tracked_clean: bool,
+    paths_complete: bool,
     head_diff_numstat: Option<(i64, i64, i64)>,
-    mut dirty_paths: Vec<String>,
-) -> RepoStamp {
-    dirty_paths.sort();
-    dirty_paths.dedup();
-    dirty_paths.truncate(MAX_TRACKED_DIRTY_PATHS);
-    let stamp = compute_repo_stamp(layout, &dirty_paths);
+    dirty_paths: Vec<String>,
+) {
+    let Some((validated_stamp, validated_paths)) =
+        validate_post_read_stamp(layout, pre, Some(dirty_paths))
+    else {
+        return;
+    };
+    if !validated_stamp.walked_all || !paths_complete {
+        return;
+    }
     let Ok(mut cache) = worktree_facts().lock() else {
-        return stamp;
+        return;
     };
     if cache.len() >= MAX_FACT_CACHE_ENTRIES && !cache.contains_key(&layout.worktree_root) {
         let cutoff = Duration::from_secs(10 * 60);
@@ -701,21 +924,21 @@ pub(crate) fn record_worktree_tracked_fact(
     cache.insert(
         layout.worktree_root.clone(),
         WorktreeTrackedFact {
-            stamp: stamp.full,
-            invalidation_gen,
+            stamp: validated_stamp.full,
+            walked_all: true,
+            paths_complete: true,
+            invalidation_gen: pre.invalidation_gen,
             head_oid,
             tracked_clean,
             head_diff_numstat,
-            dirty_paths,
+            dirty_paths: validated_paths,
             observed_at: Instant::now(),
         },
     );
-    stamp
 }
 
-/// Looks up a previously recorded tracked fact for `layout`, verifying `invalidation_gen`,
-/// freshness (`max_age`), and that the repo stamp computed with the fact's own watched dirty
-/// paths still matches.
+/// Looks up a previously recorded tracked fact for `layout`, verifying complete worktree coverage,
+/// `invalidation_gen`, freshness (`max_age`), and that the current complete worktree stamp matches.
 pub(crate) fn lookup_worktree_tracked_fact(
     layout: &RepoLayout,
     invalidation_gen: u64,
@@ -726,24 +949,24 @@ pub(crate) fn lookup_worktree_tracked_fact(
         .ok()?
         .get(&layout.worktree_root)?
         .clone();
-    if fact.invalidation_gen != invalidation_gen || fact.observed_at.elapsed() >= max_age {
+    if !fact.walked_all
+        || !fact.paths_complete
+        || fact.invalidation_gen != invalidation_gen
+        || fact.observed_at.elapsed() >= max_age
+    {
         return None;
     }
     let current = compute_repo_stamp(layout, &fact.dirty_paths);
-    (current.full == fact.stamp).then_some(fact)
+    (current.walked_all && current.full == fact.stamp).then_some(fact)
 }
 
 /// Returns previously observed dirty relative paths for `worktree_root` so stamp checks watch
 /// already-modified files at any directory depth.
 pub(crate) fn known_dirty_paths(worktree_root: &Path) -> Vec<String> {
-    worktree_facts()
+    dirty_path_hints()
         .lock()
         .ok()
-        .and_then(|cache| {
-            cache
-                .get(worktree_root)
-                .map(|fact| fact.dirty_paths.clone())
-        })
+        .and_then(|hints| hints.get(worktree_root).cloned())
         .unwrap_or_default()
 }
 
@@ -753,8 +976,12 @@ pub(crate) fn known_dirty_paths(worktree_root: &Path) -> Vec<String> {
 
 type CommitPairKey = (PathBuf, String, String);
 
-fn merge_base_cache() -> &'static Mutex<HashMap<CommitPairKey, Option<String>>> {
-    static CACHE: OnceLock<Mutex<HashMap<CommitPairKey, Option<String>>>> = OnceLock::new();
+fn is_shallow_repo(common_dir: &Path) -> bool {
+    common_dir.join("shallow").exists()
+}
+
+fn merge_base_cache() -> &'static Mutex<HashMap<CommitPairKey, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<CommitPairKey, String>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
@@ -762,7 +989,10 @@ pub(crate) fn cached_merge_base(
     common_dir: &Path,
     default_oid: &str,
     head_oid: &str,
-) -> Option<Option<String>> {
+) -> Option<String> {
+    if is_shallow_repo(common_dir) {
+        return None;
+    }
     let key = (
         common_dir.to_path_buf(),
         default_oid.to_string(),
@@ -775,8 +1005,11 @@ pub(crate) fn remember_merge_base(
     common_dir: &Path,
     default_oid: &str,
     head_oid: &str,
-    merge_base: Option<String>,
+    merge_base: String,
 ) {
+    if is_shallow_repo(common_dir) || merge_base.is_empty() {
+        return;
+    }
     let Ok(mut cache) = merge_base_cache().lock() else {
         return;
     };

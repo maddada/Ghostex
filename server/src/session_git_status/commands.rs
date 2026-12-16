@@ -602,20 +602,58 @@ pub(crate) fn probe_git_folder_fast(cwd: &str) -> Option<SessionGitProbe> {
     probe_one_git_folder(cwd)
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
+fn normalize_dirty_paths_for_worktree(
+    worktree_root: &std::path::Path,
+    canonical_cwd: &std::path::Path,
+    paths: Vec<String>,
+) -> Vec<String> {
+    if canonical_cwd == worktree_root {
+        return paths;
+    }
+    let Ok(rel_prefix) = canonical_cwd.strip_prefix(worktree_root) else {
+        return Vec::new();
+    };
+    paths
+        .into_iter()
+        .filter_map(|raw| {
+            // With `diff.relative=true`, Git outputs paths relative to `cwd`; with it off, paths
+            // are already relative to `worktree_root`.
+            if canonical_cwd.join(&raw).symlink_metadata().is_ok() {
+                Some(rel_prefix.join(&raw).to_string_lossy().into_owned())
+            } else if worktree_root.join(&raw).symlink_metadata().is_ok() {
+                Some(raw)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn probe_one_git_folder(cwd: &str) -> Option<SessionGitProbe> {
-    let layout = git_stamp::resolve_repo_layout(std::path::Path::new(cwd))?;
-    let canonical_key = layout.worktree_root.to_string_lossy().into_owned();
+    let layout = match git_stamp::probe_repo_layout(std::path::Path::new(cwd)) {
+        git_stamp::RepoLayoutProbe::Found(layout) => layout,
+        git_stamp::RepoLayoutProbe::NotARepo => return None,
+        git_stamp::RepoLayoutProbe::Unsupported => {
+            return probe_git_status_with(&|args| run_git_probe_command(cwd, args));
+        }
+    };
+    let canonical_cwd_buf = git_stamp::canonical_path_buf(std::path::Path::new(cwd));
+    let canonical_cwd = canonical_cwd_buf.to_string_lossy().into_owned();
+    let is_worktree_root = canonical_cwd_buf == layout.worktree_root;
     let invalidation_gen = git_stamp::invalidation_generation(&layout);
 
     let run_probe = |layout: &git_stamp::RepoLayout,
-                     canonical_key: &str,
-                     invalidation_gen: u64|
+                     probe_cwd: &str,
+                     invalidation_gen: u64,
+                     is_worktree_root: bool|
      -> Option<FastGitProbeOutcome> {
-        let owned_cwd = canonical_key.to_string();
+        let owned_cwd = probe_cwd.to_string();
         probe_git_status_fast_with(
             layout,
             invalidation_gen,
             Duration::from_secs(60),
+            is_worktree_root,
             &move |args: &[&str]| run_git_probe_command(&owned_cwd, args),
         )
     };
@@ -627,7 +665,7 @@ fn probe_one_git_folder(cwd: &str) -> Option<SessionGitProbe> {
         static CACHE: OnceLock<ChangeGatedCache<(u64, SessionGitProbe)>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| ChangeGatedCache::named("sessionGitStatus"));
         let ticket = match cache.lookup(
-            &canonical_key,
+            &canonical_cwd,
             &layout.worktree_root,
             GitFolders::WithSharedRefs,
         ) {
@@ -635,9 +673,9 @@ fn probe_one_git_folder(cwd: &str) -> Option<SessionGitProbe> {
                 return Some(answer)
             }
             Lookup::Kept(_) => {
-                cache.invalidate_prefix(&canonical_key);
+                cache.invalidate_prefix(&canonical_cwd);
                 match cache.lookup(
-                    &canonical_key,
+                    &canonical_cwd,
                     &layout.worktree_root,
                     GitFolders::WithSharedRefs,
                 ) {
@@ -647,13 +685,15 @@ fn probe_one_git_folder(cwd: &str) -> Option<SessionGitProbe> {
             }
             Lookup::Read(ticket) => ticket,
         };
-        let outcome = run_probe(&layout, &canonical_key, invalidation_gen)?;
+        let outcome = run_probe(&layout, &canonical_cwd, invalidation_gen, is_worktree_root)?;
         if let Some(ticket) = ticket {
-            cache.remember(
-                &canonical_key,
-                ticket,
-                (invalidation_gen, outcome.probe.clone()),
-            );
+            if git_stamp::invalidation_generation(&layout) == invalidation_gen {
+                cache.remember(
+                    &canonical_cwd,
+                    ticket,
+                    (invalidation_gen, outcome.probe.clone()),
+                );
+            }
         }
         Some(outcome.probe)
     }
@@ -679,7 +719,7 @@ fn probe_one_git_folder(cwd: &str) -> Option<SessionGitProbe> {
         let previous = cache
             .lock()
             .ok()
-            .and_then(|map| map.get(&layout.worktree_root).cloned());
+            .and_then(|map| map.get(&canonical_cwd_buf).cloned());
 
         let mut stamp_matched = false;
         if let Some(entry) = &previous {
@@ -706,33 +746,52 @@ fn probe_one_git_folder(cwd: &str) -> Option<SessionGitProbe> {
             }
         }
 
-        let outcome = run_probe(&layout, &canonical_key, invalidation_gen)?;
-        let post_stamp = git_stamp::compute_repo_stamp(&layout, &outcome.dirty_paths);
-        let unchanged_streak = match &previous {
-            Some(prev) if stamp_matched && prev.probe == outcome.probe => {
-                prev.unchanged_streak.saturating_add(1)
-            }
-            _ => 0,
-        };
-        if let Ok(mut map) = cache.lock() {
-            if map.len() >= MAX_ENTRIES && !map.contains_key(&layout.worktree_root) {
-                map.retain(|_, entry| entry.probed_at.elapsed() < UNUSED_EVICT);
-                if map.len() >= MAX_ENTRIES {
-                    map.clear();
+        let mut pre_watched = git_stamp::known_dirty_paths(&layout.worktree_root);
+        if let Some(prev) = &previous {
+            pre_watched.extend(prev.dirty_paths.iter().cloned());
+        }
+        let pre = git_stamp::capture_pre_read_stamp_with_paths(&layout, pre_watched);
+
+        let outcome = run_probe(
+            &layout,
+            &canonical_cwd,
+            pre.invalidation_gen,
+            is_worktree_root,
+        )?;
+        let observed_paths = normalize_dirty_paths_for_worktree(
+            &layout.worktree_root,
+            &canonical_cwd_buf,
+            outcome.dirty_paths,
+        );
+        if let Some((validated_stamp, validated_paths)) =
+            git_stamp::validate_post_read_stamp(&layout, &pre, Some(observed_paths))
+        {
+            let unchanged_streak = match &previous {
+                Some(prev) if stamp_matched && prev.probe == outcome.probe => {
+                    prev.unchanged_streak.saturating_add(1)
                 }
+                _ => 0,
+            };
+            if let Ok(mut map) = cache.lock() {
+                if map.len() >= MAX_ENTRIES && !map.contains_key(&canonical_cwd_buf) {
+                    map.retain(|_, entry| entry.probed_at.elapsed() < UNUSED_EVICT);
+                    if map.len() >= MAX_ENTRIES {
+                        map.clear();
+                    }
+                }
+                map.insert(
+                    canonical_cwd_buf,
+                    LinuxCachedProbe {
+                        stamp: validated_stamp.full,
+                        walked_all: validated_stamp.walked_all,
+                        invalidation_gen: pre.invalidation_gen,
+                        dirty_paths: validated_paths,
+                        probe: outcome.probe.clone(),
+                        probed_at: Instant::now(),
+                        unchanged_streak,
+                    },
+                );
             }
-            map.insert(
-                layout.worktree_root,
-                LinuxCachedProbe {
-                    stamp: post_stamp.full,
-                    walked_all: post_stamp.walked_all,
-                    invalidation_gen,
-                    dirty_paths: outcome.dirty_paths,
-                    probe: outcome.probe.clone(),
-                    probed_at: Instant::now(),
-                    unchanged_streak,
-                },
-            );
         }
         Some(outcome.probe)
     }

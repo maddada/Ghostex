@@ -16,25 +16,8 @@ pub(crate) async fn run_git_action(
 ) -> Result<Value, TypedOperationError> {
     let action = normalize_git_action(params.get("action"))?;
     match action.as_str() {
-        "changesDiff" => {
-            // Opening/refreshing the Changes view resets polling backoff so sidebar stats stay in
-            // sync with what the user is actively inspecting.
-            let cwd = context.cwd.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                crate::session_git_status::invalidate_git_caches_for_path(&cwd, false);
-            })
-            .await;
-            return super::git_changes::changes_diff(params, context).await;
-        }
-        "changesRevert" => {
-            let result = super::git_changes::changes_revert(params, context).await;
-            let cwd = context.cwd.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                crate::session_git_status::invalidate_git_caches_for_path(&cwd, false);
-            })
-            .await;
-            return result;
-        }
+        "changesDiff" => return super::git_changes::changes_diff(params, context).await,
+        "changesRevert" => return super::git_changes::changes_revert(params, context).await,
         "changesRefs" => return super::git_changes::changes_refs(params, context).await,
         "repoStates" => {
             let cwd = context.cwd.clone();

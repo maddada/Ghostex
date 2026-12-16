@@ -842,6 +842,7 @@ pub(crate) fn run_session_git_status_refresh_once(
         Ok(Some((active_session_cwds, targets, working_cwds)))
     })?
     else {
+        session_git_status::set_working_worktrees(HashSet::new());
         return Ok(());
     };
 
