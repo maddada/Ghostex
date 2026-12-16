@@ -30,7 +30,7 @@ USAGE
   ghostex agents role set "<line>" [--session <ref>] [--json]
   ghostex agents role show [--session <ref>] [--json]
   ghostex agents role clear [--session <ref>] [--json]
-  ghostex agents link | unlink | links  Only when the user asks for sessions to report to you:
+  ghostex agents link | unlink | links  Only when the user says "use ghostex leads command":
                                        ghostex agents link --help
 
 QUICK START

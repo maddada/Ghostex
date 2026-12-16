@@ -1468,4 +1468,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0104_project_extra_folders",
         sql: include_str!("migrations/0104_project_extra_folders.sql"),
     },
+    Migration {
+        id: "0105_lead_links_report_marker",
+        sql: include_str!("migrations/0105_lead_links_report_marker.sql"),
+    },
 ];

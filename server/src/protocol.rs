@@ -1155,6 +1155,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/fireAutomationEvent" => full_local(path),
         // `ghostex clear-command` (server/session_clear_http.rs): this computer only.
         "/api/clearSessionConversation" => full_local(path),
+        // `ghostex compact-command`, the same route (server/session_clear_http.rs).
+        "/api/compactSessionConversation" => full_local(path),
         // The user's numbered messages, read by the `ghostex message` an agent runs on this
         // computer (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => full_local(path),

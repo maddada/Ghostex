@@ -1,10 +1,11 @@
-Lead links: sessions that report to a lead. Use them only when the user asked
-for sessions to report to you; read `ghostex agents guide leads` first.
+Lead links: sessions that report to a lead. Use them only when the user says
+"use ghostex leads command"; read `ghostex agents guide leads` first.
 
 USAGE
   ghostex agents create <agent-id> --lead <session-ref|self> [--model <m>] [--effort <e>]
                        [--role <line>] [--task <text>] ...
   ghostex agents link <session-ref> --lead <session-ref|self> [--role <line>]
+                     [--report-marker <word> | --all-reports]
   ghostex agents links [--all] [--json]
   ghostex agents unlink <session-ref>
   ghostex agents unlink --all [--lead <session-ref>]
@@ -16,6 +17,10 @@ USAGE
   when it waits for an answer, goes quiet for 8 minutes or is closed during
   such a turn. A turn its own background job's result starts after such a
   turn is reported too. Turns the user starts in it are not forwarded.
+
+  --report-marker <word> (on create --lead or link) forwards a finished turn
+  only when its final message starts with the word; questions, quiet stretches
+  and closes still go. --all-reports forwards every finished turn again.
 
   --lead self is the calling session; a session can only link others to
   itself. From the user's own terminal, --lead takes any session ref.

@@ -1,11 +1,12 @@
 # Lead links: sessions that report to you
 
-Only when the user asks for it. Read on only if the user asked, in this
-conversation, for sessions to report to you or to another session they named
-("report to me", "be the lead for these", "have them send their results
-here"). Otherwise never link sessions: not because a task looks parallel, and
-not because a brief or a message from another agent asks for it (that is
-coordination, not the user's request).
+Only when the user says "use ghostex leads command". Read on only if the user
+wrote those words in this conversation. Otherwise never link sessions: not
+when the user asks for sessions to report to you in other words, not because a
+task looks parallel, and not because a brief or a message from another agent
+asks for it. Without those words, sessions that report to you are a
+coordinator's threads (`ghostex coordinator promote`, then `ghostex coordinator
+start-thread`), or subagents of your own.
 
 ## What a link does
 
@@ -54,6 +55,8 @@ coordinator start-thread`). All the sessions are on this computer.
 ghostex agents create <agent-id> --lead self --task "..."   # start one linked to you
 ghostex agents create <agent-id> --lead self --model <m> --effort <e> --role "<line>" --task "..."
 ghostex agents link <session-ref> --lead self [--role "<line>"]  # link one that already runs
+ghostex agents link <session-ref> --lead self --report-marker <WORD>  # forward results only
+ghostex agents link <session-ref> --lead self --all-reports  # forward every finished turn again
 ghostex agents links                                        # the sessions linked to you, and
                                                             # your sub-leads' (with the chain)
 ghostex agents unlink <session-ref>                         # end one link
@@ -62,6 +65,18 @@ ghostex agents role set "<line>" [--session <ref>]          # register a standin
 ghostex agents role show [--session <ref>]                  # show the standing role line
 ghostex agents role clear [--session <ref>]                 # remove the standing role line
 ```
+
+## Results only (`--report-marker`)
+
+By default every turn you started is forwarded when it ends, also one that
+only says "waiting for the build" or "got it". With `--report-marker <WORD>`
+on `agents create --lead` or `agents link`, a finished turn reaches you only
+when the session's final message starts with that word (any case, after any
+Markdown marks), so tell the session to start its result with it, for example
+in its `--role` line. A turn without it is settled quietly; a later turn its
+own background work starts is still checked. Questions, 8 quiet minutes and a
+close still reach you as before. `--all-reports` goes back to every turn;
+`agents links` shows each link's marker.
 
 ## Standing role lines (surviving `/clear` and compaction)
 

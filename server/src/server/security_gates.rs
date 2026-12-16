@@ -200,6 +200,8 @@ const SESSION_INPUT_ROUTES: &[&str] = &[
     "/api/switchEligibleSessionsToAcp",
     // `ghostex clear-command` types the agent's own clear command (session_clear_http.rs).
     "/api/clearSessionConversation",
+    // `ghostex compact-command`, the same route with the agent's own `/compact`.
+    "/api/compactSessionConversation",
     // Standing role line injects context on SessionStart or after compaction (agents/standing_role.rs).
     "/api/sessionStandingRole",
     // Settings > Coordinators' Tell it to re-read queues a message to a coordinator (coordinators/settings.rs).
@@ -715,6 +717,7 @@ fn relayed_card_refusal(
         | "/api/sendSessionEnter"
         | "/api/sendSessionMessage"
         | "/api/clearSessionConversation"
+        | "/api/compactSessionConversation"
         | "/api/switchSessionAcpToCli"
         | "/api/switchSessionCliToAcp" => {
             let typed = params

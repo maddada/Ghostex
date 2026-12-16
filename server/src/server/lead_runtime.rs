@@ -22,7 +22,7 @@ use crate::agents::lead_links::{
     earlier_lead_turn_replies, lead_message_after_report, lead_turn, lead_turn_continued,
     list_lead_links, mark_lead_continuation, mark_lead_message_owed, read_lead_link,
     remove_lead_link, set_link_observed_working, settle_finished, settle_quiet, settle_waiting,
-    LeadLink, TurnRow, LEAD_TURN_SLACK_MS,
+    starts_with_marker, LeadLink, TurnRow, LEAD_TURN_SLACK_MS,
 };
 use crate::coordinators::{
     agent_message, classify_thread_session, report_body, SessionKey, ThreadProgress, ThreadReport,
@@ -640,6 +640,19 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             }
             _ => None,
         };
+        // A link with a report marker forwards only a finished turn whose final message starts
+        // with it; any other settles here as if reported, waking nobody (CDXC:LeadLinks
+        // 2026-12-16 in agents/lead_links/mod.rs). Questions, quiet stretches and closes still go.
+        if let (Some(LeadReport::Finished { message, reply_at }), Some(marker)) =
+            (&report, link.report_marker.as_deref())
+        {
+            if !starts_with_marker(message, marker) {
+                let _ = settle_finished(&db, &key, Some(*reply_at));
+                memory.idle_since.remove(&key);
+                memory.finished_replies.remove(&key);
+                continue;
+            }
+        }
         if let Some(report) = report.filter(|_| lead_open) {
             let sender = sender_of(
                 state,
