@@ -57,9 +57,6 @@ pub(in crate::app::native_chat) struct SelectionBarState {
     /// (`real_selection_in`).
     message_press: Option<(std::sync::Arc<Value>, Point<Pixels>)>,
     message_release: Option<(std::sync::Arc<Value>, Point<Pixels>)>,
-    /// The message the selection the last release left was made in, with that selection trimmed:
-    /// the right-click menu and Cmd+C read it while the same selection is still there.
-    scope: Option<(String, std::sync::Arc<Value>)>,
     /// The selected words, trimmed, when the press and release that made them were both in the same
     /// prompt of the user's own: only those offer Save as Boost (CDXC:Boosts 2026-12-03 in the
     /// core's `transcript_menu.rs`).
@@ -181,18 +178,8 @@ impl NativeChatView {
         }
         let selected = gpui_component::TextSelection::selected_text(window, cx);
         let selection = selected.trim().to_owned();
+        let scope = self.selection_scope();
         let bar = &mut self.selection_bar;
-        // The message the press and release that made it were both in, when they were.
-        let scope = match (&bar.message_press, &bar.message_release) {
-            (Some((pressed, press_at)), Some((released, release_at)))
-                if pressed["id"] == released["id"]
-                    && Some(*press_at) == bar.press_at
-                    && Some(*release_at) == bar.release_at =>
-            {
-                Some(released.clone())
-            }
-            _ => None,
-        };
         // What the bar's rows put in the chat box or copy (Reply, Add to Chat, Copy, Save as Boost)
         // is the real text behind a masked selection, mapped inside that one message
         // (Broadcast mode masks only what is drawn); a selection it cannot map stays as drawn.
@@ -201,10 +188,6 @@ impl NativeChatView {
             None => selected.to_string(),
         };
         let real_selection = real_of(&selection);
-        bar.scope = scope
-            .clone()
-            .filter(|_| !selection.is_empty())
-            .map(|scope| (selection.clone(), scope));
         let in_prompt = match (&bar.prompt_press, &bar.prompt_release) {
             (Some((pressed, press_at)), Some((released, release_at))) => {
                 pressed == released
@@ -271,9 +254,8 @@ impl NativeChatView {
         self.selection_bar.own_prompt_selection.as_deref() != Some(selection)
     }
 
-    /// The selection now in the window, trimmed, with the real text behind it when the last
-    /// release left it inside one message (`scope`) and it is still that selection; as drawn
-    /// otherwise.
+    /// The selection now in the window, trimmed, with the real text behind it when the last press
+    /// and release were inside one message and it maps there exactly; as drawn otherwise.
     pub(super) fn transcript_selection(
         &self,
         window: &mut Window,
@@ -282,13 +264,27 @@ impl NativeChatView {
         let selection = gpui_component::TextSelection::selected_text(window, cx)
             .trim()
             .to_owned();
-        let real = match &self.selection_bar.scope {
-            Some((shown, scope)) if *shown == selection => {
-                crate::app::screenshot_mode::real_selection_in(scope, &selection)
-            }
-            _ => selection.clone(),
+        let real = match self.selection_scope() {
+            Some(scope) => crate::app::screenshot_mode::real_selection_in(&scope, &selection),
+            None => selection.clone(),
         };
         (selection, real)
+    }
+
+    /// The message the last left press and release were both in, when they were: the selection
+    /// they made is mapped inside it alone (the main transcript and the subagent viewer).
+    fn selection_scope(&self) -> Option<std::sync::Arc<Value>> {
+        let bar = &self.selection_bar;
+        match (&bar.message_press, &bar.message_release) {
+            (Some((pressed, press_at)), Some((released, release_at)))
+                if pressed["id"] == released["id"]
+                    && Some(*press_at) == bar.press_at
+                    && Some(*release_at) == bar.release_at =>
+            {
+                Some(released.clone())
+            }
+            _ => None,
+        }
     }
 
     /// Cmd+C and Edit → Copy on a transcript selection while Broadcast mode masks it: the real text

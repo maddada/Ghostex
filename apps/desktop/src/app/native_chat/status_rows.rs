@@ -157,18 +157,28 @@ impl NativeChatView {
         if suppressed["expandable"] != true {
             return rows.into_any_element();
         }
-        self.expandable_status(id, &subject, rows, text(suppressed, "text"), p, cx)
+        self.expandable_status(
+            id,
+            &subject,
+            rows,
+            text(suppressed, "text"),
+            suppressed["realText"].as_str(),
+            p,
+            cx,
+        )
     }
 
     /// A slash command's output with more than one line (gx-chat-core `command_output_note`): the
     /// note shows the first line and a click opens the whole output under it, in the box a
     /// collapsed harness turn opens onto.
+    #[allow(clippy::too_many_arguments)]
     fn expandable_status(
         &self,
         id: &str,
         subject: &str,
         rows: gpui::Div,
         body: String,
+        real_body: Option<&str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -236,9 +246,10 @@ impl NativeChatView {
                             .border_1()
                             .border_color(p.border)
                             .bg(p.input)
-                            .child(self.markdown(
+                            .child(self.markdown_real(
                                 format!("suppressed-body:{id}"),
                                 fenced_verbatim_block(&body),
+                                real_body.map(fenced_verbatim_block).as_deref(),
                                 &Value::Null,
                                 p,
                                 cx,
@@ -525,13 +536,19 @@ impl NativeChatView {
                                 .border_1()
                                 .border_color(p.border)
                                 .bg(p.input)
-                                .child(self.markdown(
-                                    format!("suppressed-body:{id}"),
-                                    fenced_verbatim_block(&body),
-                                    &Value::Null,
-                                    p,
-                                    cx,
-                                )),
+                                .child(
+                                    self.markdown_real(
+                                        format!("suppressed-body:{id}"),
+                                        fenced_verbatim_block(&body),
+                                        suppressed["realText"]
+                                            .as_str()
+                                            .map(fenced_verbatim_block)
+                                            .as_deref(),
+                                        &Value::Null,
+                                        p,
+                                        cx,
+                                    ),
+                                ),
                         ),
                     ),
                 )

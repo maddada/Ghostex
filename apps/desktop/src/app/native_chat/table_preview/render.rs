@@ -33,6 +33,9 @@ impl Render for TablePreviewWindow {
         }
         let link_chat = self.chat.downgrade();
         let close_chat = self.chat.downgrade();
+        // A selection in the table Broadcast mode masks copies its real text, mapped inside the
+        // table's own source (Cmd+C reaches this window, not the chat's).
+        let scope = json!({"source": source, "realSource": real});
         let [header, table] = table_preview_content(
             source,
             real,
@@ -52,6 +55,11 @@ impl Render for TablePreviewWindow {
         );
         div()
             .track_focus(&self.focus)
+            .capture_action(move |_: &gpui_component::input::Copy, window, cx| {
+                if crate::app::screenshot_mode::copy_real_selection_in(&scope, window, cx) {
+                    cx.stop_propagation();
+                }
+            })
             .size_full()
             .flex()
             .flex_col()

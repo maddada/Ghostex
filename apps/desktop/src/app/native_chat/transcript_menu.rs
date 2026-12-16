@@ -147,15 +147,12 @@ impl NativeChatView {
             return;
         }
         let at = event.position;
-        let selection = gpui_component::TextSelection::selected_text(window, cx)
-            .trim()
-            .to_owned();
+        // The real text behind it, mapped inside the one message the selection was made in (not
+        // the one right-clicked); as drawn when it does not map exactly.
+        let (selection, real) = self.transcript_selection(window, cx);
         let mut menu = if selection.is_empty() || !self.in_main_transcript(at) {
             Vec::new()
         } else {
-            // The real text behind it, mapped inside this message (Broadcast mode masks only what
-            // is drawn).
-            let real = crate::app::screenshot_mode::real_selection_in(message, &selection);
             self.transcript_menu_rows(None, &selection, &real)
         };
         // The Reply popover opens where the menu did (reply_popover.rs).

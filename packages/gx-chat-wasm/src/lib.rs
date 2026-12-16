@@ -373,9 +373,10 @@ pub unsafe extern "C" fn gx_set_known_values(
     finish(screen_mask::known(arguments))
 }
 
-/// The real text behind a selection the phone made in one masked chat field, for Copy, Reply and
-/// Add to chat (`screen_mask::real`): `{"shown", "real", "selected"}` in, `{"ok": {"text",
-/// "mapped"}}` out.
+/// The real text behind a selection the phone made in one message or card, for Copy, Reply and
+/// Add to chat (`screen_mask::real`): `{"scope", "selected"}` (or one field's `{"shown", "real",
+/// "selected"}`) in, `{"ok": {"text", "mapped"}}` out; the selection as drawn unless it maps
+/// exactly.
 ///
 /// # Safety
 /// The arguments range must come from [`gx_alloc`].

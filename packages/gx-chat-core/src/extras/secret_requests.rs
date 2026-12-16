@@ -155,12 +155,9 @@ pub fn project(state: &ChatState) -> Value {
                 "id": id,
                 "title": "Secret requested",
                 "label": text(row, "label"),
-                // The agent's own words, masked like the chat while Broadcast mode is on.
-                "reason": if state.core.screenshot_mode {
-                    crate::screen_mask::mask_text(text(row, "reason")).into_owned()
-                } else {
-                    text(row, "reason").to_string()
-                },
+                // The agent's own words; Broadcast mode masks them with the rest of the document
+                // (`transcript::screen_mask::mask_document`), keeping `realReason` beside them.
+                "reason": text(row, "reason"),
                 "placeholder": placeholder,
                 "status": status,
                 "open": open,

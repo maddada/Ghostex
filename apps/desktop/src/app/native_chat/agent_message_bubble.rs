@@ -53,6 +53,7 @@ impl NativeChatView {
         key: &str,
         card: &Value,
         body: String,
+        real_body: Option<&str>,
         references: &Value,
         sent: bool,
         p: &ChatAppearance,
@@ -70,9 +71,16 @@ impl NativeChatView {
         look.prose = p.strengthened(p.primary);
         look.code_text = p.primary;
         let words = if long && !expanded {
-            self.markdown(format!("{key}:preview"), preview, &Value::Null, &look, cx)
+            self.markdown_real(
+                format!("{key}:preview"),
+                preview,
+                card["realPreview"].as_str(),
+                &Value::Null,
+                &look,
+                cx,
+            )
         } else {
-            self.markdown(key.to_string(), body, references, &look, cx)
+            self.markdown_real(key.to_string(), body, real_body, references, &look, cx)
         };
         let more = long.then(|| {
             let toggle_key = key.to_string();

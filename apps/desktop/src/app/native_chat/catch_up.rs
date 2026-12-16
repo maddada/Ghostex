@@ -228,9 +228,10 @@ impl NativeChatView {
                     .min_w_0()
                     .max_h(px(window.viewport_size().height.as_f32() * 0.55))
                     .overflow_y_scroll()
-                    .child(self.markdown(
+                    .child(self.markdown_real(
                         "catch-up-summary".to_string(),
                         text(catch_up, "markdown"),
+                        catch_up["realMarkdown"].as_str(),
                         &catch_up["references"],
                         p,
                         cx,

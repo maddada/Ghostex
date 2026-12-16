@@ -67,27 +67,122 @@ fn real_at(masks: &[Mask], at: usize) -> Option<usize> {
     usize::try_from(at as isize + shift).ok()
 }
 
-/// The real text behind `selected`, a run the reader selected in `shown` (one masked field), with
-/// `real` that field's real twin; `None` when it cannot be mapped exactly (then the selection is
-/// used as drawn) or holds no mask.
-pub fn real_selection(shown: &str, real: &str, selected: &str) -> Option<String> {
-    if selected.is_empty() || shown == real || !shown.contains(selected) {
-        return None;
+/// How a selection reads in one masked field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldSelection {
+    /// The field does not hold the selection as drawn.
+    Absent,
+    /// Every place the field holds it maps exactly to this real text (the selection itself when
+    /// it covers no mask).
+    Mapped(String),
+    /// The field holds it, but not every place maps exactly to the same real text.
+    Unsure,
+}
+
+/// How `selected`, a run the reader selected in `shown` (one masked field, `real` its real twin),
+/// reads in that field ([`FieldSelection`]).
+pub fn field_selection(shown: &str, real: &str, selected: &str) -> FieldSelection {
+    if selected.is_empty() || !shown.contains(selected) {
+        return FieldSelection::Absent;
     }
-    let masks = masks_of(shown, real)?;
+    if shown == real {
+        return FieldSelection::Mapped(selected.to_string());
+    }
+    let Some(masks) = masks_of(shown, real) else {
+        return FieldSelection::Unsure;
+    };
     let mut found: Option<&str> = None;
     let mut from = 0;
     while let Some(offset) = shown[from..].find(selected) {
         let start = from + offset;
         let end = start + selected.len();
-        let piece = real.get(real_at(&masks, start)?..real_at(&masks, end)?)?;
+        let Some(piece) = real_at(&masks, start)
+            .zip(real_at(&masks, end))
+            .and_then(|(start, end)| real.get(start..end))
+        else {
+            return FieldSelection::Unsure;
+        };
         if found.is_some_and(|earlier| earlier != piece) {
-            return None;
+            return FieldSelection::Unsure;
         }
         found = Some(piece);
         from = start + shown[start..].chars().next().map_or(1, char::len_utf8);
     }
-    found.filter(|piece| *piece != selected).map(str::to_string)
+    found.map_or(FieldSelection::Absent, |piece| {
+        FieldSelection::Mapped(piece.to_string())
+    })
+}
+
+/// The real text behind `selected` in one masked field: `None` unless it maps exactly and differs
+/// from what is drawn (then the selection is used as drawn).
+pub fn real_selection(shown: &str, real: &str, selected: &str) -> Option<String> {
+    match field_selection(shown, real, selected) {
+        FieldSelection::Mapped(piece) if piece != selected => Some(piece),
+        _ => None,
+    }
+}
+
+/// The real text behind `selected`, a selection made somewhere inside `scope` (one message or card
+/// of the chat document): every drawn string of `scope` that holds it is asked, a field with a
+/// real twin by position ([`field_selection`]) and a field without one as itself. `None` unless
+/// all of them agree on one real text that differs from the selection; a selection no single
+/// field holds (across fields or formatting) is used as drawn.
+///
+/// CDXC:ScreenshotMode 2026-12-18 WHY: the first scoped version asked only the fields with a twin,
+/// so `~` selected in a reply's plain text mapped through a masked home folder in the same
+/// message's thinking and copied `/home/…`. A field that draws the selection unmasked now votes
+/// for it as it is, and any disagreement or doubt copies what is on screen.
+pub fn real_selection_in_scope(scope: &serde_json::Value, selected: &str) -> Option<String> {
+    use crate::transcript::screen_mask::{is_kept_string_key, real_twin_key};
+    use serde_json::Value;
+    fn walk<'a>(value: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
+        match value {
+            Value::Object(entries) => {
+                for (key, entry) in entries {
+                    if is_kept_string_key(key) && !entry.is_object() {
+                        continue;
+                    }
+                    match (entry, entries.get(&real_twin_key(key))) {
+                        (Value::String(shown), Some(Value::String(real))) => {
+                            out.push((shown, real))
+                        }
+                        (Value::Array(shown), Some(Value::Array(real)))
+                            if shown.len() == real.len()
+                                && shown.iter().chain(real).all(Value::is_string) =>
+                        {
+                            out.extend(shown.iter().zip(real).filter_map(|(shown, real)| {
+                                Some((shown.as_str()?, real.as_str()?))
+                            }));
+                        }
+                        (Value::String(shown), _) => out.push((shown, shown)),
+                        _ => walk(entry, out),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            Value::String(text) => out.push((text, text)),
+            _ => {}
+        }
+    }
+    if selected.is_empty() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    walk(scope, &mut fields);
+    let mut found: Option<String> = None;
+    for (shown, real) in fields {
+        match field_selection(shown, real, selected) {
+            FieldSelection::Absent => {}
+            FieldSelection::Unsure => return None,
+            FieldSelection::Mapped(piece) => {
+                if found.as_ref().is_some_and(|earlier| *earlier != piece) {
+                    return None;
+                }
+                found = Some(piece);
+            }
+        }
+    }
+    found.filter(|piece| piece != selected)
 }
 
 /// The real text of bytes `range` of `shown` (one masked field, `real` its twin), when the

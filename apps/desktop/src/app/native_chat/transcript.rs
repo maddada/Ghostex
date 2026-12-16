@@ -597,15 +597,18 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    pub(crate) fn markdown(
+    /// A card's Markdown field (`rich_markdown_real`), with its real twin (`real<Field>`): Copy
+    /// buttons copy the real text while Broadcast mode is on.
+    pub(crate) fn markdown_real(
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
-        self.rich_markdown(id, content, references, p, cx)
+        self.rich_markdown_real(id, content, real, references, p, cx)
     }
 
     /// A message row; the agent's reply that just arrived fades in (reply_arrival.rs).

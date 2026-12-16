@@ -243,6 +243,7 @@ impl NativeChatView {
             column = column.child(div().mt(px(body_lead * s)).child(self.ask_markdown(
                 &format!("dock-ask:{key}"),
                 &detail,
+                row["realBody"].as_str(),
                 p.card_muted,
                 PROSE_SIZE,
                 PROSE_LINE_HEIGHT,
@@ -258,7 +259,13 @@ impl NativeChatView {
                     .w_full()
                     .min_w_0()
                     .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(self.status_details_box(&key, &details_body, p, cx)),
+                    .child(self.status_details_box(
+                        &key,
+                        &details_body,
+                        row["realDetailsBody"].as_str(),
+                        p,
+                        cx,
+                    )),
             );
             first_body = false;
         }

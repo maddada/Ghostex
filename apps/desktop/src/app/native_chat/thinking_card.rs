@@ -150,13 +150,17 @@ impl NativeChatView {
             let thought = self
                 .nested_scroll(
                     body_key,
-                    div().min_w_0().max_h(px(OPEN_CAP * s)).child(self.markdown(
-                        format!("thinking-card-body:{id}"),
-                        body,
-                        &message["markdownReferences"],
-                        &lane,
-                        cx,
-                    )),
+                    div()
+                        .min_w_0()
+                        .max_h(px(OPEN_CAP * s))
+                        .child(self.markdown_real(
+                            format!("thinking-card-body:{id}"),
+                            body,
+                            message["realText"].as_str(),
+                            &message["markdownReferences"],
+                            &lane,
+                            cx,
+                        )),
                 )
                 .into_any_element();
             let body = div()
@@ -339,16 +343,22 @@ impl NativeChatView {
                 .px(px(shape.padding_x * s))
                 .pt(px(10.0 * s))
                 .pb(px(11.0 * s))
-                .child(self.nested_scroll(
-                    body_key,
-                    div().min_w_0().max_h(px(OPEN_CAP * s)).child(self.markdown(
-                        format!("thinking-card-body:{id}"),
-                        body,
-                        &message["markdownReferences"],
-                        &lane,
-                        cx,
-                    )),
-                ));
+                .child(
+                    self.nested_scroll(
+                        body_key,
+                        div()
+                            .min_w_0()
+                            .max_h(px(OPEN_CAP * s))
+                            .child(self.markdown_real(
+                                format!("thinking-card-body:{id}"),
+                                body,
+                                message["realText"].as_str(),
+                                &message["markdownReferences"],
+                                &lane,
+                                cx,
+                            )),
+                    ),
+                );
             let tool_rows = if calls.is_some() {
                 self.boxed_card_tool_rows(message, p, cx)
             } else {

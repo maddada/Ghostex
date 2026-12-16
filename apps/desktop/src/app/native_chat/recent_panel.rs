@@ -511,6 +511,7 @@ impl NativeChatView {
             column = column.child(self.ask_markdown(
                 &format!("recent-answer:{key}"),
                 &detail,
+                row["realBody"].as_str(),
                 p.card_muted,
                 PROSE_SIZE,
                 PROSE_LINE_HEIGHT,
@@ -524,13 +525,20 @@ impl NativeChatView {
         }
         let details_body = text(row, "detailsBody");
         if !details_body.is_empty() {
-            column = column.child(self.status_details_fold(&key, &details_body, p, cx));
+            column = column.child(self.status_details_fold(
+                &key,
+                &details_body,
+                row["realDetailsBody"].as_str(),
+                p,
+                cx,
+            ));
         }
         let command = text(read_only, "command");
         if !command.is_empty() {
             column = column.child(self.ask_markdown(
                 &format!("recent-answer-command:{key}"),
                 &fenced(&command),
+                read_only["copyCommand"].as_str().map(fenced).as_deref(),
                 p.card_muted,
                 PROSE_SIZE,
                 PROSE_LINE_HEIGHT,

@@ -393,12 +393,17 @@ impl NativeChatView {
         // The sign-in page of a chat whose agent is signing in on this computer, and the box for
         // the code that page ends on (gx-chat-core questions/sign_in.rs).
         // Only a web page opens from here.
+        // Broadcast mode draws the link masked and opens and copies its real twin.
         let sign_in_link = text(notice, "signInLink");
+        let real_sign_in_link = crate::app::screenshot_mode::real_piece(
+            &sign_in_link,
+            notice["realSignInLink"].as_str(),
+        );
         if notice["signInAutoOpen"] == true {
-            self.open_sign_in_page_once(&sign_in_link, window, cx);
+            self.open_sign_in_page_once(&real_sign_in_link, window, cx);
         }
-        if !collapsed && sign_in_link.starts_with("https://") {
-            body.push(self.sign_in_link_row(sign_in_link, p, cx));
+        if !collapsed && real_sign_in_link.starts_with("https://") {
+            body.push(self.sign_in_link_row(sign_in_link, real_sign_in_link, p, cx));
         }
         if !collapsed && notice["signInCode"].is_object() {
             body.push(self.sign_in_code_row(&notice["signInCode"], p, window, cx));
@@ -1110,11 +1115,12 @@ impl NativeChatView {
     fn sign_in_link_row(
         &self,
         url: String,
+        real_url: String,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open_url = url.clone();
-        let copy_url = url.clone();
+        let open_url = real_url.clone();
+        let copy_url = real_url;
         div()
             .id("notice-sign-in-link")
             .flex()

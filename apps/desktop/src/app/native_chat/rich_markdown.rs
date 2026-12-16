@@ -1500,8 +1500,27 @@ impl NativeChatView {
         look: TextLook,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
+        self.text_view_look_real(id, content, None, references, p, look, cx)
+    }
+
+    /// [`Self::text_view_look`] for a field that has a real twin (`real<Field>`, gx-chat-core
+    /// `transcript/screen_mask.rs`): its code blocks and tables copy their real text.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn text_view_look_real(
+        &self,
+        id: String,
+        content: String,
+        real: Option<&str>,
+        references: &Value,
+        p: &ChatAppearance,
+        look: TextLook,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        let real = real
+            .filter(|real| *real != content)
+            .map(|real| self.issue_linked(real.to_owned()));
         let content = self.issue_linked(content);
-        self.text_view_look_shared(id, content, None, references, p, look, cx)
+        self.text_view_look_shared(id, content, real, references, p, look, cx)
     }
 
     /// `real` is the same text as it reads in its field's real twin (gx-chat-core
@@ -1874,16 +1893,17 @@ impl NativeChatView {
                 rest_children,
             } => {
                 let key = format!("{id}:{index}");
-                let (real_all, real_rest) = match real {
+                let (real_meta, real_all, real_rest) = match real {
                     Some(Segment::Section {
+                        meta,
                         all_children,
                         rest_children,
-                        ..
                     }) => (
+                        Some(meta),
                         Some(all_children.as_slice()),
                         Some(rest_children.as_slice()),
                     ),
-                    _ => (None, None),
+                    _ => (None, None, None),
                 };
                 let draw = |children: &[Segment], real: Option<&[Segment]>| -> Vec<AnyElement> {
                     let real = paired_segments(children, real);
@@ -1907,11 +1927,12 @@ impl NativeChatView {
                 let style = p.marked_sections;
                 let look = super::marked_sections::look(p);
                 if style.draws_first_line(look.emoji) {
+                    let real_first = real_meta.and_then(|meta| style.first_line_text(meta));
                     let first = style.first_line_text(meta).map(|first| {
                         self.text_view_with_projection(
                             format!("{key}:first"),
                             first,
-                            None,
+                            real_first.as_deref(),
                             references,
                             p,
                             projected,
@@ -1924,7 +1945,7 @@ impl NativeChatView {
                         self.text_view_toned_with_projection(
                             format!("{key}:label"),
                             meta.label_markdown.clone(),
-                            None,
+                            real_meta.map(|meta| meta.label_markdown.as_str()),
                             references,
                             p,
                             Some(color),
@@ -2003,20 +2024,9 @@ impl NativeChatView {
     }
 
     /// One message body, as the transcript renders it (runs raw-HTML escaping for cards/notices
-    /// that did not go through `gx-chat-core::transcript::native_markdown`).
-    pub(super) fn rich_markdown(
-        &self,
-        id: String,
-        content: String,
-        references: &Value,
-        p: &ChatAppearance,
-        cx: &gpui::Context<Self>,
-    ) -> AnyElement {
-        self.marked_markdown(id, content, None, references, p, true, false, cx)
-    }
-
-    /// [`Self::rich_markdown`] for a card's field that has a real twin (`real<Field>`, gx-chat-core
-    /// `transcript/screen_mask.rs`): its code blocks, tables and diagrams copy their real text.
+    /// that did not go through `gx-chat-core::transcript::native_markdown`). `real` is the field's
+    /// real twin (`real<Field>`, gx-chat-core `transcript/screen_mask.rs`): its code blocks, tables
+    /// and diagrams copy their real text.
     pub(super) fn rich_markdown_real(
         &self,
         id: String,

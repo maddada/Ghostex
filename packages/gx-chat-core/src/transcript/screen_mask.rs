@@ -60,18 +60,21 @@ pub struct MaskedParts {
     forms: Option<(crate::document::SharedForms, crate::document::SharedForms)>,
     question_states: Option<(crate::document::SharedValue, crate::document::SharedValue)>,
     board: Option<(crate::document::SharedValue, crate::document::SharedValue)>,
+    model_menu: Option<(crate::document::SharedValue, crate::document::SharedValue)>,
 }
 
-/// Masks the document's parts outside the transcript rows (which are masked as they are projected)
-/// and the work cards and dock (masked as they are built): the question forms, the question states,
-/// the Previous question list, the failed-message cards, the coordinator board, the side chats,
-/// the relayed approvals, the agent's question or approval and its card, the terminal's notice,
-/// the working strip, the terminal tail, Quiet View and the Grok Bot desk.
+/// Masks the whole document for drawing, by default: every string of every part, except the
+/// parts and keys no renderer draws as words ([`UNDRAWN_PARTS`], [`PART_KEEPS`], `kept_key`, typed
+/// action objects), each masked string with its `real<Field>` twin beside it. The transcript rows
+/// are masked as they are projected, and the work cards and dock as they are built.
 ///
-/// CDXC:ScreenshotMode 2026-12-16 WHY: these parts are drawn by every renderer (desktop, web
-/// build, phone) like the rows, and agent or user text reaches each of them. A form's typed
-/// `drafts` and `notes` are kept: they seed the fields whose text is sent as the answer, and
-/// choices are sent by their index, so masking the drawn words changes no answer.
+/// CDXC:ScreenshotMode 2026-12-18 WHY: this listed the parts to mask, and six review rounds each
+/// found a drawn part the list had missed (the queue, the Resources chart, the History pill, the
+/// workflow cards, Catch me up, the Background pill, Boosts, the API error card). The list is now of
+/// what is NOT drawn, so a new or forgotten part is masked rather than shown. A key that a part
+/// acts on as it is (a draft a form sends, the picked filter, an answer) is kept by name per part.
+/// Typed parts read back through their own shape, which keeps only the twins of their `Value`
+/// fields: a typed field's copy then copies what is drawn.
 pub fn mask_document(document: &mut crate::document::Document, kept: &mut MaskedParts) {
     use crate::document::{SharedForms, SharedValue};
     use ghostex_gx_protocol::Tri;
@@ -88,7 +91,9 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
             masked
         }
     };
-    let shared = |slot: &mut Option<(SharedValue, SharedValue)>, part: &mut Tri<SharedValue>| {
+    let shared = |slot: &mut Option<(SharedValue, SharedValue)>,
+                  part: &mut Tri<SharedValue>,
+                  keep: &[&str]| {
         let Tri::Value(value) = part else {
             return;
         };
@@ -96,7 +101,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
             Some((from, masked)) if from.same(value) => masked.clone(),
             _ => {
                 let mut copy = (**value).clone();
-                mask_model(&mut copy);
+                mask_model_keeping(&mut copy, keep);
                 let masked = SharedValue::from(copy);
                 *slot = Some((value.clone(), masked.clone()));
                 masked
@@ -104,67 +109,196 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         };
         *part = Tri::Value(masked);
     };
-    shared(&mut kept.question_states, &mut document.question_states);
-    shared(&mut kept.board, &mut document.coordinator_board);
-    for card in document.delivery_cards.values_mut() {
-        mask_model(card);
-    }
-    for part in [
-        &mut document.side_chats_panel,
-        &mut document.side_chat_of,
-        &mut document.relayed_approvals,
-    ] {
-        if let Tri::Value(value) = part {
-            mask_model(value);
-        }
-    }
-    // Fields the renderers act on, not words they draw: which question is newest, where a jump
-    // lands, the picked filter, the strip's phase and the tail's readiness. A private value that
-    // happens to match one would otherwise change what they mean.
-    mask_typed_keeping(
-        &mut document.open_questions,
-        &["newest", "target", "question", "filter"],
+    shared(
+        &mut kept.question_states,
+        &mut document.question_states,
+        &[],
     );
-    mask_typed_keeping(&mut document.working_strip, &["phase"]);
-    // The agent's question or approval and its card (an approval's command and detail): drawn on
-    // every client like the rows. Options are answered by index and resolved from the core's own
-    // state; the reader's typed `drafts` stay real, as a form's do.
-    if let Tri::Value(prompt) = &mut document.prompt {
-        mask_model_keeping(prompt, &["drafts"]);
+    shared(&mut kept.board, &mut document.coordinator_board, &[]);
+    // The model menu's search box and the picks it sends.
+    shared(
+        &mut kept.model_menu,
+        &mut document.model_menu,
+        &["query", "tab", "effort", "value"],
+    );
+    if let Some(card) = document.model_hold_card.as_mut() {
+        let mut copy = (**card).clone();
+        mask_model(&mut copy);
+        *card = std::sync::Arc::new(copy);
     }
-    mask_typed_keeping(&mut document.question_card, &["drafts"]);
-    // The terminal's own card: an approval's command and its folded lines, a dialog's body, the
-    // screen above the prompt, the detail and a plan, all drawn on every client. A row's `answer`
-    // is what its press sends back.
-    if let Tri::Value(notice) = &mut document.terminal_notice {
-        mask_model_keeping(notice, &["answer"]);
-    }
-    mask_typed_keeping(&mut document.terminal_tail, &["readiness"]);
-    if let Some(quiet) = document.quiet_view.as_mut() {
-        mask_typed(quiet);
-    }
-    if let Some(desk) = document.gbot_desk.as_mut() {
-        // Its folder is what Open its folder opens; the button draws no path.
-        mask_typed_keeping(desk, &["folder", "face", "colorHex"]);
-    }
+    // The shared parts above, and the work cards and dock (masked as they are built), keep their
+    // allocations: they are taken out of the pass below and put back.
+    let question_forms = std::mem::take(&mut document.question_forms);
+    let question_states = std::mem::take(&mut document.question_states);
+    let coordinator_board = std::mem::take(&mut document.coordinator_board);
+    let model_menu = std::mem::take(&mut document.model_menu);
+    let model_hold_card = document.model_hold_card.take();
+    let work_cards = std::mem::take(&mut document.work_cards);
+    let work_ask_tags = std::mem::take(&mut document.work_ask_tags);
+    let work_dock = std::mem::take(&mut document.work_dock);
+    let deferred_work = std::mem::take(&mut document.deferred_work);
+    mask_rest(document);
+    document.question_forms = question_forms;
+    document.question_states = question_states;
+    document.coordinator_board = coordinator_board;
+    document.model_menu = model_menu;
+    document.model_hold_card = model_hold_card;
+    document.work_cards = work_cards;
+    document.work_ask_tags = work_ask_tags;
+    document.work_dock = work_dock;
+    document.deferred_work = deferred_work;
 }
 
-/// Masks a typed document part through its own wire shape. The masked words are strings in place
-/// of strings, so the shape always reads back; ids, kinds and states are kept keys.
-fn mask_typed<T: serde::Serialize + serde::de::DeserializeOwned>(part: &mut T) {
-    mask_typed_keeping(part, &[]);
-}
+/// The document's parts (wire names) no renderer draws as words, or that hold what the reader
+/// types (the chat box masks its own text as it draws it), left as they are.
+const UNDRAWN_PARTS: &[&str] = &[
+    // Taken out of the pass and masked on their own (`mask_document`).
+    "questionForms",
+    "questionStates",
+    "coordinatorBoard",
+    "modelMenu",
+    "modelHoldCard",
+    "workCards",
+    "workAskTags",
+    "workDock",
+    "deferredWork",
+    // What the reader types and edits, sent as it is (the chat box masks its own text as it draws
+    // it; the agent note is an editor).
+    "draft",
+    "incomingDraft",
+    "note",
+    // Ids, page lists and the words the renderers compare.
+    "answeredPages",
+    "answersBelow",
+    "laterQuestions",
+    "starredPages",
+    "sendsTaken",
+    "withdrawnPages",
+    "pageOpenQuestions",
+    "savedPrompts",
+    "approvalInDock",
+    "viewLevel",
+    "loadingStage",
+    "operationErrorCode",
+    "operationErrorResend",
+    "workAsksSettled",
+    "composerOverflow",
+    "composerRow",
+    "chatLook",
+    "issueLinkBase",
+    "sideChat",
+    "queueTakeBackHotkey",
+];
 
-fn mask_typed_keeping<T: serde::Serialize + serde::de::DeserializeOwned>(
-    part: &mut T,
-    keep: &[&str],
-) {
-    let Ok(mut value) = serde_json::to_value(&*part) else {
+/// Keys a part sends back or puts in an editor as they are, by part: kept real wherever they sit
+/// in it (with what they hold).
+const PART_KEEPS: &[(&str, &[&str])] = &[
+    // Which question is newest, where a jump lands, the picked filter.
+    ("openQuestions", &["newest", "target", "question", "filter"]),
+    ("terminalTail", &["readiness"]),
+    // The reader's typed answers, which seed the fields whose text is sent.
+    ("prompt", &["drafts", "tool"]),
+    ("questionCard", &["drafts"]),
+    ("asyncQuestions", &["draft"]),
+    // What a terminal row's press sends back, a dialog's typed value and its picker's search,
+    // the sign-in page and when it was seen.
+    (
+        "terminalNotice",
+        &[
+            "answer",
+            "inputValue",
+            "query",
+            "input",
+            "page",
+            "detectedAt",
+        ],
+    ),
+    // Its folder is what Open its folder opens; the button draws no path.
+    ("gbotDesk", &["folder", "face", "colorHex"]),
+    // The searches the reader types, and what a History row puts back in the chat box.
+    ("transcriptSearch", &["query"]),
+    ("sentHistory", &["query", "draft"]),
+    ("filesLinks", &["query"]),
+    // The Save to Markdown sheet's folder and name boxes.
+    ("saveMarkdown", &["folder", "fileName"]),
+    // The picks the option pills and menus send.
+    ("selectedOptions", &["value"]),
+    ("optionLabels", &["modeValue"]),
+    ("runLocation", &["selected", "runLocation"]),
+    ("accountPanel", &["policy", "provider"]),
+    ("accountSwitchCard", &["provider"]),
+    ("gbotCardStates", &["pauseOp"]),
+    ("chiefWelcome", &["fill", "card"]),
+    ("chatExtensionSlots", &["extension"]),
+    ("coordinatorThreadsPanel", &["activeAt"]),
+    ("workingCard", &["pills", "labelKind"]),
+    ("nativeSwitch", &["family", "agentName"]),
+    ("approvalPending", &["card"]),
+    ("compactBeforeSend", &["choice"]),
+    ("hostActions", &["hotkey", "group"]),
+    ("announcement", &["politeness"]),
+    ("ghostexSkills", &["name"]),
+    ("chatPills", &["waiting", "count"]),
+    ("composerChrome", &["stashBadge"]),
+    ("readAloud", &["autoReadHeld"]),
+    ("forkBranches", &["dot"]),
+    ("agentTasksPanel", &["group"]),
+    ("quietView", &["titleKind"]),
+    ("boosts", &["category"]),
+];
+
+/// The document's parts outside [`UNDRAWN_PARTS`] masked through its wire shape.
+fn mask_rest(document: &mut crate::document::Document) {
+    let Ok(Value::Object(original)) = serde_json::to_value(&*document) else {
         return;
     };
-    mask_value(&mut value, None, keep);
-    if let Ok(masked) = serde_json::from_value(value) {
-        *part = masked;
+    let mut masked = original.clone();
+    let mut twins: Vec<(String, Value)> = Vec::new();
+    for (name, entry) in masked.iter_mut() {
+        if UNDRAWN_PARTS.contains(&name.as_str()) || kept_key(name) {
+            continue;
+        }
+        let keep = PART_KEEPS
+            .iter()
+            .find(|(part, _)| part == name)
+            .map_or(&[][..], |(_, keep)| *keep);
+        match entry {
+            Value::String(text) => {
+                if let Cow::Owned(text_masked) = mask_chat_text(text) {
+                    let real = std::mem::replace(text, text_masked);
+                    twins.push((real_twin_key(name), Value::String(real)));
+                }
+            }
+            _ => mask_value(entry, Some(name), keep),
+        }
+    }
+    for (twin, real) in twins {
+        masked.entry(twin).or_insert(real);
+    }
+    if masked == original {
+        return;
+    }
+    if let Ok(read) = serde_json::from_value(Value::Object(masked.clone())) {
+        *document = read;
+        return;
+    }
+    // A masked value a typed part cannot read back (a word of a fixed list that is also a private
+    // value): the parts are taken one at a time, and a part that cannot be read masked stays as
+    // it is.
+    let mut current = original;
+    for (name, value) in masked {
+        if current.get(&name) == Some(&value) {
+            continue;
+        }
+        let mut next = current.clone();
+        next.insert(name, value);
+        if serde_json::from_value::<crate::document::Document>(Value::Object(next.clone())).is_ok()
+        {
+            current = next;
+        }
+    }
+    if let Ok(read) = serde_json::from_value(Value::Object(current)) {
+        *document = read;
     }
 }
 
@@ -222,7 +356,12 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                 if is_action_payload(name, entry) {
                     continue;
                 }
-                if keep.contains(&name.as_str()) || kept_key(name) {
+                if keep.contains(&name.as_str()) {
+                    continue;
+                }
+                // A kept name keeps its words; an object under it (an error card's `status`
+                // with its label) is still walked.
+                if kept_key(name) && !holds_objects(entry) {
                     continue;
                 }
                 match entry {
@@ -258,6 +397,15 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
     }
 }
 
+/// An object, or a list holding one.
+fn holds_objects(entry: &Value) -> bool {
+    match entry {
+        Value::Object(_) => true,
+        Value::Array(items) => items.iter().any(holds_objects),
+        _ => false,
+    }
+}
+
 /// An action's payload, sent back to the core or the host and never drawn: an `action` or
 /// `payload` object, and a `command` object that names what it does (`type`).
 ///
@@ -281,8 +429,8 @@ fn is_display(entries: &serde_json::Map<String, Value>) -> bool {
 
 /// Masks a display's runs as parts of its whole text: the masks are found on `fullText` and each
 /// run of `full` takes its part of them; the shortened `short` and `compact` take the start's part
-/// from the front of the text and the end's from its back, with their gap left as it is; the
-/// flattened `previewText` is built again from the masked runs.
+/// from the front of the text and the end's from its back ([`mask_shortened`]); the flattened
+/// `previewText` is built again from the masked runs.
 fn mask_display(entries: &mut serde_json::Map<String, Value>) {
     let full_text = entries
         .get("fullText")
@@ -305,8 +453,9 @@ fn mask_display(entries: &mut serde_json::Map<String, Value>) {
                 if let Cow::Owned(masked) = mask_piece(&spans, at, &text, style) {
                     run["text"] = Value::String(masked);
                 }
-            } else if let Cow::Owned(masked) = mask_chat_text(&text) {
-                run["text"] = Value::String(masked);
+            } else {
+                // Not where the whole text has it: no words of it are drawn.
+                run["text"] = Value::String(whole_mask(&text, &spans, style));
             }
             at += text.len();
         }
@@ -327,9 +476,14 @@ fn mask_display(entries: &mut serde_json::Map<String, Value>) {
     entries.insert("fullText".to_string(), Value::String(masked_full_text));
 }
 
-/// A shortened display's runs: the ones that read as the front of `full_text` take their part of
-/// its masks from there, the ones after the gap from its back. A run that is neither (the gap, a
-/// note gxserver wrote) is masked as text of its own.
+/// A shortened display's runs (start, gap, end): the runs that read as the front of `full_text`
+/// take their part of its masks from there and the runs that read as its back from there. The
+/// shortener adds a space or a line break beside its gap, which is let through. When any run with
+/// words is neither front nor back, the whole shortened text is masked, gap included.
+///
+/// CDXC:ScreenshotMode 2026-12-18 WHY: a run that could not be placed used to be masked as text of
+/// its own; the end of a key cut at the gap has no prefix the detector knows, so its tail half was
+/// drawn as it is. Placing a run is now all or nothing, and nothing placed draws no words.
 fn mask_shortened(runs: &mut [Value], full_text: &str, spans: &[MaskSpan], style: MaskStyle) {
     let texts: Vec<String> = runs
         .iter()
@@ -340,40 +494,96 @@ fn mask_shortened(runs: &mut [Value], full_text: &str, spans: &[MaskSpan], style
                 .to_string()
         })
         .collect();
-    let mut placed: Vec<Option<usize>> = vec![None; runs.len()];
+    let is_gap = |index: usize| runs[index].get("kind").and_then(Value::as_str) == Some("gap");
+    // Where each placed run's words start in `full_text`, and the words (without the
+    // shortener's own space or line break).
+    let mut placed: Vec<Option<(usize, Range<usize>)>> = vec![None; runs.len()];
     let mut front = 0;
-    let mut first_after = runs.len();
+    let mut first_unplaced = runs.len();
     for (index, text) in texts.iter().enumerate() {
-        if full_text.get(front..front + text.len()) == Some(text.as_str()) {
-            placed[index] = Some(front);
-            front += text.len();
-        } else {
-            first_after = index + 1;
+        if is_gap(index) {
+            first_unplaced = index;
             break;
         }
-    }
-    if first_after < runs.len() {
-        let back: usize = texts[first_after..].iter().map(String::len).sum();
-        if let Some(mut at) = full_text
-            .len()
-            .checked_sub(back)
-            .filter(|start| full_text.get(*start..) == Some(texts[first_after..].concat().as_str()))
-        {
-            for (index, text) in texts.iter().enumerate().skip(first_after) {
-                placed[index] = Some(at);
-                at += text.len();
-            }
+        if full_text.get(front..front + text.len()) == Some(text.as_str()) {
+            placed[index] = Some((front, 0..text.len()));
+            front += text.len();
+            continue;
         }
+        let words = text.trim_end();
+        if !words.is_empty() && full_text.get(front..front + words.len()) == Some(words) {
+            placed[index] = Some((front, 0..words.len()));
+            front += words.len();
+        }
+        first_unplaced = index + 1;
+        break;
     }
-    for ((run, text), at) in runs.iter_mut().zip(&texts).zip(placed) {
-        let masked = match at {
-            Some(at) => mask_piece(spans, at, text, style),
-            None => mask_chat_text(text),
+    let mut back = full_text.len();
+    for index in (first_unplaced..runs.len()).rev() {
+        if is_gap(index) {
+            break;
+        }
+        let text = &texts[index];
+        if let Some(start) = back
+            .checked_sub(text.len())
+            .filter(|start| *start >= front && full_text.get(*start..back) == Some(text.as_str()))
+        {
+            placed[index] = Some((start, 0..text.len()));
+            back = start;
+            continue;
+        }
+        let words = text.trim_start();
+        if let Some(start) = back
+            .checked_sub(words.len())
+            .filter(|start| *start >= front && !words.is_empty())
+            .filter(|start| full_text.get(*start..back) == Some(words))
+        {
+            placed[index] = Some((start, text.len() - words.len()..text.len()));
+        }
+        break;
+    }
+    let aligned = (0..runs.len())
+        .all(|index| placed[index].is_some() || is_gap(index) || texts[index].trim().is_empty());
+    for (index, run) in runs.iter_mut().enumerate() {
+        let text = &texts[index];
+        let masked = if !aligned {
+            Some(whole_mask(text, spans, style))
+        } else {
+            placed[index].clone().and_then(|(at, words)| {
+                match mask_piece(spans, at, &text[words.clone()], style) {
+                    Cow::Owned(masked) => Some(format!(
+                        "{}{masked}{}",
+                        &text[..words.start],
+                        &text[words.end..]
+                    )),
+                    Cow::Borrowed(_) => None,
+                }
+            })
         };
-        if let Cow::Owned(masked) = masked {
+        if let Some(masked) = masked {
             run["text"] = Value::String(masked);
         }
     }
+}
+
+/// `text` drawn as one mask, for a run whose place in the whole text is not known.
+fn whole_mask(text: &str, spans: &[MaskSpan], style: MaskStyle) -> String {
+    let Some(kind) = spans.first().map(|span| span.kind) else {
+        return text.to_string();
+    };
+    if text.trim().is_empty() {
+        return text.to_string();
+    }
+    apply_spans(
+        text,
+        &[MaskSpan {
+            start: 0,
+            end: text.len(),
+            keep: 0,
+            kind,
+        }],
+        style,
+    )
 }
 
 /// The masks of a chat string: the screen detector's, without the parts no renderer draws and
@@ -470,10 +680,17 @@ fn action_ranges(text: &str) -> Vec<Range<usize>> {
     ranges
 }
 
+/// A key whose strings no renderer draws as words ([`kept_key`]), so a selection is never cut out
+/// of them.
+pub fn is_kept_string_key(key: &str) -> bool {
+    kept_key(key)
+}
+
 /// Keys whose strings are not drawn as words: ids, copy text, paths, links, kinds and styles.
 fn kept_key(key: &str) -> bool {
     key == "id"
         || is_real_twin(key)
+        || key.ends_with("Icon")
         || key.ends_with("Id")
         || key.ends_with("Ids")
         || key.starts_with("copy")
@@ -508,5 +725,14 @@ fn kept_key(key: &str) -> bool {
                 | "createdAt"
                 | "updatedAt"
                 | "color"
+                // Fixed words a renderer compares or sends (`dialogAction`, a Reconnect action, a
+                // card's stage and phase), never private text.
+                | "action"
+                | "actions"
+                | "phase"
+                | "stage"
+                | "mode"
+                | "selector"
+                | "transport"
         )
 }

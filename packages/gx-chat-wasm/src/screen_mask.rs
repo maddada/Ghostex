@@ -5,7 +5,7 @@
 use ghostex_gx_chat_core::screen_mask::{
     apply_spans, known_values_generation, screen_spans, set_known_values, KnownValue, MaskStyle,
 };
-use ghostex_gx_chat_core::transcript::real_selection::real_selection;
+use ghostex_gx_chat_core::transcript::real_selection::{real_selection, real_selection_in_scope};
 use serde_json::{json, Value};
 
 fn error(message: &str) -> String {
@@ -72,21 +72,26 @@ pub(crate) fn known(arguments: &str) -> String {
     json!({ "ok": { "generation": known_values_generation() } }).to_string()
 }
 
-/// The real text behind a selection in one masked chat field (`gx_real_selection`): `{"shown":
-/// the field as drawn, "real": its `real<Field>` twin, "selected": the selection}` in,
-/// `{"ok": {"text", "mapped"}}` out. `text` is the real selection when it maps exactly inside that
-/// field (`transcript::real_selection`), else the selection as drawn (`mapped` false).
+/// The real text behind a selection the phone made in one message or card (`gx_real_selection`):
+/// `{"scope": the message or card as the document has it, "selected"}`, or for one field
+/// `{"shown": the field as drawn, "real": its `real<Field>` twin, "selected"}`, in;
+/// `{"ok": {"text", "mapped"}}` out. `text` is the real selection only when it maps exactly
+/// (`transcript::real_selection`), else the selection as drawn (`mapped` false).
 pub(crate) fn real(arguments: &str) -> String {
     let Ok(arguments) = serde_json::from_str::<Value>(arguments) else {
         return error("Arguments are not JSON.");
     };
-    let (Some(shown), Some(selected)) =
-        (arguments["shown"].as_str(), arguments["selected"].as_str())
-    else {
-        return error("shown and selected must be strings.");
+    let Some(selected) = arguments["selected"].as_str() else {
+        return error("selected must be a string.");
     };
-    let real = arguments["real"].as_str().unwrap_or(shown);
-    let mapped = real_selection(shown, real, selected);
+    let mapped = if let Some(scope) = arguments.get("scope").filter(|scope| !scope.is_null()) {
+        real_selection_in_scope(scope, selected)
+    } else {
+        let Some(shown) = arguments["shown"].as_str() else {
+            return error("shown or scope is needed.");
+        };
+        real_selection(shown, arguments["real"].as_str().unwrap_or(shown), selected)
+    };
     json!({ "ok": { "mapped": mapped.is_some(), "text": mapped.as_deref().unwrap_or(selected) } })
         .to_string()
 }

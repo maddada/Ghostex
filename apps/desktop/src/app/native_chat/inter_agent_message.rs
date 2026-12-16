@@ -50,6 +50,8 @@ struct AgentCard<'a> {
     key: String,
     card: &'a Value,
     body: String,
+    /// The body's real twin (`realBody` / `realMarkdown`) while Broadcast mode masked it.
+    real_body: Option<&'a str>,
     references: &'a Value,
 }
 
@@ -174,6 +176,7 @@ impl NativeChatView {
                 key: format!("inter-agent:{id}"),
                 card: &inter["card"],
                 body: text(inter, "body"),
+                real_body: inter["realBody"].as_str(),
                 references: &message["markdownReferences"],
             },
             p,
@@ -231,6 +234,11 @@ impl NativeChatView {
             AgentCard {
                 key: format!("agent-message:{id}"),
                 card: &card["card"],
+                real_body: if marked.is_empty() {
+                    card["realBody"].as_str()
+                } else {
+                    card["realMarkdown"].as_str()
+                },
                 body: if marked.is_empty() {
                     text(card, "body")
                 } else {
@@ -270,6 +278,11 @@ impl NativeChatView {
                         AgentCard {
                             key: format!("sent-message:{}", text(sent, "key")),
                             card: &sent["card"],
+                            real_body: if marked.is_empty() {
+                                sent["realBody"].as_str()
+                            } else {
+                                sent["realMarkdown"].as_str()
+                            },
                             body: if marked.is_empty() {
                                 text(sent, "body")
                             } else {
@@ -297,6 +310,7 @@ impl NativeChatView {
             key,
             card,
             body,
+            real_body,
             references,
         } = input;
         // A coordinator's worker thread draws messages between agents as bubbles, and its thread
@@ -306,10 +320,14 @@ impl NativeChatView {
         if bubbles && !report {
             match card["direction"].as_str() {
                 Some("received") => {
-                    return self.agent_message_bubble(&key, card, body, references, false, p, cx);
+                    return self.agent_message_bubble(
+                        &key, card, body, real_body, references, false, p, cx,
+                    );
                 }
                 Some("sent") => {
-                    return self.agent_message_bubble(&key, card, body, references, true, p, cx);
+                    return self.agent_message_bubble(
+                        &key, card, body, real_body, references, true, p, cx,
+                    );
                 }
                 _ => {}
             }
@@ -327,7 +345,7 @@ impl NativeChatView {
                 .min_w_0()
                 .text_color(p.card_muted)
                 .children(self.agent_card_recipients(&key, card, p, cx))
-                .child(self.markdown(key.clone(), body, references, p, cx))
+                .child(self.markdown_real(key.clone(), body, real_body, references, p, cx))
                 .into_any_element();
             let message = self.card_fold_body(&key, message, p, cx);
             self.disclosure_body_motion(&key, motion, 0.0, message)

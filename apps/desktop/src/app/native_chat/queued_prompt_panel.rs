@@ -57,9 +57,9 @@ impl NativeChatView {
             title if title.is_empty() => "Queued message".to_string(),
             title => title,
         };
-        let words = match text(&row, "detailText") {
-            words if words.is_empty() => text(&row, "text"),
-            words => words,
+        let (words, real_words) = match text(&row, "detailText") {
+            words if words.is_empty() => (text(&row, "text"), row["realText"].as_str()),
+            words => (words, row["realDetailText"].as_str()),
         };
         // The words marked as a sent prompt's bubble is, so a picture written into them draws as
         // its thumbnail (gx-chat-core `queue_row_detail_markdown`); the tiles are the pictures
@@ -136,6 +136,7 @@ impl NativeChatView {
             column = column.child(self.ask_markdown(
                 &format!("queued-prompt:{prompt_id}"),
                 &words,
+                real_words,
                 p.card_muted,
                 PROSE_SIZE,
                 PROSE_LINE_HEIGHT,

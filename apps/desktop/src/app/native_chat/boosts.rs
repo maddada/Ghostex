@@ -218,7 +218,12 @@ impl NativeChatView {
             .as_array()?
             .iter()
             .find(|row| row["id"] == id)
-            .map(|row| text(row, "prompt"))
+            // The real prompt while Broadcast mode masks the drawn one.
+            .map(|row| {
+                row["realPrompt"]
+                    .as_str()
+                    .map_or_else(|| text(row, "prompt"), str::to_owned)
+            })
             .or_else(|| {
                 ghostex_gx_chat_core::extras::boosts::boost(id)
                     .map(|boost| boost.prompt.to_string())

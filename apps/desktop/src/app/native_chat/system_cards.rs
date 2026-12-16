@@ -629,9 +629,10 @@ impl NativeChatView {
                                         )
                                         .child(text(note, "label")),
                                 )
-                                .child(div().flex_1().min_w_0().child(self.markdown(
+                                .child(div().flex_1().min_w_0().child(self.markdown_real(
                                     format!("{key}:note:{index}"),
                                     text(note, "markdown"),
+                                    note["realMarkdown"].as_str(),
                                     &note["references"],
                                     p,
                                     cx,

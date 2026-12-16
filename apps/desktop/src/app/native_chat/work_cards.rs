@@ -4102,20 +4102,24 @@ impl NativeChatView {
     /// User, of the four-line cut and its Show more: "remove show more, they can collapse this
     /// item if they dont want to read it". An opened row or card shows its whole description; its
     /// own open and shut hides it. Supersedes the four lines then "more" rule.
+    ///
+    /// `real` is the words' real twin (`real<Field>`) while Broadcast mode masked them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ask_markdown(
         &self,
         id: &str,
         words: &str,
+        real: Option<&str>,
         color: gpui::Hsla,
         size: f32,
         line_height: f32,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.text_view_look(
+        self.text_view_look_real(
             format!("ask-markdown:{id}"),
             compact_markdown(words),
+            real.map(compact_markdown).as_deref(),
             &Value::Null,
             p,
             super::rich_markdown::TextLook {

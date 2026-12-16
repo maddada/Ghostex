@@ -140,6 +140,12 @@ enum Pick {
     Command(Value),
 }
 
+/// The name a typed search matches: the row's real label while Broadcast mode masks the drawn one
+/// (`realLabel`, gx-chat-core `transcript/screen_mask.rs`), so a branch is found by its own name.
+fn matched_label(row: &Value) -> Option<&str> {
+    row["realLabel"].as_str().or_else(|| row["label"].as_str())
+}
+
 /// The rows of `rows` whose label holds `query` anywhere, ignoring case. A `createFrom` row (This
 /// folder's branch list) is not a row of its own: while something is typed that no row is called
 /// exactly, it becomes "Create <typed> from <branch>" at the end.
@@ -151,17 +157,14 @@ fn matching_rows(rows: &[Value], query: &str) -> Vec<Value> {
         .filter(|row| row.get("createFrom").is_none())
         .filter(|row| {
             query.is_empty()
-                || row["label"]
-                    .as_str()
+                || matched_label(row)
                     .unwrap_or_default()
                     .to_lowercase()
                     .contains(&query)
         })
         .cloned()
         .collect();
-    let exact = matching
-        .iter()
-        .any(|row| row["label"].as_str() == Some(typed));
+    let exact = matching.iter().any(|row| matched_label(row) == Some(typed));
     if let Some(create) = rows.iter().find(|row| row.get("createFrom").is_some()) {
         // Only a create row whose `command` is an object: `value["key"] = ..` panics on a
         // string or a list.
@@ -717,7 +720,12 @@ impl NativeChatView {
             .filter_map(|worktree| {
                 Some(UnifiedChoiceWorktree {
                     project_id: String::new(),
-                    label: worktree["name"].as_str()?.to_owned(),
+                    // Matched with the sidebar's own names, so the real one (Broadcast mode
+                    // masks only what is drawn).
+                    label: worktree["realName"]
+                        .as_str()
+                        .or_else(|| worktree["name"].as_str())?
+                        .to_owned(),
                     branch: worktree["branch"]
                         .as_str()
                         .filter(|branch| !branch.is_empty())

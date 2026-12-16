@@ -406,9 +406,10 @@ impl NativeChatView {
             div()
                 .w_full()
                 .min_w_0()
-                .child(self.text_view_look(
+                .child(self.text_view_look_real(
                     format!("secret-request-reason:{id}"),
                     text(card, "reason"),
+                    card["realReason"].as_str(),
                     &Value::Null,
                     p,
                     super::rich_markdown::TextLook {

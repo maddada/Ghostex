@@ -2070,8 +2070,16 @@ impl NativeChatView {
             // (work_cards.rs `ask_markdown`).
             let body = text(row, "body");
             if !body.is_empty() {
-                inner =
-                    inner.child(self.ask_markdown(&key, &body, p.card_muted, 13.0, 19.0, p, cx));
+                inner = inner.child(self.ask_markdown(
+                    &key,
+                    &body,
+                    row["realBody"].as_str(),
+                    p.card_muted,
+                    13.0,
+                    19.0,
+                    p,
+                    cx,
+                ));
             }
             // Its latest line (a thread's report or what it is on, an item's note), whole.
             // With item pills on its answers row, the line keeps only what they don't say.

@@ -82,52 +82,40 @@ pub(crate) fn masked_string(text: impl Into<String>) -> String {
 }
 
 /// The real text behind `selected`, a selection made inside `scope` (one message or card of the
-/// chat document), only while Broadcast mode is on: each field of `scope` with a real twin
-/// (`real<Field>`, gx-chat-core `transcript/screen_mask.rs`) maps it by position inside that field
-/// alone (gx-chat-core `transcript::real_selection`). It is used only when the fields that map it
-/// all give the same text; otherwise, or when none does, `selected` as drawn.
+/// chat document), only while Broadcast mode is on and only when it maps exactly
+/// (gx-chat-core `transcript::real_selection::real_selection_in_scope`); `selected` as drawn
+/// otherwise.
 pub(crate) fn real_selection_in(scope: &Value, selected: &str) -> String {
-    use ghostex_gx_chat_core::transcript::{
-        real_selection::real_selection, screen_mask::real_twin_key,
-    };
-    fn walk<'a>(value: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
-        match value {
-            Value::Object(entries) => {
-                for (key, entry) in entries {
-                    match (entry, entries.get(&real_twin_key(key))) {
-                        (Value::String(shown), Some(Value::String(real))) => {
-                            out.push((shown, real))
-                        }
-                        (Value::Array(shown), Some(Value::Array(real)))
-                            if shown.len() == real.len() =>
-                        {
-                            out.extend(shown.iter().zip(real).filter_map(|(shown, real)| {
-                                Some((shown.as_str()?, real.as_str()?))
-                            }));
-                        }
-                        _ => walk(entry, out),
-                    }
-                }
-            }
-            Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
-            _ => {}
-        }
-    }
-    if !screenshot_mode_on() || selected.is_empty() {
+    if !screenshot_mode_on() {
         return selected.to_string();
     }
-    let mut fields = Vec::new();
-    walk(scope, &mut fields);
-    let mut found: Option<String> = None;
-    for (shown, real) in fields {
-        if let Some(mapped) = real_selection(shown, real, selected) {
-            if found.as_ref().is_some_and(|earlier| *earlier != mapped) {
-                return selected.to_string();
-            }
-            found = Some(mapped);
-        }
+    ghostex_gx_chat_core::transcript::real_selection::real_selection_in_scope(scope, selected)
+        .unwrap_or_else(|| selected.to_string())
+}
+
+/// Cmd+C (Ctrl+C off macOS) and Edit > Copy over a selection made inside `scope` (one card, the
+/// Dock Ask panel's ask, a table) while Broadcast mode masks it: copies the real text when it maps
+/// exactly and says so; `false` leaves the copy to the text view, which copies what is drawn.
+pub(crate) fn copy_real_selection_in(
+    scope: &Value,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> bool {
+    if !screenshot_mode_on() {
+        return false;
     }
-    found.unwrap_or_else(|| selected.to_string())
+    let selection = gpui_component::TextSelection::selected_text(window, cx)
+        .trim()
+        .to_owned();
+    if selection.is_empty() {
+        return false;
+    }
+    let real = real_selection_in(scope, &selection);
+    if real == selection {
+        return false;
+    }
+    crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(real), cx);
+    true
 }
 
 /// `value` (a card, a row, the question forms) with every masked field put back to its real twin

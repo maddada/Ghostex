@@ -376,6 +376,17 @@ impl Render for DockAskPanel {
                 }
                 focus.focus(window, cx);
             });
+        // A selection Broadcast mode masks copies its real text, mapped inside the ask on show;
+        // anything else is left to `Root`'s copy.
+        let copy_chat = self.chat.clone();
+        let panel = panel.capture_action(move |_: &gpui_component::input::Copy, window, cx| {
+            let row = copy_chat.read(cx).dock_ask_row();
+            if let Some(row) = row {
+                if crate::app::screenshot_mode::copy_real_selection_in(&row, window, cx) {
+                    cx.stop_propagation();
+                }
+            }
+        });
         // Edit › Copy (Cmd+C on macOS goes through the app menu) copies the panel's selection, as
         // Cmd+C does through `Root`.
         #[cfg(not(ghostex_web))]
@@ -411,7 +422,7 @@ impl Render for DockAskPanel {
 
 impl NativeChatView {
     /// The row the panel shows, as the dock has it now, or `None` when it has left the dock.
-    fn dock_ask_row(&self) -> Option<Value> {
+    pub(super) fn dock_ask_row(&self) -> Option<Value> {
         let key = self.board.dock_modal.as_deref()?;
         // Snoozed and Recent drawer rows open it too (with legacy "done" fallback), and the
         // Statuses section's to-do style statuses (inbox_statuses.rs).
@@ -1133,6 +1144,7 @@ impl NativeChatView {
         &self,
         key: &str,
         details: &str,
+        real_details: Option<&str>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1149,6 +1161,7 @@ impl NativeChatView {
             .child(self.ask_markdown(
                 &format!("status-details:{key}"),
                 details,
+                real_details,
                 p.muted,
                 12.5,
                 18.0,
@@ -1164,6 +1177,7 @@ impl NativeChatView {
         &self,
         key: &str,
         details: &str,
+        real_details: Option<&str>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1231,6 +1245,7 @@ impl NativeChatView {
                     .child(self.ask_markdown(
                         &format!("status-details:{key}"),
                         details,
+                        real_details,
                         p.muted,
                         12.5,
                         18.0,
