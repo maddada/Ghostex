@@ -144,7 +144,11 @@ pub(crate) fn handle_connected_computers_http(
             // Only owner-level callers get this far (above): the desktop app issued it.
             let grant =
                 registry::issue_grant(server_id, name, agent_access, rotate, ttl, owner, true);
-            if matches!(grant, Ok(Some(_))) && (!had_grant || rotate) {
+            /*
+            CDXC:RemoteMachines 2026-12-16 WHY:
+            W521: the security log got "Let agents on Macbook 16 use this computer" every 16 seconds while an Easy Connect link flapped, since every reconnect rotates the token (CDXC:RemoteMachines 2026-11-03 at `registry::issue_grant`). A new token for a computer that already had access lets in no one new, so only a grant where there was none is logged, as server links already do (`remote_access/server_links.rs`).
+            */
+            if matches!(grant, Ok(Some(_))) && !had_grant {
                 crate::audit::record(
                     crate::audit::Action::new(
                         "computers.grant",
