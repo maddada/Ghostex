@@ -4,6 +4,7 @@
 //! SEE-ALSO: apps/desktop/src/app/window/connect_device_modal/computer_way.rs (the pane and its
 //! decision record), server/src/remote_access/computer_pairing.rs and connect_back.rs.
 use crate::app::helpers::*;
+use crate::app::link_computers::{self, LinkEnd, is_unknown_route};
 use crate::app::remote_conn::easy_connect_machines::EasyConnectMachine;
 use crate::app::window::connect_device_modal::join_target;
 use crate::app::window::settings_modal::tabs::remote::{
@@ -45,15 +46,29 @@ fn saved_machine_name(remote_machine_id: &str) -> String {
         .to_string()
 }
 
-/// A route the other computer's gxserver doesn't have: it runs a Ghostex from before Connect
-/// both ways.
-fn is_unknown_route(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    // 11.6.1 answers "No gxserver endpoint for POST /api/connectBackToComputer." (`notFound`).
-    lower.contains("no gxserver endpoint")
-        || lower.contains("notfound")
-        || lower.contains("not found")
-        || lower.contains("404")
+/// Whether this app reaches the saved computer through Easy Connect, which it paired with there
+/// (Connect a Computer), so its pairing key proves the ask to connect back.
+fn saved_through_easy_connect(remote_machine_id: &str) -> bool {
+    shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("remoteMachines")
+        .and_then(Value::as_array)
+        .and_then(|machines| {
+            machines.iter().find(|machine| {
+                machine.get("id").and_then(Value::as_str) == Some(remote_machine_id)
+            })
+        })
+        .is_some_and(|machine| {
+            machine.get("transport").and_then(Value::as_str) == Some("easyConnect")
+        })
+}
+
+/// The other computer refused the signed ask because it never paired with this one through Easy
+/// Connect: before 2026-12-17 "Only a computer connected to this one through Easy Connect can ask
+/// it to connect back.", since then "<name> isn't connected to this computer through Easy
+/// Connect, …" (server/src/remote_access/connect_back.rs).
+fn not_paired_there(message: &str) -> bool {
+    message.contains("through Easy Connect") && message.contains("connect back")
 }
 
 impl GhostexGpuiApp {
@@ -356,36 +371,60 @@ impl GhostexGpuiApp {
                 let target = target.ok_or_else(|| {
                     format!("This computer isn't connected to {name} right now. Wait until it is, then try again.")
                 })?;
-                let mut params = connect_back_code_params(&code).ok_or_else(|| {
+                let code_params = connect_back_code_params(&code).ok_or_else(|| {
                     "This computer's code isn't ready. Close this window and open Connect a Computer again.".to_string()
                 })?;
-                // The whole code: this computer signs where to connect back too (`signatureV2`,
-                // CDXC:Security 2026-11-16 in server/src/remote_access/connect_back.rs); the call
-                // goes with the app's owner session (`owner_security::is_door_call`).
-                let to_sign = params.clone();
-                let signed = background
-                    .spawn(async move {
-                        local_rpc("/api/signComputerConnectBack", to_sign, SHORT_TIMEOUT)
-                    })
-                    .await?;
-                if let (Some(params), Some(signed)) = (params.as_object_mut(), signed.as_object()) {
-                    params.extend(signed.clone());
-                }
-                let asked = crate::app::gx_store::gx_rpc_with_timeout(
-                    Some(target.clone()),
-                    "/api/connectBackToComputer",
-                    params,
-                    PAIR_START_TIMEOUT,
-                )
-                .await
-                .map_err(|error| {
-                    let message = error.to_string();
-                    if is_unknown_route(&message) {
-                        format!("Update Ghostex on {name} first, then click Try again to connect both ways.")
-                    } else {
-                        message
+                let joiner = LinkEnd {
+                    name: name.clone(),
+                    target: Some(target.clone()),
+                };
+                // A computer this app reaches over SSH never paired with this one, so only the
+                // owner's ask can have it connect back (CDXC:RemotePairing 2026-12-17 in
+                // server/src/remote_access/connect_back.rs); this app's own Easy Connect pairing
+                // there proves the signed ask, which needs no approval there.
+                let asked = if saved_through_easy_connect(&remote_machine_id) {
+                    let mut params = code_params.clone();
+                    // The whole code: this computer signs where to connect back too
+                    // (`signatureV2`, CDXC:Security 2026-11-16 in
+                    // server/src/remote_access/connect_back.rs); the call goes with the app's owner
+                    // session (`owner_security::is_door_call`).
+                    let to_sign = params.clone();
+                    let signed = background
+                        .spawn(async move {
+                            local_rpc("/api/signComputerConnectBack", to_sign, SHORT_TIMEOUT)
+                        })
+                        .await?;
+                    if let (Some(params), Some(signed)) =
+                        (params.as_object_mut(), signed.as_object())
+                    {
+                        params.extend(signed.clone());
                     }
-                })?;
+                    match crate::app::gx_store::gx_rpc_with_timeout(
+                        Some(target.clone()),
+                        "/api/connectBackToComputer",
+                        params,
+                        PAIR_START_TIMEOUT,
+                    )
+                    .await
+                    {
+                        Ok(asked) => asked,
+                        // Saved through Easy Connect but never paired with this computer's key
+                        // there (an entry that came with synced settings): the owner's ask.
+                        Err(error) if not_paired_there(&error.message) => {
+                            link_computers::ask_to_connect(&joiner, code_params).await?
+                        }
+                        Err(error) => {
+                            let message = error.to_string();
+                            return Err(if is_unknown_route(&message) {
+                                format!("Update Ghostex on {name} first, then click Try again to connect both ways.")
+                            } else {
+                                message
+                            });
+                        }
+                    }
+                } else {
+                    link_computers::ask_to_connect(&joiner, code_params).await?
+                };
                 let pending_id = asked
                     .get("pendingId")
                     .and_then(Value::as_str)

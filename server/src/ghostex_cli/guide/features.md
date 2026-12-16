@@ -8342,7 +8342,9 @@ agents, a connection from either side is enough.
   first direction available. Update an older computer before trying again.
   To add the return later, open Settings > Devices, select the saved computer
   and choose Connect both ways. Confirm on the connection screen. Reconnect
-  an offline computer first. The other computer must recognize this pairing.
+  an offline computer first. For a computer this one reaches over SSH, that
+  computer must let this one manage it once: approve "Let <this computer>
+  manage <that computer>?" in Ghostex there or on a phone paired with it.
   On a phone paired to both, use the first computer’s Connect to another
   computer page. Choose one or both directions, or add just the return.
   Existing Agent access switches stay as set. A failure says what happened in
@@ -8426,8 +8428,9 @@ agents, a connection from either side is enough.
   for its direction or drag between computers to review a pair.
   One-way means only the named source has a confirmed saved connection.
   To add the reverse, choose One-way, then Connect both ways on the
-  source computer or a phone paired to both. Review the named return
-  direction and approve when asked. The existing direction stays in place.
+  source computer, any computer connected to both, or a phone paired to both.
+  Review the named return direction and approve when asked. The existing
+  direction stays in place.
   Both ways describes saved connections. Check each arrow for reachability.
   Recheck after pairing. An old or missing report cannot prove a missing
   direction. Reconnect or update Ghostex there and retry. A browser can
@@ -8453,11 +8456,13 @@ agents, a connection from either side is enough.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.
-  Settings > Devices does the same for any two computers this one is
-  connected to: select one, choose Connect to…, Review the other, then
-  Link these computers. It shows the words to compare and follows the link
-  until both ways stand; a computer this one isn't connected to right now
-  is named, to reconnect it first.
+  To connect two computers to each other from a third one connected to both,
+  open Settings > Devices, select one, choose Connect to…, Review the other,
+  then Connect both ways: each is added to the other's computers, the same as
+  a phone's Link computers. This computer approves each step for you where it
+  manages both; on a computer that hasn't let it yet, the line says where to
+  approve "Let <this computer> manage <that computer>?" first. A computer
+  this one isn't connected to right now is named, to reconnect it first.
   Each computer approves letting the other's agents in, so the other computer
   asks first and then the one you ran it on asks to be linked back; when the
   Ghostex app you approve the first ask in also owns the computer you ran it

@@ -214,6 +214,9 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
+        // Having that computer connect to another (CDXC:RemotePairing 2026-12-17 in
+        // server/src/remote_access/connect_back.rs).
+        | crate::app::link_computers::OWNER_CONNECT_BACK
         | server_link_back::APPROVE_SERVER_LINK_BACK => true,
         // Settings > Connectors: the Executor sign-in every workspace's agents use, its
         // installer, the old Executor's data, what agents may run, and adding a remote MCP
@@ -282,8 +285,11 @@ fn door_token_for(
     if let Some(token) = SharedKeyDoorToken::for_transport(transport) {
         return Some(Ok(token));
     }
-    // Showing a pairing code is the user's own window (Connect a device, Settings > Devices).
-    if path == "/api/remotePairingCode" {
+    // Showing a pairing code is the user's own window (Connect a device, Settings > Devices), and
+    // having a computer connect to another is the user's own click (Link these computers).
+    let own_click =
+        path == "/api/remotePairingCode" || path == crate::app::link_computers::OWNER_CONNECT_BACK;
+    if own_click {
         ask_again_after_lapse(transport);
     }
     // A pairing code, an Approve, removing a device or connecting a computer: the user's own
@@ -291,7 +297,9 @@ fn door_token_for(
     ensure_owner_session(transport, true);
     match with_session(&transport.key(), |session| session.token.clone()) {
         Some(token) => Some(Ok(token)),
-        None if path == "/api/remotePairingCode" => owner_refusal(transport).map(Err),
+        // Until that computer lets this app manage it, where to approve that, instead of a call
+        // with the token file that it would refuse.
+        None if own_click => owner_refusal(transport).map(Err),
         None => None,
     }
 }

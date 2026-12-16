@@ -99,6 +99,7 @@ pub(crate) mod gx_store;
 pub(crate) mod import_chats_lifecycle;
 pub(crate) mod interface_scale_zoom;
 pub(crate) mod keyboard_owner;
+pub(crate) mod link_computers;
 pub(crate) mod markdown_table_modal_lifecycle;
 pub(crate) mod mermaid_diagram_modal_lifecycle;
 pub(crate) mod missing_project_folder_modal_lifecycle;

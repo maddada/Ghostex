@@ -865,6 +865,42 @@ pub(crate) async fn handle_remote_access_http(
             })
             .await
         }
+        // The same ask from the owner (CDXC:RemotePairing 2026-12-17 in remote_access/connect_back.rs).
+        crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT => {
+            if !matches!(caller, Principal::Owner { .. } | Principal::Device { .. }) {
+                return RemoteAccessHttpError {
+                    status: StatusCode::FORBIDDEN,
+                    code: "forbidden",
+                    message: "Only Ghostex on a computer that manages this one, or a phone paired with it, can ask it to connect to another computer.".to_string(),
+                }
+                .into_response(endpoint_path, request_id);
+            }
+            let caller = caller.clone();
+            tokio::task::spawn_blocking(move || {
+                let started = super::connect_back::owner_connect_back(&paths, &params, &caller);
+                crate::audit::record(
+                    crate::audit::Action::new(
+                        "pairing.computerRequest",
+                        "You asked this computer to connect to another computer through Easy Connect",
+                    )
+                    .target(
+                        params
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    ),
+                    actor,
+                    match &started {
+                        Ok(_) => crate::audit::Outcome::Pending,
+                        Err(error) => crate::audit::Outcome::Failed(format!("{error:#}")),
+                    },
+                    None,
+                );
+                started.map_err(|error| RemoteAccessHttpError::bad_request(format!("{error:#}")))
+            })
+            .await
+        }
         super::server_links::SERVER_LINK_ENDPOINT => {
             let ask: super::server_links::ServerLinkAsk =
                 match serde_json::from_value(params.clone()) {

@@ -493,6 +493,15 @@ impl GpuiConnectDeviceWindow {
                 step,
             },
             Ok(None) => JoinStep::BothWays,
+            // That computer hasn't let this app manage it yet: the message says where to approve
+            // "Let <this computer> manage <that computer>?" (link_computers::ask_refusal), and
+            // says it whole, the card's two sentences.
+            Err(message) if message.contains("approve \"Let ") => JoinStep::Failed(JoinFailure {
+                title: "One approval needed".to_string(),
+                message,
+                fix: JoinFix::ConnectBackAgain(remote_machine_id),
+                ssh_details: false,
+            }),
             Err(message) => JoinStep::Failed(JoinFailure {
                 title: if message.starts_with("Update Ghostex on") {
                     format!("Update Ghostex on {name}")
