@@ -153,6 +153,9 @@ pub(super) struct Indexer {
     verified: HashSet<i64>,
     last_full: Option<Instant>,
     shutdown: tokio::sync::broadcast::Receiver<()>,
+    /// Latched once a shutdown signal is observed so subsequent checkpoints never miss an already
+    /// consumed broadcast message while `AppState` still holds the sender.
+    stopped: bool,
 }
 
 impl Indexer {
@@ -209,6 +212,7 @@ impl Indexer {
             verified: HashSet::new(),
             last_full: None,
             shutdown: state.shutdown_tx.subscribe(),
+            stopped: false,
             state,
         })
     }
@@ -293,10 +297,16 @@ impl Indexer {
     }
 
     fn shutting_down(&mut self) -> bool {
-        !matches!(
+        if self.stopped {
+            return true;
+        }
+        if !matches!(
             self.shutdown.try_recv(),
             Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-        )
+        ) {
+            self.stopped = true;
+        }
+        self.stopped
     }
 
     fn current_rows_stamp(&self) -> SessionRowsStamp {
@@ -338,26 +348,31 @@ impl Indexer {
             let Some(rows) = self.session_rows(&domain, stamp.outside_chats) else {
                 return outcome;
             };
-            let live_indices: Vec<usize> = rows
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, row)| row.live.then_some(idx))
-                .collect();
-            self.cached_rows = rows;
-            self.live_indices = live_indices;
-            self.rows_dirty_for_full = true;
-            outcome.rows_changed = true;
-            if full && self.forget_deleted_from_cached() {
+            let rows_differ = self.cached_rows != rows;
+            if rows_differ {
+                let live_indices: Vec<usize> = rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, row)| row.live.then_some(idx))
+                    .collect();
+                self.cached_rows = rows;
+                self.live_indices = live_indices;
+                self.rows_dirty_for_full = true;
+                outcome.rows_changed = true;
+            }
+            if full && self.rows_dirty_for_full && self.forget_deleted_from_cached() {
                 self.rows_dirty_for_full = false;
             }
             let Some(changed) = self.resolve_changed_cached(&domain) else {
                 return outcome;
             };
+            if !changed.is_empty() {
+                outcome.rows_changed = true;
+            }
             self.rows_stamp = Some(stamp);
             changed
         };
 
-        let mut dir_mtime_cache: HashMap<PathBuf, Option<SystemTime>> = HashMap::new();
         let mut done: HashSet<i64> = HashSet::new();
 
         if !full {
@@ -378,7 +393,7 @@ impl Indexer {
                 if !done.insert(id) {
                     continue;
                 }
-                if self.catch_up(id, &path, agent, &mut dir_mtime_cache) {
+                if self.catch_up(id, &path, agent) {
                     outcome.indexed_any = true;
                 }
             }
@@ -395,14 +410,11 @@ impl Indexer {
                 super::note_progress(position, total);
             }
             if last_live.elapsed() >= HOT_INTERVAL {
-                // A backfill takes minutes: the running chats stay current meanwhile. Give each
-                // live check a fresh directory-mtime cache so newly created live transcripts are
-                // picked up immediately during long backfills.
+                // A backfill takes minutes: the running chats stay current meanwhile.
                 if self.shutting_down() {
                     return outcome;
                 }
-                let mut live_dir_mtime_cache = HashMap::new();
-                if self.catch_up_live(&mut live_dir_mtime_cache) {
+                if self.catch_up_live() {
                     outcome.indexed_any = true;
                 }
                 last_live = Instant::now();
@@ -417,7 +429,7 @@ impl Indexer {
                 continue;
             }
             let started = Instant::now();
-            if self.catch_up(id, &path, agent, &mut dir_mtime_cache) {
+            if self.catch_up(id, &path, agent) {
                 outcome.indexed_any = true;
                 std::thread::sleep(started.elapsed().min(MAX_FILE_PAUSE));
             }
@@ -428,10 +440,7 @@ impl Indexer {
     }
 
     /// Reads what the live sessions' transcripts gained.
-    fn catch_up_live(
-        &mut self,
-        dir_mtime_cache: &mut HashMap<PathBuf, Option<SystemTime>>,
-    ) -> bool {
+    fn catch_up_live(&mut self) -> bool {
         let mut indexed_any = false;
         let live_indices = self.live_indices.clone();
         for idx in live_indices {
@@ -441,7 +450,7 @@ impl Indexer {
             }) else {
                 continue;
             };
-            if self.catch_up(id, &path, agent, dir_mtime_cache) {
+            if self.catch_up(id, &path, agent) {
                 indexed_any = true;
             }
         }
@@ -477,9 +486,11 @@ impl Indexer {
         Some(rows)
     }
 
-    /// Resolves every row in `self.cached_rows` that is new or changed since the last sweep
-    /// (`resolve`) and returns their indices for the sweep to read. `None` when gxserver is
-    /// shutting down.
+    /// Resolves every row in `self.cached_rows` that is new or changed since the last sweep and
+    /// returns their indices for the sweep to read. Stages session/transcript cache updates until
+    /// each SQLite batch transaction commits, and returns `None` on shutdown or any read/write/commit
+    /// failure so uncommitted transcript IDs are never published and the sweep retries without
+    /// accepting the rows stamp.
     fn resolve_changed_cached(&mut self, domain: &Connection) -> Option<Vec<usize>> {
         let changed: Vec<usize> = self
             .cached_rows
@@ -494,80 +505,95 @@ impl Indexer {
         if changed.is_empty() {
             return Some(changed);
         }
+        let server_id = self.state.metadata.server_id.clone();
         let mut resolved = Vec::with_capacity(changed.len());
         for batch in changed.chunks(RESOLVE_COMMIT_EVERY) {
             if self.shutting_down() {
                 return None;
             }
-            let _ = self.db.execute_batch("BEGIN");
-            for &idx in batch {
-                let project_id = self.cached_rows[idx].project_id.clone();
-                let session_id = self.cached_rows[idx].session_id.clone();
-                let updated_at = self.cached_rows[idx].updated_at.clone();
-                self.resolve(domain, &project_id, &session_id, &updated_at);
+            let mut staged_sessions: Vec<(usize, String, String, KnownSession)> =
+                Vec::with_capacity(batch.len());
+            let mut staged_transcripts: Vec<(i64, CachedTranscript)> = Vec::new();
+            let mut staged_transcript_ids: HashSet<i64> = HashSet::new();
+            {
+                let Ok(tx) = self.db.unchecked_transaction() else {
+                    return None;
+                };
+                for &idx in batch {
+                    let row = &self.cached_rows[idx];
+                    let project_id = row.project_id.clone();
+                    let session_id = row.session_id.clone();
+                    let updated_at = row.updated_at.clone();
+                    let session = DomainRepository::new(domain, server_id.as_str())
+                        .get_session(&project_id, &session_id)
+                        .ok()?;
+                    let transcript = match session.as_ref().and_then(transcript_of) {
+                        Some((path, agent)) => {
+                            let id = store::insert_transcript(
+                                &tx,
+                                &path.to_string_lossy(),
+                                agent_label(agent),
+                            )
+                            .ok()?;
+                            if !self.transcripts.contains_key(&id)
+                                && staged_transcript_ids.insert(id)
+                            {
+                                let loaded = store::transcript_by_id(&tx, id).ok()?;
+                                if let Some(transcript_row) = loaded {
+                                    staged_transcripts
+                                        .push((id, CachedTranscript::from_row(transcript_row)));
+                                }
+                            }
+                            Some((id, path, agent))
+                        }
+                        None => None,
+                    };
+                    tx.prepare_cached(
+                        "INSERT INTO sessions (projectId, sessionId, updatedAt, transcriptId)
+                         VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT(projectId, sessionId) DO UPDATE
+                           SET updatedAt = excluded.updatedAt, transcriptId = excluded.transcriptId",
+                    )
+                    .and_then(|mut stmt| {
+                        stmt.execute(params![
+                            &project_id,
+                            &session_id,
+                            &updated_at,
+                            transcript.as_ref().map(|(id, _, _)| *id)
+                        ])
+                    })
+                    .ok()?;
+                    staged_sessions.push((
+                        idx,
+                        project_id,
+                        session_id,
+                        KnownSession {
+                            updated_at,
+                            transcript,
+                        },
+                    ));
+                }
+                if tx.commit().is_err() {
+                    return None;
+                }
+            }
+            for (id, cached) in staged_transcripts {
+                self.transcripts.entry(id).or_insert(cached);
+            }
+            for (idx, project_id, session_id, known) in staged_sessions {
+                self.sessions
+                    .entry(project_id)
+                    .or_default()
+                    .insert(session_id, known);
                 resolved.push(idx);
             }
-            let _ = self.db.execute_batch("COMMIT");
         }
         Some(resolved)
     }
 
-    /// Reads a changed session's row and finds the transcript its chat reads.
-    fn resolve(
-        &mut self,
-        domain: &rusqlite::Connection,
-        project_id: &str,
-        session_id: &str,
-        updated_at: &str,
-    ) {
-        let session = DomainRepository::new(domain, self.state.metadata.server_id.as_str())
-            .get_session(project_id, session_id)
-            .ok()
-            .flatten();
-        let transcript = session
-            .as_ref()
-            .and_then(transcript_of)
-            .and_then(|(path, agent)| {
-                let id =
-                    store::insert_transcript(&self.db, &path.to_string_lossy(), agent_label(agent))
-                        .ok()?;
-                if !self.transcripts.contains_key(&id) {
-                    if let Ok(Some(row)) = store::transcript_by_id(&self.db, id) {
-                        self.transcripts.insert(id, CachedTranscript::from_row(row));
-                    }
-                }
-                Some((id, path, agent))
-            });
-        let _ = self
-            .db
-            .prepare_cached(
-                "INSERT INTO sessions (projectId, sessionId, updatedAt, transcriptId)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(projectId, sessionId) DO UPDATE
-               SET updatedAt = excluded.updatedAt, transcriptId = excluded.transcriptId",
-            )
-            .and_then(|mut stmt| {
-                stmt.execute(params![
-                    project_id,
-                    session_id,
-                    updated_at,
-                    transcript.as_ref().map(|(id, _, _)| *id)
-                ])
-            });
-        self.sessions
-            .entry(project_id.to_string())
-            .or_default()
-            .insert(
-                session_id.to_string(),
-                KnownSession {
-                    updated_at: updated_at.to_string(),
-                    transcript,
-                },
-            );
-    }
-
     /// Drops sessions that are gone from gxserver, and the transcripts only they read.
-    /// Returns `true` when deletions succeeded (or there were none to delete).
+    /// Returns `true` only when every DELETE, orphan cleanup, and COMMIT succeeds; in-memory
+    /// caches are updated strictly after COMMIT so failed attempts retry cleanly.
     fn forget_deleted_from_cached(&mut self) -> bool {
         let seen: HashSet<(&str, &str)> = self
             .cached_rows
@@ -585,24 +611,35 @@ impl Indexer {
         if gone.is_empty() {
             return true;
         }
-        let Ok(tx) = self.db.unchecked_transaction() else {
-            return false;
-        };
+        {
+            let Ok(tx) = self.db.unchecked_transaction() else {
+                return false;
+            };
+            for (project_id, session_id) in &gone {
+                if tx
+                    .execute(
+                        "DELETE FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+                        params![project_id, session_id],
+                    )
+                    .is_err()
+                {
+                    return false;
+                }
+            }
+            if store::drop_orphans(&tx).is_err() {
+                return false;
+            }
+            if tx.commit().is_err() {
+                return false;
+            }
+        }
         for (project_id, session_id) in &gone {
-            let _ = tx.execute(
-                "DELETE FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-                params![project_id, session_id],
-            );
             if let Some(by_session) = self.sessions.get_mut(project_id) {
                 by_session.remove(session_id);
                 if by_session.is_empty() {
                     self.sessions.remove(project_id);
                 }
             }
-        }
-        let _ = store::drop_orphans(&tx);
-        if tx.commit().is_err() {
-            return false;
         }
         let live: HashSet<i64> = self
             .sessions
@@ -649,21 +686,12 @@ impl Indexer {
     }
 
     /// Indexes what `path` gained since the last read. Returns whether it read anything.
-    fn catch_up(
-        &mut self,
-        id: i64,
-        path: &Path,
-        agent: SessionChatTranscriptAgent,
-        dir_mtime_cache: &mut HashMap<PathBuf, Option<SystemTime>>,
-    ) -> bool {
+    fn catch_up(&mut self, id: i64, path: &Path, agent: SessionChatTranscriptAgent) -> bool {
         if let Some(missing) = self.missing_transcripts.get(&id) {
-            if missing.checked_at.elapsed() < MISSING_RECHECK_INTERVAL {
-                let current_mtime = *dir_mtime_cache
-                    .entry(missing.parent.clone())
-                    .or_insert_with(|| dir_mtime(&missing.parent));
-                if current_mtime == missing.parent_mtime {
-                    return false;
-                }
+            if missing.checked_at.elapsed() < MISSING_RECHECK_INTERVAL
+                && dir_mtime(&missing.parent) == missing.parent_mtime
+            {
+                return false;
             }
             self.missing_transcripts.remove(&id);
         }
@@ -827,6 +855,7 @@ impl Indexer {
     }
 }
 
+#[derive(PartialEq, Eq)]
 struct SessionRow {
     project_id: String,
     session_id: String,

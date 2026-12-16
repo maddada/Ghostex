@@ -102,9 +102,10 @@ fn next_read_interval(read: &Read, unchanged_streak: u32) -> Duration {
     }
 }
 
-/// The connected computers with their last read, starting a new read of each one that is due.
-/// A computer not read yet is left out until its first read lands.
-pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
+/// The connected computers with their last read for the requested `broadcast` masking state,
+/// starting a new read of each one that is due. A computer not read yet (or whose cached read was
+/// prepared under the opposite Broadcast mode state) is left out until its fresh read lands.
+pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
     let computers: Vec<ConnectedComputer> = crate::connected_computers::list()
         .into_iter()
         .take(MAX_COMPUTERS)
@@ -116,7 +117,6 @@ pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
             .any(|computer| computer.server_id == *server_id)
     });
     let mut listed = Vec::new();
-    let broadcast = super::broadcast::broadcast_on();
     for computer in computers {
         let stamp = ConnectionStamp::of(&computer);
         let entry = entries
@@ -249,7 +249,9 @@ enum ReadOutcome {
 
 enum FetchSnapshot {
     Bytes(Vec<u8>),
-    Unsupported,
+    /// Peer does not support `/api/readPresentationSnapshot` (404) or its snapshot exceeded the
+    /// response size cap; fall back to slim `/api/listProjects` + `/api/listSessions`.
+    Fallback,
     Failed,
 }
 
@@ -257,7 +259,8 @@ enum FetchSnapshot {
 /// `"iconRefs": true` (served zero-clone from `http_icon_refs_snapshot` on current peers), checks
 /// the raw `"result"` slice fingerprint before parsing, and deserializes only the handful of tray
 /// fields directly into `Grouped` with zero `serde_json::Value` DOM or `rows_only_of_remote` work.
-/// Falls back to `/api/listProjects` + `/api/listSessions` only if a peer answers 404.
+/// Falls back to slim `/api/listProjects` + `/api/listSessions` if a peer answers 404 or exceeds
+/// `MAX_REMOTE_SNAPSHOT_BYTES`.
 fn read_cached(
     computer: &ConnectedComputer,
     prev_fingerprint: Option<ResultFingerprint>,
@@ -274,7 +277,7 @@ fn read_cached(
         FetchSnapshot::Bytes(bytes) => {
             parse_remote_snapshot_bytes(&bytes, prev_fingerprint, broadcast)
         }
-        FetchSnapshot::Unsupported => read_legacy_lists(computer, broadcast),
+        FetchSnapshot::Fallback => read_legacy_lists(computer, broadcast),
         FetchSnapshot::Failed => ReadOutcome::Unavailable("Can't be reached right now"),
     }
 }
@@ -315,6 +318,8 @@ fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
     if ghostex_paths::loopback_owner::check_url(&computer.base_url).is_err() {
         return FetchSnapshot::Failed;
     }
+    // Intentionally omit `"slim": true`: `!slim && iconRefs` hits the remote peer's `OnceLock`
+    // zero-clone `http_icon_refs_snapshot()` instead of cloning the whole snapshot tree per poll.
     let body = format!(
         r#"{{"params":{{"iconRefs":true}},"protocolVersion":{GXSERVER_PROTOCOL_VERSION}}}"#
     );
@@ -338,7 +343,7 @@ fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
         return FetchSnapshot::Failed;
     };
     if response.status().as_u16() == 404 {
-        return FetchSnapshot::Unsupported;
+        return FetchSnapshot::Fallback;
     }
     if !response.status().is_success() {
         return FetchSnapshot::Failed;
@@ -361,7 +366,7 @@ fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
         return FetchSnapshot::Failed;
     }
     if (bytes.len() as u64) > MAX_REMOTE_SNAPSHOT_BYTES {
-        return FetchSnapshot::Failed;
+        return FetchSnapshot::Fallback;
     }
     FetchSnapshot::Bytes(bytes)
 }
@@ -643,6 +648,8 @@ struct TrayPresentationSession<'a> {
     display_title: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
     title: Option<Cow<'a, str>>,
+    #[serde(rename = "updatedAt", borrow, default)]
+    updated_at: Option<Cow<'a, str>>,
 }
 
 fn parse_remote_snapshot_bytes(
@@ -700,38 +707,55 @@ fn grouped_from_snapshot(
             .unwrap_or(project_id);
         project_names.insert(project_id, name);
     }
-    let rows = snapshot.sessions.iter().filter_map(|session| {
-        if session.lifecycle_state.as_deref().map(str::trim) == Some("stopped") {
-            return None;
-        }
-        let project_id = session.project_id.as_deref().map(str::trim).unwrap_or("");
-        // Match `rows_only_of_remote`: exclude sessions outside the active presentation projects.
-        let project_name = *project_names.get(project_id)?;
-        let session_id = session.session_id.as_deref().map(str::trim).unwrap_or("");
-        let title = session
-            .display_title
-            .as_deref()
-            .map(str::trim)
-            .filter(|title| !title.is_empty())
-            .or_else(|| {
-                session
-                    .title
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|title| !title.is_empty())
-            })
-            .unwrap_or("");
-        Some(super::status::TrayRow {
-            project_id,
-            project_name,
-            session_id,
-            title,
-            activity: session.activity.as_deref().map(str::trim).unwrap_or(""),
-            attention_kind: session.attention.0.as_deref().map(str::trim).unwrap_or(""),
-            awaiting_approval: session.awaiting_approval.unwrap_or(false),
-            awaiting_answer: session.awaiting_answer.unwrap_or(false),
-            pending_question_count: session.pending_question_count.unwrap_or(0.0),
+    let mut rows: Vec<(&str, super::status::TrayRow<'_>)> = snapshot
+        .sessions
+        .iter()
+        .filter_map(|session| {
+            if session.lifecycle_state.as_deref().map(str::trim) == Some("stopped") {
+                return None;
+            }
+            let project_id = session.project_id.as_deref().map(str::trim).unwrap_or("");
+            // Match `rows_only_of_remote`: exclude sessions outside the active presentation projects.
+            let project_name = *project_names.get(project_id)?;
+            let session_id = session.session_id.as_deref().map(str::trim).unwrap_or("");
+            let title = session
+                .display_title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+                .or_else(|| {
+                    session
+                        .title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|title| !title.is_empty())
+                })
+                .unwrap_or("");
+            let updated_at = session.updated_at.as_deref().map(str::trim).unwrap_or("");
+            Some((
+                updated_at,
+                super::status::TrayRow {
+                    project_id,
+                    project_name,
+                    session_id,
+                    title,
+                    activity: session.activity.as_deref().map(str::trim).unwrap_or(""),
+                    attention_kind: session.attention.0.as_deref().map(str::trim).unwrap_or(""),
+                    awaiting_approval: session.awaiting_approval.unwrap_or(false),
+                    awaiting_answer: session.awaiting_answer.unwrap_or(false),
+                    pending_question_count: session.pending_question_count.unwrap_or(0.0),
+                },
+            ))
         })
+        .collect();
+    // Match the legacy `listSessions` ordering (`ORDER BY updatedAt DESC, projectId ASC,
+    // sessionId ASC`) before `group_rows` applies project/session caps so the same projects win
+    // tray slots on both read paths while preserving Needs You / Working / Done inside each project.
+    rows.sort_by(|(a_updated, a), (b_updated, b)| {
+        b_updated
+            .cmp(a_updated)
+            .then_with(|| a.project_id.cmp(b.project_id))
+            .then_with(|| a.session_id.cmp(b.session_id))
     });
-    super::status::group_rows(rows, broadcast)
+    super::status::group_rows(rows.into_iter().map(|(_, row)| row), broadcast)
 }

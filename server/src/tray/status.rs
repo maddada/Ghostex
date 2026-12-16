@@ -243,10 +243,10 @@ pub(super) fn grouped_with_broadcast(rows: &[Value], broadcast: bool) -> Grouped
 /// away. List them under this computer's sessions, the way the old menu did.").
 ///
 /// Their working agents count in the icon's number too, as they did in the old menu bar item.
-fn connected_computers() -> (Vec<Value>, u32, u32) {
+fn connected_computers(broadcast: bool) -> (Vec<Value>, u32, u32) {
     let mut working = 0;
     let mut needs_you = 0;
-    let computers = super::computers::connected()
+    let computers = super::computers::connected(broadcast)
         .into_iter()
         .map(|(computer, read)| match read {
             super::computers::Read::Grouped(grouped) => {
@@ -276,15 +276,64 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     let now = chrono::Utc::now().timestamp_millis();
     // Every project and live session row, read every 2.5 s while the tray is up: off the async
     // workers (`blocking_section`), which it held for about 175 ms each time.
-    let (here, (computers, working_elsewhere, needs_you_elsewhere), start_at_login) =
-        crate::server::blocking_section(|| -> Result<_, String> {
-            Ok((
-                here_grouped(state, now)?,
-                connected_computers(),
-                crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
-            ))
-        })
-        .await?;
+    let (
+        (mut here, mut here_masked),
+        (mut computers, mut working_elsewhere, mut needs_you_elsewhere, mut computers_masked),
+        start_at_login,
+    ) = crate::server::blocking_section(|| -> Result<_, String> {
+        let (here, here_masked) = here_grouped(state, now, false)?;
+        let broadcast_for_computers = here_masked || super::broadcast::broadcast_on();
+        let (computers, working_elsewhere, needs_you_elsewhere) =
+            connected_computers(broadcast_for_computers);
+        Ok((
+            (here, here_masked),
+            (
+                computers,
+                working_elsewhere,
+                needs_you_elsewhere,
+                broadcast_for_computers,
+            ),
+            crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
+        ))
+    })
+    .await?;
+    let update = available_update(state).await;
+    // Recheck Broadcast mode right before building the response so enabling it during the DB read
+    // or update check can never return unmasked local or remote titles alongside `broadcastMode: true`.
+    let broadcast_mode = super::broadcast::broadcast_on();
+    if broadcast_mode && (!here_masked || !computers_masked) {
+        let (refreshed_here, (refreshed_computers, w, n)) =
+            crate::server::blocking_section(|| -> Result<_, String> {
+                let refreshed_here = if here_masked {
+                    None
+                } else {
+                    Some(here_grouped(state, now, true)?)
+                };
+                let refreshed_computers = connected_computers(true);
+                Ok((refreshed_here, refreshed_computers))
+            })
+            .await?;
+        if let Some((masked_here, masked)) = refreshed_here {
+            here = masked_here;
+            here_masked = masked;
+        }
+        computers = refreshed_computers;
+        working_elsewhere = w;
+        needs_you_elsewhere = n;
+        computers_masked = true;
+    }
+    if broadcast_mode && !here_masked {
+        here.projects.clear();
+    }
+    if broadcast_mode && !computers_masked {
+        for computer in &mut computers {
+            if let Some(obj) = computer.as_object_mut() {
+                if obj.contains_key("projects") {
+                    obj.insert("projects".to_string(), json!([]));
+                }
+            }
+        }
+    }
     Ok(json!({
         "version": GXSERVER_VERSION,
         "working": here.working + working_elsewhere,
@@ -293,17 +342,21 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
         "computers": computers,
         "startServerAtLogin": start_at_login,
         // The tray's Broadcast mode row and icon (tray/broadcast.rs).
-        "broadcastMode": super::broadcast::broadcast_on(),
-        "update": available_update(state).await,
+        "broadcastMode": broadcast_mode,
+        "update": update,
     }))
 }
 
 /// This computer's sessions grouped for the menu, from `HERE_CACHE` while no tray-relevant event
-/// was broadcast.
-fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
+/// was broadcast. Returns `(grouped, masked)` indicating whether Broadcast masking was applied.
+fn here_grouped(
+    state: &AppState,
+    now: i64,
+    force_broadcast: bool,
+) -> Result<(Grouped, bool), String> {
     // Read before the sessions are, so a change during the read is grouped again next time.
     let changes = state.event_hub.tray_change_count();
-    let broadcast = super::broadcast::broadcast_on();
+    let broadcast = force_broadcast || super::broadcast::broadcast_on();
     if let Ok(cache) = HERE_CACHE.lock() {
         if let Some(kept) = cache.as_ref().filter(|kept| {
             kept.changes == changes
@@ -311,10 +364,12 @@ fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
                 && kept.read_at.elapsed() < HERE_KEPT_FOR
                 && kept.state_dir == state.paths.app_state_dir
         }) {
-            return Ok(kept.here.clone());
+            if broadcast || !super::broadcast::broadcast_on() {
+                return Ok((kept.here.clone(), broadcast));
+            }
         }
     }
-    let rows = {
+    let (rows, broadcast_after) = {
         let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
         let sessions = repository
@@ -325,22 +380,25 @@ fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
                 crate::live_activity::runtime::rows_only_of(projects, &sessions, now)
             })
             .map_err(|error| error.message)?;
-        if broadcast {
+        // Recheck Broadcast mode after the database read so enabling it mid-read still registers
+        // known values and masks every returned title.
+        let broadcast_after = broadcast || super::broadcast::broadcast_on();
+        if broadcast_after {
             super::broadcast::register_known_values(&state.paths, &db);
         }
-        rows
+        (rows, broadcast_after)
     };
-    let here = grouped_with_broadcast(&rows, broadcast);
+    let here = grouped_with_broadcast(&rows, broadcast_after);
     if let Ok(mut cache) = HERE_CACHE.lock() {
         *cache = Some(HereCache {
             state_dir: state.paths.app_state_dir.clone(),
             changes,
-            broadcast,
+            broadcast: broadcast_after,
             read_at: Instant::now(),
             here: here.clone(),
         });
     }
-    Ok(here)
+    Ok((here, broadcast_after))
 }
 
 /// The newer version the app reports, read at most once a minute. None while the app is closed:
