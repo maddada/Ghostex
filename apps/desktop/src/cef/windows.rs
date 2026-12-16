@@ -877,10 +877,22 @@ pub(super) fn focus_gpui_root_view(native_view: *mut c_void) {
         return;
     }
     /*
-    CDXC:FocusRouting 2026-10-09 WHY:
-    `SetFocus` on a window that is not active activates it, so this in-window handoff (meant to pull the keys out of a Chromium child) moved the keyboard across windows. With an app modal open, the chat composer the closing sidebar menu had refocused reported its focus a moment later and this call activated the main window: Rename Session's selected title lost the caret to the chat box, and History (Quick Access), which closes when it loses focus, vanished after a split second. Like macOS's `makeFirstResponder`, it now only moves focus inside a window that is already active and foreground; when another app is foreground, `GetActiveWindow()` is null, so checking both foreground and active ensures we never pull Ghostex forward.
+    CDXC:FocusRouting 2026-12-16 WHY:
+    `SetFocus` on a window that is not active activates it, so this in-window handoff (meant to pull the keys out of a Chromium child) once moved the keyboard across windows: with an app modal open, the chat composer a closing sidebar menu had refocused activated the main window, so Rename Session lost its caret and History (Quick Access) vanished (2026-10-09). It therefore only moves focus inside the window that is already this thread's active window, like macOS's `makeFirstResponder`; while another app or another Ghostex window is active, `GetActiveWindow()` names that window or nothing, and the call does nothing. It no longer also requires `GetForegroundWindow()` to be this window (2026-10-09 to 2026-12-16): whenever the two disagreed while the main window was active, a click on the chat box or a terminal after a Browser or other page had the keys left them in Chromium, so the caret blinked in the chat box but typing went nowhere until a right-click menu re-activated the window.`SetFocus` inside the active window never activates or raises anything, so the foreground check added no protection.
     */
-    if !window_root_is_foreground_and_active(hwnd) {
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    let active = unsafe { GetActiveWindow() };
+    if root.is_null() || active != root {
+        crate::support_logs::append(
+            crate::support_logs::GpuiSupportLog::TerminalFocus,
+            "gpui.terminalFocus.windowsRootFocusSkipped",
+            serde_json::json!({
+                "root": root as usize,
+                "active": active as usize,
+                "foreground": unsafe { GetForegroundWindow() } as usize,
+                "focus": unsafe { GetFocus() } as usize,
+            }),
+        );
         return;
     }
     super::shell::clear_active_native_view();
