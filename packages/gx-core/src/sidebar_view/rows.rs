@@ -499,6 +499,7 @@ pub(crate) fn session_row(
         computer_name: None,
         machine_name: None,
         machine_short_name: None,
+        thread_project: None,
         worktree: None,
         agentbox: session
             .agentbox

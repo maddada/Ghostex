@@ -60,6 +60,9 @@ struct GroupKey {
     /// The titles of the coordinators the group's threads belong to, which may sit in other
     /// groups, by position (`thread_drawn_apart`).
     thread_coordinators: Vec<(usize, Option<String>)>,
+    /// The projects the group's threads from other projects name (`thread_fold.rs`), by position:
+    /// set on a row the cache keeps, so a renamed project would not change its number.
+    thread_projects: Vec<(usize, String)>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -1448,6 +1451,12 @@ fn group_key(
                 let parent = row.row.coordinator_parent.as_ref()?;
                 Some((index, coordinator_titles.get(parent).cloned()))
             })
+            .collect(),
+        thread_projects: plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| Some((index, row.row.thread_project.clone()?)))
             .collect(),
         section_collapse: inputs
             .ui

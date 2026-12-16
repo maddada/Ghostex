@@ -5739,7 +5739,9 @@ version of the Projects features in Cursor and Claude Code.
   under its coordinator, whichever project, worktree or session group it runs
   in: it has no Park, Pin or Snooze (in its menu, its hover buttons or by
   dragging it onto Pinned or Parked, on the phone too), and threads that were
-  parked, pinned or snoozed earlier are back under their coordinator. A thread whose coordinator
+  parked, pinned or snoozed earlier are back under their coordinator. A thread
+  working in another project than its coordinator names that project on a
+  line under its title. A thread whose coordinator
   the list does not show (it was closed, or a Space or filter hides it) shows a
   small ↳ arrow before its title, and its tooltip names the coordinator. Click a
   thread to watch it or

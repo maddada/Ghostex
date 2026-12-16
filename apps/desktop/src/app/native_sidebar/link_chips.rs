@@ -361,7 +361,8 @@ impl GhostexGpuiApp {
     /// (threads.rs `worktree_branch_line`) and its links line. A row waiting on a merged PR's
     /// Clean up / Keep draws no links line (`render_native_session_link_line`).
     pub(crate) fn native_session_extra_lines(&self, session: &NativeSidebarSession) -> u8 {
-        let branch = super::threads::worktree_branch_label(session).is_some();
+        let branch = super::threads::worktree_branch_label(session).is_some()
+            || super::threads::thread_project_label(session).is_some();
         let links =
             !offer_on_row(session) && !self.native_session_links_row(session).line.is_empty();
         u8::from(branch) + u8::from(links)
