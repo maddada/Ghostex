@@ -18,8 +18,8 @@
 //! showed the Compact first checkbox only when a thread was at or above Compact chats above: the
 //! user picked "Always show the checkbox" (Q66): "Offer it whenever a listed thread can be
 //! compacted, ticked only for the ones above the limit.", then "A tick per thread" (Q68): the card
-//! has one "Compact <thread> first (312K)" checkbox per listed thread whose agent has a compact
-//! command, ticked at or above the size and unticked below, and Carry on compacts exactly the
+//! has one checkbox per listed thread whose agent has a compact command, named "<thread> (312K)" (W541),
+//! ticked at or above the size and unticked below, and Carry on compacts exactly the
 //! ticked ones. Those rows are `checkboxes`, optional, which the chat core draws instead of the one
 //! `checkbox` that clients from before them still get ("Compact the ones above 200K first",
 //! ticked while any thread is, a click ticking or unticking the threads it covers). Threads the
@@ -65,6 +65,17 @@ pub const CARRY_ON_AFTER_RESTART: &str =
 
 /// The card's words after the names of the threads it lists.
 const CARRY_ON_DETAIL: &str = "Ghostex didn't carry them on by itself; Carry on wakes each one and tells it to pick up where it stopped.";
+
+/// The words above the per-thread rows (`checkboxesDetail`), in place of `CARRY_ON_DETAIL`.
+///
+/// CDXC:Coordinators 2026-12-16 WHY: W541, the user on a 15-thread card ("wtf is this ux???"):
+/// every row read "Compact <thread> first", so the list of stopped threads looked like 14 commands,
+/// the one thread without a compact command sat alone in the sentence above them, an (i) hung off
+/// the first row, and the client's own Dismiss sat beside Not now. The rows now name the threads,
+/// these words say once what Carry on and a tick do, and the card owns its dismissal
+/// (`ownsDismiss`). Older clients keep the single checkbox and `detail` unchanged.
+const CHECKBOXES_LEAD: &str =
+    "Carry on wakes all of them to pick up where they stopped, and compacts the ticked ones first to save usage.";
 
 /// One held thread, as its coordinator's card lists it.
 #[derive(Clone, Debug)]
@@ -391,27 +402,19 @@ pub fn stopped_threads_card(
             "hint": crate::carry_on_compaction::COMPACT_HINT,
             "answer": { "kind": "compactFirst", "checked": !any_ticked },
         }));
-        // Q68: one tick per thread that can be compacted, the (i) on the first.
+        // Q68: one tick per thread that can be compacted. A row is the thread's name (and size)
+        // only: the words above the rows say what a tick does, once (see CHECKBOXES_LEAD).
         let rows: Vec<Value> = card
             .threads
             .iter()
-            .filter(|thread| thread.compactable)
-            .enumerate()
-            .map(|(index, thread)| {
+            .zip(&names)
+            .filter(|(thread, _)| thread.compactable)
+            .map(|(thread, name)| {
                 let ticked = card.ticked(thread, threshold);
-                let label = match thread.tokens {
-                    Some(tokens) => format!(
-                        "Compact {} first ({})",
-                        thread.title,
-                        crate::carry_on_compaction::short_tokens(tokens)
-                    ),
-                    None => format!("Compact {} first", thread.title),
-                };
                 json!({
                     "id": format!("compactFirst:{}:{}", thread.key.0, thread.key.1),
-                    "label": label,
+                    "label": name,
                     "checked": ticked,
-                    "hint": (index == 0).then_some(crate::carry_on_compaction::COMPACT_HINT),
                     "answer": {
                         "kind": "compactFirst",
                         "checked": !ticked,
@@ -431,10 +434,11 @@ pub fn stopped_threads_card(
             .map(|(_, name)| name.as_str())
             .collect();
         notice.checkboxes_detail = Some(if others.is_empty() {
-            CARRY_ON_DETAIL.to_string()
+            CHECKBOXES_LEAD.to_string()
         } else {
-            format!("{}. {CARRY_ON_DETAIL}", others.join(", "))
+            format!("{CHECKBOXES_LEAD} {} can't be compacted.", others.join(", "))
         });
+        notice.owns_dismiss = true;
     }
     notice.detected_at = card
         .threads
