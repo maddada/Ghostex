@@ -165,6 +165,7 @@ pub(crate) fn parse_git_numstat_with_paths(output: &str) -> (i64, i64, i64, Vec<
 
 pub(crate) struct FastGitProbeOutcome {
     pub(crate) probe: SessionGitProbe,
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     pub(crate) dirty_paths: Vec<String>,
 }
 

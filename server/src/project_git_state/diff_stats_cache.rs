@@ -74,6 +74,7 @@ struct StatEntry<V> {
     dirty_paths: Vec<String>,
     answer: V,
     probed_at: Instant,
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     unchanged_streak: u32,
 }
 
@@ -125,6 +126,7 @@ where
 {
     #[cfg(any(windows, target_os = "macos"))]
     {
+        let _ = bypass_backoff;
         static CACHE: Cache<(u64, Value)> = new_cache();
         return read_change_gated(
             "projectDiffStats",
