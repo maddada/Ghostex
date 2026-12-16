@@ -31,6 +31,10 @@ pub(super) fn feedback_agents(projects: &[Value]) -> Vec<Value> {
         .cloned()
         .unwrap_or_default()
         .into_iter()
+        // CDXC:Feedback 2026-12-16 DECISION: user, on the finished pill (Q1723): "remove claude cloud from being an option here". A bug report runs on this computer, reading its logs and settings, so Claude (cloud) is never offered or started for one.
+        .filter(|agent| {
+            field(agent, "agentId") != "claude-cloud" && field(agent, "icon") != "claude-cloud"
+        })
         .filter(|agent| {
             agent
                 .get("command")
