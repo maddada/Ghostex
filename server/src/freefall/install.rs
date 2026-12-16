@@ -95,7 +95,8 @@ struct Pin {
 
 /// The pins (reviewed: MIT, pinned dependencies, no install hooks, network only to the model
 /// providers the user picks). Mac: upstream 0.1.0, which its Swift driver was written against.
-/// Linux: Ghostex's fork (upstream 0.2.0 plus the Hyprland and sway client, 2026-12-16).
+/// Linux: Ghostex's fork at the same base as Windows (upstream 0.2.0 at e369e3e plus the Hyprland
+/// and sway client and the shared control mode, 2026-12-16).
 /// Windows: the fork's windows branch (upstream 0.2.0 at e369e3e plus the control mode, WASAPI
 /// voice and paced typing, 2026-12-16), its `freefall-windows.exe` built from that commit.
 fn pin(client: Client) -> Pin {
@@ -108,11 +109,11 @@ fn pin(client: Client) -> Pin {
         },
         Client::Linux => Pin {
             repository: "https://github.com/maddada/freefall",
-            commit: "2dc2c811022d58f9a8530c3f122ba46d33f9a73f",
-            label: "0.2.0 for Linux (2dc2c81)",
+            commit: "a4ac95a6692718dfee76ffb1e859d5910855db0e",
+            label: "0.2.0 for Linux (a4ac95a)",
             helper: Helper::Download {
-                url: "https://github.com/maddada/freefall/releases/download/ghostex-linux-2dc2c81/freefall-linux-x86_64",
-                sha256: "4d390ca77ad533d09b12c37cece876a7b57b801278583140a54a2e4b531b43f6",
+                url: "https://github.com/maddada/freefall/releases/download/ghostex-linux-a4ac95a/freefall-linux-x86_64",
+                sha256: "57e71b97dc8831271192933e73000d1b5ef3c9440cbf8d210fc78661cb7d81b1",
                 file_name: "freefall-linux",
                 usage: "usage: freefall-linux control",
             },
