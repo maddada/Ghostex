@@ -3210,9 +3210,10 @@ impl NativeChatView {
                             this.insert_board_reference(&text(&command, "reference"), cx);
                         } else if command["type"] == "copyText" {
                             // Copy reference (gx-chat-core `card_menu`).
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                text(&command, "text").to_string(),
-                            ));
+                            crate::app::helpers::gpui_copy_to_clipboard(
+                                gpui::ClipboardItem::new_string(text(&command, "text").to_string()),
+                                cx,
+                            );
                         } else {
                             this.invoke_board_jump(command.clone(), cx);
                             if command["type"] == "openMarkdownLink" {

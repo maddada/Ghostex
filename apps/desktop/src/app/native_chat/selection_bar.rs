@@ -173,6 +173,10 @@ impl NativeChatView {
         }
         let selected = gpui_component::TextSelection::selected_text(window, cx);
         let selection = selected.trim().to_owned();
+        // What the bar's rows put in the chat box (Reply, Add to Chat) reaches the agent: the real
+        // text behind a masked selection (Broadcast mode masks only what is drawn). A selection
+        // across several messages has no one masked text behind it and stays as drawn.
+        let real_selection = crate::app::screenshot_mode::real_text(&selection);
         let bar = &mut self.selection_bar;
         let in_prompt = match (&bar.prompt_press, &bar.prompt_release) {
             (Some((pressed, press_at)), Some((released, release_at))) => {
@@ -182,7 +186,8 @@ impl NativeChatView {
             }
             _ => false,
         };
-        bar.own_prompt_selection = (in_prompt && !selection.is_empty()).then(|| selection.clone());
+        bar.own_prompt_selection =
+            (in_prompt && !selection.is_empty()).then(|| real_selection.clone());
         if selection.is_empty() {
             return;
         }
@@ -205,7 +210,7 @@ impl NativeChatView {
             && self.snapshot["prompt"]["kind"] == "question";
         let rows = ghostex_gx_chat_core::composer::transcript_menu::transcript_menu_rows(
             None,
-            &selection,
+            &real_selection,
             question_active,
             self.snapshot["quotePills"] == true,
             self.selection_is_agent_text(&selection),
@@ -220,7 +225,7 @@ impl NativeChatView {
         self.selection_bar.reply = rows
             .iter()
             .find(|row| row["command"]["type"] == "replyToSelection")
-            .map(|row| (selection.clone(), row["command"].clone()));
+            .map(|row| (real_selection.clone(), row["command"].clone()));
         if rows.is_empty() {
             return;
         }

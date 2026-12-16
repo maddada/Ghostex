@@ -5,10 +5,12 @@
 
 mod detect;
 mod known;
+mod real_text;
 mod render;
 mod span;
 
 pub use detect::{screen_spans, screen_spans_with};
 pub use known::{known_values, known_values_generation, set_known_values, KnownKind, KnownValue};
+pub use real_text::{mask_text_remembered, real_text_of};
 pub use render::{apply_spans, mask_text, mask_text_cells, mask_text_with, MaskStyle};
 pub use span::{MaskKind, MaskSpan};

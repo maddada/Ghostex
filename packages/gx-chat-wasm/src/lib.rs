@@ -372,3 +372,20 @@ pub unsafe extern "C" fn gx_set_known_values(
     };
     finish(screen_mask::known(arguments))
 }
+
+/// The real text of pieces the phone cut out of masked chat text, for Copy, Paste and Run
+/// (`screen_mask::real`): `{"texts": [..]}` in, `{"ok": {"texts": [..]}}` out, each the real text
+/// when the chat core masked it, else as it came.
+///
+/// # Safety
+/// The arguments range must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_real_text_of(
+    arguments_ptr: *const u8,
+    arguments_len: usize,
+) -> *const u8 {
+    let Some(arguments) = text(arguments_ptr, arguments_len) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(screen_mask::real(arguments))
+}

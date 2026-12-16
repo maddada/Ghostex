@@ -288,7 +288,8 @@ pub(crate) fn gpui_copy_to_clipboard(item: gpui::ClipboardItem, cx: &mut gpui::A
         crate::app::helpers::gpui_copy_picture_to_clipboard(&picture, cx);
         return;
     }
-    cx.write_to_clipboard(item);
+    // The real text of anything Broadcast mode masked (app/screenshot_mode.rs).
+    cx.write_to_clipboard(crate::app::screenshot_mode::real_clipboard_item(item));
     gpui_copy_feedback(cx);
 }
 

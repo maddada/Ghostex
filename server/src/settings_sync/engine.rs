@@ -34,6 +34,9 @@ pub(super) struct Engine<'a> {
     pub(super) spaces_named_apart: bool,
     /// Settings-file values the entries call for, for the app to save (`send_settings_patch`).
     pub(super) settings_patch: serde_json::Map<String, Value>,
+    /// The keys of `settings_patch` that only retry a held value (`held_settings::undelivered`),
+    /// with no new value from this step.
+    pub(super) retry_keys: std::collections::BTreeSet<String>,
 }
 
 /// Runs `step` on this computer's entries, one step at a time, and saves them after it.
@@ -81,13 +84,18 @@ pub(super) fn with_engine<T>(
         name: crate::connected_computers::this_computer_name(),
         spaces_named_apart: false,
         settings_patch: serde_json::Map::new(),
+        retry_keys: std::collections::BTreeSet::new(),
     };
     let result = step(&mut engine)?;
     // Skills make the stored row a few megabytes; a step that changed nothing doesn't rewrite it.
     if serde_json::to_string(&engine.store).ok() != loaded_text {
         engine.store.save(&db)?;
     }
-    send_settings_patch(state, std::mem::take(&mut engine.settings_patch));
+    send_settings_patch(
+        state,
+        std::mem::take(&mut engine.settings_patch),
+        &engine.retry_keys,
+    );
     Ok(result)
 }
 
@@ -103,7 +111,11 @@ pub(super) fn with_engine<T>(
 /// and sent out everywhere. Held under the lock, the next round sees it; one queue hands the
 /// patches to the app in the order the rounds made them; a hold an open app took ends once the
 /// file gxserver reads says it, or after a few seconds when it never does (held_settings.rs).
-fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) {
+fn send_settings_patch(
+    state: &AppState,
+    patch: serde_json::Map<String, Value>,
+    retry_keys: &std::collections::BTreeSet<String>,
+) {
     if patch.is_empty() {
         return;
     }
@@ -115,18 +127,26 @@ fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) 
         .partition(|(key, _)| GXSERVER_APPLIES.contains(&key.as_str()));
     let (lists, values): (Vec<(String, Value)>, Vec<(String, Value)>) =
         patch.into_iter().partition(|(_, value)| value.is_array());
-    let own: serde_json::Map<String, Value> = own.into_iter().collect();
+    // A value only retried (held already, no new value this step) travels apart, flagged, so the
+    // queue drops it once it is no longer held (`app_patch_queue`).
+    let (retry, own): (
+        serde_json::Map<String, Value>,
+        serde_json::Map<String, Value>,
+    ) = own
+        .into_iter()
+        .partition(|(key, _)| retry_keys.contains(key));
     if !own.is_empty() {
         // Saved to the file where gxserver owns it, else held until the app's file says it.
         if let Err(error) = crate::headless_settings::save_synced_data_access(&state.paths, &own) {
             crate::shared_settings_file::log_problems(&state.paths, &[error]);
         }
     }
-    let patches: Vec<serde_json::Map<String, Value>> = values
+    let patches: Vec<(serde_json::Map<String, Value>, bool)> = values
         .chunks(ghostex_gx_core::SETTINGS_PATCH_MAX_KEYS)
         .chain(lists.chunks(1))
-        .map(|chunk| chunk.iter().cloned().collect())
-        .chain((!own.is_empty()).then_some(own))
+        .map(|chunk| (chunk.iter().cloned().collect(), false))
+        .chain((!own.is_empty()).then_some((own, false)))
+        .chain((!retry.is_empty()).then_some((retry, true)))
         .collect();
     let _ = app_patch_queue(state).send(patches);
 }
@@ -134,21 +154,37 @@ fn send_settings_patch(state: &AppState, patch: serde_json::Map<String, Value>) 
 /// How long a hold an open app took waits for the file gxserver reads to say its value.
 const HOLD_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// What the queue takes: patches in order, each flagged when it only retries a held value.
+type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
+
 /// One task hands the patches to the app, in the order they were made.
-fn app_patch_queue(
-    state: &AppState,
-) -> &'static tokio::sync::mpsc::UnboundedSender<Vec<serde_json::Map<String, Value>>> {
-    static QUEUE: OnceLock<
-        tokio::sync::mpsc::UnboundedSender<Vec<serde_json::Map<String, Value>>>,
-    > = OnceLock::new();
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: while a hold waits for the file (up to `HOLD_SETTLE`),
+/// every sync round retries the held value, and those retries queue up behind it. Once the wait
+/// ended the hold (the value was changed in the open app meanwhile, which wins), a queued retry
+/// would hand the old value to the app again and undo that change. So a retry is dropped when its
+/// value is no longer held by the time its turn comes; new values from sync always go.
+fn app_patch_queue(state: &AppState) -> &'static tokio::sync::mpsc::UnboundedSender<PatchBatch> {
+    static QUEUE: OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>> = OnceLock::new();
     QUEUE.get_or_init(|| {
-        let (send, mut receive) =
-            tokio::sync::mpsc::unbounded_channel::<Vec<serde_json::Map<String, Value>>>();
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<PatchBatch>();
         let hub = state.event_hub.clone();
         let paths = state.paths.clone();
         tokio::spawn(async move {
             while let Some(patches) = receive.recv().await {
-                for patch in patches {
+                for (patch, retry) in patches {
+                    if retry {
+                        let paths = paths.clone();
+                        let check = patch.clone();
+                        let held = tokio::task::spawn_blocking(move || {
+                            crate::held_settings::still_held(&paths, &check)
+                        })
+                        .await
+                        .unwrap_or(false);
+                        if !held {
+                            continue;
+                        }
+                    }
                     let mut payload = serde_json::Map::new();
                     payload.insert("patch".to_string(), Value::Object(patch.clone()));
                     payload.insert("source".to_string(), json!("settingsSync"));
@@ -284,7 +320,10 @@ impl Engine<'_> {
     pub(super) fn export(&mut self) -> Result<(), DomainStateError> {
         // Values gxserver holds go to the app every round until its file says them.
         for (key, value) in crate::held_settings::undelivered(&self.state.paths) {
-            self.settings_patch.entry(key).or_insert(value);
+            if !self.settings_patch.contains_key(&key) {
+                self.retry_keys.insert(key.clone());
+                self.settings_patch.insert(key, value);
+            }
         }
         let (server_id, name) = (self.server_id.clone(), self.name.clone());
         self.welcome(&server_id, &name);
@@ -506,6 +545,10 @@ impl Engine<'_> {
     pub(super) fn import(&mut self) -> Result<(), DomainStateError> {
         self.export()?;
         let patch = self.import_values()?;
+        // A new value from this step is no retry.
+        for key in patch.keys() {
+            self.retry_keys.remove(key);
+        }
         self.settings_patch.extend(patch);
         self.apply_spaces()
     }

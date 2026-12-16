@@ -175,7 +175,10 @@ pub(crate) fn table_preview_content(
                     p,
                     move |cx| {
                         crate::app::helpers::gpui_copy_to_clipboard(
-                            ClipboardItem::new_string(rich_markdown::table_csv(&csv)),
+                            ClipboardItem::new_string(rich_markdown::table_csv(
+                                // Built from the table's real source (Broadcast mode masks only what is drawn).
+                                &crate::app::screenshot_mode::real_text(&csv),
+                            )),
                             cx,
                         );
                     },

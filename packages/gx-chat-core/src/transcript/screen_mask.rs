@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use crate::screen_mask::{known_values_generation, mask_text};
+use crate::screen_mask::{known_values_generation, mask_text_remembered as mask_text};
 use crate::state::ChatState;
 
 /// `Some` (with the private values' generation) while Broadcast mode is on, which is what every
@@ -118,6 +118,13 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         &["newest", "target", "question", "filter"],
     );
     mask_typed_keeping(&mut document.working_strip, &["phase"]);
+    // The agent's question or approval and its card (an approval's command and detail): drawn on
+    // every client like the rows. Options are answered by index and resolved from the core's own
+    // state; the reader's typed `drafts` stay real, as a form's do.
+    if let Tri::Value(prompt) = &mut document.prompt {
+        mask_model_keeping(prompt, &["drafts"]);
+    }
+    mask_typed_keeping(&mut document.question_card, &["drafts"]);
     mask_typed_keeping(&mut document.terminal_tail, &["readiness"]);
     if let Some(quiet) = document.quiet_view.as_mut() {
         mask_typed(quiet);
@@ -147,6 +154,36 @@ fn mask_typed_keeping<T: serde::Serialize + serde::de::DeserializeOwned>(
     }
 }
 
+/// The key a masked field's real text rides under: `copyCommand` for `command` (the name the
+/// contract gave it first), `real<Field>` for every other field (`text` → `realText`).
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: Broadcast mode is display only (OrcDev's decision: Copy
+/// copies the real text, agents get the real text), but the renderers act on the same strings they
+/// draw: a reply's inline commands and code blocks (Copy, Paste in terminal, Run in terminal) are
+/// read out of its masked Markdown, a shell card copies its `fullCommand`, a plan card its text.
+/// Run or Paste with dots would even run the wrong command. So wherever the mask changes a string
+/// (or a list of strings), the real value rides beside it under this key, which is never masked
+/// (`kept_key`): a renderer draws the field and acts on its twin when there is one. The masked
+/// Markdown keeps its structure (fences, backticks, table pipes and line breaks are never masked),
+/// so the n-th code block or inline command of `realText` is the n-th one drawn.
+pub fn real_twin_key(key: &str) -> String {
+    if key == "command" {
+        return COPY_COMMAND_KEY.to_string();
+    }
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) => format!("real{}{}", first.to_ascii_uppercase(), chars.as_str()),
+        None => "real".to_string(),
+    }
+}
+
+/// A twin made by [`real_twin_key`] (`realText`, not a word such as `really`).
+fn is_real_twin(key: &str) -> bool {
+    key.strip_prefix("real")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|first| first.is_ascii_uppercase())
+}
+
 fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
     match value {
         Value::String(text) => {
@@ -163,23 +200,42 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
             }
         }
         Value::Object(entries) => {
-            if let Some(Value::String(command)) = entries.get("command") {
-                if !keep.contains(&"command") && !entries.contains_key(COPY_COMMAND_KEY) {
-                    if let std::borrow::Cow::Owned(_) = mask_text(command) {
-                        let real = Value::String(command.clone());
-                        entries.insert(COPY_COMMAND_KEY.to_string(), real);
-                    }
-                }
-            }
+            let mut twins: Vec<(String, Value)> = Vec::new();
             for (name, entry) in entries.iter_mut() {
                 // An action's payload is sent back to the core or the host, never drawn.
                 if entry.is_object() && matches!(name.as_str(), "command" | "action" | "payload") {
                     continue;
                 }
-                if keep.contains(&name.as_str()) {
+                if keep.contains(&name.as_str()) || kept_key(name) {
                     continue;
                 }
-                mask_value(entry, Some(name), keep);
+                match entry {
+                    Value::String(text) => {
+                        if let std::borrow::Cow::Owned(masked) = mask_text(text) {
+                            let real = std::mem::replace(text, masked);
+                            twins.push((real_twin_key(name), Value::String(real)));
+                        }
+                    }
+                    Value::Array(items) if items.iter().all(Value::is_string) => {
+                        let real = items.clone();
+                        let mut changed = false;
+                        for item in items.iter_mut() {
+                            if let Value::String(text) = item {
+                                if let std::borrow::Cow::Owned(masked) = mask_text(text) {
+                                    *text = masked;
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if changed {
+                            twins.push((real_twin_key(name), Value::Array(real)));
+                        }
+                    }
+                    _ => mask_value(entry, Some(name), keep),
+                }
+            }
+            for (twin, real) in twins {
+                entries.entry(twin).or_insert(real);
             }
         }
         _ => {}
@@ -189,6 +245,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
 /// Keys whose strings are not drawn as words: ids, copy text, paths, links, kinds and styles.
 fn kept_key(key: &str) -> bool {
     key == "id"
+        || is_real_twin(key)
         || key.ends_with("Id")
         || key.ends_with("Ids")
         || key.starts_with("copy")

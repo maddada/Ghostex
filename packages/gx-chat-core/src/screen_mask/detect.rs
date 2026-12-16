@@ -541,9 +541,12 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
             Some(quote) => text[value_start..]
                 .find(|c: char| c as u32 == quote as u32 || c == '\n')
                 .unwrap_or(text.len() - value_start),
+            // A backtick or a pipe ends it too: a mask must leave Markdown's code spans and table
+            // cells as they are (transcript/screen_mask.rs `real_twin_key`).
             None => text[value_start..]
                 .find(|c: char| {
-                    c.is_whitespace() || matches!(c, ',' | ';' | '}' | ')' | ']' | '"' | '\'')
+                    c.is_whitespace()
+                        || matches!(c, ',' | ';' | '}' | ')' | ']' | '"' | '\'' | '`' | '|')
                 })
                 .unwrap_or(text.len() - value_start),
         };

@@ -135,7 +135,9 @@ pub(super) fn header(
     let run = header
         .as_ref()
         .and_then(|header| header.run.as_deref())
-        .and_then(ghostex_gx_chat_core::transcript::run_command::decode_command);
+        // The encoded command as written in the masked Markdown, back to its real form first.
+        .map(crate::app::screenshot_mode::real_text)
+        .and_then(|run| ghostex_gx_chat_core::transcript::run_command::decode_command(&run));
     let named = header.filter(|header| header.label.is_some());
     let language = lang
         .filter(|lang| !lang.starts_with(MARK))
@@ -245,7 +247,9 @@ pub(super) fn header(
                     p,
                     move |cx| {
                         crate::app::helpers::gpui_copy_to_clipboard(
-                            ClipboardItem::new_string(code.clone()),
+                            ClipboardItem::new_string(crate::app::screenshot_mode::real_text(
+                                &code,
+                            )),
                             cx,
                         );
                     },

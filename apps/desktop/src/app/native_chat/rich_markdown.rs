@@ -1106,7 +1106,10 @@ fn table_actions(
         }))
         .child(table_copy_action("copy-table-csv", "CSV", p, move |cx| {
             crate::app::helpers::gpui_copy_to_clipboard(
-                ClipboardItem::new_string(table_csv(&csv)),
+                ClipboardItem::new_string(table_csv(
+                    // Built from the table's real source (Broadcast mode masks only what is drawn).
+                    &crate::app::screenshot_mode::real_text(&csv),
+                )),
                 cx,
             );
         }))

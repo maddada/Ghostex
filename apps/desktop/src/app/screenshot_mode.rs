@@ -81,6 +81,33 @@ pub(crate) fn masked_string(text: impl Into<String>) -> String {
     }
 }
 
+/// The real text behind `shown`, a piece of chat text Broadcast mode masked (a code block, an
+/// inline command, a table's source, a selection), for Copy, Paste and Run: masking is display
+/// only. `shown` itself when it holds no mask (gx-chat-core `screen_mask::real_text_of`).
+pub(crate) fn real_text(shown: &str) -> String {
+    ghostex_gx_chat_core::screen_mask::real_text_of(shown).unwrap_or_else(|| shown.to_string())
+}
+
+/// `item` with its text turned back into the real text while Broadcast mode is on: every Copy in
+/// the app goes through the copy helper, so a code block, a table, a selection or a prompt copied
+/// from the masked chat gives the real text (masking is display only). Pictures are left alone.
+pub(crate) fn real_clipboard_item(item: gpui::ClipboardItem) -> gpui::ClipboardItem {
+    if !screenshot_mode_on() {
+        return item;
+    }
+    match item.entries() {
+        [gpui::ClipboardEntry::String(text)] => {
+            let real = real_text(text.text());
+            if real == text.text().as_str() {
+                item
+            } else {
+                gpui::ClipboardItem::new_string(real)
+            }
+        }
+        _ => item,
+    }
+}
+
 /// A save that changes the switch by hand clears the auto-on marker, so a switch the user touched
 /// never turns itself off. Saves from settings sync and Broadcast mode's own turning on and off
 /// keep what they carry.
