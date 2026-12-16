@@ -5504,8 +5504,9 @@ compaction). `agents role set "<line>" [--session <ref>]`, `agents role show
 [--session <ref>]`, and `agents role clear [--session <ref>]` (also `--role` on
 `agents link`) manage a session's standing role line directly: Claude Code
 (both Terminal and Native mode, where Ghostex wires its `SessionStart` hook
-automatically) and Codex receive it via their `SessionStart` hook on `clear`,
-`compact`, and `startup`, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder
+automatically) and Codex in Terminal mode receive it via their `SessionStart`
+hook on `clear`, `compact`, and `startup`, a Native Codex gets it with every
+conversation it starts or resumes and with the next message after a compaction, ZCode, Antigravity, Kiro, CodeBuddy, and Qoder
 receive it on `SessionStart` (`agentSpawn` on Kiro, skipped on resume and
 fork), and agents emitting `Context compacted` in their transcripts (OpenCode,
 Copilot, Hermes) receive it once with the next delivered message after
