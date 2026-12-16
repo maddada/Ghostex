@@ -272,7 +272,10 @@ impl NativeChatView {
     }
 
     /// The message the last left press and release were both in, when they were: the selection
-    /// they made is mapped inside it alone (the main transcript and the subagent viewer).
+    /// they made is mapped inside it alone (the main transcript and the subagent viewer). The
+    /// details of the rows drawn open ride along, since a tool row's opened output is drawn inside
+    /// its message but shipped apart (`rowDetails`); a selection matching more than one real text
+    /// is copied as drawn (`real_selection_in_scope`).
     fn selection_scope(&self) -> Option<std::sync::Arc<Value>> {
         let bar = &self.selection_bar;
         match (&bar.message_press, &bar.message_release) {
@@ -281,7 +284,14 @@ impl NativeChatView {
                     && Some(*press_at) == bar.press_at
                     && Some(*release_at) == bar.release_at =>
             {
-                Some(released.clone())
+                if self.row_details.is_object() {
+                    Some(std::sync::Arc::new(serde_json::json!({
+                        "message": &**released,
+                        "rowDetails": &self.row_details,
+                    })))
+                } else {
+                    Some(released.clone())
+                }
             }
             _ => None,
         }

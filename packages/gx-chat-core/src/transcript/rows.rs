@@ -169,6 +169,19 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // The rail rides in the same result object as the items in `NativeChatPresentation.update`, so
     // it is produced by this pass and stored on its owner's state.
     state.extras.minimap = projection.minimap;
+    // A marker's hover card draws its prompt's and reply's opening words, masked like the rows
+    // they come from. Turning Broadcast mode on or off projects again (`screen_mask` above).
+    if crate::transcript::screen_mask::mask_key(state).is_some() {
+        for marker in &mut state.extras.minimap {
+            for words in [&mut marker.prompt, &mut marker.reply] {
+                if let std::borrow::Cow::Owned(masked) =
+                    crate::transcript::screen_mask::mask_chat_text(words)
+                {
+                    *words = masked;
+                }
+            }
+        }
+    }
     let view = &mut state.transcript_view;
     let mut items = projection.items;
     let shown = inputs.worked_line_shown;

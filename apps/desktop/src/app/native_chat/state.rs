@@ -2123,11 +2123,13 @@ impl NativeChatView {
                 Some("markdownSaved") => {
                     let path = request["params"]["path"].as_str().unwrap_or_default().to_string();
                     crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(path.clone()), cx);
+                    // The clipboard gets the real path; the notice draws it masked in Broadcast mode.
+                    let shown_path = crate::app::screenshot_mode::masked_string(path);
                     if let Some(main) = self.main_window {
                         cx.defer(move |cx| {
                             let _ = main.update(cx, |_, window, cx| {
                                 use gpui_component::WindowExt as _;
-                                window.push_notification(gpui_component::notification::Notification::success(format!("Saved to Markdown\n{path} was copied to the clipboard.")), cx);
+                                window.push_notification(gpui_component::notification::Notification::success(format!("Saved to Markdown\n{shown_path} was copied to the clipboard.")), cx);
                             });
                         });
                     }

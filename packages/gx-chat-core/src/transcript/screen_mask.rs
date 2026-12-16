@@ -29,10 +29,6 @@ pub fn mask_model(model: &mut Value) {
     mask_value(model, None, &[]);
 }
 
-/// The keys of the work cards and the dock that an action uses as they are: a mention and a
-/// reference (put in the chat box as a link).
-pub const WORK_ACTION_KEYS: &[&str] = &["mention", "reference"];
-
 /// Where the real text of a masked `command` goes, for Copy and Paste.
 ///
 /// CDXC:ScreenshotMode 2026-12-16 WHY: a command is drawn in many places (a work card's strip, the
@@ -43,7 +39,7 @@ pub const WORK_ACTION_KEYS: &[&str] = &["mention", "reference"];
 pub const COPY_COMMAND_KEY: &str = "copyCommand";
 
 /// [`mask_model`], leaving the values under `keep` as they are (a form's typed drafts and notes,
-/// which seed the fields whose text is sent; a work card's [`WORK_ACTION_KEYS`]).
+/// which seed the fields whose text is sent).
 ///
 /// CDXC:ScreenshotMode 2026-12-16 WHY: these are kept only in the parts whose actions use them.
 /// Kept everywhere, a shell card's command and a file-change card's folder (drawn, never run)
@@ -52,157 +48,312 @@ pub fn mask_model_keeping(model: &mut Value, keep: &[&str]) {
     mask_value(model, None, keep);
 }
 
-/// What one document kept between documents while Broadcast mode is on: each shared part's
-/// masked copy beside the allocation it was masked from, so an unchanged part keeps its identity
-/// and the renderers, which compare shared parts by allocation, draw nothing again.
-#[derive(Clone, Debug, Default)]
+/// What one document kept between documents while Broadcast mode is on: each part as it was
+/// built and as it was masked, by its wire name, so an unchanged part is not masked again and keeps
+/// its allocation (the renderers compare shared parts by allocation and draw nothing again).
+#[derive(Clone, Default)]
 pub struct MaskedParts {
-    forms: Option<(crate::document::SharedForms, crate::document::SharedForms)>,
-    question_states: Option<(crate::document::SharedValue, crate::document::SharedValue)>,
-    board: Option<(crate::document::SharedValue, crate::document::SharedValue)>,
-    model_menu: Option<(crate::document::SharedValue, crate::document::SharedValue)>,
+    parts: std::collections::HashMap<&'static str, std::sync::Arc<dyn std::any::Any + Send + Sync>>,
 }
 
-/// Masks the whole document for drawing, by default: every string of every part, except the
-/// parts and keys no renderer draws as words ([`UNDRAWN_PARTS`], [`PART_KEEPS`], `kept_key`, typed
-/// action objects), each masked string with its `real<Field>` twin beside it. The transcript rows
-/// are masked as they are projected, and the work cards and dock as they are built.
-///
-/// CDXC:ScreenshotMode 2026-12-18 WHY: this listed the parts to mask, and six review rounds each
-/// found a drawn part the list had missed (the queue, the Resources chart, the History pill, the
-/// workflow cards, Catch me up, the Background pill, Boosts, the API error card). The list is now of
-/// what is NOT drawn, so a new or forgotten part is masked rather than shown. A key that a part
-/// acts on as it is (a draft a form sends, the picked filter, an answer) is kept by name per part.
-/// Typed parts read back through their own shape, which keeps only the twins of their `Value`
-/// fields: a typed field's copy then copies what is drawn.
-pub fn mask_document(document: &mut crate::document::Document, kept: &mut MaskedParts) {
-    use crate::document::{SharedForms, SharedValue};
-    use ghostex_gx_protocol::Tri;
-    let forms = &document.question_forms;
-    document.question_forms = match &kept.forms {
-        Some((from, masked)) if std::sync::Arc::ptr_eq(&from.0, &forms.0) => masked.clone(),
-        _ => {
-            let mut map = (*forms.0).clone();
-            for form in map.values_mut() {
-                mask_model_keeping(form, &["drafts", "notes"]);
-            }
-            let masked = SharedForms::from(map);
-            kept.forms = Some((forms.clone(), masked.clone()));
-            masked
-        }
-    };
-    let shared = |slot: &mut Option<(SharedValue, SharedValue)>,
-                  part: &mut Tri<SharedValue>,
-                  keep: &[&str]| {
-        let Tri::Value(value) = part else {
-            return;
-        };
-        let masked = match slot {
-            Some((from, masked)) if from.same(value) => masked.clone(),
-            _ => {
-                let mut copy = (**value).clone();
-                mask_model_keeping(&mut copy, keep);
-                let masked = SharedValue::from(copy);
-                *slot = Some((value.clone(), masked.clone()));
-                masked
-            }
-        };
-        *part = Tri::Value(masked);
-    };
-    shared(
-        &mut kept.question_states,
-        &mut document.question_states,
-        &[],
-    );
-    shared(&mut kept.board, &mut document.coordinator_board, &[]);
-    // The model menu's search box and the picks it sends.
-    shared(
-        &mut kept.model_menu,
-        &mut document.model_menu,
-        &["query", "tab", "effort", "value"],
-    );
-    if let Some(card) = document.model_hold_card.as_mut() {
-        let mut copy = (**card).clone();
-        mask_model(&mut copy);
-        *card = std::sync::Arc::new(copy);
+impl std::fmt::Debug for MaskedParts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MaskedParts")
+            .field("parts", &self.parts.len())
+            .finish()
     }
-    // The shared parts above, and the work cards and dock (masked as they are built), keep their
-    // allocations: they are taken out of the pass below and put back.
-    let question_forms = std::mem::take(&mut document.question_forms);
-    let question_states = std::mem::take(&mut document.question_states);
-    let coordinator_board = std::mem::take(&mut document.coordinator_board);
-    let model_menu = std::mem::take(&mut document.model_menu);
-    let model_hold_card = document.model_hold_card.take();
-    let work_cards = std::mem::take(&mut document.work_cards);
-    let work_ask_tags = std::mem::take(&mut document.work_ask_tags);
-    let work_dock = std::mem::take(&mut document.work_dock);
-    let deferred_work = std::mem::take(&mut document.deferred_work);
-    mask_rest(document);
-    document.question_forms = question_forms;
-    document.question_states = question_states;
-    document.coordinator_board = coordinator_board;
-    document.model_menu = model_menu;
-    document.model_hold_card = model_hold_card;
-    document.work_cards = work_cards;
-    document.work_ask_tags = work_ask_tags;
-    document.work_dock = work_dock;
-    document.deferred_work = deferred_work;
 }
 
-/// The document's parts (wire names) no renderer draws as words, or that hold what the reader
-/// types (the chat box masks its own text as it draws it), left as they are.
-const UNDRAWN_PARTS: &[&str] = &[
-    // Taken out of the pass and masked on their own (`mask_document`).
-    "questionForms",
-    "questionStates",
-    "coordinatorBoard",
-    "modelMenu",
-    "modelHoldCard",
-    "workCards",
-    "workAskTags",
-    "workDock",
-    "deferredWork",
-    // What the reader types and edits, sent as it is (the chat box masks its own text as it draws
-    // it; the agent note is an editor).
-    "draft",
-    "incomingDraft",
-    "note",
-    // Ids, page lists and the words the renderers compare.
-    "answeredPages",
-    "answersBelow",
-    "laterQuestions",
-    "starredPages",
-    "sendsTaken",
-    "withdrawnPages",
-    "pageOpenQuestions",
-    "savedPrompts",
-    "approvalInDock",
-    "viewLevel",
-    "loadingStage",
-    "operationErrorCode",
-    "operationErrorResend",
-    "workAsksSettled",
-    "composerOverflow",
-    "composerRow",
-    "chatLook",
-    "issueLinkBase",
-    "sideChat",
-    "queueTakeBackHotkey",
-];
+/// One part as it was built, as it was masked, and the real text of a part that is one string.
+struct KeptPart<T> {
+    from: T,
+    masked: T,
+    twin: Option<Value>,
+}
 
-/// Keys a part sends back or puts in an editor as they are, by part: kept real wherever they sit
-/// in it (with what they hold).
-const PART_KEEPS: &[(&str, &[&str])] = &[
-    // Which question is newest, where a jump lands, the picked filter.
-    ("openQuestions", &["newest", "target", "question", "filter"]),
-    ("terminalTail", &["readiness"]),
-    // The reader's typed answers, which seed the fields whose text is sent.
-    ("prompt", &["drafts", "tool"]),
-    ("questionCard", &["drafts"]),
-    ("asyncQuestions", &["draft"]),
-    // What a terminal row's press sends back, a dialog's typed value and its picker's search,
-    // the sign-in page and when it was seen.
-    (
+/// Masks the whole document for drawing, by default, as the last step of assembling it: every
+/// part, the work cards and dock and every row added to them included, each masked string with its
+/// `real<Field>` twin beside it. Each field of the document is named here (the destructuring is
+/// exhaustive, so a new field does not build until it is masked or set aside with its reason).
+/// Inside a part, only the keys no renderer draws as words are kept: `kept_key`, typed action
+/// objects, and the part's own [`part`] keeps (what the reader types, the picks a menu sends).
+///
+/// CDXC:ScreenshotMode 2026-12-18 WHY: the document used to list the parts to mask, and later it
+/// masked the rest but took some parts out as "masked upstream"; both missed drawn words (the
+/// queue, the Resources chart, rows the dock gains after it is built, a folded turn's read error).
+/// Nothing is masked early now and nothing is exempted as already masked. A part that cannot be
+/// read back masked is dropped (drawn empty), never sent as it was. Each part is masked again
+/// only when it changed (`MaskedParts`), so a rebuild that moved nothing does no masking work.
+pub fn mask_document(document: &mut crate::document::Document, kept: &mut MaskedParts) {
+    let crate::document::Document {
+        view,
+        status,
+        lifecycle,
+        prompt,
+        retired_async_question_ids,
+        working,
+        transcript_working,
+        session_working,
+        selected_options,
+        terminal_notice,
+        returned_prompt,
+        terminal_activity,
+        agent_fleet,
+        agent_tasks,
+        screen_probed,
+        non_cli_mode,
+        quote_pills,
+        cloud_box_asleep,
+        computer_notice,
+        issue_link_base,
+        agent,
+        agent_session_id,
+        available_agents,
+        switchable_agents,
+        run_location,
+        worktree_tray,
+        session_agent_id,
+        error,
+        has_more,
+        earlier_page_cursor,
+        loading_earlier,
+        final_ids,
+        answered_pages,
+        answers_below,
+        withdrawn_pages,
+        page_open_questions,
+        later_questions,
+        starred_pages,
+        deferred_work,
+        workflow_cards,
+        gbot_card_states,
+        queue,
+        queue_take_back_ids,
+        queue_take_back_busy,
+        queue_take_back_hotkey,
+        attaching_messages,
+        draft,
+        composer_placeholder,
+        composer_next_message,
+        draft_kept_on_device,
+        send_blocked_reason,
+        send_hold_reason,
+        send_held,
+        submissions_received,
+        sends_taken,
+        composer_collapse_eligible,
+        composer_collapsed,
+        composer_overflow,
+        composer_actions,
+        composer_row,
+        composer_chrome,
+        composer_command,
+        suggestions,
+        history_active,
+        pending_attachments,
+        incoming_draft,
+        saved_draft_pill,
+        compact_hint,
+        compact_before_send,
+        clear_armed,
+        native_switch,
+        note,
+        catch_up,
+        files_links,
+        sent_history,
+        interaction,
+        interrupt_toast,
+        host_actions,
+        side_chat,
+        ghostex_skills,
+        question_card,
+        async_questions,
+        question_forms,
+        resource_modal,
+        open_questions,
+        notice_visible,
+        send_failure_card_prompt_id,
+        delivery_cards,
+        notice_error,
+        approval_pending,
+        operation_error,
+        operation_error_code,
+        operation_error_resend,
+        operation_error_card,
+        option_labels,
+        option_menus,
+        session_options,
+        model_menu_context,
+        model_menu,
+        model_provider,
+        model_selection,
+        option_dispatch_id,
+        accounts,
+        account_error,
+        account_status,
+        account_panel,
+        account_switch_card,
+        account_switch,
+        pending_model_selection,
+        model_hold_card,
+        first_message_card,
+        context_meter,
+        context_editor,
+        working_strip,
+        terminal_tail,
+        agent_fleet_strip,
+        agent_tasks_panel,
+        coordinator_threads_panel,
+        coordinator_board,
+        side_chats_panel,
+        side_chat_of,
+        secret_requests,
+        composer_cards,
+        coordinator_v2,
+        coordinator_control,
+        collab,
+        relayed_approvals,
+        approval_in_dock,
+        inbox_reply_in_chat,
+        agent_message_bubbles,
+        work_cards,
+        work_ask_tags,
+        work_dock,
+        work_asks_settled,
+        question_states,
+        background_tasks_panel,
+        chat_pills,
+        view_chips,
+        working_card,
+        subagent,
+        transcript_search,
+        fork_branches,
+        save_markdown,
+        session_details,
+        where_pill,
+        boosts,
+        chat_extension_slots,
+        chat_extension_busy,
+        chat_extension_undo,
+        api_error_card,
+        rewind,
+        rewind_available,
+        rewind_enabled,
+        fork_from_message_available,
+        saved_prompts,
+        marked_heading_strength,
+        chat_text_strength,
+        chat_look,
+        reply_sender,
+        quiet_view,
+        summary_mode,
+        view_level,
+        collapse_page_cards,
+        verbose_override,
+        simple_override,
+        empty_state,
+        new_session_welcome,
+        chief_welcome,
+        gbot_desk,
+        loading_stage,
+        loading_notice,
+        transcript_skeleton,
+        saved_copy,
+        skills_loading,
+        files_loading,
+        read_aloud,
+        announcement,
+        extra,
+    } = document;
+    // Never drawn as words: switches, counts and sizes.
+    let _ = (
+        working,
+        transcript_working,
+        session_working,
+        screen_probed,
+        non_cli_mode,
+        quote_pills,
+        cloud_box_asleep,
+        has_more,
+        earlier_page_cursor,
+        loading_earlier,
+        draft_kept_on_device,
+        submissions_received,
+        composer_collapse_eligible,
+        composer_collapsed,
+        history_active,
+        pending_attachments,
+        notice_visible,
+        inbox_reply_in_chat,
+        agent_message_bubbles,
+        rewind_available,
+        rewind_enabled,
+        fork_from_message_available,
+        marked_heading_strength,
+        chat_text_strength,
+        summary_mode,
+        collapse_page_cards,
+        verbose_override,
+        simple_override,
+        transcript_skeleton,
+        skills_loading,
+        files_loading,
+    );
+    // Ids and page lists the renderers match on.
+    let _ = (
+        retired_async_question_ids,
+        agent,
+        agent_session_id,
+        session_agent_id,
+        final_ids,
+        answered_pages,
+        answers_below,
+        page_open_questions,
+        later_questions,
+        starred_pages,
+        queue_take_back_ids,
+        queue_take_back_busy,
+        sends_taken,
+        send_failure_card_prompt_id,
+        model_provider,
+        option_dispatch_id,
+    );
+    // What the reader types and edits, sent as it is (the chat box masks its own text as it draws it,
+    // and the agent note is drawn masked by its renderer), and the fixed words and settings the
+    // renderers compare.
+    let _ = (
+        status,
+        issue_link_base,
+        queue_take_back_hotkey,
+        draft,
+        composer_overflow,
+        composer_command,
+        incoming_draft,
+        note,
+        interaction,
+        side_chat,
+        operation_error_code,
+        operation_error_resend,
+        approval_in_dock,
+        work_asks_settled,
+        saved_prompts,
+        chat_look,
+        view_level,
+        loading_stage,
+    );
+    let mut twins = Vec::new();
+    part(kept, "view", &[], view, &mut twins);
+    part(kept, "lifecycle", &[], lifecycle, &mut twins);
+    part(kept, "prompt", &["drafts", "tool"], prompt, &mut twins);
+    part(
+        kept,
+        "selectedOptions",
+        &["value"],
+        selected_options,
+        &mut twins,
+    );
+    part(
+        kept,
         "terminalNotice",
         &[
             "answer",
@@ -212,93 +363,442 @@ const PART_KEEPS: &[(&str, &[&str])] = &[
             "page",
             "detectedAt",
         ],
-    ),
-    // Its folder is what Open its folder opens; the button draws no path.
-    ("gbotDesk", &["folder", "face", "colorHex"]),
-    // The searches the reader types, and what a History row puts back in the chat box.
-    ("transcriptSearch", &["query"]),
-    ("sentHistory", &["query", "draft"]),
-    ("filesLinks", &["query"]),
-    // The Save to Markdown sheet's folder and name boxes.
-    ("saveMarkdown", &["folder", "fileName"]),
-    // The picks the option pills and menus send.
-    ("selectedOptions", &["value"]),
-    ("optionLabels", &["modeValue"]),
-    ("runLocation", &["selected", "runLocation"]),
-    ("accountPanel", &["policy", "provider"]),
-    ("accountSwitchCard", &["provider"]),
-    ("gbotCardStates", &["pauseOp"]),
-    ("chiefWelcome", &["fill", "card"]),
-    ("chatExtensionSlots", &["extension"]),
-    ("coordinatorThreadsPanel", &["activeAt"]),
-    ("workingCard", &["pills", "labelKind"]),
-    ("nativeSwitch", &["family", "agentName"]),
-    ("approvalPending", &["card"]),
-    ("compactBeforeSend", &["choice"]),
-    ("hostActions", &["hotkey", "group"]),
-    ("announcement", &["politeness"]),
-    ("ghostexSkills", &["name"]),
-    ("chatPills", &["waiting", "count"]),
-    ("composerChrome", &["stashBadge"]),
-    ("readAloud", &["autoReadHeld"]),
-    ("forkBranches", &["dot"]),
-    ("agentTasksPanel", &["group"]),
-    ("quietView", &["titleKind"]),
-    ("boosts", &["category"]),
-];
-
-/// The document's parts outside [`UNDRAWN_PARTS`] masked through its wire shape.
-fn mask_rest(document: &mut crate::document::Document) {
-    let Ok(Value::Object(original)) = serde_json::to_value(&*document) else {
-        return;
-    };
-    let mut masked = original.clone();
-    let mut twins: Vec<(String, Value)> = Vec::new();
-    for (name, entry) in masked.iter_mut() {
-        if UNDRAWN_PARTS.contains(&name.as_str()) || kept_key(name) {
-            continue;
-        }
-        let keep = PART_KEEPS
-            .iter()
-            .find(|(part, _)| part == name)
-            .map_or(&[][..], |(_, keep)| *keep);
-        match entry {
-            Value::String(text) => {
-                if let Cow::Owned(text_masked) = mask_chat_text(text) {
-                    let real = std::mem::replace(text, text_masked);
-                    twins.push((real_twin_key(name), Value::String(real)));
-                }
-            }
-            _ => mask_value(entry, Some(name), keep),
-        }
-    }
+        terminal_notice,
+        &mut twins,
+    );
+    part(kept, "returnedPrompt", &[], returned_prompt, &mut twins);
+    part(kept, "terminalActivity", &[], terminal_activity, &mut twins);
+    part(kept, "agentFleet", &[], agent_fleet, &mut twins);
+    part(kept, "agentTasks", &[], agent_tasks, &mut twins);
+    part(kept, "computerNotice", &[], computer_notice, &mut twins);
+    part(kept, "availableAgents", &[], available_agents, &mut twins);
+    part(kept, "switchableAgents", &[], switchable_agents, &mut twins);
+    part(
+        kept,
+        "runLocation",
+        &["selected", "runLocation"],
+        run_location,
+        &mut twins,
+    );
+    part(kept, "worktreeTray", &[], worktree_tray, &mut twins);
+    part(kept, "error", &[], error, &mut twins);
+    part(kept, "withdrawnPages", &[], withdrawn_pages, &mut twins);
+    part(kept, "deferredWork", &[], deferred_work, &mut twins);
+    part(kept, "workflowCards", &[], workflow_cards, &mut twins);
+    part(
+        kept,
+        "gbotCardStates",
+        &["pauseOp"],
+        gbot_card_states,
+        &mut twins,
+    );
+    part(kept, "queue", &[], queue, &mut twins);
+    part(
+        kept,
+        "attachingMessages",
+        &[],
+        attaching_messages,
+        &mut twins,
+    );
+    part(
+        kept,
+        "composerPlaceholder",
+        &[],
+        composer_placeholder,
+        &mut twins,
+    );
+    part(
+        kept,
+        "composerNextMessage",
+        &[],
+        composer_next_message,
+        &mut twins,
+    );
+    part(
+        kept,
+        "sendBlockedReason",
+        &[],
+        send_blocked_reason,
+        &mut twins,
+    );
+    part(kept, "sendHoldReason", &[], send_hold_reason, &mut twins);
+    part(kept, "sendHeld", &[], send_held, &mut twins);
+    part(kept, "composerActions", &[], composer_actions, &mut twins);
+    part(kept, "composerRow", &["folded"], composer_row, &mut twins);
+    part(
+        kept,
+        "composerChrome",
+        &["stashBadge"],
+        composer_chrome,
+        &mut twins,
+    );
+    part(kept, "suggestions", &[], suggestions, &mut twins);
+    part(kept, "savedDraftPill", &[], saved_draft_pill, &mut twins);
+    part(kept, "compactHint", &[], compact_hint, &mut twins);
+    part(
+        kept,
+        "compactBeforeSend",
+        &["choice"],
+        compact_before_send,
+        &mut twins,
+    );
+    part(kept, "clearArmed", &[], clear_armed, &mut twins);
+    part(
+        kept,
+        "nativeSwitch",
+        &["family", "agentName"],
+        native_switch,
+        &mut twins,
+    );
+    part(kept, "catchUp", &[], catch_up, &mut twins);
+    part(kept, "filesLinks", &["query"], files_links, &mut twins);
+    part(
+        kept,
+        "sentHistory",
+        &["query", "draft"],
+        sent_history,
+        &mut twins,
+    );
+    part(kept, "interruptToast", &[], interrupt_toast, &mut twins);
+    part(
+        kept,
+        "hostActions",
+        &["hotkey", "group"],
+        host_actions,
+        &mut twins,
+    );
+    part(kept, "ghostexSkills", &["name"], ghostex_skills, &mut twins);
+    part(kept, "questionCard", &["drafts"], question_card, &mut twins);
+    part(
+        kept,
+        "asyncQuestions",
+        &["draft"],
+        async_questions,
+        &mut twins,
+    );
+    part(
+        kept,
+        "questionForms",
+        &["drafts", "notes"],
+        question_forms,
+        &mut twins,
+    );
+    part(kept, "resourceModal", &[], resource_modal, &mut twins);
+    part(
+        kept,
+        "openQuestions",
+        &["newest", "target", "question", "filter"],
+        open_questions,
+        &mut twins,
+    );
+    part(kept, "deliveryCards", &[], delivery_cards, &mut twins);
+    part(kept, "noticeError", &[], notice_error, &mut twins);
+    part(
+        kept,
+        "approvalPending",
+        &["card"],
+        approval_pending,
+        &mut twins,
+    );
+    part(kept, "operationError", &[], operation_error, &mut twins);
+    part(
+        kept,
+        "operationErrorCard",
+        &[],
+        operation_error_card,
+        &mut twins,
+    );
+    part(
+        kept,
+        "optionLabels",
+        &["modeValue"],
+        option_labels,
+        &mut twins,
+    );
+    part(kept, "optionMenus", &[], option_menus, &mut twins);
+    part(kept, "sessionOptions", &[], session_options, &mut twins);
+    part(
+        kept,
+        "modelMenuContext",
+        &[],
+        model_menu_context,
+        &mut twins,
+    );
+    part(
+        kept,
+        "modelMenu",
+        &["query", "tab", "effort", "value"],
+        model_menu,
+        &mut twins,
+    );
+    part(kept, "modelSelection", &[], model_selection, &mut twins);
+    part(kept, "accounts", &[], accounts, &mut twins);
+    part(kept, "accountError", &[], account_error, &mut twins);
+    part(kept, "accountStatus", &[], account_status, &mut twins);
+    part(
+        kept,
+        "accountPanel",
+        &["policy", "provider"],
+        account_panel,
+        &mut twins,
+    );
+    part(
+        kept,
+        "accountSwitchCard",
+        &["provider"],
+        account_switch_card,
+        &mut twins,
+    );
+    part(kept, "accountSwitch", &[], account_switch, &mut twins);
+    part(
+        kept,
+        "pendingModelSelection",
+        &[],
+        pending_model_selection,
+        &mut twins,
+    );
+    part(kept, "modelHoldCard", &[], model_hold_card, &mut twins);
+    part(
+        kept,
+        "firstMessageCard",
+        &[],
+        first_message_card,
+        &mut twins,
+    );
+    part(kept, "contextMeter", &[], context_meter, &mut twins);
+    part(kept, "contextEditor", &[], context_editor, &mut twins);
+    part(kept, "workingStrip", &[], working_strip, &mut twins);
+    part(
+        kept,
+        "terminalTail",
+        &["readiness"],
+        terminal_tail,
+        &mut twins,
+    );
+    part(kept, "agentFleetStrip", &[], agent_fleet_strip, &mut twins);
+    part(
+        kept,
+        "agentTasksPanel",
+        &["group"],
+        agent_tasks_panel,
+        &mut twins,
+    );
+    part(
+        kept,
+        "coordinatorThreadsPanel",
+        &["activeAt"],
+        coordinator_threads_panel,
+        &mut twins,
+    );
+    part(
+        kept,
+        "coordinatorBoard",
+        &["mention", "reference"],
+        coordinator_board,
+        &mut twins,
+    );
+    part(kept, "sideChatsPanel", &[], side_chats_panel, &mut twins);
+    part(kept, "sideChatOf", &[], side_chat_of, &mut twins);
+    part(kept, "secretRequests", &[], secret_requests, &mut twins);
+    part(kept, "composerCards", &[], composer_cards, &mut twins);
+    part(kept, "coordinatorV2", &[], coordinator_v2, &mut twins);
+    part(
+        kept,
+        "coordinatorControl",
+        &[],
+        coordinator_control,
+        &mut twins,
+    );
+    part(kept, "collab", &[], collab, &mut twins);
+    part(kept, "relayedApprovals", &[], relayed_approvals, &mut twins);
+    part(
+        kept,
+        "workCards",
+        &["mention", "reference"],
+        work_cards,
+        &mut twins,
+    );
+    part(kept, "workAskTags", &[], work_ask_tags, &mut twins);
+    part(
+        kept,
+        "workDock",
+        &["mention", "reference"],
+        work_dock,
+        &mut twins,
+    );
+    part(kept, "questionStates", &[], question_states, &mut twins);
+    part(
+        kept,
+        "backgroundTasksPanel",
+        &[],
+        background_tasks_panel,
+        &mut twins,
+    );
+    part(
+        kept,
+        "chatPills",
+        &["waiting", "count"],
+        chat_pills,
+        &mut twins,
+    );
+    part(kept, "viewChips", &[], view_chips, &mut twins);
+    part(
+        kept,
+        "workingCard",
+        &["pills", "labelKind"],
+        working_card,
+        &mut twins,
+    );
+    part(kept, "subagent", &[], subagent, &mut twins);
+    part(
+        kept,
+        "transcriptSearch",
+        &["query"],
+        transcript_search,
+        &mut twins,
+    );
+    part(kept, "forkBranches", &["dot"], fork_branches, &mut twins);
+    part(
+        kept,
+        "saveMarkdown",
+        &["folder", "fileName"],
+        save_markdown,
+        &mut twins,
+    );
+    part(kept, "sessionDetails", &[], session_details, &mut twins);
+    part(kept, "wherePill", &[], where_pill, &mut twins);
+    part(kept, "boosts", &["category"], boosts, &mut twins);
+    part(
+        kept,
+        "chatExtensionSlots",
+        &["extension"],
+        chat_extension_slots,
+        &mut twins,
+    );
+    part(
+        kept,
+        "chatExtensionBusy",
+        &[],
+        chat_extension_busy,
+        &mut twins,
+    );
+    part(
+        kept,
+        "chatExtensionUndo",
+        &[],
+        chat_extension_undo,
+        &mut twins,
+    );
+    part(kept, "apiErrorCard", &[], api_error_card, &mut twins);
+    part(kept, "rewind", &[], rewind, &mut twins);
+    part(kept, "replySender", &[], reply_sender, &mut twins);
+    part(
+        kept,
+        "quietView",
+        &["titleKind", "work", "cards"],
+        quiet_view,
+        &mut twins,
+    );
+    part(kept, "emptyState", &[], empty_state, &mut twins);
+    part(
+        kept,
+        "newSessionWelcome",
+        &[],
+        new_session_welcome,
+        &mut twins,
+    );
+    part(
+        kept,
+        "chiefWelcome",
+        &["fill", "card"],
+        chief_welcome,
+        &mut twins,
+    );
+    part(
+        kept,
+        "gbotDesk",
+        &["folder", "face", "colorHex"],
+        gbot_desk,
+        &mut twins,
+    );
+    part(kept, "loadingNotice", &[], loading_notice, &mut twins);
+    part(kept, "savedCopy", &[], saved_copy, &mut twins);
+    part(kept, "readAloud", &["autoReadHeld"], read_aloud, &mut twins);
+    part(
+        kept,
+        "announcement",
+        &["politeness"],
+        announcement,
+        &mut twins,
+    );
+    part(kept, "extra", &[], extra, &mut twins);
     for (twin, real) in twins {
-        masked.entry(twin).or_insert(real);
+        extra.entry(twin).or_insert(real);
     }
-    if masked == original {
-        return;
-    }
-    if let Ok(read) = serde_json::from_value(Value::Object(masked.clone())) {
-        *document = read;
-        return;
-    }
-    // A masked value a typed part cannot read back (a word of a fixed list that is also a private
-    // value): the parts are taken one at a time, and a part that cannot be read masked stays as
-    // it is.
-    let mut current = original;
-    for (name, value) in masked {
-        if current.get(&name) == Some(&value) {
-            continue;
+}
+
+/// [`mask_document`]'s step for one part: the masked copy kept for it while it is unchanged, else
+/// masked again through its wire shape.
+fn part<T>(
+    kept: &mut MaskedParts,
+    name: &'static str,
+    keep: &[&str],
+    part: &mut T,
+    twins: &mut Vec<(String, Value)>,
+) where
+    T: serde::Serialize
+        + serde::de::DeserializeOwned
+        + Clone
+        + PartialEq
+        + Default
+        + Send
+        + Sync
+        + 'static,
+{
+    if let Some(hit) = kept
+        .parts
+        .get(name)
+        .and_then(|hit| hit.downcast_ref::<KeptPart<T>>())
+    {
+        if hit.from == *part {
+            *part = hit.masked.clone();
+            if let Some(twin) = &hit.twin {
+                twins.push((real_twin_key(name), twin.clone()));
+            }
+            return;
         }
-        let mut next = current.clone();
-        next.insert(name, value);
-        if serde_json::from_value::<crate::document::Document>(Value::Object(next.clone())).is_ok()
-        {
-            current = next;
-        }
     }
-    if let Ok(read) = serde_json::from_value(Value::Object(current)) {
-        *document = read;
+    let from = std::mem::take(part);
+    let (masked, twin) = masked_part(&from, name, keep);
+    *part = masked.clone();
+    if let Some(twin) = &twin {
+        twins.push((real_twin_key(name), twin.clone()));
+    }
+    kept.parts
+        .insert(name, std::sync::Arc::new(KeptPart { from, masked, twin }));
+}
+
+/// `part` masked through its wire shape, with its real text when it is one string. A part that
+/// cannot be written or read back is dropped (its empty value), so nothing private is drawn.
+fn masked_part<T>(part: &T, name: &str, keep: &[&str]) -> (T, Option<Value>)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + Default,
+{
+    let Ok(mut value) = serde_json::to_value(part) else {
+        return (T::default(), None);
+    };
+    let mut twin = None;
+    match &mut value {
+        Value::String(text) => {
+            if let Cow::Owned(masked) = mask_chat_text(text) {
+                twin = Some(Value::String(std::mem::replace(text, masked)));
+            }
+        }
+        _ => mask_value(&mut value, Some(name), keep),
+    }
+    match serde_json::from_value(value) {
+        Ok(masked) => (masked, twin),
+        Err(_) => (T::default(), None),
     }
 }
 
@@ -422,7 +922,7 @@ fn is_action_payload(name: &str, entry: &Value) -> bool {
 
 /// The drawn runs of a text with hidden characters shown (`questions::approval_text::ApprovalDisplay`:
 /// an approval's command, path, reason, a dialog's body), wherever it sits in the document.
-fn is_display(entries: &serde_json::Map<String, Value>) -> bool {
+pub fn is_display(entries: &serde_json::Map<String, Value>) -> bool {
     entries.get("full").is_some_and(Value::is_array)
         && entries.get("fullText").is_some_and(Value::is_string)
 }
@@ -720,6 +1220,8 @@ fn kept_key(key: &str) -> bool {
                 | "digest"
                 | "hash"
                 | "key"
+                // The worktree a draft starts in: compared and sent back, never drawn.
+                | "worktreeKey"
                 | "time"
                 | "timestamp"
                 | "createdAt"

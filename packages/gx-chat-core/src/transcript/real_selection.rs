@@ -133,10 +133,14 @@ pub fn real_selection(shown: &str, real: &str, selected: &str) -> Option<String>
 /// message's thinking and copied `/home/…`. A field that draws the selection unmasked now votes
 /// for it as it is, and any disagreement or doubt copies what is on screen.
 pub fn real_selection_in_scope(scope: &serde_json::Value, selected: &str) -> Option<String> {
-    use crate::transcript::screen_mask::{is_kept_string_key, real_twin_key};
+    use crate::transcript::screen_mask::{is_display, is_kept_string_key, real_twin_key};
     use serde_json::Value;
     fn walk<'a>(value: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
         match value {
+            // A text drawn with its hidden characters shown (an approval's command box): a
+            // rendition of a field beside it, masked as a whole with no twin of its own, so it
+            // leaves the answer to that field.
+            Value::Object(entries) if is_display(entries) => {}
             Value::Object(entries) => {
                 for (key, entry) in entries {
                     if is_kept_string_key(key) && !entry.is_object() {
@@ -222,6 +226,66 @@ fn code_blocks(markdown: &str) -> Vec<(usize, String)> {
         if let markdown::mdast::Node::Code(code) = node {
             if let Some(position) = &code.position {
                 out.push((position.start.offset, code.value.clone()));
+            }
+        }
+        for child in node.children().into_iter().flatten() {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(root) = markdown::to_mdast(markdown, &markdown::ParseOptions::gfm()) {
+        walk(&root, &mut out);
+    }
+    out
+}
+
+/// The real address of link `href` drawn in `shown`, read from the same link of `real` (the field's
+/// real twin): the labelled links of both are listed in order by the chat's Markdown parser, and
+/// every drawn link with that address must pair with one same real address. A bare address, which
+/// is drawn as its own words, maps by position like a selection (`real_selection`). `None` when
+/// the two do not have as many labelled links, or the address pairs with different real ones, and
+/// the link then opens as drawn.
+///
+/// CDXC:ScreenshotMode 2026-12-18 WHY: the mask also covers a link's address (it is chat text a
+/// renderer may draw), so opening, copying or looking up a link needs its real address, found by
+/// position like a code block (`real_code_block`), never by looking the masked address up.
+pub fn real_link(shown: &str, real: &str, href: &str) -> Option<String> {
+    let drawn = link_urls(shown);
+    let twins = link_urls(real);
+    // A bare address is drawn as its own words (and a masked one may no longer parse as an
+    // address), so it maps by position like a selection.
+    if !drawn.iter().any(|url| url == href) {
+        return real_selection(shown, real, href);
+    }
+    if drawn.len() != twins.len() {
+        return None;
+    }
+    let mut found: Option<&String> = None;
+    for (drawn, twin) in drawn.iter().zip(&twins) {
+        if drawn == href {
+            match found {
+                Some(seen) if seen != twin => return None,
+                _ => found = Some(twin),
+            }
+        }
+    }
+    found.cloned()
+}
+
+/// The address of every link of `markdown` written with a label (`[label](address)`), in order;
+/// bare addresses and autolinks, which draw their address, are left out.
+fn link_urls(markdown: &str) -> Vec<String> {
+    fn walk(node: &markdown::mdast::Node, out: &mut Vec<String>) {
+        if let markdown::mdast::Node::Link(link) = node {
+            let bare = matches!(
+                link.children.as_slice(),
+                [markdown::mdast::Node::Text(label)]
+                    if link.url == label.value
+                        || link.url == format!("http://{}", label.value)
+                        || link.url == format!("mailto:{}", label.value)
+            );
+            if !bare {
+                out.push(link.url.clone());
             }
         }
         for child in node.children().into_iter().flatten() {

@@ -1055,6 +1055,10 @@ impl NativeChatView {
 /// What a Reply command answers (a question, a work item ask, a whole form or page), `None` for a
 /// quoted selection's Reply.
 pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
+    // Broadcast mode masks the reply's words where they are drawn; what is sent, and the pill put
+    // in the chat box, is the real text the mask left beside each field (`real<Field>`).
+    let real = crate::app::screenshot_mode::with_real_twins(&command["question"]);
+    let command = &serde_json::json!({ "question": real });
     // A work item with no open question has no tag: its words go to the item ("W7: words").
     let item = command["question"]["item"].as_str().unwrap_or_default();
     let questions = command["question"]["questions"]
@@ -1256,7 +1260,10 @@ impl ReplyPopover {
     ) -> Self {
         let placeholder = match &question {
             Some(question) if !question.name.is_empty() => {
-                format!("Reply about {}…", question.name)
+                format!(
+                    "Reply about {}…",
+                    crate::app::screenshot_mode::masked_string(question.name.clone())
+                )
             }
             Some(_) => "Your answer…".to_string(),
             None => "Reply…".to_string(),

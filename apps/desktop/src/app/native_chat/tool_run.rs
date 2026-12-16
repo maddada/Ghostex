@@ -551,7 +551,13 @@ impl NativeChatView {
         // The copy button floats beside the bubble on its inner side, the message action of an
         // ordinary prompt, shown while the row is hovered; a `!` command keeps it at Compact too,
         // with no footer row (`has_user_bar`).
-        let copy = self.shell_command_copy_action(message, &full_command, p, cx);
+        // Copy copies the command as it ran, not as Broadcast mode draws it.
+        let real_command = card["realFullCommand"]
+            .as_str()
+            .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+            .map(str::to_owned)
+            .unwrap_or_else(|| full_command.clone());
+        let copy = self.shell_command_copy_action(message, &real_command, p, cx);
         let header_row = if band {
             bubble(
                 div()

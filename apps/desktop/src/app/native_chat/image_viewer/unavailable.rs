@@ -145,6 +145,8 @@ impl ImageViewerWindow {
         } else {
             copy_path.clone()
         };
+        // The path opens and copies as it is; Broadcast mode masks what is drawn of it.
+        let shown_path = crate::app::screenshot_mode::masked_string(shown_path);
         let (folder, file) = split_path(&shown_path);
         let name = if file.is_empty() {
             text(image, "label")

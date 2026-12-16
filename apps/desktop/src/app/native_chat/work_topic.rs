@@ -281,6 +281,15 @@ impl NativeChatView {
 
     /// Turns the Topic into a field holding its words, with the keyboard in it.
     fn start_work_topic_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // CDXC:ScreenshotMode 2026-12-18 WHY: the field would be seeded with the masked words and
+        // save them over the real topic, or seeded with the real ones and draw them. While
+        // Broadcast mode masks part of the topic it is not editable, like the agent note.
+        if self.snapshot["coordinatorBoard"]["topic"]
+            .get("realText")
+            .is_some()
+        {
+            return;
+        }
         let words = self.snapshot["coordinatorBoard"]["topic"]["text"]
             .as_str()
             .unwrap_or_default()

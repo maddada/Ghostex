@@ -67,6 +67,16 @@ impl Render for TablePreviewWindow {
             .rounded(px(12.0 * s))
             .border_1()
             .border_color(p.border)
+            // Edit › Copy (Cmd+C on macOS goes through the app menu) copies the table's selection
+            // through the same real-text path as Cmd+C.
+            .map(|card| {
+                #[cfg(not(ghostex_web))]
+                let card =
+                    card.on_action(|_: &crate::app::actions::GpuiEditMenuCopy, window, cx| {
+                        window.dispatch_action(Box::new(gpui_component::input::Copy), cx);
+                    });
+                card
+            })
             .map(|card| {
                 if glass {
                     card.bg(crate::app::helpers::sidebar_glass_tint())

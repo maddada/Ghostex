@@ -6,6 +6,7 @@ use ghostex_gx_chat_core::screen_mask::{
     apply_spans, known_values_generation, screen_spans, set_known_values, KnownValue, MaskStyle,
 };
 use ghostex_gx_chat_core::transcript::real_selection::{real_selection, real_selection_in_scope};
+use ghostex_gx_chat_core::transcript::screen_mask::chat_spans;
 use serde_json::{json, Value};
 
 fn error(message: &str) -> String {
@@ -28,11 +29,18 @@ pub(crate) fn mask(arguments: &str) -> String {
         Some("cells") => MaskStyle::Cells,
         _ => MaskStyle::Fixed,
     };
+    // Chat Markdown (`"chat": true`) keeps the commands its buttons carry real, as the core's own
+    // chat mask does (`chat_spans`); labels and rows use the plain screen rule.
+    let chat = arguments["chat"] == true;
     let mut masked = Vec::with_capacity(texts.len());
     let mut all_spans = Vec::with_capacity(texts.len());
     for text in texts {
         let text = text.as_str().unwrap_or_default();
-        let spans = screen_spans(text);
+        let spans = if chat {
+            chat_spans(text)
+        } else {
+            screen_spans(text)
+        };
         all_spans.push(
             spans
                 .iter()

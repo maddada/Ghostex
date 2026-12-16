@@ -1575,7 +1575,7 @@ impl Render for ProjectPickerCard {
                         .whitespace_nowrap()
                         .text_size(px(11.5 * s))
                         .text_color(p.muted)
-                        .child(note)
+                        .child(crate::app::screenshot_mode::masked_string(note))
                 });
                 div()
                     .id(("chat-draft-project-row", index))
@@ -1609,7 +1609,8 @@ impl Render for ProjectPickerCard {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(label),
+                            // The sidebar's own names are real; Broadcast mode masks them here.
+                            .child(crate::app::screenshot_mode::masked_string(label)),
                     )
                     .children(note)
                     .on_click(cx.listener(move |card, _, _, cx| {

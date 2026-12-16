@@ -447,6 +447,7 @@ impl NativeChatView {
         &self,
         id: &str,
         fence: &str,
+        real_fence: Option<&str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -465,10 +466,10 @@ impl NativeChatView {
             return gpui::div().into_any_element();
         }
         if !form.is_object() {
-            return self.text_view(
+            return self.text_view_real(
                 format!("question-form-source:{id}"),
                 fence.to_string(),
-                &Value::Null,
+                real_fence,
                 p,
                 cx,
             );
@@ -503,10 +504,10 @@ impl NativeChatView {
                 .when(form["resent"].as_bool() == Some(true), |body| {
                     body.child(div().text_color(p.card_muted).child(RESENT_NOTE))
                 })
-                .child(self.text_view(
+                .child(self.text_view_real(
                     format!("question-form-source:{id}"),
                     fence.to_string(),
-                    &Value::Null,
+                    real_fence,
                     p,
                     cx,
                 ))

@@ -104,7 +104,15 @@ impl GhostexGpuiApp {
                 if !allowed {
                     continue;
                 }
-                let candidate = page_notification_candidate(title, body, &url, target);
+                let mut candidate = page_notification_candidate(title, body, &url, target);
+                // A system banner is out of the screen mask's reach, as a session's is
+                // (`deliver_gpui_macos_session_attention_notification`): in Broadcast mode it says
+                // only that a page notified, and a click still opens it.
+                if crate::app::screenshot_mode::screenshot_mode_on() {
+                    candidate.title = "Ghostex".to_string();
+                    candidate.subtitle = None;
+                    candidate.body = ghostex_i18n::tr("A page sent a notification.").to_string();
+                }
                 // Linux posts over D-Bus through GPUI so the click comes back like a session
                 // banner's (gpui_show_linux_session_attention_notification).
                 #[cfg(target_os = "linux")]

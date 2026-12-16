@@ -340,7 +340,8 @@ pub extern "C" fn gx_session_menu_layout() -> *const u8 {
 }
 
 /// Broadcast mode's screen mask for the phone's own screens (`screen_mask::mask`): `{"texts":
-/// [..], "style"?: "fixed"|"cells"}` in, `{"ok": {"texts": [..], "spans": [[{"start", "end",
+/// [..], "style"?: "fixed"|"cells", "chat"?: true}` in (`chat` for chat Markdown, whose command
+/// links and fence `run` values stay real), `{"ok": {"texts": [..], "spans": [[{"start", "end",
 /// "keep", "kind"}]]}}` out, offsets in UTF-16 code units.
 ///
 /// # Safety

@@ -317,7 +317,7 @@ impl NativeChatView {
         } else {
             self.sync_modal_form_inputs(&id, window, cx);
             self.form_in_modal.set(true);
-            let card = self.question_form(&id, "", p, cx);
+            let card = self.question_form(&id, "", None, p, cx);
             self.form_in_modal.set(false);
             card
         };

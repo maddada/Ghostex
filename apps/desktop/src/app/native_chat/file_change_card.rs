@@ -462,7 +462,8 @@ impl NativeChatView {
             .when_some(status_mark, |this, (path, color)| {
                 this.child(icon(path, 13.0 * s, color))
             });
-        let review_paths: Vec<String> = summary["paths"]
+        // Review all opens the files at their real paths; Broadcast mode masks only what is drawn.
+        let review_paths: Vec<String> = real_paths(summary)
             .as_array()
             .into_iter()
             .flatten()
@@ -765,7 +766,7 @@ impl NativeChatView {
         let share = summary["addShare"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
         let changed =
             summary["added"].as_u64().unwrap_or(0) + summary["removed"].as_u64().unwrap_or(0);
-        let paths = summary["paths"].clone();
+        let paths = real_paths(summary).clone();
         let ratio_width = 90.0 * s;
         div()
             .flex()
@@ -1229,4 +1230,13 @@ impl NativeChatView {
             });
         well.child(footer).into_any_element()
     }
+}
+
+/// A file card's `paths` as they are on disk: the real twin Broadcast mode keeps beside the masked
+/// list while it is on.
+fn real_paths(summary: &serde_json::Value) -> &serde_json::Value {
+    summary
+        .get("realPaths")
+        .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+        .unwrap_or(&summary["paths"])
 }

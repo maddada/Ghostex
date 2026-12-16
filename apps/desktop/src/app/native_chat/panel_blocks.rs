@@ -102,7 +102,9 @@ impl NativeChatView {
                                             .w(relative(0.34))
                                             .flex_shrink_0()
                                             .text_color(p.muted)
-                                            .child(text(row, "key")),
+                                            .child(crate::app::screenshot_mode::masked_string(
+                                                text(row, "key"),
+                                            )),
                                     )
                                     .child(
                                         div()

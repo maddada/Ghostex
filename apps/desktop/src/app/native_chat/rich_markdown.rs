@@ -1379,6 +1379,27 @@ impl NativeChatView {
         self.text_view_toned(id, content, references, p, None, cx)
     }
 
+    /// [`Self::text_view`] for text that has a real twin while Broadcast mode masks it: its code
+    /// blocks and links act on the real text (`text_view_look_real`).
+    pub(super) fn text_view_real(
+        &self,
+        id: String,
+        content: String,
+        real: Option<&str>,
+        p: &ChatAppearance,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        let look = TextLook {
+            color: p.prose,
+            semibold: false,
+            size: PROSE_SIZE,
+            line_height: PROSE_LINE_HEIGHT,
+            arrow: false,
+            quiet_links: false,
+        };
+        self.text_view_look_real(id, content, real, &Value::Null, p, look, cx)
+    }
+
     /// `text_view` in another text colour and semibold (a marked section's label), which keeps
     /// its links, code spans and wrapping.
     pub(super) fn text_view_toned(
@@ -1541,6 +1562,7 @@ impl NativeChatView {
             .filter(|real| *real != content && crate::app::screenshot_mode::screenshot_mode_on())
             .map(|real| (content.clone(), real));
         let header_real = real.clone();
+        let links_real = real.clone();
         let header_chat = cx.weak_entity();
         let header_appearance = p.clone();
         let style = self.text_style_cache.borrow_mut().get_or_build(p, &look);
@@ -1596,6 +1618,7 @@ impl NativeChatView {
                 link_presentations,
                 link_appearance,
                 link_chat,
+                links_real,
             )
             .code_block_actions(move |block, _, _| {
                 let long =
@@ -1709,17 +1732,31 @@ impl NativeChatView {
             references,
             p,
         );
-        Self::attach_chat_links(view, presentations, p.clone(), cx.weak_entity())
+        Self::attach_chat_links(view, presentations, p.clone(), cx.weak_entity(), None)
     }
 
+    /// `real` is the view's text and its real twin while Broadcast mode masked it: a link opens,
+    /// copies and finds its pill by its real address (`real_link`).
     fn attach_chat_links(
         view: TextView,
         references: super::markdown_links::PresentationsMap,
         command_appearance: ChatAppearance,
         chat: gpui::WeakEntity<Self>,
+        real: Option<(SharedString, SharedString)>,
     ) -> TextView {
+        let real_href = std::sync::Arc::new(move |href: &str| -> String {
+            real.as_ref()
+                .and_then(|(shown, real)| {
+                    ghostex_gx_chat_core::transcript::real_selection::real_link(shown, real, href)
+                })
+                .unwrap_or_else(|| href.to_owned())
+        });
+        let presentation_href = real_href.clone();
+        let click_href = real_href.clone();
+        let menu_href = real_href;
         let menu_chat = chat.clone();
         view.link_presentation(move |href, label| {
+            let href = &*presentation_href(href);
             let found = if references.is_empty() {
                 None
             } else {
@@ -1736,6 +1773,7 @@ impl NativeChatView {
                 if !event.standard_click() {
                     return;
                 }
+                let href = &*click_href(href);
                 // A Q-tag pill on its own one-click question answers it there instead of jumping.
                 if let Some(tag) = super::open_questions::here_tag(href) {
                     let at = event.position();
@@ -1761,7 +1799,10 @@ impl NativeChatView {
                     )
                 });
             })
-            .on_link_secondary_click(super::markdown_links::secondary_click(menu_chat))
+            .on_link_secondary_click({
+                let menu = super::markdown_links::secondary_click(menu_chat);
+                move |href, modifiers, window, cx| menu(&menu_href(href), modifiers, window, cx)
+            })
     }
 
     /// `real` is the same segment of the field's real twin (`paired_segments`), while Broadcast
@@ -1840,7 +1881,11 @@ impl NativeChatView {
                 self.visual_card(format!("{id}:{index}"), fence, real, p, cx)
             }
             Segment::Questions { id: form, fence } => {
-                let card = self.question_form(form, fence, p, cx);
+                let real = match real {
+                    Some(Segment::Questions { fence: real, .. }) => Some(real.as_str()),
+                    _ => None,
+                };
+                let card = self.question_form(form, fence, real, p, cx);
                 self.open_question_frame(Some(form), card, p)
             }
             // The air around an inline picture is the picture's own margin, exactly as React's
