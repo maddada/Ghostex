@@ -445,6 +445,12 @@ pub(super) fn append_platform_command_line_switches(command_line: &mut cef::Comm
     // bridge Chromium draws none, as on macOS and Windows; the page's Notification API and
     // permission are unchanged.
     super::shell::append_chromium_feature(command_line, "disable-features", "NativeNotifications");
+    // CDXC:Browser 2026-12-17 WHY: CEF on Linux turns on V8's WebAssembly trap-based bounds checks but installs no SIGSEGV handler for them, so a page's out-of-bounds Wasm access kills its renderer instead of throwing a catchable error. Software bounds checks instead (OpenCode Rune 91dcc5c2e); macOS and Windows keep V8's own handler.
+    super::shell::append_chromium_feature(
+        command_line,
+        "disable-features",
+        "WebAssemblyTrapHandler",
+    );
 }
 
 /*
