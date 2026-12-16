@@ -18,6 +18,24 @@ pub(crate) fn next_page_appearance_devtools_message_id() -> c_int {
     })
 }
 
+thread_local! {
+    /// Set while `create_without_activating_window` runs.
+    static CREATING_WITHOUT_ACTIVATION: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `create` with every browser it creates made without activating the window it is put in.
+/// For a browser nobody sees or types into (the hidden one that takes a Live page's card picture),
+/// made while the user works in another Ghostex window.
+///
+/// CDXC:FocusRouting 2026-12-16 WHY:
+/// User, on Windows: "opening a live page often closes now". Opening a Live page whose card picture is missing or stale makes a hidden browser in the main window to take that picture (`picture_stale_opened_page`). On Windows CEF creates a windowed browser active, so the main window came forward about 0.3s after the Live page window opened; the page window's click-away rule (`close_app_modal_on_click_in_ghostex`) read that as a click in Ghostex and hid the page (logs: the page hidden 120ms after the main window became the foreground window, with no press). `WS_EX_NOACTIVATE` makes CEF create the browser without activating anything. Only background browsers get it: a page the user clicks into must still activate its window.
+pub fn create_without_activating_window<R>(create: impl FnOnce() -> R) -> R {
+    let was = CREATING_WITHOUT_ACTIVATION.with(|flag| flag.replace(true));
+    let result = create();
+    CREATING_WITHOUT_ACTIVATION.with(|flag| flag.set(was));
+    result
+}
+
 pub struct CefBrowser {
     pub(crate) browser: RefCell<cef::Browser>,
     pub(crate) _client: Option<cef::Client>,
@@ -188,7 +206,13 @@ impl CefBrowser {
         let window_info = if windowless {
             windowless_window_info(platform::parent_window_handle(parent_native_view))
         } else {
-            platform::child_window_info(parent_native_view, &initial_bounds)
+            #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+            let mut window_info = platform::child_window_info(parent_native_view, &initial_bounds);
+            #[cfg(target_os = "windows")]
+            if CREATING_WITHOUT_ACTIVATION.with(Cell::get) {
+                platform::never_activate_on_creation(&mut window_info);
+            }
+            window_info
         };
         /*
         macOS `createBrowserIfNeeded` trusted-clipboard parity: only surfaces
