@@ -254,14 +254,20 @@ pub(crate) fn detail_row(
         .into_any_element()
 }
 
-/// Truncating single-line text.
+/// Truncating single-line text, masked while Broadcast mode is on.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: every automation name, project, worktree path, branch and
+/// run summary line in Automate is drawn through here or [`empty_state`] (twelfth review: the view
+/// drew them raw); copy buttons keep the real value.
 pub(crate) fn truncated(text: impl Into<SharedString>) -> Div {
     div()
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
-        .child(text.into())
+        .child(crate::app::screenshot_mode::masked_string(
+            text.into().to_string(),
+        ))
 }
 
 pub(crate) fn section_label(p: &AutomatePalette, text: &'static str) -> Div {
@@ -296,12 +302,9 @@ pub(crate) fn empty_state(
                 .bg(p.card)
                 .child(icon(icon_path, 24.0, p.muted)),
         )
-        .child(
-            div()
-                .text_size(px(14.0))
-                .text_color(p.foreground)
-                .child(title.into()),
-        )
+        .child(div().text_size(px(14.0)).text_color(p.foreground).child(
+            crate::app::screenshot_mode::masked_string(title.into().to_string()),
+        ))
         .child(
             div()
                 .max_w(px(320.0))
@@ -309,7 +312,9 @@ pub(crate) fn empty_state(
                 .text_size(px(13.0))
                 .line_height(px(20.0))
                 .text_color(p.muted)
-                .child(description.into()),
+                .child(crate::app::screenshot_mode::masked_string(
+                    description.into().to_string(),
+                )),
         )
         .children(action.map(|action| div().mt(px(8.0)).child(action)))
         .into_any_element()

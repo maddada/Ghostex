@@ -155,7 +155,9 @@ impl NativeAutomateView {
                                 p.foreground.opacity(0.7)
                             })
                             .line_clamp(3)
-                            .child(reminder.message.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                reminder.message.clone(),
+                            )),
                     )
                     .child(
                         div()

@@ -103,6 +103,34 @@ pub(crate) fn masked_string(text: impl Into<String>) -> String {
     }
 }
 
+/// Agent-written Markdown drawn outside the chat document (an Automate run's summary, a Bots feed
+/// run's output): masked with the chat's own rule (command link addresses and fence `run` values
+/// stay real, gx-chat-core `transcript::screen_mask::mask_chat_text`) while Broadcast mode is on,
+/// with the real text beside it when the mask changed anything, for [`real_href`].
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: these views drew run output raw (twelfth review); masking
+/// them with the label rule instead would also mask a link's address with no way back to it.
+pub(crate) fn masked_markdown(text: &str) -> (String, Option<String>) {
+    if !screenshot_mode_on() {
+        return (text.to_string(), None);
+    }
+    match ghostex_gx_chat_core::transcript::screen_mask::mask_chat_text(text) {
+        Cow::Borrowed(_) => (text.to_string(), None),
+        Cow::Owned(shown) => (shown, Some(text.to_string())),
+    }
+}
+
+/// The address to open or copy for link `href` clicked in Markdown drawn masked by
+/// [`masked_markdown`]: its real address, found by the link's position
+/// (`transcript::real_selection::real_link`), or `href` as drawn when there is no real text or it
+/// can't be mapped.
+pub(crate) fn real_href(shown: &str, real: Option<&str>, href: &str) -> String {
+    real.and_then(|real| {
+        ghostex_gx_chat_core::transcript::real_selection::real_link(shown, real, href)
+    })
+    .unwrap_or_else(|| href.to_string())
+}
+
 /// The real text behind `selected`, a selection made inside `scope` (one message or card of the
 /// chat document), only while Broadcast mode is on and only when it maps exactly
 /// (gx-chat-core `transcript::real_selection::real_selection_in_scope`); `selected` as drawn

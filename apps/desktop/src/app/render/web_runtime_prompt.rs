@@ -190,7 +190,7 @@ impl GhostexGpuiApp {
                                 .line_height(px(21.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(ink.opacity(0.9))
-                                .child(title),
+                                .child(crate::app::screenshot_mode::masked_string(title)),
                         )
                     })
                     .child(
@@ -201,7 +201,7 @@ impl GhostexGpuiApp {
                             .text_size(px(12.5))
                             .line_height(px(18.0))
                             .text_color(ink.opacity(0.55))
-                            .child(prompt.message),
+                            .child(crate::app::screenshot_mode::masked_string(prompt.message)),
                     )
                     .children(try_again)
                     .child(buttons),
