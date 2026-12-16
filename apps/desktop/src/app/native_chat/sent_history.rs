@@ -165,9 +165,7 @@ impl NativeChatView {
             .border_color(p.foreground.opacity(0.1))
             .when(open, |pill| pill.bg(p.foreground.opacity(0.08)))
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("History").build(window, cx)
-            })
+            .tooltip(|window, cx| crate::app::screenshot_mode::tooltip("History").build(window, cx))
             .on_click(cx.listener(|chat, _, window, cx| {
                 cx.stop_propagation();
                 chat.toggle_sent_history(window, cx);
@@ -661,7 +659,7 @@ impl NativeChatView {
                                     .id(SharedString::from(format!("sent-card-time:{id}")))
                                     .whitespace_nowrap()
                                     .tooltip(move |window, cx| {
-                                        gpui_component::tooltip::Tooltip::new(time_title.clone())
+                                        crate::app::screenshot_mode::tooltip(time_title.clone())
                                             .build(window, cx)
                                     })
                                     .child(time),
@@ -822,7 +820,7 @@ impl NativeChatView {
                 .hover(|style| style.bg(p.foreground.opacity(0.08)))
                 .chat_cursor_pointer()
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(label).build(window, cx)
                 })
                 .child(svg().path(icon).size(px(14.0 * s)).text_color(p.foreground))
         };

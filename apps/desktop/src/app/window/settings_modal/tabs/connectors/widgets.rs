@@ -4,9 +4,11 @@ use super::super::super::fields::{ROW_PADDING_X, ROW_PADDING_Y};
 use super::super::super::palette::SettingsPalette;
 use gpui::{AnyElement, IntoElement, ParentElement as _, Styled as _, div, px};
 
-/// A list item's one-line detail.
+/// A list item's one-line detail, masked in Broadcast mode (server names, paths, accounts and errors come through here).
 pub(super) fn detail(text: impl Into<String>) -> AnyElement {
-    div().child(text.into()).into_any_element()
+    div()
+        .child(crate::app::screenshot_mode::masked_string(text))
+        .into_any_element()
 }
 
 /// A muted line under a section's rows: what to do next after an action.
@@ -18,6 +20,6 @@ pub(super) fn note_row(p: &SettingsPalette, text: &str) -> AnyElement {
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(p.foreground))
-        .child(text.to_string())
+        .child(crate::app::screenshot_mode::masked_string(text))
         .into_any_element()
 }

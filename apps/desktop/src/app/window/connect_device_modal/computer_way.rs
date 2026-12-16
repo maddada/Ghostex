@@ -708,7 +708,7 @@ impl GpuiConnectDeviceWindow {
             "Only open the other computer from here. Add the return later in Settings → Remote. Existing access stays as it is."
         };
         // Keep the direction visible on the action even with Advanced closed.
-        use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, Tooltip};
+        use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
         let more = self.pairing_more;
         let header = h_flex()
             .gap(px(6.))
@@ -750,7 +750,7 @@ impl GpuiConnectDeviceWindow {
             )
             .aria_label("What Connect both ways does")
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                Tooltip::new(help).build(window, cx)
+                crate::app::screenshot_mode::tooltip(help).build(window, cx)
             });
             let switch = h_flex()
                 .id("pair-both-ways")
@@ -956,6 +956,12 @@ impl GpuiConnectDeviceWindow {
     /// tabs, so a code pasted on one stays when the tab changes).
     fn paste_row(&mut self, ready: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
+        // The other computer's pasted code is a pairing secret: dots while broadcasting.
+        super::super::settings_modal::tabs::remote::mask_input_while_broadcasting(
+            &self.computer_inputs.code,
+            window,
+            cx,
+        );
         v_flex()
             .w_full()
             .gap(px(6.0))
@@ -991,7 +997,7 @@ impl GpuiConnectDeviceWindow {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.destructive))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
             }))
     }
 
@@ -1003,11 +1009,16 @@ impl GpuiConnectDeviceWindow {
         // door call), so a code this app may not show yet doesn't hold up the box.
         let can_join = self.stage == Stage::Ready;
         let own_code: AnyElement = if ready {
-            let text = self
+            let mut text = self
                 .code
                 .as_ref()
                 .map(|code| code.text.clone())
                 .unwrap_or_default();
+            // The code is this computer's pairing secret: Broadcast mode shows none of it, and
+            // Copy still copies it (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+            if crate::app::screenshot_mode::screenshot_mode_on() {
+                text = "••••••••".to_string();
+            }
             v_flex()
                 .w_full()
                 .gap(px(6.0))
@@ -1228,7 +1239,7 @@ impl GpuiConnectDeviceWindow {
                     } else {
                         p.muted
                     }))
-                    .child(text),
+                    .child(crate::app::screenshot_mode::masked_string(text)),
             )
             .into_any_element()
     }

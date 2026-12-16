@@ -427,7 +427,7 @@ impl GhostexGpuiApp {
                 None | Some(UnifiedStatus::Working | UnifiedStatus::Waiting)
             );
         // CDXC:Sidebar 2026-10-31 DECISION: User (Q849): under a project header a card drops its project line. With nothing left on that line, its status or time and its hover strip move up beside the title. (The computer's name moved to the branch line, CDXC:Sidebar 2026-11-06 above.)
-        let project = card.repo_label.clone();
+        let project = crate::app::screenshot_mode::masked_string(card.repo_label.clone());
         let one_line = one_line_cards(hud);
         let title_line_only = card.in_group || one_line;
         // The strip of the Unified sidebar, or the status when the user turned every button off.
@@ -650,7 +650,7 @@ impl GhostexGpuiApp {
                                         == Some(true),
                                 |title| title.font_weight(gpui::FontWeight::SEMIBOLD),
                             )
-                            .child(session.title().to_owned()),
+                            .child(crate::app::screenshot_mode::masked_string(session.title())),
                     )
                     // What the card holds: its crew count (CDXC:Coordinators 2026-11-11 in
                     // native_sidebar/threads.rs).
@@ -682,7 +682,9 @@ impl GhostexGpuiApp {
                                         .flex_shrink_0()
                                         .text_color(appearance.muted),
                                 )
-                                .child(div().min_w_0().truncate().child(branch_text)),
+                                .child(div().min_w_0().truncate().child(
+                                    crate::app::screenshot_mode::masked_string(branch_text),
+                                )),
                         )
                         // Its computer's icon while more than one computer is in the sidebar
                         // (native_sidebar/computer_mark.rs); the card's tooltip names it.

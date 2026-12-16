@@ -85,6 +85,24 @@ impl AlertKind {
         }
     }
 
+    /// What the push says while Broadcast mode is on: an agent's news in the words the desktop
+    /// banner uses, and the computer's own notices (disk, memory, security) in their usual fixed
+    /// words, which name nothing private.
+    fn broadcast_words(self) -> &'static str {
+        match self {
+            Self::Finished => "An agent finished.",
+            Self::Approval
+            | Self::Question
+            | Self::NeedsInput
+            | Self::ApprovalWaiting
+            | Self::ThreadReport
+            | Self::Failed
+            | Self::Stuck
+            | Self::Blocked => "An agent needs you.",
+            other => other.words(),
+        }
+    }
+
     fn words(self) -> &'static str {
         match self {
             Self::Finished => "Finished",
@@ -269,12 +287,14 @@ pub(crate) struct AgentStartEvent {
 /// CDXC:Notifications 2026-11-04 WHY:
 /// The phone shows the same events through its own notifications while the app is open, so the push uses the phone's `agent · project` title and event words and an alert reads the same whether the app is open or closed. The push title is kept to one line and at most 120 characters (the push message's title limit): line breaks in a name become spaces, and a longer title is cut with an ellipsis.
 /// CDXC:Notifications 2026-11-11 DECISION: the push's first name follows the phone's "Show session names" switch, as its Live Activity and widgets do: off (the default), the agent's name as the app shows it; on, the session's title (the agent's name when the session has none). The switch reaches the computer with the phone's registration (`sessionNames`), so a session title never goes into a push for a phone that did not turn names on, an older phone included.
+/// CDXC:ScreenshotMode 2026-12-16 WHY: a phone's banner shows on its lock screen and over every app, where no screen mask reaches, and OrcDev's Broadcast mode syncs to the phone too. So while `broadcast` (the computer's `screenshotMode`) is on, the title is "Ghostex" and the body the generic words (`broadcast_words`); every field, the data a tap opens and the stacking stay as they are, so every phone version handles it the same.
 pub(crate) fn alert_message(
     token: &str,
     machine_id: &str,
     event: &AlertEvent,
     session_names: bool,
     hide_project_names: bool,
+    broadcast: bool,
     sound: Option<&str>,
     kind: AlertKind,
     ttl_secs: i64,
@@ -292,8 +312,13 @@ pub(crate) fn alert_message(
     } else {
         event.agent_name.as_str()
     };
-    message.insert("title".into(), json!(alert_title(leading_name, project)));
-    message.insert("body".into(), json!(kind.words()));
+    if broadcast {
+        message.insert("title".into(), json!("Ghostex"));
+        message.insert("body".into(), json!(kind.broadcast_words()));
+    } else {
+        message.insert("title".into(), json!(alert_title(leading_name, project)));
+        message.insert("body".into(), json!(kind.words()));
+    }
     message.insert("data".into(), {
         let mut data = json!({
             "kind": event.kind.wire(),

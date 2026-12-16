@@ -177,7 +177,9 @@ impl GhostexGpuiApp {
                 .when(item.done, |text| {
                     text.text_color(appearance.muted).line_through()
                 })
-                .child(item.text.clone())
+                .child(crate::app::screenshot_mode::masked_string(
+                    item.text.clone(),
+                ))
                 .into_any_element(),
         };
         // A tap on the row runs the item's action; on an editable checklist without one it ticks

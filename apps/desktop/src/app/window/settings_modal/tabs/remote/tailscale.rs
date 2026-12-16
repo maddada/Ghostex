@@ -51,6 +51,7 @@ pub(crate) fn tailscale_checklist(access: Option<&AccessStatus>) -> [TailscaleCh
             status
                 .account
                 .clone()
+                .map(crate::app::screenshot_mode::masked_string)
                 .unwrap_or_else(|| "your account".to_string()),
             if status.magic_dns_name.is_some() {
                 " · MagicDNS on"
@@ -407,7 +408,24 @@ fn tailscale_body(
         .into_any_element()
 }
 
-/// `ManualValueRow`: a muted key and the monospace value with its copy button.
+/// This computer's Tailscale name, address and signed-in account, and its user name, for
+/// Broadcast mode's screen mask (app/broadcast_known_values.rs).
+pub(super) fn contribute_known_values(access: &AccessStatus) {
+    let tailscale = access.tailscale.as_ref();
+    let texts = [
+        Some(access.username.as_str()),
+        tailscale.and_then(|status| status.account.as_deref()),
+        tailscale.and_then(|status| status.magic_dns_name.as_deref()),
+        tailscale.and_then(|status| status.ip.as_deref()),
+    ];
+    crate::app::broadcast_known_values::contribute(
+        "tailscale",
+        crate::app::broadcast_known_values::values(texts.into_iter().flatten()),
+    );
+}
+
+/// `ManualValueRow`: a muted key and the monospace value with its copy button. Broadcast mode
+/// masks the value shown; its copy button still copies it.
 fn manual_value_row(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
@@ -431,7 +449,7 @@ fn manual_value_row(
                         .min_w_0()
                         .font_family(MODAL_MONO_FONT)
                         .text_color(hsla(t.foreground))
-                        .child(value.clone()),
+                        .child(crate::app::screenshot_mode::masked_string(value.clone())),
                 )
                 .child(copy_icon_button(
                     tab,

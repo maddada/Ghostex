@@ -295,7 +295,7 @@ impl GhostexGpuiApp {
                     .border_color(p.border)
                     .text_size(px(12.0))
                     .text_color(p.danger)
-                    .child(error.clone())
+                    .child(crate::app::screenshot_mode::masked_string(error.clone()))
                     .into_any_element(),
             )
         } else if view.columns_shown && view.shown_rows == 0 && view.offset == 0 {

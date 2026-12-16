@@ -117,6 +117,14 @@ impl GhostexGpuiApp {
         let key = machine_key(&machine);
         if machine.is_local() {
             self.remote_screen_sync_asks(&status, cx);
+            // Broadcast mode follows this computer's screen being shared (broadcast_auto.rs). The
+            // first status after a start also turns off a Broadcast mode this computer turned on
+            // for a sharing that ended while the app was closed.
+            let previous = status_of(&key);
+            let was_running = previous.as_ref().is_some_and(|old| old.running);
+            if status.running != was_running || previous.is_none() {
+                self.broadcast_follow_remote_screen(status.running, cx);
+            }
         }
         let enabled = status.enabled;
         let was_enabled = STATUS

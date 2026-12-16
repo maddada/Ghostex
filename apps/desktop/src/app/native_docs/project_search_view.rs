@@ -589,7 +589,7 @@ impl GhostexGpuiApp {
                     .text_size(px(11.5))
                     .line_height(px(15.0))
                     .text_color(p.danger)
-                    .child(error.clone())
+                    .child(crate::app::screenshot_mode::masked_string(error.clone()))
                     .into_any_element(),
             );
         }
@@ -860,8 +860,11 @@ impl GhostexGpuiApp {
                     return base.into_any_element();
                 };
                 let text = format!("{}{}{}", found.before, found.matched, found.after);
-                let start = found.before.len();
-                let end = start + found.matched.len();
+                let (text, start, end) = broadcast_match_line(
+                    text,
+                    found.before.chars().count(),
+                    found.matched.chars().count(),
+                );
                 let highlight = HighlightStyle {
                     background_color: Some(match_highlight()),
                     color: Some(p.row_text_strong),
@@ -899,4 +902,26 @@ impl GhostexGpuiApp {
             }
         }
     }
+}
+
+/// A match line as Broadcast mode shows it, with its highlight's byte range: masked one bullet per
+/// character (`mask_text_cells`), so the highlight keeps its characters.
+fn broadcast_match_line(
+    text: String,
+    start_chars: usize,
+    len_chars: usize,
+) -> (String, usize, usize) {
+    let text = if crate::app::screenshot_mode::screenshot_mode_on() {
+        ghostex_gx_chat_core::screen_mask::mask_text_cells(&text).into_owned()
+    } else {
+        text
+    };
+    let byte_at = |chars: usize| {
+        text.char_indices()
+            .nth(chars)
+            .map_or(text.len(), |(index, _)| index)
+    };
+    let start = byte_at(start_chars);
+    let end = byte_at(start_chars + len_chars);
+    (text, start, end)
 }

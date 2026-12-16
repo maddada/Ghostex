@@ -1,0 +1,343 @@
+//! The real text behind a selection the reader made in one masked chat field.
+//!
+//! CDXC:ScreenshotMode 2026-12-17 WHY: OrcDev: Copy copies the real text, agents get the real
+//! text. A selection is cut out of what is drawn, so it holds the masks. It is mapped back only
+//! inside the one field it was made in (a message's `text` and its `realText` twin), by position:
+//! masking the twin again must give the drawn text exactly, every place the selection occurs in it
+//! must map to the same real text, and neither end may fall inside a mask (a part of a mask is
+//! never widened to the whole secret). Otherwise it stays as drawn. The first version looked each
+//! piece up in every string the core had masked, newest first, which could hand one message's key
+//! to another and widened a cut mask to its whole secret.
+//! SEE-ALSO: transcript/screen_mask.rs (`chat_spans`, the masker this mirrors), packages/gx-chat-wasm
+//! (`gx_real_selection` for the phone), apps/desktop/src/app/screenshot_mode.rs.
+
+use std::ops::Range;
+
+use crate::screen_mask::{apply_spans, MaskSpan, MaskStyle};
+use crate::transcript::screen_mask::chat_spans;
+
+/// One mask: where it sits in the drawn text and where its secret sits in the real one.
+struct Mask {
+    shown: Range<usize>,
+    real: Range<usize>,
+}
+
+/// The masks of `shown` against `real`, or `None` unless masking `real` now draws `shown`
+/// exactly (a private value added or removed since, or a different field). A value `shown` draws
+/// as it is where `real` holds it is no mask: text the renderer adds to both after masking (an
+/// issue reference's link address) reads the same in each.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: requiring every value to be masked failed the whole message
+/// once its `#123` was turned into a GitHub address holding a known value in both texts (tenth
+/// review); every other byte must still match exactly.
+fn masks_of(shown: &str, real: &str) -> Option<Vec<Mask>> {
+    let spans = chat_spans(real);
+    let mut masks = Vec::with_capacity(spans.len());
+    let mut at = 0;
+    let mut cursor = 0;
+    for span in &spans {
+        let plain = real.get(cursor..span.start)?;
+        if !shown.get(at..)?.starts_with(plain) {
+            return None;
+        }
+        at += plain.len();
+        let secret = &real[span.start..span.end];
+        let alone = MaskSpan {
+            start: 0,
+            end: secret.len(),
+            ..*span
+        };
+        let masked = apply_spans(secret, &[alone], MaskStyle::Fixed);
+        let rest = shown.get(at..)?;
+        if rest.starts_with(masked.as_str()) {
+            masks.push(Mask {
+                shown: at..at + masked.len(),
+                real: span.start..span.end,
+            });
+            at += masked.len();
+        } else if rest.starts_with(secret) {
+            at += secret.len();
+        } else {
+            return None;
+        }
+        cursor = span.end;
+    }
+    (shown.get(at..)? == real.get(cursor..)?).then_some(masks)
+}
+
+/// Where byte `at` of the drawn text falls in the real one, or `None` when it falls inside a mask.
+fn real_at(masks: &[Mask], at: usize) -> Option<usize> {
+    let mut shift: isize = 0;
+    for mask in masks {
+        if at <= mask.shown.start {
+            break;
+        }
+        if at < mask.shown.end {
+            return None;
+        }
+        shift += mask.real.len() as isize - mask.shown.len() as isize;
+    }
+    usize::try_from(at as isize + shift).ok()
+}
+
+/// How a selection reads in one masked field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldSelection {
+    /// The field does not hold the selection as drawn.
+    Absent,
+    /// Every place the field holds it maps exactly to this real text (the selection itself when
+    /// it covers no mask).
+    Mapped(String),
+    /// The field holds it, but not every place maps exactly to the same real text.
+    Unsure,
+}
+
+/// How `selected`, a run the reader selected in `shown` (one masked field, `real` its real twin),
+/// reads in that field ([`FieldSelection`]).
+pub fn field_selection(shown: &str, real: &str, selected: &str) -> FieldSelection {
+    if selected.is_empty() || !shown.contains(selected) {
+        return FieldSelection::Absent;
+    }
+    if shown == real {
+        return FieldSelection::Mapped(selected.to_string());
+    }
+    let Some(masks) = masks_of(shown, real) else {
+        return FieldSelection::Unsure;
+    };
+    let mut found: Option<&str> = None;
+    let mut from = 0;
+    while let Some(offset) = shown[from..].find(selected) {
+        let start = from + offset;
+        let end = start + selected.len();
+        let Some(piece) = real_at(&masks, start)
+            .zip(real_at(&masks, end))
+            .and_then(|(start, end)| real.get(start..end))
+        else {
+            return FieldSelection::Unsure;
+        };
+        if found.is_some_and(|earlier| earlier != piece) {
+            return FieldSelection::Unsure;
+        }
+        found = Some(piece);
+        from = start + shown[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    found.map_or(FieldSelection::Absent, |piece| {
+        FieldSelection::Mapped(piece.to_string())
+    })
+}
+
+/// The real text behind `selected` in one masked field: `None` unless it maps exactly and differs
+/// from what is drawn (then the selection is used as drawn).
+pub fn real_selection(shown: &str, real: &str, selected: &str) -> Option<String> {
+    match field_selection(shown, real, selected) {
+        FieldSelection::Mapped(piece) if piece != selected => Some(piece),
+        _ => None,
+    }
+}
+
+/// The real text behind `selected`, a selection made somewhere inside `scope` (one message or card
+/// of the chat document): every drawn string of `scope` that holds it is asked, a field with a
+/// real twin by position ([`field_selection`]) and a field without one as itself. `None` unless
+/// all of them agree on one real text that differs from the selection; a selection no single
+/// field holds (across fields or formatting) is used as drawn.
+///
+/// CDXC:ScreenshotMode 2026-12-18 WHY: the first scoped version asked only the fields with a twin,
+/// so `~` selected in a reply's plain text mapped through a masked home folder in the same
+/// message's thinking and copied `/home/…`. A field that draws the selection unmasked now votes
+/// for it as it is, and any disagreement or doubt copies what is on screen.
+pub fn real_selection_in_scope(scope: &serde_json::Value, selected: &str) -> Option<String> {
+    use crate::transcript::screen_mask::{is_display, is_kept_string_key, real_twin_key};
+    use serde_json::Value;
+    fn walk<'a>(value: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
+        match value {
+            // A text drawn with its hidden characters shown (an approval's command box): a
+            // rendition of a field beside it, masked as a whole with no twin of its own, so it
+            // leaves the answer to that field.
+            Value::Object(entries) if is_display(entries) => {}
+            Value::Object(entries) => {
+                for (key, entry) in entries {
+                    if is_kept_string_key(key) && !entry.is_object() {
+                        continue;
+                    }
+                    match (entry, entries.get(&real_twin_key(key))) {
+                        (Value::String(shown), Some(Value::String(real))) => {
+                            out.push((shown, real))
+                        }
+                        (Value::Array(shown), Some(Value::Array(real)))
+                            if shown.len() == real.len()
+                                && shown.iter().chain(real).all(Value::is_string) =>
+                        {
+                            out.extend(shown.iter().zip(real).filter_map(|(shown, real)| {
+                                Some((shown.as_str()?, real.as_str()?))
+                            }));
+                        }
+                        (Value::String(shown), _) => out.push((shown, shown)),
+                        _ => walk(entry, out),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            Value::String(text) => out.push((text, text)),
+            _ => {}
+        }
+    }
+    if selected.is_empty() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    walk(scope, &mut fields);
+    let mut found: Option<String> = None;
+    for (shown, real) in fields {
+        match field_selection(shown, real, selected) {
+            FieldSelection::Absent => {}
+            FieldSelection::Unsure => return None,
+            FieldSelection::Mapped(piece) => {
+                if found.as_ref().is_some_and(|earlier| *earlier != piece) {
+                    return None;
+                }
+                found = Some(piece);
+            }
+        }
+    }
+    found.filter(|piece| piece != selected)
+}
+
+/// The real text of bytes `range` of `shown` (one masked field, `real` its twin), when the
+/// renderer knows exactly where a piece it drew sits (a formula's source in a reply): `None`
+/// unless masking `real` draws `shown` exactly and neither end falls inside a mask.
+pub fn real_range(shown: &str, real: &str, range: Range<usize>) -> Option<String> {
+    if shown == real {
+        return None;
+    }
+    shown.get(range.clone())?;
+    let masks = masks_of(shown, real)?;
+    real.get(real_at(&masks, range.start)?..real_at(&masks, range.end)?)
+        .map(str::to_string)
+}
+
+/// The code of the block that starts at byte `start` of `shown` and holds `code`, as the same
+/// block reads in `real` (the field's real twin): the fenced and indented blocks of both are
+/// listed in order by the chat's Markdown parser (markdown-rs, which the desktop's text view uses
+/// too), the block is found among the drawn ones by where it starts and what it holds, and the
+/// twin's block at that index is the answer. `None` when the two do not have as many blocks or the
+/// block is not found, and Copy then copies it as drawn.
+pub fn real_code_block(shown: &str, real: &str, start: usize, code: &str) -> Option<String> {
+    let drawn = code_blocks(shown);
+    let twins = code_blocks(real);
+    if drawn.len() != twins.len() {
+        return None;
+    }
+    let index = drawn
+        .iter()
+        .position(|(at, drawn)| *at == start && drawn == code)?;
+    twins.into_iter().nth(index).map(|(_, code)| code)
+}
+
+/// Every code block of `markdown`, in order: where it starts and its code.
+fn code_blocks(markdown: &str) -> Vec<(usize, String)> {
+    fn walk(node: &markdown::mdast::Node, out: &mut Vec<(usize, String)>) {
+        if let markdown::mdast::Node::Code(code) = node {
+            if let Some(position) = &code.position {
+                out.push((position.start.offset, code.value.clone()));
+            }
+        }
+        for child in node.children().into_iter().flatten() {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(root) = markdown::to_mdast(markdown, &markdown::ParseOptions::gfm()) {
+        walk(&root, &mut out);
+    }
+    out
+}
+
+/// The real address of link `href` drawn in `shown`, read from the same link of `real` (the field's
+/// real twin): every link the chat's Markdown parser finds in `shown` with that address (a labelled
+/// link, a reference to a definition, an autolink or a bare address) is mapped by its own position
+/// to `real`, parsed whole, and the link that sits exactly there gives the address. The answer is
+/// that address when every such link gives the same one; `None` (the link then opens as drawn)
+/// when one can't be mapped, or two links drawn alike hold different real addresses, since a click
+/// names only the address.
+///
+/// CDXC:ScreenshotMode 2026-12-18 WHY: the mask also covers a link's address (it is chat text a
+/// renderer may draw), so opening, copying or looking up a link needs its real address. Pairing
+/// links by their order broke when the mask made a label equal its address or stopped a bare
+/// address from parsing as a link (ninth review); each link's own position does not move. Parsing
+/// the mapped piece on its own lost links wrapped over quoted lines and reference links, whose
+/// address sits in a definition elsewhere (tenth review), so both texts are parsed whole.
+pub fn real_link(shown: &str, real: &str, href: &str) -> Option<String> {
+    if shown == real {
+        return None;
+    }
+    let drawn: Vec<Range<usize>> = link_spans(shown)
+        .into_iter()
+        .filter(|(_, url)| url == href)
+        .map(|(range, _)| range)
+        .collect();
+    if drawn.is_empty() {
+        return None;
+    }
+    let masks = masks_of(shown, real)?;
+    let twins = link_spans(real);
+    let mut found: Option<&str> = None;
+    for range in drawn {
+        let at = real_at(&masks, range.start)?..real_at(&masks, range.end)?;
+        let (_, real_url) = twins.iter().find(|(twin, _)| *twin == at)?;
+        if found.is_some_and(|seen| seen != real_url) {
+            return None;
+        }
+        found = Some(real_url);
+    }
+    found.filter(|url| *url != href).map(str::to_string)
+}
+
+/// Every link of `markdown` with where its source sits and its address, in order: a reference
+/// link (`[label][ref]`) takes the address of the first definition of its identifier, as the text
+/// view resolves it, and one without a definition is left out.
+fn link_spans(markdown: &str) -> Vec<(Range<usize>, String)> {
+    use markdown::mdast::Node;
+    use std::collections::HashMap;
+    type Found = (Range<usize>, Result<String, String>);
+    fn walk(node: &Node, links: &mut Vec<Found>, definitions: &mut HashMap<String, String>) {
+        match node {
+            Node::Link(link) => {
+                if let Some(position) = &link.position {
+                    links.push((
+                        position.start.offset..position.end.offset,
+                        Ok(link.url.clone()),
+                    ));
+                }
+            }
+            Node::LinkReference(reference) => {
+                if let Some(position) = &reference.position {
+                    links.push((
+                        position.start.offset..position.end.offset,
+                        Err(reference.identifier.clone()),
+                    ));
+                }
+            }
+            Node::Definition(definition) => {
+                definitions
+                    .entry(definition.identifier.clone())
+                    .or_insert_with(|| definition.url.clone());
+            }
+            _ => {}
+        }
+        for child in node.children().into_iter().flatten() {
+            walk(child, links, definitions);
+        }
+    }
+    let mut links = Vec::new();
+    let mut definitions = HashMap::new();
+    if let Ok(root) = markdown::to_mdast(markdown, &markdown::ParseOptions::gfm()) {
+        walk(&root, &mut links, &mut definitions);
+    }
+    links
+        .into_iter()
+        .filter_map(|(range, url)| match url {
+            Ok(url) => Some((range, url)),
+            Err(identifier) => definitions.get(&identifier).map(|url| (range, url.clone())),
+        })
+        .collect()
+}

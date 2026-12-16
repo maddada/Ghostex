@@ -140,7 +140,9 @@ impl GhostexGpuiApp {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(group.label.clone());
+                    .child(crate::app::screenshot_mode::masked_string(
+                        group.label.clone(),
+                    ));
                 let tooltip = (!group.machines.is_empty()).then(|| {
                     let computers = group
                         .machines

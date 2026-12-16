@@ -259,7 +259,7 @@ pub(crate) fn panel(
                         div()
                             .truncate()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
+                            .child(crate::app::screenshot_mode::masked_string(title)),
                     )
                     .child(
                         div()

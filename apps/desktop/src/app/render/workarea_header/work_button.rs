@@ -49,7 +49,7 @@ pub(crate) fn work_button(id: &'static str, open: bool) -> gpui::Stateful<gpui::
                 .child(ghostex_i18n::tr("Work")),
         )
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(if open {
+            crate::app::screenshot_mode::tooltip(if open {
                 "Hide work items"
             } else {
                 "Show work items"

@@ -665,7 +665,7 @@ impl ModelPickerField {
                     .cursor_pointer()
                     .when(!active, |tab| tab.hover(move |style| style.bg(hover)))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(name.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(name.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |page, _, _, cx| {
                         if let Some(picker) = page.open.as_mut() {
@@ -705,7 +705,7 @@ impl ModelPickerField {
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Add agents in Settings > Agents")
+                        crate::app::screenshot_mode::tooltip("Add agents in Settings > Agents")
                             .build(window, cx)
                     })
                     .on_click(cx.listener(|page, _, _, cx| {
@@ -1076,7 +1076,7 @@ impl ModelPickerField {
                 .when(!is_single && !is_dual, |button| {
                     let tip_label = label.clone();
                     button.tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip_label.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip_label.clone()).build(window, cx)
                     })
                 });
             let button = if is_single {

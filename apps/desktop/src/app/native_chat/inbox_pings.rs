@@ -156,7 +156,7 @@ pub(super) fn dock_header_mark_read_button(
         .rounded(px(6.0 * s))
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
-        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(LABEL).build(window, cx))
+        .tooltip(|window, cx| crate::app::screenshot_mode::tooltip(LABEL).build(window, cx))
         .child(
             svg()
                 .path("titlebar/checks.svg")
@@ -199,7 +199,7 @@ pub(super) fn dock_header_more_button(
         .rounded(px(6.0 * s))
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
         .child(
             svg()
                 .path("titlebar/dots.svg")

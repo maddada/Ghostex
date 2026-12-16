@@ -33,7 +33,9 @@ pub(crate) fn modal_header(
                 .text_size(px(super::UI_TEXT_BODY))
                 .line_height(px(20.15))
                 .text_color(hsla(p.muted))
-                .child(tr_text(description))
+                .child(crate::app::screenshot_mode::masked_string(
+                    tr_text(description).to_string(),
+                ))
         }))
         .into_any_element()
 }
@@ -54,7 +56,9 @@ pub(crate) fn modal_hint(p: &ModalPalette, text: impl Into<SharedString>) -> Div
         .text_size(px(12.0))
         .line_height(px(17.4))
         .text_color(hsla(p.muted))
-        .child(tr_text(text))
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(text).to_string(),
+        ))
 }
 
 /// `.export-transcript-error` and friends: 12px destructive copy, line-height 1.5.
@@ -63,7 +67,10 @@ pub(crate) fn modal_error(p: &ModalPalette, text: impl Into<SharedString>) -> An
         .text_size(px(12.0))
         .line_height(px(18.0))
         .text_color(hsla(p.destructive))
-        .child(tr_text(text))
+        // An error carries a server's reason, which can name a path, a host or a key.
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(text).to_string(),
+        ))
         .into_any_element()
 }
 
@@ -123,7 +130,9 @@ pub(crate) fn modal_panel_row(
                         .text_size(px(12.0))
                         .line_height(px(17.14))
                         .text_color(hsla(p.muted))
-                        .child(tr_text(description))
+                        .child(crate::app::screenshot_mode::masked_string(
+                            tr_text(description).to_string(),
+                        ))
                 })),
         )
         .child(control)
@@ -782,7 +791,13 @@ pub(crate) fn modal_text_area_with_paste(
 /// drawing of them on the computer, for the Connect a phone window, the approval notice and the
 /// waiting row in Settings > Devices (CDXC:RemotePairing 2026-11-10 in
 /// window/connect_device_modal.rs). `compact` is the Settings row's smaller size.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory lists the three pairing words among
+/// what leaks on a stream, and OrcDev's answer for seeing a hidden value is "Turn Broadcast mode
+/// off. No hover or click reveal.", so while it is on each box shows dots; to compare the words,
+/// the user turns Broadcast mode off.
 pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -> AnyElement {
+    let hidden = crate::app::screenshot_mode::screenshot_mode_on();
     let (height, size, line) = if compact {
         (40.0, 17.0, 22.0)
     } else {
@@ -809,7 +824,11 @@ pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(p.foreground))
                 .overflow_hidden()
-                .child(word.clone())
+                .child(if hidden {
+                    "•••••".to_string()
+                } else {
+                    word.clone()
+                })
         }))
         .into_any_element()
 }
@@ -845,6 +864,13 @@ pub(crate) fn this_computer_place() -> &'static str {
 /// "Let m7-arch connect to this Mac?".
 pub(crate) fn pairing_question_named(phone: bool, name: &str) -> String {
     let place = this_computer_place();
+    // A device's name is the owner's ("Jordan's iPhone"): Broadcast mode leaves it out
+    // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+    let name = if crate::app::screenshot_mode::screenshot_mode_on() {
+        if phone { "this phone" } else { "this computer" }
+    } else {
+        name
+    };
     if phone {
         format!("Add {name} to {place}?")
     } else {

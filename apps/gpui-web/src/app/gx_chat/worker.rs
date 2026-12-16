@@ -149,6 +149,12 @@ pub(crate) fn set_endpoint(machine_id: &str, base_url: &str, auth_token: &str) {
     }));
 }
 
+/// Settings changed in a way open chats must show at once (Broadcast mode turned on or off, or
+/// its private values changed): compare every chat's settings now.
+pub(crate) fn nudge_settings() {
+    submit(Some(HostCommand::Settings));
+}
+
 /// Read aloud's app-wide facts and the speaker's answers, for every chat (`read_aloud.rs`).
 pub(super) fn send_read_aloud(input: ReadAloudInput) {
     submit(Some(HostCommand::ReadAloud(input)));

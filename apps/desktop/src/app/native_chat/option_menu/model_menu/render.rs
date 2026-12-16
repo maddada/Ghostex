@@ -146,7 +146,7 @@ impl ChatOptionMenuPanel {
                     .justify_center()
                     .when(!active, |tab| tab.hover(move |style| style.bg(hover)))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |panel, _, _, cx| {
                         panel.model_menu_send(
@@ -209,7 +209,7 @@ impl ChatOptionMenuPanel {
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Add agents in Settings > Agents")
+                        crate::app::screenshot_mode::tooltip("Add agents in Settings > Agents")
                             .build(window, cx)
                     })
                     .on_click(cx.listener(|panel, _, _, cx| {
@@ -662,7 +662,7 @@ impl ChatOptionMenuPanel {
                                 .keys(keys)
                                 .build(window, cx)
                             } else {
-                                gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                crate::app::screenshot_mode::tooltip(tooltip.clone())
                                     .keys(keys)
                                     .build(window, cx)
                             }

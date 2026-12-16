@@ -42,6 +42,10 @@ pub struct QuestionCard {
     /// Autopilot's line at the bottom of the card, `{ text, leave }` (`extras/autopilot_card.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autopilot: Option<serde_json::Value>,
+    /// The real text of the words Broadcast mode masks (`realApprovalDetail`, `realApprovalReason`
+    /// and the like, `transcript::screen_mask::real_twin_key`), for a selection's copy.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub real: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The card's primary button.

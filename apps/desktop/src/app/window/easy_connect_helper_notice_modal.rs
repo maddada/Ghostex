@@ -217,7 +217,12 @@ impl GpuiEasyConnectHelperNoticeWindow {
                                     .truncate(),
                             ),
                     )
-                    .child(Self::text(12.0, 16.0, p.muted, device.detail.clone())),
+                    .child(Self::text(
+                        12.0,
+                        16.0,
+                        p.muted,
+                        crate::app::screenshot_mode::masked_string(device.detail.clone()),
+                    )),
             )
             .child(value)
             .into_any_element()

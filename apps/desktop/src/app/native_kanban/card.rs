@@ -62,7 +62,11 @@ fn label_chip(label: String, p: &KanbanPalette) -> gpui::Div {
         .text_size(px(11.0))
         .text_color(p.muted)
         .child(titlebar_svg_icon("titlebar/tag.svg", 11.0, p.faint))
-        .child(div().truncate().child(label))
+        .child(
+            div()
+                .truncate()
+                .child(crate::app::screenshot_mode::masked_string(label)),
+        )
 }
 
 /// One item of the meta line: an optional grey outline glyph and its text.
@@ -280,7 +284,7 @@ impl GhostexGpuiApp {
                         .when_some(
                             issue.assignee.clone().filter(|_| view.show_assignee),
                             |this, assignee| {
-                                let initial = assignee
+                                let initial = crate::app::screenshot_mode::masked_string(assignee)
                                     .chars()
                                     .next()
                                     .map(|ch| ch.to_uppercase().to_string())
@@ -337,7 +341,9 @@ impl GhostexGpuiApp {
                                         p.foreground.opacity(0.95)
                                     })
                                     .when(done, |this| this.line_through())
-                                    .child(issue.title.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        issue.title.clone(),
+                                    )),
                             ),
                     )
                     .when(view.show_priority, |this| {
@@ -365,7 +371,9 @@ impl GhostexGpuiApp {
                             .line_height(px(18.0))
                             .text_color(p.muted)
                             .line_clamp(2)
-                            .child(issue.description.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                issue.description.clone(),
+                            )),
                     )
                 },
             )
@@ -418,7 +426,9 @@ impl GhostexGpuiApp {
                                 .gap(px(6.0))
                                 .min_w_0()
                                 .child(titlebar_svg_icon("titlebar/robot.svg", 13.0, faint))
-                                .child(div().truncate().child(link.label.clone())),
+                                .child(div().truncate().child(
+                                    crate::app::screenshot_mode::masked_string(link.label.clone()),
+                                )),
                         )
                         .child(
                             div()
@@ -471,7 +481,9 @@ impl GhostexGpuiApp {
                             .truncate()
                             .text_size(px(11.0))
                             .text_color(p.faint)
-                            .child(format!("Created by {creator}")),
+                            .child(crate::app::screenshot_mode::masked_string(format!(
+                                "Created by {creator}"
+                            ))),
                     )
                 },
             )

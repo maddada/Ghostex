@@ -235,7 +235,7 @@ impl NativeChatView {
                 )
             })
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .when(!disabled, |row| {
                 row.on_click(
@@ -316,15 +316,16 @@ impl NativeChatView {
         if copy.is_object() {
             // Written copy reads as the card's prose, and its buttons already say what the
             // panel's keyboard hint footer would.
-            for (index, paragraph) in copy["paragraphs"]
+            let paragraphs = copy["paragraphs"].as_array();
+            // The paragraphs' real twin (`realParagraphs`), paired by position.
+            let real_paragraphs = copy["realParagraphs"]
                 .as_array()
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                body.push(self.markdown(
+                .filter(|real| Some(real.len()) == paragraphs.map(Vec::len));
+            for (index, paragraph) in paragraphs.into_iter().flatten().enumerate() {
+                body.push(self.markdown_real(
                     format!("terminal-dialog-copy:{dialog_id}:{index}"),
                     paragraph.as_str().unwrap_or_default().to_string(),
+                    real_paragraphs.and_then(|real| real[index].as_str()),
                     &Value::Null,
                     p,
                     cx,

@@ -217,7 +217,9 @@ impl GhostexGpuiApp {
                 .when(open.is_some(), |row| row.cursor_pointer())
                 .hover(move |row| row.bg(hover))
                 .child(titlebar_svg_icon(icon, 13.0 * scale, muted))
-                .child(div().min_w_0().truncate().child(folder.name.clone()))
+                .child(div().min_w_0().truncate().child(
+                    crate::app::screenshot_mode::masked_string(folder.name.clone()),
+                ))
                 .children(note.map(|note| {
                     div()
                         .flex_shrink_0()

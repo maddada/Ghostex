@@ -153,7 +153,14 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         let gap = CHIP_GAP * scale;
         let text_size = CHIP_TEXT_SIZE * scale;
-        let chips = filter_chips(unified);
+        // Masked before they are measured, so the fit matches what is drawn.
+        let chips: Vec<FilterChip> = filter_chips(unified)
+            .into_iter()
+            .map(|chip| FilterChip {
+                label: crate::app::screenshot_mode::masked_string(chip.label),
+                ..chip
+            })
+            .collect();
         let text_system = window.text_system().clone();
         let measure = |text: &str| {
             crate::app::native_sidebar::link_chips::ui_text_width(&text_system, text, text_size)

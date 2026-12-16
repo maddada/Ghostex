@@ -70,7 +70,8 @@ impl AccountUsagePanel {
                             .bg(p.accent.opacity(if today { 1.0 } else { 0.42 }))
                             .hover(move |this| this.bg(p.accent))
                             .tooltip(move |window, cx| {
-                                Tooltip::new(tooltip.clone()).build(window, cx)
+                                crate::app::screenshot_mode::tooltip(tooltip.clone())
+                                    .build(window, cx)
                             })
                     })),
             )
@@ -127,7 +128,8 @@ impl AccountUsagePanel {
                                     })
                                     .when(known, |this| {
                                         this.tooltip(move |window, cx| {
-                                            Tooltip::new(tooltip.clone()).build(window, cx)
+                                            crate::app::screenshot_mode::tooltip(tooltip.clone())
+                                                .build(window, cx)
                                         })
                                     }),
                             )

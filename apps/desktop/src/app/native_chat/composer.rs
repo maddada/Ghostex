@@ -35,7 +35,7 @@ impl NativeChatView {
             .rounded(px(5.0 * p.scale))
             .hover(|style| style.bg(p.border))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 gpui::svg()
@@ -490,7 +490,7 @@ impl NativeChatView {
                     "dictate" => Some("toggleDictation"),
                     _ => None,
                 };
-                gpui_component::tooltip::Tooltip::new(label)
+                crate::app::screenshot_mode::tooltip(label)
                     .keys(hotkey_chord(hotkey_id))
                     .build(window, cx)
             })
@@ -669,8 +669,20 @@ impl NativeChatView {
             ghostex_gx_chat_core::questions::notice_tone::is_error_terminal_notice(
                 &self.snapshot["terminalNotice"],
             );
+        // A selection made inside a card maps back to its real text there (selection_bar.rs).
+        let card_scope = |id: &str, parts: &[&str], snapshot: &Value| {
+            let mut scope = serde_json::Map::new();
+            scope.insert("id".into(), Value::String(id.into()));
+            for part in parts {
+                scope.insert((*part).into(), snapshot[*part].clone());
+            }
+            std::sync::Arc::new(Value::Object(scope))
+        };
         let rendered_notice = if approval_in_dock != "notice" {
-            self.render_notice(p, window, cx)
+            self.render_notice(p, window, cx).map(|notice| {
+                let scope = card_scope("card:notice", &["terminalNotice"], &self.snapshot);
+                self.selection_scope_row(&scope, notice, cx)
+            })
         } else {
             None
         };
@@ -733,6 +745,10 @@ impl NativeChatView {
         if let Some(prompt) = (approval_in_dock != "prompt")
             .then(|| self.render_prompt(p, window, cx))
             .flatten()
+            .map(|prompt| {
+                let scope = card_scope("card:prompt", &["prompt", "questionCard"], &self.snapshot);
+                self.selection_scope_row(&scope, prompt, cx)
+            })
         {
             if self.snapshot["prompt"]["kind"] == "question" {
                 // The question replaces the box and the dock, so the status keeps its own bar.

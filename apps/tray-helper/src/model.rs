@@ -59,6 +59,8 @@ pub struct Snapshot {
     pub projects: Vec<Project>,
     pub computers: Vec<Computer>,
     pub start_at_login: Option<bool>,
+    /// Broadcast mode is on: the menu's row is checked and the icon carries its red dot.
+    pub broadcast_mode: bool,
     /// The newer version an update would install, when there is one.
     pub update: Option<String>,
 }
@@ -80,6 +82,8 @@ pub enum Action {
     },
     Update,
     StartAtLogin(bool),
+    /// Turns Broadcast mode on (`true`) or off.
+    Broadcast(bool),
     Restart,
     Stop,
 }
@@ -100,6 +104,8 @@ impl Action {
             Action::Update => "update".into(),
             Action::StartAtLogin(true) => "login:on".into(),
             Action::StartAtLogin(false) => "login:off".into(),
+            Action::Broadcast(true) => "broadcast:on".into(),
+            Action::Broadcast(false) => "broadcast:off".into(),
             Action::Restart => "restart".into(),
             Action::Stop => "stop".into(),
         }
@@ -111,6 +117,8 @@ impl Action {
             "update" => Action::Update,
             "login:on" => Action::StartAtLogin(true),
             "login:off" => Action::StartAtLogin(false),
+            "broadcast:on" => Action::Broadcast(true),
+            "broadcast:off" => Action::Broadcast(false),
             "restart" => Action::Restart,
             "stop" => Action::Stop,
             other if other.starts_with("computer:") => {
@@ -286,6 +294,15 @@ pub fn menu(snapshot: &Snapshot) -> Vec<Entry> {
         });
     }
     entries.push(Entry::Separator);
+    // CDXC:ScreenshotMode 2026-12-16 WHY: the Broadcast mode plan puts its switch in the tray and
+    // menu bar menu too, next to the other switches (server/src/tray/broadcast.rs).
+    if snapshot.reachable {
+        entries.push(Entry::Check {
+            text: "Broadcast mode".into(),
+            checked: snapshot.broadcast_mode,
+            action: Action::Broadcast(!snapshot.broadcast_mode).id(),
+        });
+    }
     if let Some(on) = snapshot.start_at_login {
         entries.push(Entry::Check {
             text: "Start at login".into(),

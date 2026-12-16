@@ -504,7 +504,9 @@ fn project_header(
                 .text_size(px(12.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(palette.title)
-                .child(SharedString::from(title.to_string())),
+                .child(SharedString::from(
+                    crate::app::helpers::status_indicator_shown_title(title),
+                )),
         )
         .children(
             badges
@@ -854,7 +856,9 @@ impl CapturePanelView {
                     .text_ellipsis()
                     .text_size(px(13.0))
                     .text_color(palette.body)
-                    .child(SharedString::from(session.title)),
+                    .child(SharedString::from(
+                        crate::app::helpers::status_indicator_shown_title(&session.title),
+                    )),
             )
             .child(
                 div()

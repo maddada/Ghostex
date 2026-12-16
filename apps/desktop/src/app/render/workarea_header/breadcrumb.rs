@@ -79,7 +79,11 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|snapshot| snapshot.project_icon_data_url.as_deref())
             .and_then(gpui_project_icon_image_from_data_url);
-        let session_title = self.workarea_header_session_title();
+        // Titles shells and agents set can hold a host, a path or a key: Broadcast mode masks them
+        // where they are drawn (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        let session_title = self
+            .workarea_header_session_title()
+            .map(crate::app::screenshot_mode::masked_string);
         // Narrow drops the project half of the breadcrumb, and so does the chat's where pill naming
         // the project, but never leaves the header nameless: with no focused session the project
         // name is all there is to show.
@@ -227,7 +231,9 @@ impl GhostexGpuiApp {
                                 .text_ellipsis()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(titlebar_project_text_color())
-                                .child(self.project_name.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    self.project_name.clone(),
+                                )),
                         )
                     })
                     .when(show_separator, |this| {

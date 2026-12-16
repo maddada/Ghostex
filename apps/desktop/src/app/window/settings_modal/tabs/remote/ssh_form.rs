@@ -107,6 +107,8 @@ pub(crate) struct SshFormInputs {
     pub(crate) port: Entity<InputState>,
     pub(crate) identity: Entity<InputState>,
     pub(crate) wsl: Entity<InputState>,
+    /// Whether the private fields show dots for Broadcast mode (`sync_broadcast_mask`).
+    broadcast_masked: std::cell::Cell<bool>,
 }
 
 impl SshFormInputs {
@@ -198,6 +200,7 @@ impl SshFormInputs {
                 window,
                 cx,
             ),
+            broadcast_masked: std::cell::Cell::new(false),
         };
         let mut subscriptions = Vec::new();
         for (field, input) in [
@@ -224,6 +227,40 @@ impl SshFormInputs {
             ));
         }
         (inputs, subscriptions)
+    }
+
+    /// CDXC:ScreenshotMode 2026-12-16 WHY: a text box shows what it holds, so in Broadcast mode the
+    /// fields that hold a private value (the Easy Connect code, SSH host, user and key file path)
+    /// show dots the way the password field does, and still take typing and pasting. The other
+    /// boxes (name, port, WSL) stay readable. Called as the form draws; it changes the inputs only
+    /// when the switch flipped (in app/screenshot_mode.rs).
+    pub(crate) fn sync_broadcast_mask(&self, window: &mut Window, cx: &mut gpui::App) {
+        let on = crate::app::screenshot_mode::screenshot_mode_on();
+        if self.broadcast_masked.get() == on {
+            return;
+        }
+        self.broadcast_masked.set(on);
+        for input in [&self.code, &self.host, &self.user, &self.identity] {
+            input.update(cx, |input, cx| input.set_masked(on, window, cx));
+        }
+    }
+}
+
+/// Shows a plain text box's value as dots while Broadcast mode is on, and as text again once it
+/// is off; it still takes typing and pasting. For boxes that are never a password (a password box
+/// stays dots either way).
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: a text box draws its own value, which the screen mask
+/// can't reach, so a box holding a host, a code or an address hides it the way the SSH form's
+/// fields do (`sync_broadcast_mask`).
+pub(crate) fn mask_input_while_broadcasting(
+    input: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let on = crate::app::screenshot_mode::screenshot_mode_on();
+    if input.read(cx).presentation().is_masked() != on {
+        input.update(cx, |input, cx| input.set_masked(on, window, cx));
     }
 }
 

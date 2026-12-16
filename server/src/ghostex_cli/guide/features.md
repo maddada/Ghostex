@@ -4929,7 +4929,7 @@ When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
 resume when you open them.
 
-Hide emails in Settings > Accounts > Privacy > Screenshot privacy keeps the first and last characters before
+Hide emails in Settings > Accounts > Privacy > Broadcast privacy keeps the first and last characters before
 `@` and shows the same `•••••.•••` for every domain, with no blur effect.
 It also masks email addresses in the status
 line below the chat box, the context meter's More details popover, and the
@@ -4937,17 +4937,39 @@ Context details dialog previews and hover text. It also covers account choices
 and selected dropdown values, account setup and reconnect fields, and account
 errors and recovery messages in Settings, launchers, and the account usage popup.
 
-Screenshot mode (Settings > Accounts > Privacy > Screenshot privacy, or Toggle Screenshot Mode in the command
-palette, where you can also give it a hotkey) hides what is private before a
-screenshot or a screen share: it masks every email the way Hide emails does,
-calls each account "Account" and its number instead of its name, hides the
-account tiles at the bottom of the sidebar (and the rail's usage button), drops
-the account mark from the chat's model pill, and leaves your other workspaces
-out of the workspace tile's tooltip and menu (a click on the tile opens the menu
-instead of switching). A Screenshot mode chip shows at the bottom of the sidebar
-while it is on; click it to turn screenshot mode off. It is off by default, stays
-on this computer and never syncs to your other computers. An agent can turn it
-on or off with `ghostex settings set screenshotMode true` (or `false`).
+Broadcast mode (Settings > Accounts > Privacy > Broadcast privacy, Toggle
+Broadcast Mode in the command palette, where you can also give it a hotkey, or
+`ghostex broadcast on`; it was called Screenshot mode) hides what is private on
+screen while you stream, record or take screenshots. It masks emails, keys and
+tokens (keeping their kind, like `sk-ant-••••••••`), IP addresses, JWTs,
+`NAME=value` secrets, secret link parameters, hosts and SSH users, pairing
+codes and share passcodes, account names (shown as "Account" and a number) and
+your user name and home folder (shown as `~`); computer names stay. It covers
+Settings, the chat (your prompts, tool output and diffs, the chat boxes while you
+type, where a masked value can't be opened with a click or hover, and pill
+hovers), Inbox, Search by Prompt, notifications and toasts, terminals (every
+character keeps its cell, and a value split over two wrapped lines is still
+caught), the Files view (`.env` and other secret files stay covered until Show
+this file; values are masked in text, tables, JSON and search), the Changes
+view, the Agents Hub (a config or MCP file holding keys is covered until Show
+this file) and Live pages' text. Web pages (the
+Browser and popped-out tabs, the Code tab, Claude and the other built-in sites,
+Claude cloud chats, Work and extension views) stay covered until you press Show
+this tab; pages on localhost always show. Live page pictures are hidden and none
+are taken. It also hides the account tiles and your other workspaces. To see a
+hidden value, turn Broadcast mode off; there is no
+hover or click reveal. Masking is only on screen: agents get the real text, Copy
+copies the real text, and files and logs are unchanged. It can't catch
+everything: pictures, other apps and passwords that look like words still show.
+A red Broadcasting pill shows in the header while it is on; click it to turn
+Broadcast mode off. It is off by default and syncs to your other computers and
+your phone. It turns on by itself while Ghostex shares this computer's screen
+(Remote screen) and while your phone records or mirrors its screen, and then off
+again when that stops, unless you changed it in between. While it is on, each
+agent turn carries a one-line note asking the agent not to print keys, emails or
+IPs in full. An agent can turn it on or off with `ghostex broadcast on|off` or
+`ghostex settings set screenshotMode true` (or `false`), and check it with
+`ghostex broadcast status`.
 
 The context meter above the chat box opens a popover whose More details rows
 are grouped under Usage & cost, Context & cache, and Session. Its pen icon

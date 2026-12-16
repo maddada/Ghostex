@@ -1,5 +1,6 @@
 pub mod accept_all;
 pub mod activity;
+pub(crate) mod broadcast_note;
 mod bypass_consent;
 pub(crate) mod claude_idle_compaction;
 mod claude_launch_ultracode;

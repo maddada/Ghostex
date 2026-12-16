@@ -80,7 +80,7 @@ impl ConnectorsTab {
                     ListItemStatus::Success
                 }),
                 None,
-                name,
+                crate::app::screenshot_mode::masked_string(name),
                 Some(detail(line)),
                 Some(controls.into_any_element()),
             ));

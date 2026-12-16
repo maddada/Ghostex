@@ -122,6 +122,9 @@ fn relay_detail(relay: &TailcatRelay, custom_open: bool) -> String {
     let name = |host: &str| {
         if relay.mode == "ghostex" {
             "Ghostex's relay".to_string()
+        } else if crate::app::screenshot_mode::screenshot_mode_on() {
+            // A relay the user runs is named by its host, which Broadcast mode hides.
+            "your relay".to_string()
         } else {
             host.to_string()
         }
@@ -227,6 +230,7 @@ pub(super) fn relay_section(
             .clone()
             .unwrap_or_else(|| relay.custom_host.clone());
         let input = host_input(tab, &value, window, cx);
+        super::ssh_form::mask_input_while_broadcasting(&input, window, cx);
         rows.push(remote_row(
             v_flex()
                 .min_w_0()

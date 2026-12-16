@@ -238,6 +238,13 @@ impl NativeChatView {
         light: bool,
         cx: &Context<Self>,
     ) -> Option<(Arc<gpui::Image>, bool)> {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: a card's picture was taken from the page unmasked
+        // and is stored on gxserver, so while Broadcast mode is on no picture is drawn (or asked
+        // for) and none is taken (app/visual_page_thumbnails.rs); the card shows as it does
+        // before its first picture, and its pictures come back when Broadcast mode turns off.
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return None;
+        }
         let key = (page_id.to_string(), answered, light);
         let mut entries = self.visual.page_thumbnails.entries.borrow_mut();
         // Keep the same-theme preview in place during the post-answer refresh.
@@ -375,10 +382,13 @@ impl NativeChatView {
     /// in the floating page window when the block asks for it).
     ///
     /// CDXC:SessionChat 2026-10-06 WHY: The page's address is a random capability URL on gxserver that tells the reader nothing, so the card names the file the agent published instead (`file`, printed by `ghostex show`); a block without one just says it is an interactive page.
+    /// `real_title` is the page's title in its message's real twin while Broadcast mode masked it:
+    /// Copy reference and Reference in chat name the page by it.
     pub(super) fn visual_page_card(
         &self,
         key: &str,
         page: gxv::PageRef,
+        real_title: Option<String>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -492,6 +502,7 @@ impl NativeChatView {
                 key,
                 fold_key,
                 page,
+                real_title,
                 page_id,
                 answered,
                 open_questions,
@@ -555,7 +566,7 @@ impl NativeChatView {
                 is_shared,
                 export_url.clone(),
                 &other_browser_url,
-                &title,
+                &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
             ),
             None => other_browser_row(&other_browser_url).into_iter().collect(),
         };
@@ -788,7 +799,7 @@ impl NativeChatView {
                         .role(gpui::Role::Status)
                         .aria_label(hint.clone())
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                         })
                         .child(label),
                 )
@@ -939,6 +950,7 @@ impl NativeChatView {
         key: &str,
         fold_key: String,
         page: gxv::PageRef,
+        real_title: Option<String>,
         page_id: Option<String>,
         answered: bool,
         open_questions: usize,
@@ -955,7 +967,12 @@ impl NativeChatView {
         let expand_aria = format!("Expand page {title}");
         let mut menu_rows: Vec<Value> = page_id
             .as_deref()
-            .map(|page_id| page_reference_rows(page_id, &title))
+            .map(|page_id| {
+                page_reference_rows(
+                    page_id,
+                    &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
+                )
+            })
             .unwrap_or_default();
         menu_rows.extend(other_browser_row(&url));
         let opened_page = page_id.clone();
@@ -1062,7 +1079,7 @@ fn collapse_button(
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover.opacity(0.08)))
         .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Collapse preview").build(window, cx)
+            crate::app::screenshot_mode::tooltip("Collapse preview").build(window, cx)
         })
         .child(
             svg()
@@ -1314,7 +1331,7 @@ fn page_menu_button(
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover.opacity(0.08)))
         .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Star, share or export").build(window, cx)
+            crate::app::screenshot_mode::tooltip("Star, share or export").build(window, cx)
         })
         .child(
             svg()

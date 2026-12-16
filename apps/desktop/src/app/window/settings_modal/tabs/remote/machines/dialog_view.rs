@@ -9,6 +9,7 @@ pub(in super::super) fn machine_dialog(
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
     let dialog = tab.machine_dialog.as_ref()?;
+    dialog.inputs.sync_broadcast_mask(window, cx);
     let colors = dialog_colors(t);
     let p = t.p.nested_dialog();
     let is_new = dialog.machine_id.is_none();

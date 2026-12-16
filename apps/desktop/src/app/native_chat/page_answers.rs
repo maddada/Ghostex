@@ -389,7 +389,7 @@ impl NativeChatView {
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 |window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Open the page").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Open the page").build(window, cx)
                 },
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -712,7 +712,7 @@ impl NativeChatView {
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                 },
             )
             .into_any_element()
@@ -764,7 +764,7 @@ impl NativeChatView {
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                 },
             )
             .into_any_element()

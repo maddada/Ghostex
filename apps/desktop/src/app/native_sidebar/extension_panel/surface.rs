@@ -79,7 +79,13 @@ fn block_heading(
         .text_size(px(11.5 * scale))
         .text_color(appearance.muted)
         .font_weight(FontWeight::MEDIUM)
-        .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(crate::app::screenshot_mode::masked_string(title)),
+        )
         .when_some(trailing, |row, trailing| {
             row.child(div().flex_shrink_0().child(trailing))
         })
@@ -429,7 +435,13 @@ impl GhostexGpuiApp {
                 12.0 * scale,
                 appearance.chrome_icon,
             ))
-            .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(crate::app::screenshot_mode::masked_string(title)),
+            )
             .when_some(trailing, |row, trailing| {
                 row.child(div().flex_shrink_0().child(trailing))
             })

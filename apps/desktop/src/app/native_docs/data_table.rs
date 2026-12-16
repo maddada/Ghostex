@@ -260,7 +260,10 @@ impl TableDelegate for DocsDataTable {
             .whitespace_nowrap()
             .text_ellipsis()
             .text_color(self.text)
-            .child(self.cell(row_ix, col_ix))
+            // Masked while Broadcast mode is on; Copy (`cell_text`) still copies the real value.
+            .child(crate::app::screenshot_mode::masked_string(
+                self.cell(row_ix, col_ix).to_string(),
+            ))
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {

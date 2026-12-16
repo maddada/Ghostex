@@ -619,7 +619,8 @@ impl GhostexGpuiApp {
             let observed = app.clone();
             let on_close = app.downgrade();
             let opened = cx.open_window(options, move |window, cx| {
-                window.set_window_title(&title);
+                // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
                 let root = cx.new(|cx| SessionPopupRoot::new(observed, id, window, cx));
                 // The window's own close button puts its sessions back in their panes.
                 let window_id = window.window_handle().window_id();
@@ -919,10 +920,13 @@ impl GhostexGpuiApp {
     }
 
     /// A session's title: its tab's, falling back to "Session".
+    /// The title a popup's window, tabs, cards and Move-to rows show, masked while Broadcast mode
+    /// is on (every caller only draws it).
     pub(crate) fn session_popup_title(&self, key: &SessionKey) -> String {
         self.session_popup_shell_session(key)
             .map(|session_id| self.agents_workspace_tab_display_title(session_id))
             .filter(|title| !title.trim().is_empty())
+            .map(crate::app::screenshot_mode::masked_string)
             .unwrap_or_else(|| "Session".to_string())
     }
 

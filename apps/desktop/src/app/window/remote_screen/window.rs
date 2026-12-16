@@ -237,7 +237,7 @@ impl Render for RemoteScreenWindowRoot {
                 .items_center()
                 .justify_center()
                 .text_color(rgb(0xd0d0d0))
-                .child(error.clone()),
+                .child(crate::app::screenshot_mode::masked_string(error.clone())),
             None => {
                 #[cfg(target_os = "linux")]
                 if let Some(viewer) = &self.native_viewer {

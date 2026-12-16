@@ -191,7 +191,7 @@ impl NativeChatView {
                             .child(title.clone())
                             .when(title_cut, |line| {
                                 line.tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(title.clone())
+                                    crate::app::screenshot_mode::tooltip(title.clone())
                                         .build(window, cx)
                                 })
                             }),
@@ -249,7 +249,7 @@ impl NativeChatView {
                     .child(age.to_string())
                     .when(!tooltip.is_empty(), |age| {
                         age.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                         })
                     }),
             )
@@ -296,8 +296,7 @@ impl NativeChatView {
                         .child(ask.to_string())
                         .when(ask_cut, |line| {
                             line.tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(full.clone())
-                                    .build(window, cx)
+                                crate::app::screenshot_mode::tooltip(full.clone()).build(window, cx)
                             })
                         }),
                 )

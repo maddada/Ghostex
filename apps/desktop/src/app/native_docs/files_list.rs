@@ -65,6 +65,7 @@ struct TreeRowsContext {
 /// A folder group's header text: its path, the last folder brighter and kept whole while the
 /// folders before it give way (`folder_groups.rs`).
 fn group_header_label(label: &str, ancestor: bool, p: &DocsPalette) -> AnyElement {
+    let label = crate::app::screenshot_mode::masked_string(label);
     let (before, last) = match label.rsplit_once('/') {
         Some((before, last)) => (Some(format!("{before}/")), last.to_string()),
         None => (None, label.to_string()),
@@ -620,7 +621,9 @@ impl GhostexGpuiApp {
                             .truncate()
                             .text_size(px(NAME_SIZE))
                             .font_weight(FontWeight::LIGHT)
-                            .child(document.name.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                document.name.clone(),
+                            )),
                     )
                     .child(
                         div()
@@ -959,7 +962,7 @@ impl GhostexGpuiApp {
                                 .whitespace_nowrap()
                                 .text_ellipsis_start()
                                 .text_color(p.muted)
-                                .child(root),
+                                .child(crate::app::screenshot_mode::masked_string(root)),
                         ),
                 )
             })
@@ -1136,7 +1139,9 @@ impl GhostexGpuiApp {
                                             .text_size(px(NAME_SIZE))
                                             .font_weight(FontWeight::LIGHT)
                                             .line_height(px(20.0))
-                                            .child(row.name),
+                                            .child(crate::app::screenshot_mode::masked_string(
+                                                row.name,
+                                            )),
                                     )
                                 }
                             }),

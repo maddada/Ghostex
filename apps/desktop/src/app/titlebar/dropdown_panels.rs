@@ -151,7 +151,7 @@ impl GhostexGpuiApp {
                                         .text_center()
                                         .text_size(px(12.0))
                                         .text_color(titlebar_inactive_text_color())
-                                        .child(error),
+                                        .child(crate::app::screenshot_mode::masked_string(error)),
                                 )
                             } else {
                                 this.child(

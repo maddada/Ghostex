@@ -17,7 +17,6 @@ use gpui::{
     IntoElement, KeyDownEvent, ParentElement as _, Render, Rgba, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
 
@@ -375,7 +374,9 @@ impl GpuiNoticeModalWindow {
                                     crate::app::window::native_modal_kit::UI_TEXT_TITLE,
                                     20.0,
                                     p.foreground,
-                                    item.title.clone(),
+                                    // Broadcast mode masks the notice; Copy details keeps the real
+                                    // text (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                                    crate::app::screenshot_mode::masked_string(item.title.clone()),
                                 )
                                 .flex_1()
                                 .min_w_0()
@@ -383,11 +384,14 @@ impl GpuiNoticeModalWindow {
                             )
                             .children(count),
                     )
-                    .children(
-                        item.message
-                            .clone()
-                            .map(|message| Self::text(13.0, 20.0, p.muted, message)),
-                    ),
+                    .children(item.message.clone().map(|message| {
+                        Self::text(
+                            13.0,
+                            20.0,
+                            p.muted,
+                            crate::app::screenshot_mode::masked_string(message),
+                        )
+                    })),
             )
             .into_any_element()
     }
@@ -436,14 +440,24 @@ impl GpuiNoticeModalWindow {
                                     row.border_t_1().border_color(hsla(p.hairline))
                                 })
                                 .child(
-                                    Self::text(12.0, 18.0, p.muted, label.clone())
-                                        .w(px(84.0))
-                                        .flex_none(),
+                                    Self::text(
+                                        12.0,
+                                        18.0,
+                                        p.muted,
+                                        crate::app::screenshot_mode::masked_string(label.clone()),
+                                    )
+                                    .w(px(84.0))
+                                    .flex_none(),
                                 )
                                 .child(
-                                    Self::text(13.0, 18.0, p.foreground, value.clone())
-                                        .flex_1()
-                                        .min_w_0(),
+                                    Self::text(
+                                        13.0,
+                                        18.0,
+                                        p.foreground,
+                                        crate::app::screenshot_mode::masked_string(value.clone()),
+                                    )
+                                    .flex_1()
+                                    .min_w_0(),
                                 )
                         }),
                 )
@@ -508,7 +522,9 @@ impl GpuiNoticeModalWindow {
                 .cursor_pointer()
                 .hover(move |button| button.bg(hsla(fills.hover)))
                 .active(move |button| button.bg(hsla(fills.pressed)))
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(tip).build(window, cx)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| copy(this, cx)))
                 .child(icon)
                 .into_any_element(),

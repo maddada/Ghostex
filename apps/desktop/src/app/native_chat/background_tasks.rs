@@ -186,7 +186,7 @@ impl NativeChatView {
         {
             let command = command.to_owned();
             name = name.tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(command.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(command.clone()).build(window, cx)
             });
         }
         let line = div()
@@ -221,7 +221,7 @@ impl NativeChatView {
                     .justify_center()
                     .tooltip_stays_on_press()
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(info.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(info.clone()).build(window, cx)
                     })
                     .child(
                         svg()

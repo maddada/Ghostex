@@ -1018,7 +1018,7 @@ impl ThemeTab {
                     .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.destructive))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
             }))
             .into_any_element()
     }

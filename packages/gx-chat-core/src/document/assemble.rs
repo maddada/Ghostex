@@ -38,6 +38,11 @@ pub struct AssembleCache {
     quiet: Option<crate::transcript::quiet_view::KeptQuiet>,
     transcript: Option<crate::transcript::document::KeptTranscript>,
     async_questions: Option<crate::questions::async_controller::KeptAsyncQuestions>,
+    /// The screen mask the kept work cards and dock were built under
+    /// (`transcript::screen_mask::mask_key`).
+    screen_mask: Option<u64>,
+    /// The masked copies of the shared parts (`transcript::screen_mask::mask_document`).
+    masked: crate::transcript::screen_mask::MaskedParts,
 }
 
 /// [`assemble`], reusing what `cache` kept: the same document, built once per change of inputs.
@@ -47,6 +52,15 @@ pub fn assemble_with(
     cache: &mut AssembleCache,
 ) -> Document {
     let mut document = Document::default();
+    // Broadcast mode turned on or off: the kept work cards and dock hold the other words.
+    let screen_mask = crate::transcript::screen_mask::mask_key(state);
+    if cache.screen_mask != screen_mask {
+        cache.screen_mask = screen_mask;
+        cache.work = None;
+        cache.dock = None;
+        cache.board = None;
+        cache.masked = Default::default();
+    }
     session::document(state, context, &mut document);
     transcript::document_with(state, context, &mut document, &mut cache.transcript);
     questions::document_with(state, context, &mut document, &mut cache.async_questions);
@@ -107,6 +121,9 @@ pub fn assemble_with(
             .unwrap_or(&serde_json::Value::Null),
         &mut cache.quiet,
     );
+    if screen_mask.is_some() {
+        crate::transcript::screen_mask::mask_document(&mut document, &mut cache.masked);
+    }
     document
 }
 

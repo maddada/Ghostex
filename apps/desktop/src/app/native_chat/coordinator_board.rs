@@ -1109,7 +1109,7 @@ impl NativeChatView {
                         .group_hover(hover_group.clone(), |style| style.opacity(1.0))
                 })
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(label).build(window, cx)
                 })
                 .child(
                     div()
@@ -1441,7 +1441,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.08)).opacity(1.0))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -1568,7 +1568,7 @@ impl NativeChatView {
                     // The header collapses the column to its strip.
                     .chat_cursor_pointer()
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Collapse").build(window, cx)
+                        crate::app::screenshot_mode::tooltip("Collapse").build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_board_column(&toggle, cx);
@@ -1717,7 +1717,7 @@ impl NativeChatView {
                     .text_size(px(CHIP_SIZE * s))
                     .text_color(p.card_muted)
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(rest.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(rest.clone()).build(window, cx)
                     })
                     .child(format!("+{hidden}")),
             );
@@ -1823,7 +1823,7 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(|style| style.bg(p.foreground.opacity(0.08)))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Open the thread").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Open the thread").build(window, cx)
                 })
                 .child(
                     svg()
@@ -2070,8 +2070,16 @@ impl NativeChatView {
             // (work_cards.rs `ask_markdown`).
             let body = text(row, "body");
             if !body.is_empty() {
-                inner =
-                    inner.child(self.ask_markdown(&key, &body, p.card_muted, 13.0, 19.0, p, cx));
+                inner = inner.child(self.ask_markdown(
+                    &key,
+                    &body,
+                    row["realBody"].as_str(),
+                    p.card_muted,
+                    13.0,
+                    19.0,
+                    p,
+                    cx,
+                ));
             }
             // Its latest line (a thread's report or what it is on, an item's note), whole.
             // With item pills on its answers row, the line keeps only what they don't say.
@@ -3210,9 +3218,10 @@ impl NativeChatView {
                             this.insert_board_reference(&text(&command, "reference"), cx);
                         } else if command["type"] == "copyText" {
                             // Copy reference (gx-chat-core `card_menu`).
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                text(&command, "text").to_string(),
-                            ));
+                            crate::app::helpers::gpui_copy_to_clipboard(
+                                gpui::ClipboardItem::new_string(text(&command, "text").to_string()),
+                                cx,
+                            );
                         } else {
                             this.invoke_board_jump(command.clone(), cx);
                             if command["type"] == "openMarkdownLink" {
@@ -3782,7 +3791,7 @@ impl NativeChatView {
             .text_color(p.foreground)
             .chat_cursor_pointer()
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Show as a list beside the chat")
+                crate::app::screenshot_mode::tooltip("Show as a list beside the chat")
                     .build(window, cx)
             })
             .child(
@@ -3841,7 +3850,7 @@ impl NativeChatView {
                     .text_color(p.foreground)
             })
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(switch_label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(switch_label).build(window, cx)
             })
             .child(
                 svg()
@@ -4088,7 +4097,7 @@ impl NativeChatView {
                 },
             )
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
             })
             .when_some(icon, |this, icon| {
                 this.child(

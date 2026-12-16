@@ -1017,3 +1017,68 @@ pub(crate) mod remote_conn {
         }
     }
 }
+
+/// Broadcast mode (app/screenshot_mode.rs): the preview reads no settings, so it is always off.
+#[allow(dead_code)]
+pub(crate) mod screenshot_mode {
+    pub(crate) fn screenshot_mode_on() -> bool {
+        false
+    }
+
+    pub(crate) fn mask_for_screen(text: &str) -> std::borrow::Cow<'_, str> {
+        std::borrow::Cow::Borrowed(text)
+    }
+
+    pub(crate) fn masked_string(text: impl Into<String>) -> String {
+        text.into()
+    }
+
+    pub(crate) fn tooltip(
+        text: impl Into<gpui_component::text::Text>,
+    ) -> gpui_component::tooltip::Tooltip {
+        gpui_component::tooltip::Tooltip::new(text)
+    }
+}
+
+/// Broadcast mode's private values (app/broadcast_known_values.rs): the preview registers none.
+#[allow(dead_code)]
+pub(crate) mod broadcast_known_values {
+    pub(crate) fn contribute(
+        _source: &'static str,
+        _values: impl IntoIterator<Item = ghostex_gx_chat_core::screen_mask::KnownValue>,
+    ) {
+    }
+
+    pub(crate) fn values<'a>(
+        _texts: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<ghostex_gx_chat_core::screen_mask::KnownValue> {
+        Vec::new()
+    }
+}
+
+/// Broadcast mode's covers (app/broadcast_cover.rs): the preview is never broadcasting, so the
+/// Agents Hub's file cover never shows.
+#[allow(dead_code)]
+pub(crate) mod broadcast_cover {
+    #[derive(Clone)]
+    pub(crate) enum CoverKey {
+        File(String),
+    }
+
+    pub(crate) fn broadcast_covers(_key: &CoverKey) -> bool {
+        false
+    }
+
+    pub(crate) fn allow_broadcast_cover_key(_key: CoverKey) {}
+
+    pub(crate) fn secret_file_name(_path: &str) -> bool {
+        false
+    }
+
+    pub(crate) fn broadcast_file_cover_card(
+        _element_id: String,
+        _on_show: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> gpui::AnyElement {
+        gpui::IntoElement::into_any_element(gpui::div())
+    }
+}

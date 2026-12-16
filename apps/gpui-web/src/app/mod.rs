@@ -56,6 +56,7 @@ pub(crate) mod project_views {
     include!(concat!(env!("OUT_DIR"), "/project_views.rs"));
 }
 mod add_session_link_modal_lifecycle;
+pub(crate) mod broadcast_known_values;
 mod coordinator_details_modal_lifecycle;
 mod create_linear_ticket_modal_lifecycle;
 /// Whether Session notes is on for the computer serving the page (the desktop's `app/session_notes.rs` twin).

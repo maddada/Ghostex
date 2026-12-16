@@ -71,6 +71,7 @@ impl Render for GpuiMarkdownTableModalWindow {
         let close_view = cx.weak_entity();
         let [header, table] = table_preview_content(
             self.source.clone(),
+            None,
             &p,
             &self.scroll,
             move |href, external, cx| {

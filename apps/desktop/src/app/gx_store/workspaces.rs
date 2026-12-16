@@ -264,7 +264,7 @@ impl GhostexGpuiApp {
         }
         let workspace = self.gx_store_window_workspace()?;
         // Screenshot mode names no other workspace: the tile's click opens the menu, which lists
-        // only this one (CDXC:ScreenshotMode 2026-11-20 in app/screenshot_mode.rs).
+        // only this one (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
         let screenshot_mode = crate::app::screenshot_mode::screenshot_mode_on();
         let switch_to = ghostex_gx_core::workspace_switch_target(
             state,
@@ -322,7 +322,7 @@ impl GhostexGpuiApp {
             &workspace.workspace_id,
             &in_windows,
         ));
-        // Screenshot mode lists no other workspace (CDXC:ScreenshotMode 2026-11-20 in
+        // Screenshot mode lists no other workspace (CDXC:ScreenshotMode 2026-12-16 in
         // app/screenshot_mode.rs).
         if crate::app::screenshot_mode::screenshot_mode_on()
             && let Some(rows) = menu.as_array_mut()

@@ -590,6 +590,24 @@ fn parsed_segments(content: &str, strips: bool) -> Arc<Vec<Segment>> {
     })
 }
 
+/// `real`, the segments of a field's real twin, when they pair one to one with the drawn
+/// `segments` (as many, each of the same kind): the n-th table, diagram or Markdown run of the
+/// twin is then the n-th drawn. `None` otherwise, and every piece copies as drawn.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a piece cut out of a masked reply (a code block, a table, a
+/// diagram's source) is taken from the same place in that reply's own `realText`, by structure.
+/// The first version looked the masked piece up in every string the core had masked, which could
+/// hand one message's key to another.
+fn paired_segments<'a>(segments: &[Segment], real: Option<&'a [Segment]>) -> Option<&'a [Segment]> {
+    real.filter(|real| {
+        real.len() == segments.len()
+            && segments
+                .iter()
+                .zip(real.iter())
+                .all(|(shown, real)| std::mem::discriminant(shown) == std::mem::discriminant(real))
+    })
+}
+
 /// Hovering anywhere over a table is what brings its actions up.
 const TABLE_GROUP: &str = "native-chat-table";
 
@@ -1042,11 +1060,14 @@ const TABLE_MENU_TRIGGER: &str = "chat-table-more";
 ///
 /// CDXC:SessionChat 2026-12-03 DECISION:
 /// User picked "Build now" for "Copy a table as a picture or for chat apps" (Q5380; the 28 Nov proposal: "A small menu on tables with For chat apps and As picture, drawn from the existing table preview"). On the options page (3 Dec) the user picked "MD and CSV stay, a ... button holds the new two" (Q5870, "more menu"), the picture "As it looks in the chat" (Q5871, "as on screen") and For chat apps "Lined-up columns in a code block" (Q5872, "code block"). The phone has the same menu (Q5876, "both").
-fn table_menu_rows(source: &str) -> Vec<Value> {
+fn table_menu_rows(source: &str, real: Option<&str>) -> Vec<Value> {
     let mut rows = vec![json!({
         "label": "Copy for chat apps",
         "iconPath": "chat-actions/copy",
-        "command": {"type": "copyText", "text": table_chat_text(source)},
+        "command": {
+            "type": "copyText",
+            "text": table_chat_text(&crate::app::screenshot_mode::real_piece(source, real)),
+        },
     })];
     if super::table_picture::HAS_PICTURE {
         rows.push(json!({
@@ -1068,17 +1089,23 @@ pub(super) const TABLE_PICTURE_COMMAND: &str = "copyTablePicture";
 /// opens the table in the larger preview, copies it as Markdown or as CSV, and
 /// its ⋯ holds the other ways to copy it (`table_menu_rows`); it stays shown
 /// while that menu is up.
+///
+/// `real` is the same table in its message's real text (`paired_segments`): MD, CSV and For chat
+/// apps copy it while Broadcast mode is on; the picture is drawn as the chat draws it.
 fn table_actions(
     key: String,
     source: String,
+    real: Option<String>,
     pinned: bool,
     p: &ChatAppearance,
     cx: &gpui::Context<NativeChatView>,
 ) -> AnyElement {
     let s = p.scale;
-    let markdown = source.clone();
-    let csv = source.clone();
+    let real_source = crate::app::screenshot_mode::real_piece(&source, real.as_deref());
+    let markdown = real_source.clone();
+    let csv = real_source;
     let menu_source = source.clone();
+    let menu_real = real.clone();
     let open_chat = cx.weak_entity();
     div()
         .flex()
@@ -1095,7 +1122,8 @@ fn table_actions(
             p,
             move |cx| {
                 let source = source.clone();
-                let _ = open_chat.update(cx, |chat, cx| chat.open_table_preview(source, cx));
+                let real = real.clone();
+                let _ = open_chat.update(cx, |chat, cx| chat.open_table_preview(source, real, cx));
             },
         ))
         .child(table_copy_action("copy-table", "MD", p, move |cx| {
@@ -1124,7 +1152,7 @@ fn table_actions(
                 .when(pinned, |button| button.bg(p.border.opacity(0.7)))
                 .hover(|style| style.bg(p.border.opacity(0.7)))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("More ways to copy").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("More ways to copy").build(window, cx)
                 })
                 .child(
                     svg()
@@ -1140,7 +1168,7 @@ fn table_actions(
                             return;
                         }
                         chat.table_menu = Some(key.clone());
-                        let rows = table_menu_rows(&menu_source);
+                        let rows = table_menu_rows(&menu_source, menu_real.as_deref());
                         let at = event.position();
                         // A chat drawn in one of its own windows (the floating chat) keeps the menu there.
                         let in_main = chat
@@ -1351,6 +1379,27 @@ impl NativeChatView {
         self.text_view_toned(id, content, references, p, None, cx)
     }
 
+    /// [`Self::text_view`] for text that has a real twin while Broadcast mode masks it: its code
+    /// blocks and links act on the real text (`text_view_look_real`).
+    pub(super) fn text_view_real(
+        &self,
+        id: String,
+        content: String,
+        real: Option<&str>,
+        p: &ChatAppearance,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        let look = TextLook {
+            color: p.prose,
+            semibold: false,
+            size: PROSE_SIZE,
+            line_height: PROSE_LINE_HEIGHT,
+            arrow: false,
+            quiet_links: false,
+        };
+        self.text_view_look_real(id, content, real, &Value::Null, p, look, cx)
+    }
+
     /// `text_view` in another text colour and semibold (a marked section's label), which keeps
     /// its links, code spans and wrapping.
     pub(super) fn text_view_toned(
@@ -1420,22 +1469,26 @@ impl NativeChatView {
         .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn text_view_with_projection(
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         projected: bool,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        self.text_view_toned_with_projection(id, content, references, p, None, projected, cx)
+        self.text_view_toned_with_projection(id, content, real, references, p, None, projected, cx)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn text_view_toned_with_projection(
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         label_color: Option<gpui::Hsla>,
@@ -1450,8 +1503,11 @@ impl NativeChatView {
             arrow: false,
             quiet_links: false,
         };
+        let real = real.filter(|real| *real != content).map(|real| {
+            self.issue_linked_with_projection(SharedString::from(real.to_owned()), projected)
+        });
         let content = self.issue_linked_with_projection(SharedString::from(content), projected);
-        self.text_view_look_shared(id, content, references, p, look, cx)
+        self.text_view_look_shared(id, content, real, references, p, look, cx)
     }
 
     /// `text_view` in its own colour and size (both unscaled sizes): a work item ask's
@@ -1465,19 +1521,48 @@ impl NativeChatView {
         look: TextLook,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        let content = self.issue_linked(content);
-        self.text_view_look_shared(id, content, references, p, look, cx)
+        self.text_view_look_real(id, content, None, references, p, look, cx)
     }
 
-    fn text_view_look_shared(
+    /// [`Self::text_view_look`] for a field that has a real twin (`real<Field>`, gx-chat-core
+    /// `transcript/screen_mask.rs`): its code blocks and tables copy their real text.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn text_view_look_real(
         &self,
         id: String,
-        content: SharedString,
+        content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         look: TextLook,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
+        let real = real
+            .filter(|real| *real != content)
+            .map(|real| self.issue_linked(real.to_owned()));
+        let content = self.issue_linked(content);
+        self.text_view_look_shared(id, content, real, references, p, look, cx)
+    }
+
+    /// `real` is the same text as it reads in its field's real twin (gx-chat-core
+    /// `transcript/screen_mask.rs`), given only while Broadcast mode is on and the twin differs:
+    /// a code block's Copy and a formula's Copy LaTeX take their real text from it.
+    #[allow(clippy::too_many_arguments)]
+    fn text_view_look_shared(
+        &self,
+        id: String,
+        content: SharedString,
+        real: Option<SharedString>,
+        references: &Value,
+        p: &ChatAppearance,
+        look: TextLook,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        let real = real
+            .filter(|real| *real != content && crate::app::screenshot_mode::screenshot_mode_on())
+            .map(|real| (content.clone(), real));
+        let header_real = real.clone();
+        let links_real = real.clone();
         let header_chat = cx.weak_entity();
         let header_appearance = p.clone();
         let style = self.text_style_cache.borrow_mut().get_or_build(p, &look);
@@ -1505,7 +1590,14 @@ impl NativeChatView {
             .filter(|&&b| b == b'$')
             .nth(1)
             .is_some();
-        let math_extensions = has_math.then(|| super::math::extensions(look.color, look.size, p));
+        let math_extensions = has_math.then(|| {
+            super::math::extensions(
+                look.color,
+                look.size,
+                p,
+                real.as_ref().map(|(_, real)| real.clone()),
+            )
+        });
         let row_find = self.row_find.clone();
         let link_presentations = self.link_presentations_cache.borrow_mut().get_or_build(
             &self.items,
@@ -1526,6 +1618,7 @@ impl NativeChatView {
                 link_presentations,
                 link_appearance,
                 link_chat,
+                links_real,
             )
             .code_block_actions(move |block, _, _| {
                 let long =
@@ -1538,6 +1631,7 @@ impl NativeChatView {
                     &header_id,
                     header_wraps(block),
                     expanded,
+                    header_real.as_ref(),
                     &header_chat,
                     &header_appearance,
                 )
@@ -1638,17 +1732,31 @@ impl NativeChatView {
             references,
             p,
         );
-        Self::attach_chat_links(view, presentations, p.clone(), cx.weak_entity())
+        Self::attach_chat_links(view, presentations, p.clone(), cx.weak_entity(), None)
     }
 
+    /// `real` is the view's text and its real twin while Broadcast mode masked it: a link opens,
+    /// copies and finds its pill by its real address (`real_link`).
     fn attach_chat_links(
         view: TextView,
         references: super::markdown_links::PresentationsMap,
         command_appearance: ChatAppearance,
         chat: gpui::WeakEntity<Self>,
+        real: Option<(SharedString, SharedString)>,
     ) -> TextView {
+        let real_href = std::sync::Arc::new(move |href: &str| -> String {
+            real.as_ref()
+                .and_then(|(shown, real)| {
+                    ghostex_gx_chat_core::transcript::real_selection::real_link(shown, real, href)
+                })
+                .unwrap_or_else(|| href.to_owned())
+        });
+        let presentation_href = real_href.clone();
+        let click_href = real_href.clone();
+        let menu_href = real_href;
         let menu_chat = chat.clone();
         view.link_presentation(move |href, label| {
+            let href = &*presentation_href(href);
             let found = if references.is_empty() {
                 None
             } else {
@@ -1665,6 +1773,7 @@ impl NativeChatView {
                 if !event.standard_click() {
                     return;
                 }
+                let href = &*click_href(href);
                 // A Q-tag pill on its own one-click question answers it there instead of jumping.
                 if let Some(tag) = super::open_questions::here_tag(href) {
                     let at = event.position();
@@ -1690,15 +1799,21 @@ impl NativeChatView {
                     )
                 });
             })
-            .on_link_secondary_click(super::markdown_links::secondary_click(menu_chat))
+            .on_link_secondary_click({
+                let menu = super::markdown_links::secondary_click(menu_chat);
+                move |href, modifiers, window, cx| menu(&menu_href(href), modifiers, window, cx)
+            })
     }
 
+    /// `real` is the same segment of the field's real twin (`paired_segments`), while Broadcast
+    /// mode is on.
     #[allow(clippy::too_many_arguments)]
     fn segment(
         &self,
         id: &str,
         index: usize,
         segment: &Segment,
+        real: Option<&Segment>,
         references: &Value,
         p: &ChatAppearance,
         projected: bool,
@@ -1709,12 +1824,20 @@ impl NativeChatView {
             Segment::Markdown(content) => self.text_view_with_projection(
                 format!("{id}:{index}"),
                 content.clone(),
+                match real {
+                    Some(Segment::Markdown(real)) => Some(real.as_str()),
+                    _ => None,
+                },
                 references,
                 p,
                 projected,
                 cx,
             ),
             Segment::Table(source) => {
+                let real = match real {
+                    Some(Segment::Table(real)) => Some(real.as_str()),
+                    _ => None,
+                };
                 let key = format!("{id}:{index}");
                 div()
                     .group(TABLE_GROUP)
@@ -1726,6 +1849,7 @@ impl NativeChatView {
                     .child(self.text_view_with_projection(
                         key.clone(),
                         source.clone(),
+                        real,
                         references,
                         p,
                         projected,
@@ -1734,6 +1858,7 @@ impl NativeChatView {
                     .child(table_actions(
                         key.clone(),
                         source.clone(),
+                        real.map(str::to_string),
                         self.chat_menu_is_open(TABLE_MENU_TRIGGER)
                             && self.table_menu.as_deref() == Some(key.as_str()),
                         p,
@@ -1741,10 +1866,26 @@ impl NativeChatView {
                     ))
                     .into_any_element()
             }
-            Segment::Mermaid(fence) => self.mermaid_card(format!("{id}:{index}"), fence, p, cx),
-            Segment::Visual(fence) => self.visual_card(format!("{id}:{index}"), fence, p, cx),
+            Segment::Mermaid(fence) => {
+                let real = match real {
+                    Some(Segment::Mermaid(real)) => Some(real.as_str()),
+                    _ => None,
+                };
+                self.mermaid_card(format!("{id}:{index}"), fence, real, p, cx)
+            }
+            Segment::Visual(fence) => {
+                let real = match real {
+                    Some(Segment::Visual(real)) => Some(real.as_str()),
+                    _ => None,
+                };
+                self.visual_card(format!("{id}:{index}"), fence, real, p, cx)
+            }
             Segment::Questions { id: form, fence } => {
-                let card = self.question_form(form, fence, p, cx);
+                let real = match real {
+                    Some(Segment::Questions { fence: real, .. }) => Some(real.as_str()),
+                    _ => None,
+                };
+                let card = self.question_form(form, fence, real, p, cx);
                 self.open_question_frame(Some(form), card, p)
             }
             // The air around an inline picture is the picture's own margin, exactly as React's
@@ -1797,22 +1938,46 @@ impl NativeChatView {
                 rest_children,
             } => {
                 let key = format!("{id}:{index}");
-                let draw = |children: &[Segment]| -> Vec<AnyElement> {
+                let (real_meta, real_all, real_rest) = match real {
+                    Some(Segment::Section {
+                        meta,
+                        all_children,
+                        rest_children,
+                    }) => (
+                        Some(meta),
+                        Some(all_children.as_slice()),
+                        Some(rest_children.as_slice()),
+                    ),
+                    _ => (None, None, None),
+                };
+                let draw = |children: &[Segment], real: Option<&[Segment]>| -> Vec<AnyElement> {
+                    let real = paired_segments(children, real);
                     children
                         .iter()
                         .enumerate()
                         .map(|(child, segment)| {
-                            self.segment(&key, child, segment, references, p, projected, cx)
+                            self.segment(
+                                &key,
+                                child,
+                                segment,
+                                real.map(|real| &real[child]),
+                                references,
+                                p,
+                                projected,
+                                cx,
+                            )
                         })
                         .collect()
                 };
                 let style = p.marked_sections;
                 let look = super::marked_sections::look(p);
                 if style.draws_first_line(look.emoji) {
+                    let real_first = real_meta.and_then(|meta| style.first_line_text(meta));
                     let first = style.first_line_text(meta).map(|first| {
                         self.text_view_with_projection(
                             format!("{key}:first"),
                             first,
+                            real_first.as_deref(),
                             references,
                             p,
                             projected,
@@ -1825,6 +1990,7 @@ impl NativeChatView {
                         self.text_view_toned_with_projection(
                             format!("{key}:label"),
                             meta.label_markdown.clone(),
+                            real_meta.map(|meta| meta.label_markdown.as_str()),
                             references,
                             p,
                             Some(color),
@@ -1837,7 +2003,7 @@ impl NativeChatView {
                         meta,
                         label,
                         first,
-                        draw(rest_children),
+                        draw(rest_children, real_rest),
                         &look,
                     )
                 } else {
@@ -1846,12 +2012,19 @@ impl NativeChatView {
                         meta,
                         None,
                         None,
-                        draw(all_children),
+                        draw(all_children, real_all),
                         &look,
                     )
                 }
             }
             Segment::Alert { kind, children } => {
+                let real = paired_segments(
+                    children,
+                    match real {
+                        Some(Segment::Alert { children, .. }) => Some(children.as_slice()),
+                        _ => None,
+                    },
+                );
                 let (label, icon, accent) = alert_style(kind, p.light);
                 div()
                     .flex()
@@ -1883,6 +2056,7 @@ impl NativeChatView {
                             &format!("{id}:{index}"),
                             child,
                             segment,
+                            real.map(|real| &real[child]),
                             references,
                             p,
                             projected,
@@ -1895,29 +2069,34 @@ impl NativeChatView {
     }
 
     /// One message body, as the transcript renders it (runs raw-HTML escaping for cards/notices
-    /// that did not go through `gx-chat-core::transcript::native_markdown`).
-    pub(super) fn rich_markdown(
+    /// that did not go through `gx-chat-core::transcript::native_markdown`). `real` is the field's
+    /// real twin (`real<Field>`, gx-chat-core `transcript/screen_mask.rs`): its code blocks, tables
+    /// and diagrams copy their real text.
+    pub(super) fn rich_markdown_real(
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        self.marked_markdown(id, content, references, p, true, false, cx)
+        self.marked_markdown(id, content, real, references, p, true, false, cx)
     }
 
     /// One message body already projected by `gx-chat-core::transcript::native_markdown`, skipping
-    /// redundant UI-thread raw-HTML escaping and bare-issue parsing.
+    /// redundant UI-thread raw-HTML escaping and bare-issue parsing. `real` is the body's real twin
+    /// (`realText`) while Broadcast mode masked it.
     pub(super) fn rich_markdown_projected(
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        self.marked_markdown(id, content, references, p, true, true, cx)
+        self.marked_markdown(id, content, real, references, p, true, true, cx)
     }
 
     /// A prompt somebody sent: its pictures stay small thumbnails (see `parse`).
@@ -1925,11 +2104,12 @@ impl NativeChatView {
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        self.marked_markdown(id, content, references, p, false, false, cx)
+        self.marked_markdown(id, content, real, references, p, false, false, cx)
     }
 
     /// A prompt already projected by `gx-chat-core::transcript::native_markdown_with_mentions`.
@@ -1937,11 +2117,12 @@ impl NativeChatView {
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        self.marked_markdown(id, content, references, p, false, true, cx)
+        self.marked_markdown(id, content, real, references, p, false, true, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1949,19 +2130,28 @@ impl NativeChatView {
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         strips: bool,
         projected: bool,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
+        // The field's real twin, only while Broadcast mode is on and it differs from what is drawn.
+        let real = real
+            .filter(|real| *real != content && crate::app::screenshot_mode::screenshot_mode_on())
+            .map(str::to_owned);
         // Card and notice text reaches this without the core's message pass; core-projected
         // message bodies already passed through `escape_raw_html` in `gx-chat-core`.
-        let content = if projected {
-            SharedString::from(content)
-        } else {
-            escaped_raw_html(content)
+        let escape = |text: String| {
+            if projected {
+                SharedString::from(text)
+            } else {
+                escaped_raw_html(text)
+            }
         };
+        let content = escape(content);
+        let real = real.map(escape);
         if !content.contains('\u{E000}') {
             let linked = self.issue_linked_with_projection(content, projected);
             let look = TextLook {
@@ -1972,12 +2162,23 @@ impl NativeChatView {
                 arrow: false,
                 quiet_links: false,
             };
-            return self.text_view_look_shared(id, linked, references, p, look, cx);
+            let real = real.map(|real| self.issue_linked_with_projection(real, projected));
+            return self.text_view_look_shared(id, linked, real, references, p, look, cx);
         }
         let segments = parsed_segments(content.as_str(), strips);
         if segments.is_empty() {
-            return self.text_view_with_projection(id, String::new(), references, p, projected, cx);
+            return self.text_view_with_projection(
+                id,
+                String::new(),
+                None,
+                references,
+                p,
+                projected,
+                cx,
+            );
         }
+        let real_segments = real.map(|real| parsed_segments(real.as_str(), strips));
+        let real = paired_segments(&segments, real_segments.as_deref().map(Vec::as_slice));
         div()
             .flex()
             .flex_col()
@@ -1985,7 +2186,8 @@ impl NativeChatView {
             .min_w_0()
             .gap(px(super::markdown_style::paragraph_gap(p)))
             .children(segments.iter().enumerate().map(|(index, segment)| {
-                self.segment(&id, index, segment, references, p, projected, cx)
+                let real = real.map(|real| &real[index]);
+                self.segment(&id, index, segment, real, references, p, projected, cx)
             }))
             .into_any_element()
     }

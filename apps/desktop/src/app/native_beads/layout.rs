@@ -90,7 +90,7 @@ impl BeadsView {
                     .truncate()
                     .text_size(px(13.0))
                     .text_color(p.muted)
-                    .child(crumb),
+                    .child(crate::app::screenshot_mode::masked_string(crumb)),
             )
             .into_any_element()
     }

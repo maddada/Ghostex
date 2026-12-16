@@ -15,6 +15,7 @@ pub(crate) struct GpuiTitlebarExtensionPopupState {
 
 pub(crate) struct GpuiTitlebarExtensionPanel {
     pub(crate) surface: Entity<CefSurface>,
+    extension_id: ExtensionId,
 }
 
 impl GpuiTitlebarExtensionPanel {
@@ -69,10 +70,20 @@ impl GpuiTitlebarExtensionPanel {
                 cx,
             )
         });
-        cx.new(move |_| Self { surface })
+        cx.new(move |_| Self {
+            surface,
+            extension_id,
+        })
+    }
+
+    fn broadcast_cover_key(&self) -> crate::app::broadcast_cover::CoverKey {
+        crate::app::broadcast_cover::CoverKey::Extension(self.extension_id)
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut gpui::Context<Self>) {
+        // Broadcast mode keeps a covered popup's page hidden (app/broadcast_cover.rs).
+        let visible =
+            visible && !crate::app::broadcast_cover::broadcast_covers(&self.broadcast_cover_key());
         self.surface.update(cx, |surface, _| {
             if visible {
                 surface.order_front();
@@ -93,11 +104,40 @@ impl GpuiTitlebarExtensionPanel {
 }
 
 impl Render for GpuiTitlebarExtensionPanel {
-    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let key = self.broadcast_cover_key();
+        if crate::app::broadcast_cover::broadcast_covers(&key) {
+            // Broadcast mode turned on while the popup was open: its page goes at once.
+            if self.surface.read(cx).is_visible() {
+                self.surface
+                    .update(cx, |surface, _| surface.set_visible(false));
+            }
+            let panel = cx.entity().downgrade();
+            return div()
+                .size_full()
+                .bg(titlebar_popup_menu_background())
+                .child(crate::app::broadcast_cover::broadcast_cover_card(
+                    format!("titlebar-extension-cover-{}", self.extension_id.as_str()),
+                    move |_, cx| {
+                        crate::app::broadcast_cover::allow_broadcast_cover_key(key.clone());
+                        let _ = panel.update(cx, |panel, cx| {
+                            panel.set_visible(true, cx);
+                            cx.notify();
+                        });
+                    },
+                ))
+                .into_any_element();
+        }
+        // A panel is drawn only while its popup is open, so a page Broadcast mode hid comes back
+        // once it turns off.
+        if !self.surface.read(cx).is_visible() {
+            self.set_visible(true, cx);
+        }
         div()
             .size_full()
             .overflow_hidden()
             .bg(titlebar_popup_menu_background())
             .child(self.surface.clone())
+            .into_any_element()
     }
 }

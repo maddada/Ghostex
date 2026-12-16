@@ -539,6 +539,10 @@ struct GpuiMenuBarStatusItemShown {
     owner: usize,
     badge: Option<GpuiMenuBarStatusItemState>,
     projects: Vec<GpuiStatusIndicatorProjectState>,
+    /// Broadcast mode's screen mask the titles were sent under (`status_indicator_shown_title`):
+    /// the private values' generation while it is on, so turning it on or off, or a new private
+    /// value, sends the rows again.
+    mask: Option<u64>,
 }
 
 #[cfg(target_os = "macos")]
@@ -584,10 +588,13 @@ fn gpui_menu_bar_status_rows_match(
 pub(crate) fn apply_gpui_menu_bar_status_item(state: &GpuiSidebarSessionStatusIndicatorsState) {
     let owner = state as *const GpuiSidebarSessionStatusIndicatorsState as usize;
     let badge = gpui_menu_bar_status_item_visible_state(state);
+    let mask = crate::app::screenshot_mode::screenshot_mode_on()
+        .then(ghostex_gx_chat_core::screen_mask::known_values_generation);
     let unchanged = GPUI_MENU_BAR_STATUS_ITEM_SHOWN.with_borrow(|shown| {
         shown.as_ref().is_some_and(|shown| {
             shown.owner == owner
                 && shown.badge == badge
+                && shown.mask == mask
                 && (badge.is_none()
                     || gpui_menu_bar_status_rows_match(&shown.projects, &state.projects))
         })
@@ -599,6 +606,7 @@ pub(crate) fn apply_gpui_menu_bar_status_item(state: &GpuiSidebarSessionStatusIn
         *shown = Some(GpuiMenuBarStatusItemShown {
             owner,
             badge,
+            mask,
             projects: if badge.is_some() {
                 state.projects.clone()
             } else {

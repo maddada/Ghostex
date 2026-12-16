@@ -38,7 +38,11 @@ impl GpuiAddProjectModalWindow {
             .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(if bad { skin.destructive } else { skin.muted() }))
-            .child(text.into())
+            .child(crate::app::screenshot_mode::masked_string(Into::<
+                SharedString,
+            >::into(
+                text
+            )))
             .into_any_element()
     }
 
@@ -134,7 +138,11 @@ impl GpuiAddProjectModalWindow {
             .text_size(px(13.0))
             .line_height(px(18.0))
             .text_color(hsla(skin.fg()))
-            .child(text.into())
+            .child(crate::app::screenshot_mode::masked_string(Into::<
+                SharedString,
+            >::into(
+                text
+            )))
             .into_any_element()
     }
 
@@ -382,7 +390,7 @@ impl GpuiAddProjectModalWindow {
                             .text_size(px(12.5))
                             .line_height(px(17.0))
                             .text_color(hsla(skin.fg()))
-                            .child(hint),
+                            .child(crate::app::screenshot_mode::masked_string(hint)),
                     )
                     .children(install.map(|button| div().child(button)))
                     .children(run_in_terminal.map(|button| div().child(button)))
@@ -687,18 +695,15 @@ impl GpuiAddProjectModalWindow {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(hsla(skin.fg()))
-                            .child(row.title.clone()),
-                    )
+                    .child(div().text_size(px(13.0)).text_color(hsla(skin.fg())).child(
+                        crate::app::screenshot_mode::masked_string(row.title.clone()),
+                    ))
                     .children(row.description.clone().map(|description| {
                         div()
                             .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(hsla(skin.muted()))
-                            .child(description)
+                            .child(crate::app::screenshot_mode::masked_string(description))
                     })),
             )
             .when(matches!(row.action, Some(FormAction::Pick(_))), |this| {

@@ -483,7 +483,7 @@ fn icon(codex: bool) -> Arc<gpui::Image> {
 /// The account's name as the user wants it shown: masked when Settings hides
 /// account emails. Shared by the titlebar account popup and the New Thread picker.
 pub(crate) fn account_display_name(account: &Value) -> String {
-    // Screenshot mode names no account, only its slot (CDXC:ScreenshotMode 2026-11-20 in
+    // Screenshot mode names no account, only its slot (CDXC:ScreenshotMode 2026-12-16 in
     // app/screenshot_mode.rs).
     if crate::app::screenshot_mode::screenshot_mode_on() {
         return match text(account, "selector") {
@@ -514,6 +514,11 @@ pub(crate) fn account_display_text(value: &str) -> String {
     let hidden = crate::app::screenshot_mode::account_emails_hidden();
     if !hidden {
         return value.to_string();
+    }
+    // Broadcast mode also hides keys, hosts and the other private values an account error can
+    // hold (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return crate::app::screenshot_mode::masked_string(value);
     }
     value
         .split_inclusive(char::is_whitespace)
@@ -1066,7 +1071,7 @@ impl GhostexGpuiApp {
     }
 
     /// Every account the user asked to see, in the order gxserver publishes them, once each; none
-    /// in screenshot mode, which hides the account tiles (CDXC:ScreenshotMode 2026-11-20 in
+    /// in screenshot mode, which hides the account tiles (CDXC:ScreenshotMode 2026-12-16 in
     /// app/screenshot_mode.rs).
     pub(crate) fn account_usage_meters(&self) -> Vec<GpuiAccountUsageMeter> {
         if crate::app::screenshot_mode::screenshot_mode_on() {

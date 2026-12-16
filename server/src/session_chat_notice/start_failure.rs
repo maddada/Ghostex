@@ -101,7 +101,7 @@ pub(crate) fn card_account_name(selector: &str, name: Option<&str>, email: Optio
     fn known(value: Option<&str>) -> Option<&str> {
         value.map(str::trim).filter(|value| !value.is_empty())
     }
-    // Screenshot mode names no account (CDXC:ScreenshotMode 2026-11-20 in
+    // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
     // apps/desktop/src/app/screenshot_mode.rs).
     let label = known(name)
         .or_else(|| known(email))
@@ -122,15 +122,37 @@ pub(crate) fn claude_slot_card_name(slot: &str) -> String {
     card_account_name(slot, name.as_deref(), claude_slot_email(slot).as_deref())
 }
 
-/// Settings > Accounts > Hide account emails, or screenshot mode (which hides them too), read
+/// Broadcast mode's settings key (it kept Screenshot mode's name) and its auto-on marker
+/// (apps/desktop/src/app/screenshot_mode.rs).
+pub(crate) const BROADCAST_MODE_SETTING: &str = "screenshotMode";
+pub(crate) const BROADCAST_MODE_AUTO_SETTING: &str = "screenshotModeAuto";
+
+/// Settings > Accounts > Hide account emails, or Broadcast mode (which hides them too), read
 /// fresh from the shared settings file.
 pub(crate) fn account_emails_hidden() -> bool {
-    shared_setting_on("hideAccountEmails") || shared_setting_on("screenshotMode")
+    shared_setting_on("hideAccountEmails") || screenshot_mode_on()
 }
 
-/// Settings > Accounts > Screenshot mode, read fresh from the shared settings file.
+/// Broadcast mode, read fresh: the settings file with what gxserver holds over it, so a switch
+/// synced in while the app is closed counts (held_settings.rs).
 pub(crate) fn screenshot_mode_on() -> bool {
-    shared_setting_on("screenshotMode")
+    screenshot_mode_on_at(&crate::paths::get_gxserver_paths(None))
+}
+
+/// [`screenshot_mode_on`] for the gxserver whose folders are `paths`.
+pub(crate) fn screenshot_mode_on_at(paths: &crate::paths::GxserverPaths) -> bool {
+    let settings = match crate::held_settings::read_with_held(paths) {
+        Ok(settings) => settings,
+        // Another process holds the held values' lock too long: the file alone.
+        Err(_) => crate::shared_settings_file::read_shared_settings(paths),
+    };
+    settings
+        .and_then(|settings| {
+            settings
+                .get(BROADCAST_MODE_SETTING)
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(false)
 }
 
 fn shared_setting_on(key: &str) -> bool {

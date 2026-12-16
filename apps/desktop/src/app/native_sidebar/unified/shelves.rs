@@ -202,14 +202,9 @@ impl GhostexGpuiApp {
                 },
             )
             .child(repo_tile(card, appearance, show_project_icons(hud), true))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .opacity(0.8)
-                    .child(card.session.title().to_owned()),
-            )
+            .child(div().flex_1().min_w_0().truncate().opacity(0.8).child(
+                crate::app::screenshot_mode::masked_string(card.session.title()),
+            ))
             .children(self.render_unified_crew_count(&card.session, appearance, cx))
             .children(super::threads::folded_slot(card, appearance).filter(|_| action.is_none()))
             .child(action.unwrap_or(trailing))

@@ -218,7 +218,12 @@ impl NativeChatView {
             .as_array()?
             .iter()
             .find(|row| row["id"] == id)
-            .map(|row| text(row, "prompt"))
+            // The real prompt while Broadcast mode masks the drawn one.
+            .map(|row| {
+                row["realPrompt"]
+                    .as_str()
+                    .map_or_else(|| text(row, "prompt"), str::to_owned)
+            })
             .or_else(|| {
                 ghostex_gx_chat_core::extras::boosts::boost(id)
                     .map(|boost| boost.prompt.to_string())
@@ -376,7 +381,7 @@ impl NativeChatView {
                 })
                 .when(!open, |pill| {
                     pill.tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                     })
                 })
                 .child(
@@ -475,7 +480,7 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(move |style| style.bg(wash))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                     cx.stop_propagation();

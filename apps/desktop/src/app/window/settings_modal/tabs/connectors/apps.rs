@@ -316,7 +316,9 @@ impl ConnectorsTab {
                             .flex_1()
                             .text_size(px(14.))
                             .text_color(hsla(p.foreground))
-                            .child(text(row, "name")),
+                            .child(crate::app::screenshot_mode::masked_string(text(
+                                row, "name",
+                            ))),
                     )
                     .child(
                         div()
@@ -327,7 +329,7 @@ impl ConnectorsTab {
                             } else {
                                 p.muted
                             }))
-                            .child(summary),
+                            .child(crate::app::screenshot_mode::masked_string(summary)),
                     )
                     .child(settings_icon(
                         if open {
@@ -357,8 +359,12 @@ impl ConnectorsTab {
                         );
                     }
                     rows.push(
-                        info.children(lines.into_iter().map(|s| div().child(s)))
-                            .into_any_element(),
+                        info.children(
+                            lines.into_iter().map(|s| {
+                                div().child(crate::app::screenshot_mode::masked_string(s))
+                            }),
+                        )
+                        .into_any_element(),
                     );
                     let found = self.found_rows(p, workspace, &service, cx);
                     let can_move = list(workspace, "found")

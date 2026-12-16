@@ -160,10 +160,18 @@ pub enum RendererVerb {
     /// `readFocusedSession`: the session the window shows focused, and every one on screen (the
     /// voice agent's "this session", server/src/voice_agent/screen.rs).
     ReadFocusedSession,
-    /// `ghostex settings set` / `reset`.
+    /// `ghostex settings set` / `reset`, and the values settings sync brings.
     UpdateSettingsPatch {
         patch: Map<String, Value>,
         keys: Vec<String>,
+        /// `true` when gxserver's settings sync sent it (`"source": "settingsSync"`).
+        ///
+        /// CDXC:ScreenshotMode 2026-12-17 WHY: the app treats every other patch as a change by hand,
+        /// which clears Broadcast mode's auto-on marker (apps/desktop/src/app/screenshot_mode.rs).
+        /// A synced patch carries the marker another device meant, so the app must know it came
+        /// from sync; without it an open app wiped the phone's `phoneCapture:<id>` and the end of
+        /// the recording never turned Broadcast mode off. Only this one source is passed on.
+        synced: bool,
     },
     /// `addRemoteMachine`: gxserver paired this computer with another through Easy Connect for
     /// Connect both ways (server/src/remote_access/connect_back.rs); the app adds that computer
@@ -566,6 +574,7 @@ fn settings_patch(payload: &Value) -> Result<RendererVerb, RendererCommandError>
     Ok(RendererVerb::UpdateSettingsPatch {
         keys: patch.keys().cloned().collect(),
         patch: patch.clone(),
+        synced: payload.get("source").and_then(Value::as_str) == Some("settingsSync"),
     })
 }
 

@@ -270,10 +270,14 @@ impl GpuiGbotTeamModalWindow {
                                         div()
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(text_of(bot, "name").to_string()),
+                                            .child(crate::app::screenshot_mode::masked_string(
+                                                text_of(bot, "name"),
+                                            )),
                                     )
                                     .children(renamed.map(|renamed| {
-                                        div().text_size(px(12.0)).text_color(p.muted).child(renamed)
+                                        div().text_size(px(12.0)).text_color(p.muted).child(
+                                            crate::app::screenshot_mode::masked_string(renamed),
+                                        )
                                     })),
                             )
                             .when(!detail.is_empty(), |column| {
@@ -282,7 +286,9 @@ impl GpuiGbotTeamModalWindow {
                                         .text_size(px(12.0))
                                         .line_height(px(17.0))
                                         .text_color(p.muted)
-                                        .child(detail.join(" · ")),
+                                        .child(crate::app::screenshot_mode::masked_string(
+                                            detail.join(" · "),
+                                        )),
                                 )
                             }),
                     )

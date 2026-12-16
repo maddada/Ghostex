@@ -234,11 +234,11 @@ impl GpuiGbotSettingsModalWindow {
                             .text_size(px(11.5))
                             .line_height(px(17.0))
                             .text_color(hsla(p.foreground))
-                            .children(
-                                command
-                                    .lines()
-                                    .map(|line| div().whitespace_nowrap().child(line.to_string())),
-                            ),
+                            .children(command.lines().map(|line| {
+                                div()
+                                    .whitespace_nowrap()
+                                    .child(crate::app::screenshot_mode::masked_string(line))
+                            })),
                     )
                     .child(strip_wheel_layer(
                         &self.bot_api.command_scroll,
@@ -277,7 +277,7 @@ impl GpuiGbotSettingsModalWindow {
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
                 .whitespace_normal()
-                .child(line)
+                .child(crate::app::screenshot_mode::masked_string(line))
                 .into_any_element()
         };
         let Some(status) = &self.bot_api.status else {

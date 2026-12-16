@@ -263,7 +263,7 @@ impl NativeChatView {
             .hover(|style| style.opacity(1.0))
             .chat_cursor_pointer()
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Edit status line").build(window, cx)
+                crate::app::screenshot_mode::tooltip("Edit status line").build(window, cx)
             })
             .child(
                 gpui::svg()
@@ -340,7 +340,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .child(status_item_value(item, appearance))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
                     })
                     .when_some(copy, |item, copy| {
                         item.chat_cursor_pointer()

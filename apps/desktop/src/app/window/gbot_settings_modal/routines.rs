@@ -292,7 +292,9 @@ impl GpuiGbotSettingsModalWindow {
                     .line_height(px(19.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
-                    .child(text(routine, "name").to_string()),
+                    .child(crate::app::screenshot_mode::masked_string(text(
+                        routine, "name",
+                    ))),
             )
             .child(v_flex().w_full().min_w_0().gap(px(3.0)).children(
                 lines.into_iter().enumerate().map(|(index, line)| {
@@ -303,7 +305,7 @@ impl GpuiGbotSettingsModalWindow {
                         .text_size(px(13.0))
                         .line_height(px(18.0))
                         .text_color(hsla(if index == 0 { p.foreground } else { p.muted }))
-                        .child(line)
+                        .child(crate::app::screenshot_mode::masked_string(line))
                 }),
             ))
             .child(buttons)

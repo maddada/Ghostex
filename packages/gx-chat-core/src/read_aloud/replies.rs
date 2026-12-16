@@ -32,6 +32,16 @@ pub fn reply_markdown(state: &ChatState, message_id: &str) -> Option<String> {
 }
 
 /// What Read aloud says for agent message `message_id`, or `None` when there is no such message.
+///
+/// CDXC:ScreenshotMode 2026-12-18 WHY: a stream hears what Read aloud says as well as it sees the
+/// chat, so while Broadcast mode masks the reply on screen, Read aloud reads the masked reply.
 pub fn message_segments(state: &ChatState, message_id: &str) -> Option<Vec<SpeechSegment>> {
-    reply_markdown(state, message_id).map(|markdown| speakable_segments(&markdown))
+    let masked = crate::transcript::screen_mask::mask_key(state).is_some();
+    reply_markdown(state, message_id).map(|markdown| {
+        if masked {
+            speakable_segments(&crate::transcript::screen_mask::mask_chat_text(&markdown))
+        } else {
+            speakable_segments(&markdown)
+        }
+    })
 }

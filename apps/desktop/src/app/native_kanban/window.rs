@@ -116,10 +116,13 @@ impl GhostexGpuiApp {
 
     /// The board window's title: "Beads – <project>" (the view is called Beads wherever a user reads it, `TitlebarMode::Kanban`).
     fn native_kanban_window_title(&self) -> String {
-        let name = self
-            .native_kanban_project()
-            .map(|project| project.display_name)
-            .unwrap_or_default();
+        // The system's window list shows on a stream: masked in Broadcast mode
+        // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        let name = crate::app::screenshot_mode::masked_string(
+            self.native_kanban_project()
+                .map(|project| project.display_name)
+                .unwrap_or_default(),
+        );
         if name.trim().is_empty() {
             "Beads".to_string()
         } else {

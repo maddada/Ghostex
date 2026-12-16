@@ -510,7 +510,9 @@ impl AccountUsagePanel {
                 .rounded(px(RESOURCE_CONTROL_RADIUS))
                 .cursor_pointer()
                 .hover(move |this| this.text_color(p.ink))
-                .tooltip(|window, cx| Tooltip::new("Refresh now").build(window, cx))
+                .tooltip(|window, cx| {
+                    crate::app::screenshot_mode::tooltip("Refresh now").build(window, cx)
+                })
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.refresh_now(cx);
@@ -573,7 +575,7 @@ impl AccountUsagePanel {
                     .min_w_0()
                     .flex_1()
                     .text_color(color.opacity(0.85))
-                    .child(notice.message),
+                    .child(crate::app::screenshot_mode::masked_string(notice.message)),
             )
             .when_some(notice.button, |this, button| {
                 let run = {

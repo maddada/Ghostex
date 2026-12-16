@@ -220,7 +220,9 @@ impl BeadsView {
                         .overflow_hidden()
                         .text_ellipsis()
                         .whitespace_nowrap()
-                        .child(chip_text(&link)),
+                        .child(chip_text(&crate::app::screenshot_mode::masked_string(
+                            link.clone(),
+                        ))),
                 );
             if openable(&link) {
                 chip = chip

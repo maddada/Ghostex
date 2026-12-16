@@ -1377,7 +1377,7 @@ impl NativeChatView {
         };
         let tooltip = gpui::SharedString::from(format!("{title}: {named}"));
         let tile = tile.tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
         });
         if user {
             /*
@@ -1486,7 +1486,7 @@ impl NativeChatView {
                     .text_color(p.muted)
                     .chat_cursor_pointer()
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |chat, _, _, cx| {
                         cx.stop_propagation();
@@ -1686,7 +1686,7 @@ impl NativeChatView {
             ));
             return tile
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
                 .child(missing_chip(&named, p))
                 .into_any_element();

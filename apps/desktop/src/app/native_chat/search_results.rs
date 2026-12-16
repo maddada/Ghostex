@@ -137,7 +137,10 @@ impl NativeChatView {
                         div()
                             .id(SharedString::from(format!("link:{key}")))
                             .role(gpui::Role::Link)
-                            .aria_label(format!("Open {url}"))
+                            .aria_label(format!(
+                                "Open {}",
+                                crate::app::screenshot_mode::mask_for_screen(&url)
+                            ))
                             .min_w_0()
                             .truncate()
                             .text_size(px(12.5 * s))
@@ -145,7 +148,8 @@ impl NativeChatView {
                             .text_color(link_color)
                             .chat_cursor_pointer()
                             .hover(|style| style.underline())
-                            .child(url)
+                            // The address opens as it is; Broadcast mode masks what is drawn.
+                            .child(crate::app::screenshot_mode::masked_string(url.clone()))
                             .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                                 view.invoke(
                                     json!({

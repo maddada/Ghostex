@@ -733,7 +733,7 @@ pub(super) fn padded_text(p: &SettingsPalette, parts: &[(&str, bool)]) -> AnyEle
                 .text_color(p.foreground)
                 .font_family(MODAL_MONO_FONT)
                 .text_size(px(12.5))
-                .child(part.to_string());
+                .child(crate::app::screenshot_mode::masked_string(part.to_string()));
             // A path is a link: it opens in Files (CDXC:PathLinks 2026-11-08).
             if looks_like_path(part) {
                 path_link(format!("padded-text-{part}"), part.to_string(), chip).into_any_element()

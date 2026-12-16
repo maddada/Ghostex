@@ -193,7 +193,7 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .child(label)
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -237,7 +237,7 @@ impl NativeChatView {
                         .chat_cursor_pointer()
                         .child(svg().path(icon).size(px(13.0 * s)).text_color(p.muted))
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -335,7 +335,7 @@ impl NativeChatView {
             .children(jumps)
             .children(path_actions)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(detail.clone()).build(window, cx)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(gallery) = &gallery {
@@ -510,7 +510,7 @@ impl NativeChatView {
                 div()
                     .truncate()
                     .text_color(gpui::rgb(0xef9999))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
                     .into_any_element(),
             ));
         } else if sections_empty {

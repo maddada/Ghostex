@@ -131,6 +131,7 @@ impl GpuiConnectDeviceWindow {
         let Some(form) = self.ssh_form.as_ref() else {
             return div().into_any_element();
         };
+        form.inputs.sync_broadcast_mask(window, cx);
         let name = form.inputs.name.clone();
         let host = form.inputs.host.clone();
         let user = form.inputs.user.clone();

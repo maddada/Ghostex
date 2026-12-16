@@ -6,6 +6,7 @@
 mod answers;
 mod assets;
 mod autofix;
+mod broadcast_mask;
 mod builtin;
 mod delivery;
 mod draft_carry;

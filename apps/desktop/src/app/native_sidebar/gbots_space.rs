@@ -447,7 +447,9 @@ impl GhostexGpuiApp {
                             .truncate()
                             .text_size(px(14.0 * scale))
                             .text_color(appearance.foreground)
-                            .child(look.name.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                look.name.clone(),
+                            )),
                     )
                     .when(look.is_lead, |row| {
                         row.child(
@@ -465,7 +467,7 @@ impl GhostexGpuiApp {
                     .truncate()
                     .text_size(px(12.5 * scale))
                     .text_color(appearance.muted)
-                    .child(preview),
+                    .child(crate::app::screenshot_mode::masked_string(preview)),
             );
         let meta = v_flex()
             .flex_shrink_0()

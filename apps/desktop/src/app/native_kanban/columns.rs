@@ -288,7 +288,7 @@ impl GhostexGpuiApp {
                                     ),
                             )
                             .when_some(form.error.clone(), |this, error| {
-                                this.child(div().text_size(px(12.0)).text_color(p.danger).child(error))
+                                this.child(div().text_size(px(12.0)).text_color(p.danger).child(crate::app::screenshot_mode::masked_string(error)))
                             }),
                     ),
             )

@@ -71,6 +71,7 @@ pub mod menus;
 pub mod query;
 pub mod questions;
 pub mod read_aloud;
+pub mod screen_mask;
 pub mod session;
 pub mod state;
 pub mod transcript;

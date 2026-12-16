@@ -67,6 +67,10 @@ pub struct ChatCore {
     assemble_cache: crate::document::AssembleCache,
     /// A hidden chat's held-back rebuild ([`HiddenRebuild`]).
     hidden_rebuild: HiddenRebuild,
+    /// A failed boot's error as read, and the screen mask its error document was built under, so
+    /// turning Broadcast mode on or off afterwards builds it again (no controller ever publishes
+    /// for it).
+    boot_failure: Option<(String, Option<u64>)>,
 }
 
 /// How long a hidden chat may hold its document back after its last rebuild.
@@ -566,11 +570,9 @@ impl ChatCore {
         // revision++`. It runs with no controller at all, so it is decided before the gate below
         // and replaces the document rather than assembling one.
         if let Some(error) = self.state.core.boot_error.take() {
-            self.document = crate::document::Document {
-                status: "error".to_string(),
-                error: ghostex_gx_protocol::Tri::Value(error),
-                ..Default::default()
-            };
+            let mask = crate::transcript::screen_mask::mask_key(&self.state);
+            self.document = boot_error_document(&error, mask);
+            self.boot_failure = Some((error, mask));
             self.parts = FrameParts::default();
             self.parts_items_current = false;
             self.state.transcript_view.projection_revision += 1;
@@ -582,8 +584,19 @@ impl ChatCore {
         // `if (controller) publish(...)`: before the boot read answers there is no controller, so
         // nothing the core has done can ship yet and the host's first drain is empty.
         if !self.state.core.controller_started {
+            // A failed boot's error is masked like any document, also when Broadcast mode or the
+            // private values change after it failed (ninth review).
+            let mask = crate::transcript::screen_mask::mask_key(&self.state);
+            if let Some((error, built)) = &mut self.boot_failure {
+                if *built != mask {
+                    *built = mask;
+                    self.document = boot_error_document(error, mask);
+                    self.revision += 1;
+                }
+            }
             return;
         }
+        self.boot_failure = None;
         let skip_probe = std::mem::take(&mut self.state.core.skip_probe_if_unrequested);
         if chain_continued && !requested {
             return;
@@ -807,4 +820,21 @@ fn splice<Rows: ItemRows + ?Sized>(
             .collect(),
         length: next_len,
     }
+}
+
+/// The document of a chat whose boot read failed: `{status: 'error', error}`, masked while the
+/// screen mask is on, since the read's error can name a host, an address or a path.
+fn boot_error_document(error: &str, mask: Option<u64>) -> Document {
+    let mut document = Document {
+        status: "error".to_string(),
+        error: ghostex_gx_protocol::Tri::Value(error.to_string()),
+        ..Default::default()
+    };
+    if mask.is_some() {
+        crate::transcript::screen_mask::mask_document(
+            &mut document,
+            &mut crate::transcript::screen_mask::MaskedParts::default(),
+        );
+    }
+    document
 }

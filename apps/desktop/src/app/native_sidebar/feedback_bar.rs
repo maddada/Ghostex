@@ -104,7 +104,7 @@ impl GhostexGpuiApp {
                     .role(gpui::Role::Button)
                     .aria_label("Hide (still in the ☰ menu)")
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Hide (still in the ☰ menu)")
+                        crate::app::screenshot_mode::tooltip("Hide (still in the ☰ menu)")
                             .build(window, cx)
                     })
                     .on_click(

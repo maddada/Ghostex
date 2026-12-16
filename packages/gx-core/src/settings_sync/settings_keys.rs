@@ -85,7 +85,13 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// without requiring Settings > Sync > Sounds and notifications to be enabled.
 /// CDXC:SessionChat 2026-12-09 WHY: Auto List (`chatAutoList`) syncs the same way as Send with, so
 /// the phone's return key follows the switch set on the computer (the phone has no row of its own).
+/// CDXC:ScreenshotMode 2026-12-16 DECISION: Broadcast mode (`screenshotMode`) and its auto-on
+/// marker (`screenshotModeAuto`) sync the same way. OrcDev: "Sync everywhere: other computers and
+/// the phone follow the switch", superseding the 2026-11-20 "never synced to other computers".
+/// The phone reads and writes both as `always/setting/<key>` (apps/desktop/src/app/screenshot_mode.rs).
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
+    "screenshotMode",
+    "screenshotModeAuto",
     "memoryGuardEnabled",
     "memoryGuardNotify",
     "grokBotSends",

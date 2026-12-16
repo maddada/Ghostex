@@ -247,7 +247,7 @@ impl GpuiDeleteWorktreeModalWindow {
             .text_size(px(14.0))
             .line_height(px(21.0))
             .text_color(hsla(self.palette.text(0.90)))
-            .child(text)
+            .child(crate::app::screenshot_mode::masked_string(text))
             .into_any_element()
     }
 
@@ -274,7 +274,9 @@ impl GpuiDeleteWorktreeModalWindow {
                     .line_height(px(17.4))
                     .text_color(hsla(lp.text(0.88)))
                     .whitespace_normal()
-                    .child(self.draft.status_summary.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        self.draft.status_summary.clone(),
+                    )),
             )
             .into_any_element()
     }
@@ -344,7 +346,9 @@ impl GpuiDeleteWorktreeModalWindow {
                             .font_family(MODAL_MONO_FONT)
                             .text_size(px(12.0))
                             .text_color(hsla(lp.text(0.94)))
-                            .child(repo.name.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                repo.name.clone(),
+                            )),
                     )
                     .child(
                         div()
@@ -428,14 +432,15 @@ impl GpuiDeleteWorktreeModalWindow {
                                     .text_size(px(12.0))
                                     .line_height(px(16.8))
                                     .text_color(hsla(lp.text(0.94)))
-                                    .child(code)
+                                    .child(crate::app::screenshot_mode::masked_string(code))
                             })),
                     )
-                    .children(
-                        help.map(|help| {
-                            div().text_size(px(12.0)).line_height(px(16.2)).child(help)
-                        }),
-                    ),
+                    .children(help.map(|help| {
+                        div()
+                            .text_size(px(12.0))
+                            .line_height(px(16.2))
+                            .child(crate::app::screenshot_mode::masked_string(help))
+                    })),
             )
             .into_any_element()
     }

@@ -674,20 +674,32 @@ pub(crate) fn claude_cloud_page_notice(
     seen: Option<&str>,
     signed_out: bool,
 ) -> Option<Value> {
-    let wanted = email.unwrap_or(name);
+    // CDXC:ScreenshotMode 2026-12-16 WHY: the notice is written into the claude.ai page, which a
+    // user may allow while broadcasting (app/broadcast_cover.rs), so it names no account then:
+    // the email is masked and the account is "this account". The check below still compares the
+    // real emails.
+    let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+    let shown = |text: &str| crate::app::screenshot_mode::masked_string(text);
+    let shown_name = if broadcast {
+        "this account".to_string()
+    } else {
+        name.to_string()
+    };
+    let wanted = shown(email.unwrap_or(&shown_name));
     if signed_out {
         return Some(json!({
             "text": format!(
-                "Sign in to claude.ai as {wanted} to see this session. You only do this once for {name}."
+                "Sign in to claude.ai as {wanted} to see this session. You only do this once for {shown_name}."
             ),
         }));
     }
     if let (Some(seen), Some(want)) = (seen, email)
         && seen != want
     {
+        let (seen, want) = (shown(seen), shown(want));
         return Some(json!({
-            "text": format!("This page is signed in as {seen}, but the session runs on {name} ({want})."),
-            "button": format!("Sign in as {name}"),
+            "text": format!("This page is signed in as {seen}, but the session runs on {shown_name} ({want})."),
+            "button": format!("Sign in as {shown_name}"),
             "action": "signOut",
         }));
     }

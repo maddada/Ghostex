@@ -325,7 +325,7 @@ impl GhostexGpuiApp {
                                         .text_size(px(13.))
                                         .text_color(color)
                                         .child(div().size(px(7.)).rounded_full().bg(color))
-                                        .child(status.to_owned()),
+                                        .child(crate::app::screenshot_mode::masked_string(status)),
                                 ),
                         )
                         .when_some(caption, |col, caption| col.child(muted(caption))),

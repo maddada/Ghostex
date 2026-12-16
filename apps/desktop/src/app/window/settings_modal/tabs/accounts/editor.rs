@@ -312,7 +312,7 @@ impl AccountsTab {
                     p,
                     "accounts-reconnect",
                     super::widgets::account_logo(p, provider, 26.),
-                    format!("Reconnect {}", account_text(&account.name(), hide)),
+                    format!("Reconnect {}", account_text(&account.shown_name(), hide)),
                     Some("Your chat history and preferences stay in place.".into()),
                     vec![flow],
                     vec![],
@@ -499,7 +499,7 @@ impl AccountsTab {
                             .line_height(px(26.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(account_text(&account.name(), hide)),
+                            .child(account_text(&account.shown_name(), hide)),
                     )
                     .child(
                         div()
@@ -1273,7 +1273,7 @@ impl AccountsTab {
                             .text_color(hsla(p.foreground))
                             .child(format!(
                                 "Remove {} from Ghostex?",
-                                account_text(&account.name(), hide)
+                                account_text(&account.shown_name(), hide)
                             )),
                     )
                     .child(

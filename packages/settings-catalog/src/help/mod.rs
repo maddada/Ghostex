@@ -205,6 +205,7 @@ const AGENT_DENIED_TABS: &[&str] = &["accounts", "remote"];
 /// Keys on a denied tab that agents may still write.
 ///
 /// CDXC:ScreenshotMode 2026-11-20 WHY: Screenshot mode sits on the Accounts page beside Hide emails, but it only hides things and gives no account or access away, and the user asked for it in `ghostex settings` too, so it is writable there although the rest of the Accounts page is not.
+/// CDXC:ScreenshotMode 2026-12-16 DECISION: OrcDev, when it grew into Broadcast mode: "As today: agents may turn it on and off" (keeps CDXC:Security 2026-11-10), so agents keep both directions here and through `ghostex broadcast on|off`. Its auto-on marker (`screenshotModeAuto`) is written only by Ghostex itself and is not listed.
 const AGENT_ALLOWED_ON_DENIED_TABS: &[&str] = &["screenshotMode"];
 
 /*

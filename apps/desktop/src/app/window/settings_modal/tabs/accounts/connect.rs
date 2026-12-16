@@ -728,7 +728,7 @@ impl AccountsTab {
                     div()
                         .text_size(px(13.0))
                         .text_color(hsla(p.destructive))
-                        .child(error.clone())
+                        .child(crate::app::screenshot_mode::masked_string(error.clone()))
                         .into_any_element(),
                 );
             }

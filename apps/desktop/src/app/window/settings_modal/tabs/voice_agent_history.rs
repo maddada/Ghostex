@@ -348,7 +348,9 @@ impl DictationHistory {
                 div()
                     .text_size(px(13.0))
                     .text_color(hsla(p.destructive))
-                    .child(format!("Transcription failed: {reason}"))
+                    .child(crate::app::screenshot_mode::masked_string(format!(
+                        "Transcription failed: {reason}"
+                    )))
                     .into_any_element(),
                 Some(("Try again", true)),
             )
@@ -357,7 +359,10 @@ impl DictationHistory {
                 div()
                     .text_size(px(13.5))
                     .text_color(hsla(p.foreground))
-                    .child(text.to_string())
+                    // Broadcast mode masks keys, emails, hosts and the other private values a
+                    // dictation can hold; Copy keeps the real text (CDXC:ScreenshotMode
+                    // 2026-12-16 in app/screenshot_mode.rs).
+                    .child(crate::app::screenshot_mode::masked_string(text.to_string()))
                     .into_any_element(),
                 None,
             )

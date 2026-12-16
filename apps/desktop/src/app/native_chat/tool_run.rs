@@ -478,7 +478,7 @@ impl NativeChatView {
             .gap(px(6.0 * s))
             .rounded(px(4.0 * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .when(has_body, |this| {
                 let row = self.current_disclosure_row();
@@ -551,7 +551,13 @@ impl NativeChatView {
         // The copy button floats beside the bubble on its inner side, the message action of an
         // ordinary prompt, shown while the row is hovered; a `!` command keeps it at Compact too,
         // with no footer row (`has_user_bar`).
-        let copy = self.shell_command_copy_action(message, &full_command, p, cx);
+        // Copy copies the command as it ran, not as Broadcast mode draws it.
+        let real_command = card["realFullCommand"]
+            .as_str()
+            .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+            .map(str::to_owned)
+            .unwrap_or_else(|| full_command.clone());
+        let copy = self.shell_command_copy_action(message, &real_command, p, cx);
         let header_row = if band {
             bubble(
                 div()
@@ -1129,6 +1135,19 @@ impl NativeChatView {
     ///
     /// CDXC:SessionChat 2026-11-29 DECISION: An opened web or file search shows its results as rows under a "Results" label row that carries the call's Copy button, which the approved drawing did not have; the user picked "Keep it" (Q144). The phone matches (`SearchResults.tsx`).
     pub(super) fn tool_detail_body(
+        &mut self,
+        key: &str,
+        message_id: &str,
+        index: usize,
+        tool: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let body = self.tool_detail_body_unscoped(key, message_id, index, tool, p, cx)?;
+        Some(self.detail_scope_row(key, body, cx))
+    }
+
+    fn tool_detail_body_unscoped(
         &mut self,
         key: &str,
         message_id: &str,

@@ -20,6 +20,8 @@ pub(super) struct AsyncAnswerEcho {
     seen: String,
     pub(super) references: Vec<super::composer_references::ComposerReference>,
     pub(super) reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) reference_mask: Option<u64>,
     pub(super) pending: usize,
     pub(super) error: Option<String>,
     pub(super) hovered_image: Option<String>,
@@ -353,7 +355,12 @@ impl NativeChatView {
                 ),
         );
         if let Some(error) = self.async_answer_echo.error.clone() {
-            body = body.child(div().flex_shrink_0().text_color(rgb(0xef4444)).child(error));
+            body = body.child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(0xef4444))
+                    .child(crate::app::screenshot_mode::masked_string(error)),
+            );
         }
         if let Some(error) = state["error"].as_str().filter(|value| !value.is_empty()) {
             body = body.child(

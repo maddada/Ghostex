@@ -58,6 +58,8 @@ pub(super) struct FormInput {
     /// Its pills, parsed from `reference_draft`, the text they were parsed from.
     pub(super) references: Vec<super::composer_references::ComposerReference>,
     pub(super) reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) reference_mask: Option<u64>,
 }
 
 /// The line under a broken form once Ghostex has asked the agent for it again; the phone
@@ -378,6 +380,7 @@ impl NativeChatView {
                 paste_error: None,
                 references: Vec::new(),
                 reference_draft: None,
+                reference_mask: None,
             },
         );
         // Words that arrived while this box had no input (`dictation_inserted`).
@@ -444,6 +447,7 @@ impl NativeChatView {
         &self,
         id: &str,
         fence: &str,
+        real_fence: Option<&str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -462,10 +466,10 @@ impl NativeChatView {
             return gpui::div().into_any_element();
         }
         if !form.is_object() {
-            return self.text_view(
+            return self.text_view_real(
                 format!("question-form-source:{id}"),
                 fence.to_string(),
-                &Value::Null,
+                real_fence,
                 p,
                 cx,
             );
@@ -500,10 +504,10 @@ impl NativeChatView {
                 .when(form["resent"].as_bool() == Some(true), |body| {
                     body.child(div().text_color(p.card_muted).child(RESENT_NOTE))
                 })
-                .child(self.text_view(
+                .child(self.text_view_real(
                     format!("question-form-source:{id}"),
                     fence.to_string(),
-                    &Value::Null,
+                    real_fence,
                     p,
                     cx,
                 ))
@@ -824,8 +828,15 @@ impl NativeChatView {
             .flatten()
             .filter_map(Value::as_u64)
             .collect();
-        let more = (!tag.is_empty())
-            .then(|| self.question_more_button(id, index, &tag, &text(question, "title"), p, cx));
+        let more = (!tag.is_empty()).then(|| {
+            // The reference carries the question's real title (Broadcast mode masks only what
+            // is drawn; the chat box masks what it draws itself).
+            let title = crate::app::screenshot_mode::real_piece(
+                &text(question, "title"),
+                question["realTitle"].as_str(),
+            );
+            self.question_more_button(id, index, &tag, &title, p, cx)
+        });
         let mut column = div()
             .group("native-chat-form-question")
             .flex()
@@ -1355,7 +1366,7 @@ pub(super) fn note_box(
                     .top(px((6.0 + (20.0 - DICTATED_INTO_GLYPH) / 2.0) * s))
                     .right(px(10.0 * s))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(DICTATED_INTO).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(DICTATED_INTO).build(window, cx)
                     })
                     .child(
                         gpui::svg()

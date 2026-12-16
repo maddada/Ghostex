@@ -29,27 +29,41 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let selection = gpui_component::TextSelection::selected_text(window, cx)
-            .trim()
-            .to_owned();
-        self.show_transcript_menu_for(href, selection, at, window, cx)
+        let (selection, real) = self.transcript_selection(window, cx);
+        self.show_transcript_menu_for(href, selection, real, at, window, cx)
     }
 
     /// The transcript menu for `text` rather than the window's selection: Copy, Add to Chat and
     /// Reply take it whole (a side question's answer, side_question.rs, the phone's long press).
+    /// `real` is the text's real twin while Broadcast mode masked it: what the rows copy and quote.
     pub(super) fn show_text_menu(
         &mut self,
         text: String,
+        real: Option<String>,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.show_transcript_menu_for(None, text.trim().to_owned(), at, window, cx)
+        let real = crate::app::screenshot_mode::real_piece(&text, real.as_deref());
+        self.show_transcript_menu_for(
+            None,
+            text.trim().to_owned(),
+            real.trim().to_owned(),
+            at,
+            window,
+            cx,
+        )
     }
 
     /// The core's transcript menu rows for `selection` (and `href`, the reference it was opened
-    /// on): its reference rows, then Copy, Reply and Add to Chat.
-    pub(super) fn transcript_menu_rows(&self, href: Option<String>, selection: &str) -> Vec<Value> {
+    /// on): its reference rows, then Copy, Reply and Add to Chat. `selection` is the text as drawn
+    /// (whether it is the user's own words), `real` what the rows copy and quote.
+    pub(super) fn transcript_menu_rows(
+        &self,
+        href: Option<String>,
+        selection: &str,
+        real: &str,
+    ) -> Vec<Value> {
         // The composer hides behind a question card (composer.rs), which is when Add to Chat is disabled.
         let question_active = self.snapshot["questionCard"]["visible"] == true
             && self.snapshot["prompt"]["kind"] == "question";
@@ -60,7 +74,7 @@ impl NativeChatView {
                     "transcriptMenu",
                     vec![json!({
                         "href": href,
-                        "selection": selection,
+                        "selection": real,
                         "questionActive": question_active,
                         "agentText": self.selection_is_agent_text(selection),
                     })],
@@ -75,11 +89,12 @@ impl NativeChatView {
         &mut self,
         href: Option<String>,
         selection: String,
+        real: String,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut rows = self.transcript_menu_rows(href, &selection);
+        let mut rows = self.transcript_menu_rows(href, &selection, &real);
         self.keep_available_file_rows(&mut rows);
         // The Reply popover opens where the menu did (reply_popover.rs).
         for row in &mut rows {
@@ -132,13 +147,13 @@ impl NativeChatView {
             return;
         }
         let at = event.position;
-        let selection = gpui_component::TextSelection::selected_text(window, cx)
-            .trim()
-            .to_owned();
+        // The real text behind it, mapped inside the one message the selection was made in (not
+        // the one right-clicked); as drawn when it does not map exactly.
+        let (selection, real) = self.transcript_selection(window, cx);
         let mut menu = if selection.is_empty() || !self.in_main_transcript(at) {
             Vec::new()
         } else {
-            self.transcript_menu_rows(None, &selection)
+            self.transcript_menu_rows(None, &selection, &real)
         };
         // The Reply popover opens where the menu did (reply_popover.rs).
         for row in &mut menu {

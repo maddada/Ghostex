@@ -201,8 +201,13 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.sync_terminal_model_picker_keyboard_scope();
         self.main_window_bounds = window.bounds();
+        // Broadcast mode's private values, when settings or accounts changed (broadcast_known_values.rs).
+        self.refresh_broadcast_known_values_from_app();
         // This window's Space colour, before anything paints (helpers/space_tint.rs).
         self.sync_space_tint();
+        // Broadcast mode turning on or off covers or uncovers web pages at once, in this app's
+        // window whichever it is (app/broadcast_cover.rs).
+        self.sync_broadcast_cover(cx);
         // A popped-out side panel's own app draws only that panel (app/side_panel_window/instance.rs).
         if self.is_side_panel_instance() {
             self.main_window_handle = Some(gpui::Window::window_handle(window));

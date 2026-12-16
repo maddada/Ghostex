@@ -134,10 +134,10 @@ impl AccountsTab {
                     label: if account.user_disabled() {
                         format!(
                             "{} · Paused (using Auto)",
-                            account_text(&account.name(), hide)
+                            account_text(&account.shown_name(), hide)
                         )
                     } else {
-                        account_text(&account.name(), hide)
+                        account_text(&account.shown_name(), hide)
                     },
                     value: account.id(),
                 }),

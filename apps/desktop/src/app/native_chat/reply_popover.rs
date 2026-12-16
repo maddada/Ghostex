@@ -336,6 +336,8 @@ struct ReplyPopover {
     /// The field's pills (its pictures, Boosts, sessions, skills), parsed from the text.
     references: Vec<super::composer_references::ComposerReference>,
     reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    reference_mask: Option<u64>,
     /// Active `*` / `+` / `/` / `$` mention menu, or `None` when no trigger matches or dismissed.
     mention_menu: Option<ReplyMentionMenu>,
     /// Last `(text, utf16_caret)` queried against `replyMentions`.
@@ -1053,6 +1055,10 @@ impl NativeChatView {
 /// What a Reply command answers (a question, a work item ask, a whole form or page), `None` for a
 /// quoted selection's Reply.
 pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
+    // Broadcast mode masks the reply's words where they are drawn; what is sent, and the pill put
+    // in the chat box, is the real text the mask left beside each field (`real<Field>`).
+    let real = crate::app::screenshot_mode::with_real_twins(&command["question"]);
+    let command = &serde_json::json!({ "question": real });
     // A work item with no open question has no tag: its words go to the item ("W7: words").
     let item = command["question"]["item"].as_str().unwrap_or_default();
     let questions = command["question"]["questions"]
@@ -1254,7 +1260,10 @@ impl ReplyPopover {
     ) -> Self {
         let placeholder = match &question {
             Some(question) if !question.name.is_empty() => {
-                format!("Reply about {}…", question.name)
+                format!(
+                    "Reply about {}…",
+                    crate::app::screenshot_mode::masked_string(question.name.clone())
+                )
             }
             Some(_) => "Your answer…".to_string(),
             None => "Reply…".to_string(),
@@ -1362,6 +1371,7 @@ impl ReplyPopover {
             picking: false,
             references: Vec::new(),
             reference_draft: None,
+            reference_mask: None,
             mention_menu: None,
             last_mention_query: None,
             mentions_dirty: false,
@@ -1732,7 +1742,9 @@ impl ReplyPopover {
                 .text_size(px(11.0 * s))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
-                .child(text.to_uppercase())
+                .child(crate::app::screenshot_mode::masked_string(
+                    text.to_uppercase(),
+                ))
         };
         let mut list = div()
             .id("reply-mention-list")
@@ -1760,7 +1772,7 @@ impl ReplyPopover {
                     .items_center()
                     .text_size(px(12.0 * s))
                     .text_color(p.muted)
-                    .child(status.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(status.clone())),
             );
         }
         for (index, row) in menu.rows.iter().enumerate() {
@@ -1840,7 +1852,7 @@ impl ReplyPopover {
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(12.5 * s))
                         .text_color(p.foreground)
-                        .child(label),
+                        .child(crate::app::screenshot_mode::masked_string(label)),
                 )
                 .child(
                     div()
@@ -1853,7 +1865,7 @@ impl ReplyPopover {
                         } else {
                             p.muted
                         })
-                        .child(detail),
+                        .child(crate::app::screenshot_mode::masked_string(detail)),
                 )
                 .when_some(computer_mark, |el, (icon, name)| {
                     el.child(
@@ -1862,7 +1874,7 @@ impl ReplyPopover {
                             .flex_shrink_0()
                             .when_some(name, |mark, name| {
                                 mark.aria_label(name.clone()).tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(name.clone())
+                                    crate::app::screenshot_mode::tooltip(name.clone())
                                         .build(window, cx)
                                 })
                             })
@@ -1922,11 +1934,13 @@ impl ReplyPopover {
     /// The field's picture pills, drawn as the chat box draws them.
     fn sync_references(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
-        if self.reference_draft.as_deref() == Some(text.as_str()) {
+        let mask = super::composer_references::mask_key();
+        if self.reference_draft.as_deref() == Some(text.as_str()) && self.reference_mask == mask {
             return;
         }
         self.references = super::composer_references::parse_draft(&text);
         self.reference_draft = Some(text);
+        self.reference_mask = mask;
         let replacements =
             super::composer_references::replacements(&self.references, &self.appearance, 13.0);
         self.input.update(cx, |input, cx| {
@@ -2010,7 +2024,7 @@ impl ReplyPopover {
             .when(live, |button| button.bg(hover))
             .hover(move |button| button.bg(hover))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 gpui::svg()
@@ -2151,11 +2165,13 @@ impl Render for ReplyPopover {
                         .px(px(4.0 * s))
                         .truncate()
                         .text_color(error_color)
-                        .child(self.error.clone())
+                        .child(crate::app::screenshot_mode::masked_string(
+                            self.error.clone(),
+                        ))
                         .tooltip({
                             let error = self.error.clone();
                             move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(error.clone())
+                                crate::app::screenshot_mode::tooltip(error.clone())
                                     .build(window, cx)
                             }
                         }),
@@ -2203,7 +2219,7 @@ impl Render for ReplyPopover {
                             .text_size(px(12.0 * s))
                             .when_some(status, |line, (status, error)| {
                                 line.text_color(if error { error_color } else { p.muted })
-                                    .child(status)
+                                    .child(crate::app::screenshot_mode::masked_string(status))
                             }),
                     )
                     .child(self.action_button(

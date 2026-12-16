@@ -40,11 +40,38 @@ struct ExtensionModalPage {
 }
 
 impl Render for ExtensionModalPage {
-    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        // Broadcast mode covers the extension's page until this modal's page is allowed
+        // (app/broadcast_cover.rs); the page is hidden, never drawn over.
+        let key = crate::app::broadcast_cover::CoverKey::WebBlock(format!(
+            "extensionModal/{}",
+            cx.entity_id()
+        ));
+        if let Some(surface) = self.surface.clone() {
+            let covered = crate::app::broadcast_cover::broadcast_covers(&key);
+            if covered == surface.read(cx).is_visible() {
+                surface.update(cx, |surface, _| surface.set_visible(!covered));
+            }
+            if covered {
+                let page = cx.entity().downgrade();
+                return div()
+                    .size_full()
+                    .bg(app_modal_host_background())
+                    .child(crate::app::broadcast_cover::broadcast_cover_card(
+                        format!("extension-modal-cover-{}", cx.entity_id()),
+                        move |_, cx| {
+                            crate::app::broadcast_cover::allow_broadcast_cover_key(key.clone());
+                            let _ = page.update(cx, |_, cx| cx.notify());
+                        },
+                    ))
+                    .into_any_element();
+            }
+        }
         div()
             .size_full()
             .bg(app_modal_host_background())
             .children(self.surface.clone())
+            .into_any_element()
     }
 }
 

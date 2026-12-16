@@ -84,7 +84,7 @@ pub(crate) use read_aloud::{
 pub(crate) use transport::{current_model_catalog, model_favorites, toggle_model_favorite};
 #[cfg(not(ghostex_web))]
 pub(crate) use worker::flush_pending_writes;
-pub(crate) use worker::{ChatHostHandle, set_endpoint};
+pub(crate) use worker::{ChatHostHandle, nudge_settings, set_endpoint};
 pub(crate) use world::ChatHostOutput;
 
 /// The context the host hands a core for `state`: its clock, timezone and formatted stamps. For

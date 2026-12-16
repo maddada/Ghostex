@@ -111,7 +111,7 @@ impl AccountsTab {
             (
                 format!(
                     "{} · Current chat",
-                    account_text(&account.name(), self.hide_emails(cx))
+                    account_text(&account.shown_name(), self.hide_emails(cx))
                 ),
                 "Open chat",
                 None,

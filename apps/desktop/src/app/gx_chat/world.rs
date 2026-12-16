@@ -141,6 +141,10 @@ pub(super) enum HostCommand {
     /// A session's computer changed (`computers.rs`); the turn's computer pass hands it on.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     Computers,
+    /// Settings changed (Broadcast mode turned on or off, or its private values changed): compare
+    /// every chat's settings now instead of on the next two-second pass.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    Settings,
     /// Synchronously flushes every debounced non-durable storage write to disk (app quit path).
     #[cfg(not(ghostex_web))]
     FlushStorage {
@@ -164,6 +168,7 @@ impl HostCommand {
             Self::Inbound(_) => "inbound",
             Self::ReadAloud(_) => "readAloud",
             Self::Computers => "computers",
+            Self::Settings => "settings",
             #[cfg(not(ghostex_web))]
             Self::FlushStorage { .. } => "flushStorage",
         }
@@ -239,6 +244,9 @@ pub(super) struct World {
     broadcasts: Vec<(String, Event)>,
     /// When the timer pass last compared the chats' settings with Settings.
     settings_checked_at: Option<Instant>,
+    /// The screen mask's private-values generation the chats were last handed
+    /// (gx-chat-core `screen_mask::known_values_generation`).
+    mask_generation: u64,
     /// The session list revision each chat was last handed (`session_directory.rs`).
     directory_sent: std::collections::HashMap<String, DirectorySent>,
     /// The computers revision and per-chat computer value each chat was last handed (`computers.rs`).
@@ -408,7 +416,8 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             HostCommand::Endpoint { .. }
             | HostCommand::Inbound(_)
             | HostCommand::ReadAloud(_)
-            | HostCommand::Computers,
+            | HostCommand::Computers
+            | HostCommand::Settings,
         )
         | None => None,
         #[cfg(not(ghostex_web))]
@@ -638,6 +647,10 @@ fn step(world: &mut World, command: Option<HostCommand>) {
         Some(HostCommand::Inbound(inbound)) => transport::receive(world, inbound),
         Some(HostCommand::ReadAloud(input)) => read_aloud::receive(world, input),
         Some(HostCommand::Computers) => {}
+        Some(HostCommand::Settings) => {
+            world.settings_checked_at = None;
+            settings_pass(world);
+        }
         #[cfg(not(ghostex_web))]
         Some(HostCommand::FlushStorage { reply }) => {
             flush_pending_writes_for(world, None, now_millis());
@@ -688,6 +701,9 @@ fn settings_moved(
         return None;
     }
     (settings.hide_account_emails != state.core.hide_account_emails
+        || settings
+            .screenshot_mode
+            .is_some_and(|on| on != state.core.screenshot_mode)
         || settings.title != state.core.title
         || settings
             .catch_up
@@ -809,10 +825,18 @@ fn settings_pass(world: &mut World) {
     read_aloud::settings_pass(world);
     // Read once for every chat: each read copies the whole settings object.
     let settings = boot::chat_settings();
+    // CDXC:ScreenshotMode 2026-12-16 WHY: new private values while Broadcast mode is on change what
+    // the chats mask (gx-chat-core `transcript::screen_mask::mask_key`), but no chat event carries
+    // them, so the chats are handed their settings again and project anew.
+    let generation = ghostex_gx_chat_core::screen_mask::known_values_generation();
+    let known_moved = std::mem::replace(&mut world.mask_generation, generation) != generation
+        && settings.screenshot_mode == Some(true);
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
         sync_view_pool_flags(world, &key);
-        if let Some(event) = settings_moved(world, &key, &settings) {
+        let event = settings_moved(world, &key, &settings)
+            .or_else(|| known_moved.then(|| Event::SettingsChanged(Box::new(settings.clone()))));
+        if let Some(event) = event {
             drive(world, &key, vec![event]);
         }
     }

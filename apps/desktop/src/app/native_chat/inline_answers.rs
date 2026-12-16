@@ -132,7 +132,7 @@ impl NativeChatView {
                 })
                 .when(recommended, |segment| {
                     segment.tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Recommended").build(window, cx)
+                        crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
                     })
                 })
                 .into_any_element()
@@ -194,7 +194,7 @@ impl NativeChatView {
                 })
                 .when(!stacked, |segment| {
                     segment.tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Write your own answer")
+                        crate::app::screenshot_mode::tooltip("Write your own answer")
                             .build(window, cx)
                     })
                 })

@@ -210,7 +210,12 @@ pub(super) fn error_region(skin: &AddProjectSkin, message: &str) -> Div {
             14.0,
             skin.destructive,
         )))
-        .child(div().flex_1().min_w_0().child(message.to_string()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(crate::app::screenshot_mode::masked_string(message)),
+        )
 }
 
 /// The dialog's square shadcn checkbox (`rounded-none`): 16px, `--input` border, the primary

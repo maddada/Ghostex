@@ -446,6 +446,8 @@ pub(crate) struct NativeChatView {
     /// The draft's markdown references, and the draft they were parsed from.
     pub(super) composer_references: Vec<super::composer_references::ComposerReference>,
     pub(super) composer_reference_draft: Option<String>,
+    /// The screen mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) composer_reference_mask: Option<u64>,
     /// The chat box's code panels and code colours (`composer_code.rs`).
     pub(super) composer_code: super::composer_code::ComposerCode,
     pub(super) composer_reference_click: u64,
@@ -1043,6 +1045,7 @@ impl NativeChatView {
             input_caret: None,
             composer_references: Vec::new(),
             composer_reference_draft: None,
+            composer_reference_mask: None,
             composer_code: Default::default(),
             composer_reference_click: 0,
             composer_reference_task: None,
@@ -2120,11 +2123,13 @@ impl NativeChatView {
                 Some("markdownSaved") => {
                     let path = request["params"]["path"].as_str().unwrap_or_default().to_string();
                     crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(path.clone()), cx);
+                    // The clipboard gets the real path; the notice draws it masked in Broadcast mode.
+                    let shown_path = crate::app::screenshot_mode::masked_string(path);
                     if let Some(main) = self.main_window {
                         cx.defer(move |cx| {
                             let _ = main.update(cx, |_, window, cx| {
                                 use gpui_component::WindowExt as _;
-                                window.push_notification(gpui_component::notification::Notification::success(format!("Saved to Markdown\n{path} was copied to the clipboard.")), cx);
+                                window.push_notification(gpui_component::notification::Notification::success(format!("Saved to Markdown\n{shown_path} was copied to the clipboard.")), cx);
                             });
                         });
                     }

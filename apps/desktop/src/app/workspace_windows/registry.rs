@@ -461,6 +461,11 @@ pub(crate) fn release_all_popups_held_for_return(cx: &mut App) {
 /// tell the windows apart. Called while the window draws, so the title is set on the next turn
 /// rather than inside the draw; costs a comparison when nothing changed.
 pub(crate) fn sync_workspace_window_title(window: &Window, project_name: &str, cx: &mut App) {
+    // The system's window list shows on a stream too: Broadcast mode masks the project name, and
+    // a change of the switch changes the title, so it is set again (CDXC:ScreenshotMode
+    // 2026-12-16 in app/screenshot_mode.rs).
+    let masked_name = crate::app::screenshot_mode::masked_string(project_name);
+    let project_name = masked_name.as_str();
     let (title, label) =
         if project_name.is_empty() || project_name == TITLEBAR_PROJECT_LABEL_FALLBACK {
             (

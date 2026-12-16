@@ -104,7 +104,7 @@ impl GhostexGpuiApp {
                     .flex_1()
                     .min_w_0()
                     .font_weight(gpui::FontWeight(650.0))
-                    .child(label),
+                    .child(crate::app::screenshot_mode::masked_string(label)),
             )
             .child(
                 div()
@@ -166,13 +166,9 @@ impl GhostexGpuiApp {
                     .first()
                     .map(|card| repo_tile(card, appearance, show_project_icons(hud), false)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(project.label.clone()),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(
+                crate::app::screenshot_mode::masked_string(project.label.clone()),
+            ))
             .child(
                 self.render_native_unified_project_new_control(
                     &project.repo_key,

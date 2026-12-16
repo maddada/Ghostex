@@ -22,7 +22,13 @@ impl AccountsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if account.user_disabled() || account.needs_sign_in() {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory found an account's plan and
+        // usage still showing in Broadcast mode; they say who the account is, so its usage block
+        // is left out while Broadcast mode is on (in app/screenshot_mode.rs).
+        if account.user_disabled()
+            || account.needs_sign_in()
+            || crate::app::screenshot_mode::screenshot_mode_on()
+        {
             return None;
         }
         let bars = account.usage_bars();
@@ -138,7 +144,7 @@ impl AccountsTab {
                     title = format!(
                         "Use one {}reset for {}?",
                         scope.map(|scope| format!("{scope} ")).unwrap_or_default(),
-                        account_text(&account.name(), self.hide_emails(cx))
+                        account_text(&account.shown_name(), self.hide_emails(cx))
                     );
                     let cancel = id.clone();
                     buttons = buttons.child(settings_sized_button(

@@ -238,11 +238,12 @@ impl ksni::Tray for GhostexTray {
         [16, 22, 24, 32, 48]
             .into_iter()
             .map(|size| {
-                argb(&icon::flower_with_badge(
-                    size,
-                    self.ink,
-                    self.snapshot.working,
-                ))
+                let flower = icon::flower_with_badge(size, self.ink, self.snapshot.working);
+                argb(&if self.snapshot.broadcast_mode {
+                    icon::with_broadcast_dot(flower)
+                } else {
+                    flower
+                })
             })
             .collect()
     }

@@ -10,17 +10,17 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/secret_send_warning.rs (desktop and web), apps/mobile/app/src/chat/rust/secretLike.ts (the phone's copy of this rule, which must decide at Send without waiting on the core), tests/fixtures/secret_like.json (the strings both copies are checked against), `draft_sync.rs` (no draft save while this matches).
 
 /// One known key or token prefix and what follows it in a real key.
-struct Prefix {
-    prefix: &'static str,
+pub(crate) struct Prefix {
+    pub(crate) prefix: &'static str,
     /// The shortest body, so a word such as `sk-learn` is not one.
-    body: usize,
+    pub(crate) body: usize,
     /// Whether the body may hold `-` and `_` (`npm_` and `hf_` bodies are letters and digits
     /// only, so `npm_package_…` variables are not keys).
-    separators: bool,
+    pub(crate) separators: bool,
     /// Whether ordinary words can follow the prefix (`sk-learn-…`, `npm_package_…`), so a body
     /// made of words is not a key. A prefix only keys carry skips that test: a random body
     /// sometimes looks word-shaped, and about one key in ten was missed with it.
-    words: bool,
+    pub(crate) words: bool,
 }
 
 const fn prefix(prefix: &'static str, body: usize, separators: bool, words: bool) -> Prefix {
@@ -35,7 +35,7 @@ const fn prefix(prefix: &'static str, body: usize, separators: bool, words: bool
 /// Known key and token prefixes. `gxs_`, `gxo_` and `gxd_` are Ghostex's own session, owner and
 /// device tokens (server/src/security/session_tokens.rs, server/src/auth.rs: 32 random bytes in
 /// URL-safe base64).
-const PREFIXES: &[Prefix] = &[
+pub(crate) const PREFIXES: &[Prefix] = &[
     prefix("sk-ant-", 20, true, false),
     prefix("sk-proj-", 20, true, false),
     prefix("sk-", 20, true, true),
@@ -128,7 +128,7 @@ fn file_name(token: &str) -> bool {
 
 /// Separators that end a word outside a URL: whitespace (U+FEFF and U+0085 included, as the
 /// phone's copy splits), quotes, brackets and the `=`/`:` of `KEY=value`.
-fn is_sep(c: char) -> bool {
+pub(crate) fn is_sep(c: char) -> bool {
     c.is_whitespace()
         || matches!(
             c,
@@ -157,7 +157,7 @@ fn is_sep(c: char) -> bool {
 /// URLs are skipped whole before splitting on `:` and `=`, so a link and its query parameters
 /// (`?sk=…`, `?token=…`) never count as a key (CDXC:Secrets 2026-12-07). Every slice points into
 /// `text`, so `mask_key_fragments` and `judged_tokens` keep exact byte offsets.
-fn tokens(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn tokens(text: &str) -> impl Iterator<Item = &str> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -181,7 +181,7 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// If `rest` starts with a URL, its byte length; otherwise `None`.
-fn url_prefix_len(rest: &str) -> Option<usize> {
+pub(crate) fn url_prefix_len(rest: &str) -> Option<usize> {
     let end = url_end(rest);
     (end > 0 && is_url(&rest[..end])).then_some(end)
 }
@@ -224,7 +224,7 @@ fn url_end(rest: &str) -> usize {
 
 /// Whether `candidate` is a URL: a `scheme://…` link, a `www.<domain>` link, or a bare lowercase
 /// `domain[:port]/…`, `domain[:port]?…`, `localhost[:port]/…` or `localhost[:port]?…` link.
-fn is_url(candidate: &str) -> bool {
+pub(crate) fn is_url(candidate: &str) -> bool {
     if let Some((scheme, after)) = candidate.split_once("://") {
         if is_url_scheme(scheme) && !after.is_empty() {
             return true;
@@ -316,7 +316,7 @@ fn path_pieces(token: &str) -> impl Iterator<Item = &str> {
     token.split(['/', '?', '&', '@'])
 }
 
-fn known_prefix(token: &str) -> bool {
+pub(crate) fn known_prefix(token: &str) -> bool {
     PREFIXES.iter().any(|known| {
         token.strip_prefix(known.prefix).is_some_and(|rest| {
             let run = body_run(rest, known.separators);
@@ -326,7 +326,7 @@ fn known_prefix(token: &str) -> bool {
 }
 
 /// The key characters `rest` starts with: letters and digits, and `-` and `_` when `separators`.
-fn body_run(rest: &str, separators: bool) -> &str {
+pub(crate) fn body_run(rest: &str, separators: bool) -> &str {
     let len = rest
         .find(|c: char| !(c.is_ascii_alphanumeric() || (separators && matches!(c, '_' | '-'))))
         .unwrap_or(rest.len());
@@ -455,14 +455,14 @@ fn random_fragment(token: &str) -> bool {
 }
 
 /// Digits, or both upper and lower case: what a random body has and a word does not.
-fn mixed(run: &str) -> bool {
+pub(crate) fn mixed(run: &str) -> bool {
     run.chars().any(|c| c.is_ascii_digit())
         || (run.chars().any(|c| c.is_ascii_uppercase())
             && run.chars().any(|c| c.is_ascii_lowercase()))
 }
 
 /// An AWS access key id: `AKIA` or `ASIA` and 16 upper-case letters or digits.
-fn aws_key_id(token: &str) -> bool {
+pub(crate) fn aws_key_id(token: &str) -> bool {
     ["AKIA", "ASIA"].iter().any(|prefix| {
         token.strip_prefix(prefix).is_some_and(|rest| {
             rest.len() >= 16
@@ -477,7 +477,7 @@ fn aws_key_id(token: &str) -> bool {
 /// A long run of letters, digits and `_-+/.` with upper case, lower case and digits mixed, little
 /// repetition, and not made of words. Hex (commit ids, hashes, UUIDs) has one case only, even
 /// inside a path, and paths have a `/` between words, so neither counts.
-fn random_token(token: &str) -> bool {
+pub(crate) fn random_token(token: &str) -> bool {
     let token = token.trim_end_matches(['.', '!', '?']);
     if token.chars().count() < 32
         || token.contains("//")
@@ -526,7 +526,7 @@ fn longest_random_run(token: &str) -> usize {
 /// Whether at least half of `token`'s letters and digits sit in words: runs of four or more
 /// letters written as a word is (`some`, `Branch`), split where camelCase starts a new word.
 /// Random keys have few such runs; branch names, identifiers and ARNs are mostly words.
-fn word_shaped(token: &str) -> bool {
+pub(crate) fn word_shaped(token: &str) -> bool {
     word_shaped_from(token, 4)
 }
 

@@ -503,6 +503,17 @@ impl Render for GhostexGpuiApp {
         if crate::app::collab_guest::guest().is_some() {
             return self.render_collab_guest_shell(window, cx);
         }
+        // CDXC:ScreenshotMode 2026-12-16 WHY: the page draws nothing but its background until the
+        // computer's settings first arrive, so with Broadcast mode on its first frame never shows
+        // an unmasked email, key or page (the Broadcast mode plan: "the web app must wait for its
+        // settings before drawing anything"). A gxserver that has no settings to give hands the
+        // page an empty object (gx_store/shared_settings_sync.rs), so this never waits for good.
+        if crate::shared_settings::shared_sidebar_settings_snapshot().revision() == 0 {
+            return div()
+                .size_full()
+                .bg(workspace_background_color())
+                .into_any_element();
+        }
         // The selected Space's colour, before anything paints (helpers/space_tint.rs).
         self.sync_space_tint();
         // With nothing focused the key path misses the root that binds Tab; park it on the root's

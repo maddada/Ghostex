@@ -752,8 +752,8 @@ impl GpuiDelayedSendModalWindow {
             .as_deref()
             .map(str::trim)
             .filter(|title| !title.is_empty())
-            .unwrap_or(SESSION_TARGET_FALLBACK)
-            .to_string();
+            .unwrap_or(SESSION_TARGET_FALLBACK);
+        let title = crate::app::screenshot_mode::masked_string(title);
         v_flex()
             .w_full()
             .gap(px(6.0))

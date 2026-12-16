@@ -122,6 +122,12 @@ impl GhostexGpuiApp {
                 .filter(|page| page.url == url)
                 .map(|page| page.surface.clone())
         });
+        // Broadcast mode covers the claude.ai page until it is allowed (app/broadcast_cover.rs).
+        let cover_key =
+            crate::app::broadcast_cover::CoverKey::ClaudeCloudChat(session_id.0.to_string());
+        if crate::app::broadcast_cover::broadcast_covers(&cover_key) {
+            return Some(self.render_broadcast_cover(cover_key, cx));
+        }
         if let Some(surface) = surface {
             return Some(
                 div()
@@ -250,7 +256,12 @@ impl GhostexGpuiApp {
                 .collect()
         });
         for (session_id, surface) in &surfaces {
-            let shown = visible.contains(session_id);
+            let shown = visible.contains(session_id)
+                && !crate::app::broadcast_cover::broadcast_covers(
+                    &crate::app::broadcast_cover::CoverKey::ClaudeCloudChat(
+                        session_id.0.to_string(),
+                    ),
+                );
             surface.update(cx, |surface, _| surface.set_visible(shown));
         }
         if !surfaces.is_empty() {

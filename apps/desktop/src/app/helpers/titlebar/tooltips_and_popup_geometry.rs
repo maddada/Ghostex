@@ -1,5 +1,4 @@
 use gpui::{Bounds, Hsla, IntoElement, Pixels, Styled as _, Window, point, px, size, svg};
-use gpui_component::tooltip::Tooltip;
 
 use crate::*;
 
@@ -33,7 +32,7 @@ pub(crate) fn titlebar_tooltip(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
-    Tooltip::new(text).build(window, cx)
+    crate::app::screenshot_mode::tooltip(text).build(window, cx)
 }
 
 /// How far below the pointer a list row's tooltip starts: past the pointer's arrow, so the
@@ -50,7 +49,7 @@ pub(crate) fn list_row_tooltip(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
-    Tooltip::new(text)
+    crate::app::screenshot_mode::tooltip(text)
         .mt(px(LIST_ROW_TOOLTIP_DROP))
         .mb_0()
         .build(window, cx)

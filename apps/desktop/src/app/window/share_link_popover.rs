@@ -498,10 +498,10 @@ impl Render for ShareLinkPopoverWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
         let surface = popup_menu_frame();
-        let title_label = match &self.target {
+        let title_label = crate::app::screenshot_mode::masked_string(match &self.target {
             ShareLinkTarget::Page { title, .. } => title.clone(),
             ShareLinkTarget::Port { port, title } => format!("{title} (:{port})"),
-        };
+        });
         let privacy_note = match &self.target {
             ShareLinkTarget::Page { .. } => {
                 "Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name."
@@ -641,7 +641,7 @@ impl Render for ShareLinkPopoverWindow {
                     .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.destructive))
-                    .child(error.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(error.clone())),
             );
         }
 
@@ -740,7 +740,9 @@ impl Render for ShareLinkPopoverWindow {
                                                 .font_family(MODAL_MONO_FONT)
                                                 .text_size(px(12.0))
                                                 .text_color(hsla(p.foreground))
-                                                .child(url),
+                                                .child(super::share_popover_view::broadcast_link(
+                                                    &url,
+                                                )),
                                         ),
                                 )
                                 .child({
@@ -822,7 +824,7 @@ impl Render for ShareLinkPopoverWindow {
                                         .text_size(px(14.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(hsla(p.foreground))
-                                        .child(code),
+                                        .child(super::share_popover_view::broadcast_code(&code)),
                                 ),
                         )
                         .child(
@@ -1004,9 +1006,13 @@ pub(crate) fn share_link_created(
     };
     let passcode = reply["share"]["passcode"].as_str().map(str::to_string);
     let toast_id = format!("share-link-ready:{}", action.id);
+    // Broadcast mode drops the passcode from the toast (the plan's inventory: the toast read
+    // "Passcode 123456"); Copy passcode in the popover still has it.
     let description = match passcode {
-        Some(passcode) => format!("{}. Passcode {passcode}.", action.subject),
-        None => format!("{}.", action.subject),
+        Some(passcode) if !crate::app::screenshot_mode::screenshot_mode_on() => {
+            format!("{}. Passcode {passcode}.", action.subject)
+        }
+        _ => format!("{}.", action.subject),
     };
     // An id of its own: the toast's button removes the ready toast after `run`.
     let copy_toast_id = format!("share-link-copied:{}", action.id);

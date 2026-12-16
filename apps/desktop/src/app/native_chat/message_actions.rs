@@ -328,7 +328,7 @@ impl NativeChatView {
                 style
             })
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Message actions").build(window, cx)
+                crate::app::screenshot_mode::tooltip("Message actions").build(window, cx)
             })
             .child(
                 svg()
@@ -601,7 +601,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.border.opacity(0.4)))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -688,7 +688,7 @@ fn message_time(id: &str, message: &Value, p: &ChatAppearance) -> Option<AnyElem
             ))
             .text_color(p.muted)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
             })
             .child(label)
             .into_any_element(),
@@ -714,7 +714,7 @@ fn footer_time(id: &str, message: &Value, p: &ChatAppearance) -> Option<AnyEleme
                 * p.scale))
             .text_color(p.muted.opacity(super::message_spacing::FOOTER_DIM))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
             })
             .child(label)
             .into_any_element(),

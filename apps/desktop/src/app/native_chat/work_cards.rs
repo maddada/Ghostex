@@ -701,7 +701,10 @@ fn list_title(
         .min_w_0()
         .whitespace_normal()
         .text_color(body)
-        .child(text(row, "title"))
+        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        .child(crate::app::screenshot_mode::masked_string(text(
+            row, "title",
+        )))
         .when(clickable, |title| {
             title.child(super::inter_agent_message::session_name_underline(
                 format!("work-moving-underline:{key}:{index}"),
@@ -1798,7 +1801,7 @@ impl NativeChatView {
                     .when(is_hovered && opens, |chip| chip.bg(chip_hover_bg))
                     .flex_shrink_0()
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .when(opens, |mark| {
                         mark.role(gpui::Role::Button)
@@ -1874,7 +1877,7 @@ impl NativeChatView {
             .px(px(HEAD_CHIP_PAD * s))
             .flex_shrink_0()
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(INBOX_FULL_NAME)
+                crate::app::screenshot_mode::tooltip(INBOX_FULL_NAME)
                     .keys(super::composer::hotkey_chord(Some("focusSessionInbox")))
                     .build(window, cx)
             })
@@ -2223,7 +2226,13 @@ impl NativeChatView {
             p.strengthened(p.prose)
         };
         let busy = row["busy"] == true;
-        let title = text(row, "title");
+        // CDXC:ScreenshotMode 2026-12-16 WHY: Inbox and Needs you rows show agent-written titles;
+        // Broadcast mode masks them, and a title the mask changed is drawn plain, without its
+        // marked runs, whose places no longer line up (in app/screenshot_mode.rs).
+        let raw_title = text(row, "title");
+        let shown_title = crate::app::screenshot_mode::mask_for_screen(&raw_title);
+        let title_masked = matches!(shown_title, std::borrow::Cow::Owned(_));
+        let title: &str = &shown_title;
         let age = text(row, "age");
         // The answers, the look every place shares (work_actions.rs); a row with none shows what
         // it asks for in their place (Open or Reply).
@@ -2477,7 +2486,7 @@ impl NativeChatView {
                                 .border_color(green.opacity(0.55))
                         })
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(
+                            crate::app::screenshot_mode::tooltip(
                                 "Open Live page to preview their answers",
                             )
                             .build(window, cx)
@@ -2495,7 +2504,8 @@ impl NativeChatView {
                 )
                 .child(answered_by)
         });
-        let title_child = if super::approval_text::has_spans(&row["titleDisplay"]) {
+        let title_child = if !title_masked && super::approval_text::has_spans(&row["titleDisplay"])
+        {
             div()
                 .flex_1()
                 .min_w_0()
@@ -2512,7 +2522,11 @@ impl NativeChatView {
             div().flex_1().min_w_0().child(self.ask_title_weighted(
                 &key,
                 &title,
-                &row["titleRuns"],
+                if title_masked {
+                    &Value::Null
+                } else {
+                    &row["titleRuns"]
+                },
                 !wrap,
                 FontWeight::NORMAL,
                 title_color,
@@ -2620,7 +2634,7 @@ impl NativeChatView {
                 .truncate()
                 .text_size(px(PROSE_SIZE * 0.93 * s))
                 .text_color(p.card_muted)
-                .child(preview.to_string())
+                .child(crate::app::screenshot_mode::masked_string(preview))
         });
         // An approval's answers go under its command, so what they approve is read first.
         let after_command = if row["commandLines"] == true
@@ -2939,6 +2953,7 @@ impl NativeChatView {
                 .font_family(super::fonts::CHAT_MONO)
                 .text_size(px(PROSE_SIZE * 0.88 * s))
                 .text_color(p.card_muted)
+                // Broadcast mode: `render_inline` masks the path the core keeps real for opening it.
                 .child(super::approval_text::render_inline(
                     &row["pathDisplay"],
                     &path,
@@ -2946,7 +2961,7 @@ impl NativeChatView {
                 ))
         });
         let block = has_command.then(|| {
-            let copied = command.clone();
+            let copied = command_to_copy(row);
             let base = div()
                 .id(gpui::SharedString::from(format!("dock-row-command:{key}")))
                 .role(gpui::Role::Button)
@@ -2970,6 +2985,8 @@ impl NativeChatView {
                     display, &command, full, p,
                 ))
             } else {
+                // Broadcast mode: the core has masked `command` already (its real text is
+                // `copyCommand`, gx-chat-core transcript/screen_mask.rs).
                 let shown = if more == 0 || full {
                     command.clone()
                 } else {
@@ -2991,7 +3008,7 @@ impl NativeChatView {
                 })
             };
             base.tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(copy_label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(copy_label).build(window, cx)
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
@@ -3119,7 +3136,7 @@ impl NativeChatView {
 
         // Non-allowlisted commands stay as the quiet Copy-only chip.
         if !can_run && run_state.is_empty() {
-            return self.dock_command_chip(key, trimmed, p, cx);
+            return self.dock_command_chip(key, trimmed, &command_to_copy(row), p, cx);
         }
 
         let display_cmd = ghostex_gx_chat_core::extras::needs_you_command::display_command(trimmed);
@@ -3131,7 +3148,9 @@ impl NativeChatView {
                 from_run
             }
         };
-        let copied = display_cmd.clone();
+        let copied = ghostex_gx_chat_core::extras::needs_you_command::display_command(
+            command_to_copy(row).trim(),
+        );
         let prefix = if compact { "dock-cmd" } else { "modal-cmd" };
 
         let quiet_btn = |id: String, label: String, icon: Option<&'static str>| {
@@ -3204,7 +3223,7 @@ impl NativeChatView {
                 Some("titlebar/copy.svg"),
             )
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Copy command").build(window, cx)
+                crate::app::screenshot_mode::tooltip("Copy command").build(window, cx)
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
@@ -3247,7 +3266,7 @@ impl NativeChatView {
                             .font_family(super::fonts::CHAT_MONO)
                             .text_size(px(PROSE_SIZE * 0.9 * s))
                             .text_color(p.strengthened(p.prose))
-                            .child(display_cmd),
+                            .child(crate::app::screenshot_mode::masked_string(display_cmd)),
                     )
                     .child(
                         div()
@@ -3544,10 +3563,12 @@ impl NativeChatView {
     /// when it shows. A one-line command only, as Paste takes; the allowlisted Run it strip
     /// (`needs_you_command_strip`) is unchanged. Every place this chip is drawn gets it: the dock's
     /// rows, the card popup (`dock_ask_modal.rs`) and the web build.
+    /// `command` as drawn (masked in Broadcast mode); `copy` is the real text Copy and Paste use.
     fn dock_command_chip(
         &self,
         key: &str,
         command: &str,
+        copy: &str,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -3556,11 +3577,11 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
-        let copied = command.to_string();
+        let copied = copy.trim().to_string();
         const CHIP_GROUP: &str = "needs-you-command-chip";
         let paste = super::run_command::paste_button(
             format!("dock-row-command-paste:{key}"),
-            command,
+            &copied,
             &cx.entity().downgrade(),
             p,
         )
@@ -3609,10 +3630,10 @@ impl NativeChatView {
                                 .font_family(super::fonts::CHAT_MONO)
                                 .text_size(px(PROSE_SIZE * 0.9 * s))
                                 .text_color(p.strengthened(p.prose))
-                                .child(copied.clone()),
+                                .child(command.to_string()),
                         )
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Copy command").build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Copy command").build(window, cx)
                         })
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
@@ -3649,8 +3670,9 @@ impl NativeChatView {
     /// now.
     pub(super) fn row_menu(&self, row: &Value, cx: &Context<Self>) -> Vec<Value> {
         let mut rows = page_row_menu(row);
-        // A Needs you to-do's command, the chip's copy in the menu too.
-        let command = text(row, "command");
+        // A Needs you to-do's command, the chip's copy in the menu too (its real text in
+        // Broadcast mode).
+        let command = command_to_copy(row);
         if !command.trim().is_empty() {
             rows.insert(
                 0,
@@ -3661,7 +3683,11 @@ impl NativeChatView {
                 }),
             );
         }
-        let markdown = row_markdown(row, &self.snapshot["questionForms"]);
+        // The card's real words (Broadcast mode masks only what is drawn).
+        let markdown = row_markdown(
+            &crate::app::screenshot_mode::with_real_twins(row),
+            &crate::app::screenshot_mode::with_real_twins(&self.snapshot["questionForms"]),
+        );
         if !markdown.is_empty() {
             rows.push(json!({
                 "label": "Copy as Markdown",
@@ -3757,7 +3783,7 @@ impl NativeChatView {
                 shell(format!("item-pills:{key}"))
                     .child(format!("+{}", pills.len()))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -3801,7 +3827,7 @@ impl NativeChatView {
                         pill_div.child(text(pill, "id"))
                     })
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -3861,7 +3887,7 @@ impl NativeChatView {
                 )
                 .child(div().min_w_0().truncate().child(label))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
                 .when(command.is_object(), |part| {
                     part.chat_cursor_pointer()
@@ -4076,20 +4102,24 @@ impl NativeChatView {
     /// User, of the four-line cut and its Show more: "remove show more, they can collapse this
     /// item if they dont want to read it". An opened row or card shows its whole description; its
     /// own open and shut hides it. Supersedes the four lines then "more" rule.
+    ///
+    /// `real` is the words' real twin (`real<Field>`) while Broadcast mode masked them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ask_markdown(
         &self,
         id: &str,
         words: &str,
+        real: Option<&str>,
         color: gpui::Hsla,
         size: f32,
         line_height: f32,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.text_view_look(
+        self.text_view_look_real(
             format!("ask-markdown:{id}"),
             compact_markdown(words),
+            real.map(compact_markdown).as_deref(),
             &Value::Null,
             p,
             super::rich_markdown::TextLook {
@@ -4174,7 +4204,7 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.08)))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(label).build(window, cx)
                     })
                     .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
                     .on_click(
@@ -4441,7 +4471,7 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .aria_label(tip)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip_text.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip_text.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -5013,7 +5043,7 @@ impl NativeChatView {
             .role(gpui::Role::Button)
             .aria_label(said)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
             })
             .child(row)
             .when(command.is_object(), |card| {
@@ -5061,7 +5091,7 @@ impl NativeChatView {
             .border_color(p.input_border.opacity(0.7))
             .text_size(px(PROSE_SIZE * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -5161,4 +5191,18 @@ pub(super) fn recent_row_look(row: &Value) -> Value {
         map.insert(RECENT_ROW_FLAG.to_string(), Value::Bool(true));
     }
     row
+}
+
+/// The real text of a row's command, for Copy and Paste: Broadcast mode masks `command` in the
+/// chat core and keeps the real one beside it as `copyCommand` (only while it is masked).
+fn command_to_copy(row: &Value) -> String {
+    let real = text(
+        row,
+        ghostex_gx_chat_core::transcript::screen_mask::COPY_COMMAND_KEY,
+    );
+    if real.is_empty() {
+        text(row, "command")
+    } else {
+        real
+    }
 }

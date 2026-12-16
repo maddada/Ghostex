@@ -1313,8 +1313,7 @@ impl GhostexGpuiApp {
                         .gap(px(4.0 * scale))
                         .pb(px(6.0 * scale));
                     for (button_index, button) in buttons.iter().enumerate() {
-                        let label = ghostex_i18n::tr(button["label"].as_str().unwrap_or_default())
-                            .to_owned();
+                        let label = menu_text(button["label"].as_str().unwrap_or_default());
                         let aria_label = button["ariaLabel"]
                             .as_str()
                             .map_or_else(|| label.clone(), str::to_owned);
@@ -1374,12 +1373,11 @@ impl GhostexGpuiApp {
                     continue;
                 }
                 // An armed row asks in its own place, its icon kept (gx-core confirm_in_place.rs).
-                let label = ghostex_i18n::tr(if panel.row_confirm_is_armed(item) {
+                let label = menu_text(if panel.row_confirm_is_armed(item) {
                     ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
                 } else {
                     item["label"].as_str().unwrap_or_default()
-                })
-                .to_owned();
+                });
                 let icon = item["icon"]
                     .as_str()
                     .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string());
@@ -1452,7 +1450,7 @@ impl GhostexGpuiApp {
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
                 let order_value = super::menu_state::order_menu_command(item).is_some();
                 let accessible_label = (!heading).then(|| match item["suffix"].as_str() {
-                    Some(suffix) => format!("{label} {suffix}"),
+                    Some(suffix) => format!("{label} {}", menu_text(suffix)),
                     None => label.clone(),
                 });
                 content = content.child(
@@ -1594,7 +1592,7 @@ impl GhostexGpuiApp {
                                                     .text_ellipsis()
                                                     .opacity(if order_value { 0.8 } else { 0.6 })
                                                     .when(!order_value, |hint| hint.text_size(px(11.0 * scale)))
-                                                    .child(suffix.to_owned()),
+                                                    .child(menu_text(suffix)),
                                             )
                                         }),
                                 )
@@ -1618,7 +1616,7 @@ impl GhostexGpuiApp {
                                                         .text_size(px(11.0 * scale))
                                                         .opacity(0.6)
                                                 })
-                                                .child(ghostex_i18n::tr(detail).to_owned()),
+                                                .child(menu_text(detail)),
                                         )
                                     },
                                 ),
@@ -1628,7 +1626,7 @@ impl GhostexGpuiApp {
                         .when_some(
                             item["info"]
                                 .as_str()
-                                .map(|info| ghostex_i18n::tr(info).to_owned()),
+                                .map(menu_text),
                             |row, info| {
                                 row.child(self.native_sidebar_menu_info_button(
                                     format!("native-menu-info-{panel_index}-{item_index}"),
@@ -1740,9 +1738,7 @@ impl GhostexGpuiApp {
                             )
                         })
                         .when_some(item.get("secondary"), |row, secondary| {
-                            let label =
-                                ghostex_i18n::tr(secondary["label"].as_str().unwrap_or_default())
-                                    .to_owned();
+                            let label = menu_text(secondary["label"].as_str().unwrap_or_default());
                             let icon_only = label.is_empty();
                             let icon_path =
                                 gpui_sidebar_command_icon_asset_path(secondary["icon"].as_str());
@@ -2213,4 +2209,16 @@ fn hide_sidebar_menu_hosts(from: usize, over: gpui::AnyWindowHandle, cx: &mut gp
     for level in from..usize::from(SIDEBAR_MENU_HOST_LEVELS) {
         hide_frosted_host_over(FrostedHostKind::SidebarMenu(level as u8), over, cx);
     }
+}
+
+/// A menu row's text as drawn: translated, then masked while Broadcast mode is on. Every native
+/// sidebar menu (session, project, Switch Account, Agent Launcher, Link to, Delete Worktree) draws
+/// its label, suffix, detail, quick buttons and (i) note through here; what a row does still uses
+/// the item's real data.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: the rows come from gx-core as data (account names, branch
+/// and worktree names, `@owner` suffixes, daemon errors) and were drawn as they came (eleventh
+/// review); masking at the one row builder covers every menu, including ones added later.
+fn menu_text(text: &str) -> String {
+    crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(text))
 }

@@ -46,7 +46,7 @@ fn undelivered_info(
             None,
             None,
             move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(reason.clone())
+                crate::app::screenshot_mode::tooltip(reason.clone())
                     .max_w(max_width)
                     .build(window, cx)
             },
@@ -109,7 +109,7 @@ fn wait_chip(
         .managed_tooltip_with_placement(
             ManagedTooltipPlacement::BelowWithin { left, right },
             move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(reason.clone())
+                crate::app::screenshot_mode::tooltip(reason.clone())
                     .max_w(max_width)
                     .build(window, cx)
             },
@@ -164,7 +164,7 @@ fn queued_text(
     line.managed_tooltip_with_placement(
         ManagedTooltipPlacement::BelowWithin { left, right },
         move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(full_text.clone())
+            crate::app::screenshot_mode::tooltip(full_text.clone())
                 .max_w(max_width)
                 .build(window, cx)
         },
@@ -203,7 +203,7 @@ fn picture_chip(id: &str, label: String, count: usize, p: &ChatAppearance) -> An
         .text_color(p.muted)
         .whitespace_nowrap()
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
         })
         .child(
             gpui::svg()
@@ -249,7 +249,7 @@ impl NativeChatView {
             .justify_center()
             .rounded(px(5.0 * p.scale))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .group("native-chat-queue-action")
             .when(disabled, |this| {

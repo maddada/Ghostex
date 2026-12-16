@@ -951,6 +951,26 @@ pub(crate) async fn handle_renderer_command_http(
     }
 }
 
+/// A write that sets Broadcast mode by hand (`ghostex broadcast`, `ghostex settings set`, the
+/// app, a phone) also clears its auto-on marker, unless it carries the marker itself.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: the contract's rule 3 ("every manual change writes
+/// `screenshotModeAuto = ""`"). It was only kept by the desktop app when the switch's value changed,
+/// so turning it on by hand while it was already on by itself kept the marker (and the end of the
+/// sharing then turned it off), and a computer without the app never cleared it. Every API write
+/// passes here, with or without the app; settings sync and Broadcast mode's own turning on and off
+/// carry the marker they mean.
+fn clear_broadcast_auto_marker(payload: &mut Map<String, Value>) {
+    let Some(patch) = payload.get_mut("patch").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if patch.contains_key(crate::session_chat_notice::BROADCAST_MODE_SETTING) {
+        patch
+            .entry(crate::session_chat_notice::BROADCAST_MODE_AUTO_SETTING)
+            .or_insert_with(|| Value::String(String::new()));
+    }
+}
+
 /// Why a settings save did not go through, with the status the API answers it with.
 pub(crate) struct SettingsSaveError {
     pub(crate) status: StatusCode,
@@ -964,9 +984,10 @@ pub(crate) struct SettingsSaveError {
 /// (settings_agent_writable.rs).
 pub(crate) async fn save_settings_patch(
     state: &AppState,
-    payload: Map<String, Value>,
+    mut payload: Map<String, Value>,
     timeout_ms: u64,
 ) -> Result<Value, SettingsSaveError> {
+    clear_broadcast_auto_marker(&mut payload);
     let settings_patch = payload.get("patch").and_then(Value::as_object).cloned();
     let patch_source = payload
         .get("source")

@@ -387,7 +387,11 @@ impl GpuiSecurityUpgradeModalWindow {
             .text_size(px(size))
             .line_height(px(line))
             .text_color(hsla(color))
-            .child(text.into())
+            .child(crate::app::screenshot_mode::masked_string(Into::<
+                SharedString,
+            >::into(
+                text
+            )))
     }
 
     // ---- the list -------------------------------------------------------------------------------
@@ -699,7 +703,20 @@ impl GpuiSecurityUpgradeModalWindow {
             .text_center()
     }
 
+    /// The pairing words, dots while Broadcast mode is on as in the kit's `pairing_words`
+    /// (CDXC:ScreenshotMode 2026-12-16 at `pairing_words` in native_modal_kit/controls.rs).
     fn words_block(&self, words: &[String]) -> gpui::Div {
+        let hidden = crate::app::screenshot_mode::screenshot_mode_on();
+        let words = words
+            .iter()
+            .map(|word| {
+                if hidden {
+                    "•••••"
+                } else {
+                    word.as_str()
+                }
+            })
+            .collect::<Vec<_>>();
         self.text(22.0, 28.0, self.palette.foreground, words.join(" \u{b7} "))
             .font_weight(FontWeight::BOLD)
             .text_center()

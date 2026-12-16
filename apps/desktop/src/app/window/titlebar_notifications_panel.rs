@@ -590,7 +590,7 @@ impl GpuiTitlebarReadingPanel {
                 this.rounded_tr(px(RESOURCE_PANEL_RADIUS - 1.0))
             })
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .when(enabled, |this| {
                 this.cursor_pointer()
@@ -778,10 +778,12 @@ impl GpuiTitlebarReadingPanel {
         } else {
             item.kind.accent_text_light()
         };
+        // Broadcast mode masks what agents wrote in the bell's cards (CDXC:ScreenshotMode
+        // 2026-12-16 in app/screenshot_mode.rs).
         let title = if item.title.is_empty() {
             "Session".to_string()
         } else {
-            item.title.clone()
+            crate::app::screenshot_mode::masked_string(item.title.clone())
         };
         let expanded = matches!(&self.state,
             GpuiTitlebarReadingPanelState::Notifications { expanded_keys, .. }
@@ -804,7 +806,7 @@ impl GpuiTitlebarReadingPanel {
             })
             .to_string()
         } else {
-            item.subtitle.clone()
+            crate::app::screenshot_mode::masked_string(item.subtitle.clone())
         };
         // CDXC:Notifications 2026-09-11 DECISION:
         // User: one square check button per card in the bottom-right corner, shown on hover only, no X and no separate column for it.
@@ -958,7 +960,7 @@ impl GpuiTitlebarReadingPanel {
                         this.child(
                             Self::notification_field(
                                 format!("notification-body-{field_id}"),
-                                item.body.clone(),
+                                crate::app::screenshot_mode::masked_string(item.body.clone()),
                                 expanded,
                                 2,
                             )
@@ -1051,7 +1053,9 @@ impl GpuiTitlebarReadingPanel {
                                 .text_size(px(11.0))
                                 .line_height(px(16.0))
                                 .text_color(chrome_ink().opacity(0.72))
-                                .child(item.subtitle.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    item.subtitle.clone(),
+                                )),
                         )
                     }),
             );

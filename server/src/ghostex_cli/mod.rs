@@ -19,6 +19,7 @@ pub mod automations;
 mod autopilot;
 pub mod board;
 mod box_cli;
+mod broadcast;
 pub mod browser_mcp;
 mod built_in_extensions;
 mod chief;
@@ -646,6 +647,7 @@ fn is_known_command(name: &str) -> bool {
         "install-help-skill",
         "screen",
         "settings",
+        "broadcast",
         "toggle-sidebar",
         "assert-card",
         "wait-for",
@@ -1304,6 +1306,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "agent-sync" => agent_sync::agent_sync_command(args),
         "install-help-skill" => skills::install_help_skill_command(args),
         "settings" => settings::settings_command(args),
+        "broadcast" => broadcast::broadcast_command(args),
         "screen" => screen::screen_command(args),
         "theme" => theme_cli::run(args),
         "toggle-sidebar" => run_bridge_action("toggleSidebarCollapsed", Parser::None, plain, args),

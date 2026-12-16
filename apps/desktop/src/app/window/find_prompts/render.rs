@@ -120,6 +120,10 @@ impl GpuiFindPromptsModalWindow {
             .clone()
             .or_else(|| self.selected_row().map(|row| row.text.clone()))
             .unwrap_or_default();
+        // The preview shows the prompt masked in Broadcast mode; the switch changing changes the
+        // text, so it is set again (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        let text: SharedString =
+            crate::app::screenshot_mode::masked_string(text.to_string()).into();
         if text != self.preview_input_text {
             self.preview_input_text = text.clone();
             self.preview_input
@@ -709,13 +713,25 @@ impl GpuiFindPromptsModalWindow {
             font_weight: Some(FontWeight::SEMIBOLD),
             ..Default::default()
         };
-        let prompt = StyledText::new(row.line.clone()).with_highlights(
-            row.line_highlights
-                .iter()
-                .map(|range| (range.clone(), highlight)),
-        );
-        let meta_text: SharedString = format!("{} • {}", row.title, row.project_name).into();
-        let dot = row.title.len() + 1..row.title.len() + 1 + "•".len();
+        // Broadcast mode masks past prompts, titles and project names; a line the mask changed
+        // loses its match marks, whose places no longer line up (CDXC:ScreenshotMode 2026-12-16
+        // in app/screenshot_mode.rs).
+        let line = crate::app::screenshot_mode::mask_for_screen(&row.line);
+        let prompt = match line {
+            std::borrow::Cow::Borrowed(_) => StyledText::new(row.line.clone()).with_highlights(
+                row.line_highlights
+                    .iter()
+                    .map(|range| (range.clone(), highlight)),
+            ),
+            std::borrow::Cow::Owned(masked) => StyledText::new(masked),
+        };
+        let title = crate::app::screenshot_mode::masked_string(row.title.to_string());
+        let meta_text: SharedString = format!(
+            "{title} • {}",
+            crate::app::screenshot_mode::masked_string(row.project_name.to_string())
+        )
+        .into();
+        let dot = title.len() + 1..title.len() + 1 + "•".len();
         let meta = StyledText::new(meta_text).with_highlights([(
             dot,
             HighlightStyle {
@@ -994,9 +1010,13 @@ impl GpuiFindPromptsModalWindow {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .child(
-                        row.map(|row| row.project.clone())
-                            .filter(|project| !project.is_empty())
-                            .unwrap_or_else(|| SharedString::new_static("No project")),
+                        row.map(|row| {
+                            SharedString::from(crate::app::screenshot_mode::masked_string(
+                                row.project.to_string(),
+                            ))
+                        })
+                        .filter(|project| !project.is_empty())
+                        .unwrap_or_else(|| SharedString::new_static("No project")),
                     )
                     .into_any_element()
             })
@@ -1229,6 +1249,8 @@ impl GpuiFindPromptsModalWindow {
             .selected_text
             .clone()
             .unwrap_or_else(|| row.text.clone());
+        let text: SharedString =
+            crate::app::screenshot_mode::masked_string(text.to_string()).into();
         Some(
             v_flex()
                 .id("find-expanded")
@@ -1266,7 +1288,9 @@ impl GpuiFindPromptsModalWindow {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .child(row.title.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    row.title.to_string(),
+                                )),
                         )
                         .child(
                             div()

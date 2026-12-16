@@ -1226,7 +1226,7 @@ pub(crate) fn error_banner(p: &SettingsPalette, error: String) -> AnyElement {
         .text_size(px(13.0))
         .line_height(px(18.57))
         .text_color(hsla(p.destructive))
-        .child(error)
+        .child(crate::app::screenshot_mode::masked_string(error))
         .into_any_element()
 }
 

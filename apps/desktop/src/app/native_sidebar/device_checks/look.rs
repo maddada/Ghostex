@@ -99,5 +99,5 @@ pub(super) fn fact(label: &'static str, value: impl Into<gpui::SharedString>) ->
         .flex_wrap()
         .gap(px(12.))
         .child(muted(label).w(px(150.)).flex_none())
-        .child(div().child(value.into()))
+        .child(div().child(crate::app::screenshot_mode::masked_string(value.into())))
 }

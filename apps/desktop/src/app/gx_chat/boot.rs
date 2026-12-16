@@ -242,7 +242,7 @@ pub(super) fn chat_settings() -> ChatSettings {
     let object = settings.object();
     ChatSettings {
         hide_account_emails: crate::app::screenshot_mode::account_emails_hidden(),
-        // CDXC:ScreenshotMode 2026-11-20 in app/screenshot_mode.rs: the chat also drops the model
+        // CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs: the chat also drops the model
         // pill's account mark and names no account.
         screenshot_mode: Some(crate::app::screenshot_mode::screenshot_mode_on()),
         title: None,

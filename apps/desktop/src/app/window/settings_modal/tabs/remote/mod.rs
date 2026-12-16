@@ -66,7 +66,10 @@ use gpui_component::v_flex;
 use model::*;
 pub(crate) use model::{connect_back_code_params, easy_connect_join_target};
 use serde_json::{Value, json};
-pub(crate) use ssh_form::{DraftField as SshFormField, SshComputerForm, words as ssh_form_words};
+pub(crate) use ssh_form::{
+    DraftField as SshFormField, SshComputerForm, mask_input_while_broadcasting,
+    words as ssh_form_words,
+};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -776,6 +779,7 @@ impl RemoteTab {
                                 if access.ssh.enabled {
                                     this.ssh_attempt = None;
                                 }
+                                tailscale::contribute_known_values(&access);
                                 this.access = Some(access);
                                 this.paired_devices = Some(devices);
                                 this.pending_devices = pending.unwrap_or_default();

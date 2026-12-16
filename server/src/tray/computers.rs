@@ -33,6 +33,8 @@ struct Entry {
     at: Instant,
     read: Option<Read>,
     reading: bool,
+    /// Broadcast mode as `read`'s titles were masked under (tray/broadcast.rs).
+    broadcast: bool,
 }
 
 fn cache() -> MutexGuard<'static, HashMap<String, Entry>> {
@@ -57,6 +59,7 @@ pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
             .any(|computer| computer.server_id == *server_id)
     });
     let mut listed = Vec::new();
+    let broadcast = super::broadcast::broadcast_on();
     for computer in computers {
         let entry = entries
             .entry(computer.server_id.clone())
@@ -64,7 +67,14 @@ pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
                 at: Instant::now(),
                 read: None,
                 reading: false,
+                broadcast,
             });
+        // A read whose titles were masked for the other Broadcast mode state is not shown: the
+        // computer waits for its next read, as one not read yet does.
+        if entry.broadcast != broadcast {
+            entry.read = None;
+            entry.broadcast = broadcast;
+        }
         let due = match &entry.read {
             None => true,
             Some(Read::Grouped(_)) => entry.at.elapsed() >= READ_EVERY,
@@ -74,12 +84,14 @@ pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
             entry.reading = true;
             let reading = computer.clone();
             tokio::task::spawn_blocking(move || {
+                let broadcast = super::broadcast::broadcast_on();
                 let read = read(&reading);
                 if let Some(entry) = cache().get_mut(&reading.server_id) {
                     *entry = Entry {
                         at: Instant::now(),
                         read: Some(read),
                         reading: false,
+                        broadcast,
                     };
                 }
             });

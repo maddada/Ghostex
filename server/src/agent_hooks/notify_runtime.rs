@@ -443,6 +443,24 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
             })?));
         }
     }
+    // Broadcast mode's one-line note with each prompt (agents/broadcast_note.rs): Claude Code,
+    // OpenClaude and Codex add a UserPromptSubmit hook's `additionalContext` to the turn.
+    if event_name.eq_ignore_ascii_case("UserPromptSubmit")
+        && matches!(agent_key.as_str(), "claude" | "openclaude" | "codex")
+        && crate::agents::broadcast_note::broadcast_note_due()
+    {
+        let answer = json!({
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": crate::agents::broadcast_note::BROADCAST_NOTE,
+            },
+        });
+        return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
+            DomainStateError::bad_request(format!(
+                "Could not serialize the Broadcast mode note: {error}"
+            ))
+        })?));
+    }
     let session_start = event_name.eq_ignore_ascii_case("SessionStart")
         || (agent_key == "kiro" && event_name.eq_ignore_ascii_case("agentSpawn"));
     if session_start {

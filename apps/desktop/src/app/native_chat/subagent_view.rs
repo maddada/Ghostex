@@ -175,7 +175,7 @@ impl NativeChatView {
                             .text_color(p.foreground)
                             .when(!tooltip.is_empty(), |this| {
                                 this.tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                    crate::app::screenshot_mode::tooltip(tooltip.clone())
                                         .build(window, cx)
                                 })
                             })
@@ -412,7 +412,7 @@ impl NativeChatView {
             .text_color(p.control_primary)
             .hover(|style| style.text_decoration_1().text_decoration_color(p.muted))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {

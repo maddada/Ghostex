@@ -550,6 +550,27 @@ impl WorkspacesTab {
             .pointer("/team/members")
             .and_then(Value::as_array)
             .map(Vec::len);
+        // CDXC:ScreenshotMode 2026-12-16 WHY: the team's and its members' names are private on a
+        // stream. They are registered for the mask everywhere else, and this line names neither
+        // the team nor this member while Broadcast mode is on (in app/screenshot_mode.rs).
+        let member_names: Vec<String> = connection
+            .pointer("/team/members")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|member| member.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+            .chain([member.clone(), team_name.clone()])
+            .collect();
+        crate::app::broadcast_known_values::contribute(
+            "team",
+            crate::app::broadcast_known_values::values(member_names.iter().map(String::as_str)),
+        );
+        let (team_name, member) = if crate::app::screenshot_mode::screenshot_mode_on() {
+            (String::new(), String::new())
+        } else {
+            (team_name, member)
+        };
         let mut status = format!(
             "{} · {} ({})",
             if team_name.is_empty() {
@@ -569,6 +590,8 @@ impl WorkspacesTab {
         let mut description = "Your team's own Convex project keeps tickets, Slack threads and commands in sync for the whole team. Copy invite link makes a one-time link for one teammate.".to_string();
         if let Some(error) = connection.get("teamError").and_then(Value::as_str) {
             status = "The team did not answer".to_string();
+            // The error can name the team's Convex host: masked in Broadcast mode.
+            let error = crate::app::screenshot_mode::masked_string(error);
             description =
                 format!("Connected, but the team's Convex project did not answer: {error}");
         }
@@ -636,7 +659,12 @@ impl WorkspacesTab {
         let (readout, status) = match (token, secret, slack_team) {
             (Some(true), Some(true), Some(team)) => (
                 "Connected".to_string(),
-                format!("Connected to Slack team {team}."),
+                // The Slack team's id names the workspace: left out in Broadcast mode.
+                if crate::app::screenshot_mode::screenshot_mode_on() {
+                    "Connected to your Slack team.".to_string()
+                } else {
+                    format!("Connected to Slack team {team}.")
+                },
             ),
             (Some(true), Some(true), None) => (
                 "Waiting for Slack".to_string(),

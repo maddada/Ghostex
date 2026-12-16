@@ -250,7 +250,7 @@ impl GhostexGpuiApp {
                 )
                 .child(titlebar_svg_icon(TITLEBAR_ICON_CHEVRON_DOWN, 11.0, muted))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
                 .on_mouse_down(
                     MouseButton::Left,

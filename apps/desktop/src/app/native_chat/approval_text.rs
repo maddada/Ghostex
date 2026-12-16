@@ -75,7 +75,7 @@ pub(super) fn render_spans(
     p: &ChatAppearance,
 ) -> AnyElement {
     let Some(spans) = spans_array(display, expanded) else {
-        return render_plain_lines(fallback);
+        return render_plain_lines(&crate::app::screenshot_mode::masked_string(fallback));
     };
     let marker_style = marker_highlight(p);
     let gap_style = gap_highlight(p);
@@ -146,7 +146,9 @@ fn render_plain_lines(text: &str) -> AnyElement {
 /// highlights when `display` carries spans, otherwise falls back to `fallback`.
 pub(super) fn render_inline(display: &Value, fallback: &str, p: &ChatAppearance) -> AnyElement {
     let Some(spans) = spans_array(display, true) else {
-        return fallback.to_string().into_any_element();
+        // Broadcast mode: a fallback may be a value the core keeps real for its action (a
+        // command, a path), so it is masked where it is drawn.
+        return crate::app::screenshot_mode::masked_string(fallback).into_any_element();
     };
     let marker_style = marker_highlight(p);
     let gap_style = gap_highlight(p);

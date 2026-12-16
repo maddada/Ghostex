@@ -65,7 +65,13 @@ pub(crate) fn shared_screen_bar(
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_color(muted)
-                        .child(format!("with {viewer}")),
+                        // A device's name often holds its owner's name: Broadcast mode leaves it
+                        // out (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                        .child(if crate::app::screenshot_mode::screenshot_mode_on() {
+                            ghostex_i18n::tr("with another device").to_string()
+                        } else {
+                            format!("with {viewer}")
+                        }),
                 ),
         )
         .child(

@@ -106,7 +106,14 @@ impl GhostexGpuiApp {
                         .text_color(appearance.muted),
                 )
             })
-            .child(div().min_w_0().truncate().child(department.name.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(crate::app::screenshot_mode::masked_string(
+                        department.name.clone(),
+                    )),
+            )
             .when(hovered, |row| {
                 row.child(titlebar_svg_icon(
                     if collapsed {

@@ -188,7 +188,7 @@ impl ChangesView {
                             .rounded(px(8.0))
                             .hover(|this| this.bg(hsla(s.p.raised_hover)))
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(
+                                crate::app::screenshot_mode::tooltip(
                                     "Writes the commit message when you leave it empty",
                                 )
                                 .build(window, cx)

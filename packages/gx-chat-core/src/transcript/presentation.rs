@@ -975,6 +975,9 @@ pub struct ProjectionScope<'a> {
     pub coordinator: bool,
     /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
     pub server_answered_pages: Option<&'a std::collections::BTreeSet<String>>,
+    /// Broadcast mode's screen mask (`transcript::screen_mask::mask_key`): `Some` masks each
+    /// projected row's words.
+    pub screen_mask: Option<u64>,
     /// This session's index, absent in the separate subagent viewer.
     pub resource_index: Option<&'a crate::questions::resource_index::IndexView>,
 }
@@ -1129,6 +1132,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
         coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
+        screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),
     }
 }
@@ -1308,6 +1312,10 @@ fn project_entry(
     } else {
         Vec::new()
     };
+    let mut model = model;
+    if scope.screen_mask.is_some() {
+        crate::transcript::screen_mask::mask_model(&mut model);
+    }
     ProjectedMessage {
         arrived: arrived_row,
         unanswered: crate::transcript::tool_card::has_unanswered_call(&message.blocks),
@@ -1319,6 +1327,7 @@ fn project_entry(
         linked_tags: linked_words(&words, &scope.question_tags),
         tag_words: words,
         quote_key,
+        screen_mask: scope.screen_mask,
     }
 }
 
@@ -1336,6 +1345,7 @@ fn fresh(entry: &ProjectedMessage, message: &ChatRow, scope: &ProjectionScope<'_
         && entry
             .quote_key
             .is_none_or(|key| key == (scope.messages.len(), scope.expanded_quotes.len()))
+        && entry.screen_mask == scope.screen_mask
 }
 
 /// Whether an edit of the row `id` that has no result yet draws as running: the row is in the

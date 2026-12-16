@@ -90,9 +90,13 @@ impl NativeChatView {
             return;
         };
         let text = input.read(cx).value().to_string();
-        if self.async_answer_echo.reference_draft.as_deref() != Some(&text) {
+        let mask = composer_references::mask_key();
+        if self.async_answer_echo.reference_draft.as_deref() != Some(&text)
+            || self.async_answer_echo.reference_mask != mask
+        {
             self.async_answer_echo.references = composer_references::parse_draft(&text);
             self.async_answer_echo.reference_draft = Some(text);
+            self.async_answer_echo.reference_mask = mask;
             self.async_answer_echo.hovered_image = None;
             self.cancel_composer_reference_open();
         }
@@ -161,6 +165,10 @@ impl NativeChatView {
         else {
             return;
         };
+        // A Broadcast mode mask never opens, by a click or a double click (`broadcast_masks`).
+        if reference.kind == composer_references::BROADCAST_MASK_KIND {
+            return;
+        }
         if event.click_count >= 2 {
             if let Some((text, caret)) = composer_references::revealed(&text, &reference) {
                 self.apply_answer_edit(

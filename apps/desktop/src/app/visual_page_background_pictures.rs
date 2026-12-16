@@ -199,6 +199,11 @@ impl GhostexGpuiApp {
         message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        // None taken while Broadcast mode is on (CDXC:ScreenshotMode 2026-12-16 in
+        // native_chat/page_card.rs `page_thumbnail`).
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         let text = |key: &str| {
             message[key]
                 .as_str()
@@ -262,6 +267,9 @@ impl GhostexGpuiApp {
         let Some(page_id) = served_page_id(url, port) else {
             return;
         };
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         let offered = QUEUE.with(|queue| {
             let mut queue = queue.borrow_mut();
             queue.tried.remove(&page_id);
@@ -294,6 +302,11 @@ impl GhostexGpuiApp {
     }
 
     fn picture_next_unopened_page(&mut self, cx: &mut gpui::Context<Self>) {
+        // Broadcast mode turned on while pages waited: they wait until it is off and a card asks
+        // again.
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         // Only an installed runtime is used: nothing is downloaded for a picture.
         let runtime_up = cef::context_initialized();
         if !runtime_up {

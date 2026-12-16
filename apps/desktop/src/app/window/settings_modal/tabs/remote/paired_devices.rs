@@ -90,7 +90,9 @@ pub(super) fn device_rows(
         )],
         Some(devices) => devices
             .into_iter()
-            .map(|device| {
+            .enumerate()
+            .map(|(index, device)| {
+                let shown_name = shown_device_name(&device.name, &device.platform, Some(index));
                 let connected = is_paired_device_connected_now(&device, tab.now);
                 let glyph = if is_phone_platform(&device.platform) {
                     ICON_DEVICE_MOBILE
@@ -114,7 +116,7 @@ pub(super) fn device_rows(
                                 15.0,
                                 t.foreground,
                             ))
-                            .child(device.name.clone()),
+                            .child(shown_name.clone()),
                     )
                     .child(detail(
                         t,
@@ -141,7 +143,7 @@ pub(super) fn device_rows(
                         .gap(px(6.0))
                         .text_size(px(13.0))
                         .text_color(hsla(t.muted))
-                        .child(detail(t, format!("Remove {}?", device.name), false))
+                        .child(detail(t, format!("Remove {shown_name}?"), false))
                         .child(compact_button(
                             &t.p,
                             SharedString::from(format!("remote-device-{id}-confirm")),
@@ -318,7 +320,7 @@ fn pending_device_row(
                     15.0,
                     t.foreground,
                 ))
-                .child(device.name.clone())
+                .child(shown_device_name(&device.name, &device.platform, None))
                 .child(detail(
                     t,
                     if device.over_ssh {
@@ -366,5 +368,23 @@ fn pending_kind_label(platform: &str) -> &'static str {
         "android" => "Android",
         "mobile" | "phone" => "phone",
         _ => "computer",
+    }
+}
+
+/// A paired or waiting device's name as the list draws it: in Broadcast mode its kind and place
+/// ("Phone 2"), since the name is the owner's ("Jordan's iPhone") and the screen mask can't tell
+/// (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs; the plan's inventory #6).
+fn shown_device_name(name: &str, platform: &str, index: Option<usize>) -> String {
+    if !crate::app::screenshot_mode::screenshot_mode_on() {
+        return name.to_string();
+    }
+    let kind = if is_phone_platform(platform) {
+        "Phone"
+    } else {
+        "Computer"
+    };
+    match index {
+        Some(index) => format!("{kind} {}", index + 1),
+        None => format!("New {}", kind.to_lowercase()),
     }
 }

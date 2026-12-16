@@ -232,7 +232,7 @@ impl NativeChatView {
                         .justify_center()
                         .tooltip_stays_on_press()
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                         })
                         .child(
                             svg()
@@ -329,7 +329,7 @@ impl NativeChatView {
             .truncate()
             .when(cut, |this| {
                 this.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(full.clone()).build(window, cx)
                 })
             })
             .child(match parts {

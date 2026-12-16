@@ -256,14 +256,14 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .truncate()
                     .when(missing, |title| title.text_color(appearance.muted))
-                    .child(title),
+                    .child(crate::app::screenshot_mode::masked_string(title)),
             )
             .when_some(row.trailing.clone(), |frame, trailing| {
                 frame.child(
                     div()
                         .flex_shrink_0()
                         .text_color(appearance.muted)
-                        .child(trailing),
+                        .child(crate::app::screenshot_mode::masked_string(trailing)),
                 )
             })
             .when_some(action, |frame, action| {

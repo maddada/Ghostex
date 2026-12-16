@@ -12,7 +12,7 @@ use gpui::{
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, div, px,
 };
-use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, Tooltip};
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
 use std::time::Duration;
@@ -219,7 +219,7 @@ fn settings_tooltip_bubble(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
-    Tooltip::new(text)
+    crate::app::screenshot_mode::tooltip(text)
         .when_some(max_width, |this, width| this.max_w(px(width)))
         .when(center, |this| this.text_center())
         .when_some(placement, |this, (placement, offset)| match placement {
@@ -820,7 +820,9 @@ pub(crate) fn settings_section_heading(
                             .line_height(px(20.8))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(title),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                title.to_string(),
+                            )),
                     )
                 })
                 .children(description.map(|description| {
@@ -997,7 +999,9 @@ pub(crate) fn static_note(
         return div()
             .text_size(px(14.0))
             .text_color(hsla(p.muted))
-            .child(tr_text(value))
+            .child(crate::app::screenshot_mode::masked_string(
+                tr_text(value).to_string(),
+            ))
             .into_any_element();
     }
     // A boxed note on the page (an error, a service it can't reach) is a one-row card: the
@@ -1012,7 +1016,9 @@ pub(crate) fn static_note(
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .text_color(hsla(p.muted))
-        .child(tr_text(value))
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(value).to_string(),
+        ))
         .into_any_element()
 }
 

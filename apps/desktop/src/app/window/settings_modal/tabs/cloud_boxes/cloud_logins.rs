@@ -205,7 +205,12 @@ impl CloudBoxesTab {
         let title = if login.name.trim().is_empty() {
             agent.to_string()
         } else {
-            format!("{agent} · {}", login.name)
+            // The account by name, masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in
+            // app/screenshot_mode.rs).
+            format!(
+                "{agent} · {}",
+                crate::app::screenshot_mode::masked_string(login.name.clone())
+            )
         };
         info_row(
             p,

@@ -881,11 +881,14 @@ fn machine_tile(
                     // A failing machine's short status, or that it is this computer, comes first;
                     // then a connected machine's Ghostex version (and its update) stands in for
                     // the SSH target. The reason is in the machine's sheet, never in the tile.
-                    status
-                        .as_ref()
-                        .map(|status| status.text.to_string())
-                        .or_else(|| super::app_update::tile_update_line(tab, &id))
-                        .unwrap_or_else(|| format_remote_machine_ssh_target(machine)),
+                    // Broadcast mode masks the SSH target (its host and user are registered values).
+                    crate::app::screenshot_mode::masked_string(
+                        status
+                            .as_ref()
+                            .map(|status| status.text.to_string())
+                            .or_else(|| super::app_update::tile_update_line(tab, &id))
+                            .unwrap_or_else(|| format_remote_machine_ssh_target(machine)),
+                    ),
                     status.as_ref().is_some_and(|status| status.failed),
                 )),
         )
@@ -1132,7 +1135,12 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
                     .line_height(px(26.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(t.foreground))
-                    .child(words.join(" · ")),
+                    // Dots in Broadcast mode, as `pairing_words` draws them (native_modal_kit/controls.rs).
+                    .child(if crate::app::screenshot_mode::screenshot_mode_on() {
+                        "••••• · ••••• · •••••".to_string()
+                    } else {
+                        words.join(" · ")
+                    }),
             )
             .child(detail(
                 t,

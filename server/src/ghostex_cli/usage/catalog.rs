@@ -548,6 +548,10 @@ pub fn usage() -> String {
             "Apply a settings export here through the running desktop app and list what changed",
         ),
         format_help_command(
+            "broadcast [on|off|status] [--json]",
+            "Turn Broadcast mode on or off (it hides keys, emails, IPs and account names on screen while the user streams), or print whether it is on; while it is on, never print keys, tokens, emails or IPs in full",
+        ),
+        format_help_command(
             "theme [read|set <key>=<value> ...|undo|redo|history] [--json]",
             "Read the look settings, change several as one change, undo or redo it, list the last 20 changes",
         ),

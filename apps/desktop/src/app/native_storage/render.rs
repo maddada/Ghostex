@@ -492,7 +492,7 @@ impl StoragePage {
                     .pb(px(4.0))
                     .text_size(px(12.0))
                     .text_color(hsla(p.destructive))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
             }))
             .child(
                 h_flex()
@@ -601,7 +601,7 @@ impl StoragePage {
                 div()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child(error),
+                    .child(crate::app::screenshot_mode::masked_string(error)),
             )
             .child(h_flex().w(px(120.0)).child(modal_action_button(
                 p,

@@ -160,6 +160,15 @@ pub(super) fn read_settings_file() -> CliResult<Map<String, Value>> {
     ghostex_settings_catalog::permission_level::migrate_permission_level(&mut object);
     // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
     ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
+    // What gxserver holds while the app's file doesn't say it yet (held_settings.rs: the sign-ins
+    // choice, the outside-chats switch, Broadcast mode and its marker), as gxserver reads them, so
+    // a write held with the app closed confirms and `ghostex broadcast status` tells the truth.
+    let paths = crate::paths::get_gxserver_paths(None);
+    if let Ok(Some(Value::Object(held))) =
+        crate::held_settings::with_held(&paths, Some(Value::Object(object.clone())))
+    {
+        object = held;
+    }
     Ok(object)
 }
 
@@ -674,7 +683,12 @@ fn app_not_running_error(error: CliError, entry: &CatalogEntry) -> CliError {
 /// CDXC:Settings 2026-09-09 DECISION:
 /// User: agent settings writes go through the running desktop app (renderer command -> the Settings modal's own save path), not a direct file write, so every save gets the same normalization and fan-out; when the app is not running the command fails instead of writing the file.
 /// SEE-ALSO: packages/gx-core/src/renderer_commands/verbs.rs (`updateSettingsPatch`), apps/desktop/src/app/gx_store/renderer_commands/perform.rs, packages/settings-catalog/src/help/ (the catalog this validates against), server/src/headless_settings.rs (a computer without the desktop app, where gxserver saves the write itself, issue #475).
-fn apply_setting(entry: &CatalogEntry, value: Value, flags: &Flags, verb: &str) -> CliResult<()> {
+pub(super) fn apply_setting(
+    entry: &CatalogEntry,
+    value: Value,
+    flags: &Flags,
+    verb: &str,
+) -> CliResult<()> {
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
@@ -690,10 +704,9 @@ fn apply_setting(entry: &CatalogEntry, value: Value, flags: &Flags, verb: &str) 
     let mut confirmed = false;
     while started.elapsed() < SETTINGS_WRITE_CONFIRM_TIMEOUT {
         let latest = read_settings_file()?;
-        if latest
-            .get(&entry.key)
-            .is_some_and(|saved| values_equal(saved, &value))
-        {
+        // The value as it reads, its default when the file leaves it out: a setting set back to
+        // its default may be left out (gxserver ends a hold whose value is the file's default).
+        if values_equal(&current_value(entry, &latest).0, &value) {
             confirmed = true;
             break;
         }

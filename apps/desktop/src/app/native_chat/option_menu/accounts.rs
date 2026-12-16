@@ -669,7 +669,7 @@ fn usage_row(
                     .flex_col()
                     .gap(px(4.0 * s))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                     })
                     .child(
                         div()
@@ -959,7 +959,7 @@ impl ChatOptionMenuPanel {
                                 }))
                         })
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(label).build(window, cx)
                         })
                         .child(icon(path, 15.0 * s, colors.foreground))
                 };
@@ -1184,7 +1184,7 @@ impl ChatOptionMenuPanel {
                     })
                     .when(!ready, |this| {
                         this.tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(
+                            crate::app::screenshot_mode::tooltip(
                                 "Reconnect this account in Settings",
                             )
                             .build(window, cx)

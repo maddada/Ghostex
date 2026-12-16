@@ -24,10 +24,10 @@ pub(crate) fn agent_reads() -> Section {
 fn screen_sharing() -> Section {
     section(
         "accounts-screen-sharing",
-        "Screenshot privacy",
+        "Broadcast privacy",
         vec![
             row("hideAccountEmails", "Hide emails", "Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy."),
-            row("screenshotMode", "Screenshot mode", "Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen sharing. A Screenshot mode chip shows while it is on. This setting stays on this computer. Find it in Accounts > Privacy."),
+            row("screenshotMode", "Broadcast mode", "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on, and it turns on by itself while Ghostex shares this computer's screen or your phone records its screen. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy."),
         ],
     )
 }
