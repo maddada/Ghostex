@@ -252,6 +252,10 @@ pub(super) async fn route_control_http(
         "/api/startFeedbackAgent" => {
             handle_start_feedback_agent_http(&state, endpoint.path, request_id, &body_json).await
         }
+        crate::feedback::FEEDBACK_AGENT_OPTIONS_ENDPOINT => {
+            crate::feedback::handle_feedback_agent_options_http(&state, endpoint.path, request_id)
+                .await
+        }
         FEEDBACK_BRIEF_ENDPOINT => {
             handle_feedback_brief_http(&state, endpoint.path, request_id, &body_json)
         }

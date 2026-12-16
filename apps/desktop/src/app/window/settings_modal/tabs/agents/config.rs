@@ -120,7 +120,7 @@ impl AgentsTab {
             ));
         }
         if should_show_setting(&section, "defaultPromptAgent", self.row_tier) {
-            let description = "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection.";
+            let description = "Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection.";
             let prompt_options: Vec<DropdownOption> = agents
                 .iter()
                 .filter(|agent| {
