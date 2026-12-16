@@ -130,6 +130,10 @@ fn model_menu_catalogs(
         if session_provider == Some(hermes) && provider != ModelPickerProvider::Hermes {
             continue;
         }
+        // A chat can't switch ZCode's model, so its tab is Thread models' alone (model_picker.rs).
+        if provider == ModelPickerProvider::Zcode {
+            continue;
+        }
         if shown.is_some_and(|shown| shown & (1 << slot) == 0) {
             continue;
         }

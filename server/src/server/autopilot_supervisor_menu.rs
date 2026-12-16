@@ -55,6 +55,8 @@ fn providers(repository: &DomainRepository<'_>) -> Vec<ModelPickerProvider> {
         .map(|project| crate::agents::enabled_agent_icons(&project));
     MODEL_MENU_PROVIDERS
         .into_iter()
+        // ZCode's tab is Thread models' alone (its model goes as a `/model` line before a brief).
+        .filter(|provider| *provider != ModelPickerProvider::Zcode)
         .filter(|provider| super::autopilot_judge::supervisor_agent_allowed(provider.as_str()))
         .filter(|provider| {
             enabled.as_ref().is_none_or(|icons| {

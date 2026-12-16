@@ -6258,8 +6258,9 @@ version of the Projects features in Cursor and Claude Code.
   starts it: Opus 5.5 at high effort for substantial work, Opus 5.5 at medium
   for hard but small changes, Sonnet 5.5 at high for small contained fixes. A
   coordinator on another agent starts its threads on its own agent and model,
-  at high effort for substantial work and medium otherwise (OpenCode, ZCode and DeepSeek
-  Harness threads start on the agent's configured model).
+  at high effort for substantial work and medium otherwise (ZCode threads take
+  a model but no effort; DeepSeek Harness threads start on the agent's
+  configured model).
   It never switches a running thread's model (that throws away its prompt cache);
   a follow-up that needs a stronger model gets a new thread.
 - **Worktrees**: threads that need the same files run one after another; when
@@ -6351,7 +6352,8 @@ version of the Projects features in Cursor and Claude Code.
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level
-  that model has, Max included). **When usage runs
+  that model has, Max included; ZCode has a tab too, and its threads start on
+  the picked model). **When usage runs
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or
