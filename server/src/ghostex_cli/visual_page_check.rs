@@ -772,7 +772,7 @@ function problems(){
   var boxes=[],walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),t;
   while((t=walker.nextNode())&&boxes.length<6000){
     if(!t.data.trim())continue;var p=t.parentElement;
-    if(!p||p.closest("script,style,textarea,svg,noscript,template,select,.gx-tally,.gx-rowbar")||!visible(p))continue;
+    if(!p||p.closest("script,style,textarea,svg,noscript,template,select,.gx-tally,.gx-rowbar,gx-questions>.gx-send")||!visible(p))continue;
     var c=clipOf(p),fixed=fixedOf(p);
     textRects(t).forEach(function(r){
       var b={l:Math.max(r.left,c.l),t:Math.max(r.top,c.t),r:Math.min(r.right,c.r),b:Math.min(r.bottom,c.b)};
@@ -795,8 +795,8 @@ function problems(){
       if(out.overlap.length>=SHOWN)break;
     }
   }
-  /* The answered pill, and the bar that takes its place while a list's rows are on screen, float over the page on purpose, wherever it is scrolled; what must hold is that at the page's end, in their own room, they cover no text or control. */
-  Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar"),function(pill){
+  /* The send bar floats near the window's bottom on purpose, wherever the page is scrolled (CDXC:SessionChat 2026-12-16 DECISION in kit/setup.js), as the answered pill and the list bar of older kits did; what must hold is that at the page's end, where it rests, it covers no text or control. */
+  Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar,gx-questions>.gx-send"),function(pill){
   if(pill&&visible(pill)){
     var se=document.scrollingElement||document.documentElement,was=se.scrollTop;se.scrollTop=se.scrollHeight;
     var q=pill.getBoundingClientRect(),hit=null;
