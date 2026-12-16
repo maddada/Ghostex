@@ -185,8 +185,10 @@ jobs:
         with:
           path: .dependencies/ghostty/macos/GhosttyKit.xcframework
           key: warm-ghosttykit-macos-arm64-zig0.17.1-releasesafe-${{ steps.cache_keys.outputs.zig }}
+      # x264, opus and pkg-config build the remote screen helper (tooling/build-screen-helper.sh links
+      # them statically into GhostexScreen.app, #1702).
       - name: Install build tools
-        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen
+        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen x264 opus pkg-config
       - name: Install pinned Zig toolchain
         run: |
           tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'

@@ -9,8 +9,16 @@ set -euo pipefail
 #   <package>/bin/zmx      -> ../GhostexSessions.app/Contents/MacOS/zmx
 #   <package>/bin/ghostex  -> gxserver
 #   <package>/GhostexTray.app/Contents/MacOS/ghostex-tray (com.madda.ghostex.tray, when given)
+#   <package>/GhostexScreen.app/Contents/MacOS/ghostex-screen (com.madda.ghostex.screen, when given)
 #
-# Usage: package-macos-gxserver-bundles.sh <package-dir> <gxserver-binary> <zmx-binary> <version> [<tray-helper-binary>]
+# Usage: package-macos-gxserver-bundles.sh <package-dir> <gxserver-binary> <zmx-binary> <version> [<tray-helper-binary>] [<screen-helper-binary>]
+#
+# CDXC:RemoteScreen 2026-12-16 WHY: the remote screen helper (apps/screen-helper, GPL, its own
+# program) shipped in no macOS build, so Remote screen said "the screen helper is missing" on every
+# DMG, Homebrew and updated install (#1702). It is a bundle of its own for the same reason as the
+# others: macOS remembers its Screen Recording and Accessibility grants by bundle identifier and
+# Developer ID, so they survive updates. Its licence texts sit in its Contents/Resources. gxserver
+# finds it from the package's bin/ (helper_binary in server/src/remote_screen/helper.rs).
 #
 # CDXC:Tray 2026-12-06 WHY: the tray helper (apps/tray-helper) is a bundle of its own with
 # LSUIElement, so macOS shows its menu bar item without a Dock icon or an app menu; gxserver starts
@@ -39,8 +47,8 @@ set -euo pipefail
 # to approve a helper they could not tie to Ghostex. The icon and the name are not part of the
 # signature's designated requirement (bundle id + Team ID), so existing approvals carry over.
 
-if [[ "$#" -ne 4 && "$#" -ne 5 ]]; then
-	echo "Usage: $0 <package-dir> <gxserver-binary> <zmx-binary> <version> [<tray-helper-binary>]" >&2
+if [[ "$#" -lt 4 || "$#" -gt 6 ]]; then
+	echo "Usage: $0 <package-dir> <gxserver-binary> <zmx-binary> <version> [<tray-helper-binary>] [<screen-helper-binary>]" >&2
 	exit 2
 fi
 PACKAGE_DIR="$1"
@@ -48,10 +56,12 @@ GXSERVER_BINARY="$2"
 ZMX_BINARY="$3"
 VERSION="$4"
 TRAY_BINARY="${5:-}"
+SCREEN_BINARY="${6:-}"
 
 GXSERVER_BUNDLE="GhostexServer.app"
 ZMX_BUNDLE="GhostexSessions.app"
 TRAY_BUNDLE="GhostexTray.app"
+SCREEN_BUNDLE="GhostexScreen.app"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ICON_SOURCE_SET="$SCRIPT_DIR/../resources/AppIcon.appiconset"
 ICNS_WRITER="$SCRIPT_DIR/write-macos-icns.py"
@@ -145,6 +155,15 @@ if [[ -n "$TRAY_BINARY" ]]; then
 	write_bundle "$TRAY_BUNDLE" ghostex-tray "$TRAY_BINARY" com.madda.ghostex.tray "Ghostex Tray"
 else
 	rm -rf "${PACKAGE_DIR:?}/$TRAY_BUNDLE"
+fi
+if [[ -n "$SCREEN_BINARY" ]]; then
+	write_bundle "$SCREEN_BUNDLE" ghostex-screen "$SCREEN_BINARY" com.madda.ghostex.screen "Ghostex Screen"
+	# The licence texts build-screen-helper.sh stages beside the binary (GPL for the helper, MIT for voxl, BSD for Opus).
+	for licence in LICENSE.ghostex-screen LICENSE.voxl LICENSE.opus; do
+		cp "$(dirname "$SCREEN_BINARY")/$licence" "$PACKAGE_DIR/$SCREEN_BUNDLE/Contents/Resources/$licence"
+	done
+else
+	rm -rf "${PACKAGE_DIR:?}/$SCREEN_BUNDLE"
 fi
 rm -f "$PACKAGE_DIR/bin/gxserver" "$PACKAGE_DIR/bin/zmx" "$PACKAGE_DIR/bin/ghostex"
 ln -s "../$GXSERVER_BUNDLE/Contents/MacOS/gxserver" "$PACKAGE_DIR/bin/gxserver"

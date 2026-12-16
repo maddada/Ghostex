@@ -21,6 +21,10 @@ fn main() {
 /// x264, libyuv, Opus and PulseAudio (with the pulseaudio feature) from pkg-config;
 /// returns x264's include paths.
 fn unix_libs(target: &str) -> Vec<std::path::PathBuf> {
+    // Ghostex: the repository's .cargo/config.toml sets OPUS_NO_PKG_CONFIG for audiopus_sys (which
+    // must build its bundled libopus), and cargo applies it to this crate too, which makes
+    // pkg_config::probe_library("opus") abort. This crate takes Opus from pkg-config.
+    std::env::remove_var("OPUS_NO_PKG_CONFIG");
     let x264 = pkg_config::probe_library("x264").expect("x264");
     // macOS captures NV12 (no libyuv) and gets audio from ScreenCaptureKit (no PulseAudio).
     let libs: &[&str] = if target == "macos" {
