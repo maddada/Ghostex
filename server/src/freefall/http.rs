@@ -9,6 +9,7 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 
 use super::brain::{self, Launch};
+use super::install::Client;
 use super::keys::{self, Vendor};
 use super::{feature, install};
 use crate::domain::{read_domain_rpc_params, DomainStateError};
@@ -44,7 +45,7 @@ pub(crate) async fn handle_freefall_http(
     }
 }
 
-fn read(paths: &crate::paths::GxserverPaths) -> Value {
+fn read(paths: &crate::paths::GxserverPaths, client: Client) -> Value {
     let mut keys_view = serde_json::Map::new();
     for vendor in Vendor::ALL {
         keys_view.insert(vendor.id().to_string(), keys::key_view(paths, vendor));
@@ -56,7 +57,7 @@ fn read(paths: &crate::paths::GxserverPaths) -> Value {
     json!({
         "enabled": feature::freefall_on(paths),
         "supported": feature::platform_supported(),
-        "install": install::client_view(paths),
+        "install": install::client_view(paths, client),
         "keys": keys_view,
         "brain": brain::client_view(),
     })
@@ -67,30 +68,31 @@ fn route(
     endpoint_path: &str,
     body: &Value,
 ) -> Result<Value, DomainStateError> {
+    let client = Client::of_request(body);
     match endpoint_path {
-        super::READ_ENDPOINT => Ok(read(paths)),
+        super::READ_ENDPOINT => Ok(read(paths, client)),
         super::STOP_ENDPOINT => {
             brain::stop();
-            Ok(read(paths))
+            Ok(read(paths, client))
         }
         super::SET_KEY_ENDPOINT => set_key(paths, body),
         super::INSTALL_ENDPOINT => {
             if !feature::freefall_on(paths) {
                 return Err(failure("turnedOff", feature::off_message()));
             }
-            install::start(paths).map_err(|message| failure("installFailed", message))?;
-            Ok(read(paths))
+            install::start(paths, client).map_err(|message| failure("installFailed", message))?;
+            Ok(read(paths, client))
         }
-        super::START_ENDPOINT => start(paths),
+        super::START_ENDPOINT => start(paths, client),
         _ => Err(failure("notFound", "Unknown Freefall route.")),
     }
 }
 
-fn start(paths: &crate::paths::GxserverPaths) -> Result<Value, DomainStateError> {
+fn start(paths: &crate::paths::GxserverPaths, client: Client) -> Result<Value, DomainStateError> {
     if !feature::freefall_on(paths) {
         return Err(failure("turnedOff", feature::off_message()));
     }
-    if !install::installed(paths) {
+    if !install::installed(paths, client) {
         return Err(failure(
             "notInstalled",
             "Freefall isn't installed yet. Install it from the Freefall panel or Settings > Extensions > Freefall.",
@@ -111,23 +113,26 @@ fn start(paths: &crate::paths::GxserverPaths) -> Result<Value, DomainStateError>
         .get(brain::ALLOW_DRIVE_SETTING)
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    // Keep to one app is Private mode, which the Linux build can't capture yet.
+    let target_app = if client == Client::Linux {
+        None
+    } else {
+        text(brain::TARGET_APP_SETTING)
+    };
     let input_mode = match text(brain::INPUT_MODE_SETTING) {
         Some("dry-run") => "dry-run",
         Some("drive") if allow_drive => "drive",
         // Linux has no Background yet (it acts inside one app, and window-only capture is not in
         // the fork's Linux build), so it shows what it would do instead.
-        _ if cfg!(target_os = "linux") => "dry-run",
+        _ if client == Client::Linux => "dry-run",
+        // Windows' Background acts inside one app through UI Automation and window messages, so
+        // it needs Keep to one app; without one it shows what it would do.
+        _ if client == Client::Windows && target_app.is_none() => "dry-run",
         _ => "background",
-    };
-    // Keep to one app is Private mode, which the Linux build can't capture yet.
-    let target_app = if cfg!(target_os = "linux") {
-        None
-    } else {
-        text(brain::TARGET_APP_SETTING)
     };
     Ok(json!({
         "brainUrl": url,
-        "driverPath": install::driver_path(paths).display().to_string(),
+        "driverPath": install::driver_path(paths, client).display().to_string(),
         "model": launch.model,
         "liveModel": launch.live_model,
         "inputMode": input_mode,

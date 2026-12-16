@@ -29,6 +29,17 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+/// The params of Freefall's routes: on Windows the desktop says so, because a gxserver running in
+/// WSL is a Linux build (the same rule as `crate::app::freefall::client_params`, which the web
+/// build has not).
+fn client_params() -> Value {
+    if cfg!(all(windows, not(ghostex_web))) {
+        json!({ "client": "windows" })
+    } else {
+        json!({})
+    }
+}
+
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Saving an OpenAI key checks it with OpenAI first, after 1Password unlocks for a reference.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -168,7 +179,8 @@ impl FreefallTab {
             // Until gxserver's answer: the platforms crate::app::freefall::PLATFORM_SUPPORTED names
             // (the web build has no app::freefall).
             supported: cfg!(target_os = "macos")
-                || cfg!(all(target_os = "linux", target_arch = "x86_64")),
+                || cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                || cfg!(all(windows, target_arch = "x86_64", not(ghostex_web))),
             read_error: None,
             install_busy: false,
             install_error: None,
@@ -192,7 +204,7 @@ impl FreefallTab {
         store_gxserver_rpc(
             &self.store,
             "/api/readFreefall",
-            json!({}),
+            client_params(),
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
@@ -250,7 +262,7 @@ impl FreefallTab {
         store_gxserver_rpc(
             &self.store,
             "/api/readFreefall",
-            json!({}),
+            client_params(),
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
@@ -271,7 +283,7 @@ impl FreefallTab {
         store_gxserver_rpc(
             &self.store,
             "/api/installFreefall",
-            json!({}),
+            client_params(),
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
@@ -453,7 +465,7 @@ impl FreefallTab {
         let version = install["version"].as_str().unwrap_or_default().to_string();
         let state = install["state"].as_str().unwrap_or_default();
         let status: String = if !self.supported {
-            "Freefall works on a Mac and on Linux (x86_64) only.".to_string()
+            "Freefall works on a Mac, on Linux (x86_64) and on Windows (x86_64) only.".to_string()
         } else {
             match state {
                 "installed" => format!("Installed: {version}."),
@@ -696,10 +708,14 @@ impl FreefallTab {
             ));
         }
         // Keep to one app needs window-only capture, which the Linux build doesn't have yet.
+        let target_app_hint = if cfg!(all(windows, not(ghostex_web))) {
+            "Program name, such as notepad"
+        } else {
+            "App name, such as Safari"
+        };
         if !cfg!(target_os = "linux")
             && search.row_visible(SECTION, TARGET_APP)
-            && let Some(row) =
-                self.text_row(p, TARGET_APP, "App name, such as Safari", false, window, cx)
+            && let Some(row) = self.text_row(p, TARGET_APP, target_app_hint, false, window, cx)
         {
             rows.push(row);
         }

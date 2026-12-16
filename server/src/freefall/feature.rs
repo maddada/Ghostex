@@ -1,5 +1,5 @@
 //! Whether the Freefall built-in extension is on (`freefallEnabled` on Settings > Extensions, off
-//! by default, on a Mac and on x86_64 Linux). Read fresh from the settings file on every call, so turning it off
+//! by default, on a Mac, x86_64 Linux and x86_64 Windows). Read fresh from the settings file on every call, so turning it off
 //! refuses the next start without a restart.
 
 use ghostex_settings_catalog::built_in_extensions::{self, FREEFALL};
@@ -15,14 +15,17 @@ fn switch_on_in(settings: Option<&Value>) -> bool {
     })
 }
 
-/// Where Freefall runs: a Mac (Freefall's own Swift client) and x86_64 Linux (Ghostex's fork's
-/// `freefall-linux`, a static x86_64 build).
+/// Where Freefall runs: a Mac (Freefall's own Swift client), x86_64 Linux (Ghostex's fork's
+/// `freefall-linux`, a static x86_64 build) and x86_64 Windows (the fork's `freefall-windows.exe`;
+/// a gxserver in WSL is an x86_64 Linux build and serves a Windows desktop too).
 pub(crate) fn platform_supported() -> bool {
-    cfg!(target_os = "macos") || cfg!(all(target_os = "linux", target_arch = "x86_64"))
+    cfg!(target_os = "macos")
+        || cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        || cfg!(all(windows, target_arch = "x86_64"))
 }
 
 pub(super) fn unsupported_message() -> &'static str {
-    "Freefall works on a Mac and on Linux (x86_64) only."
+    "Freefall works on a Mac, on Linux (x86_64) and on Windows (x86_64) only."
 }
 
 /// Whether Freefall is on, read fresh from this gxserver's settings file. Always off where it

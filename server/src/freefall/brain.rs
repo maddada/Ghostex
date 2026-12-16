@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use super::{install, keys};
 use crate::paths::GxserverPaths;
+use crate::platform::process::NoConsoleWindow as _;
 
 pub(super) const MODEL_SETTING: &str = "freefallModel";
 pub(super) const CUSTOM_MODEL_SETTING: &str = "freefallCustomModel";
@@ -220,7 +221,8 @@ pub(super) fn ensure(paths: &GxserverPaths, launch: &Launch) -> Result<String, S
         )
         .stdin(Stdio::piped())
         .stdout(Stdio::from(log))
-        .stderr(Stdio::from(log_err));
+        .stderr(Stdio::from(log_err))
+        .no_console_window();
     for (name, value) in &keys {
         command.env(name, value);
     }

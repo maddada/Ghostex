@@ -81,6 +81,7 @@ struct View {
     listening: bool,
     input_mode: String,
     allow_drive: bool,
+    background_available: bool,
     label: Option<String>,
     rows: Vec<FreefallRow>,
     partial: Option<FreefallRow>,
@@ -175,6 +176,7 @@ impl FreefallPanel {
             listening: state.listening,
             input_mode: state.input_mode.clone(),
             allow_drive: state.allow_drive,
+            background_available: state.background_available,
             label: state.label.clone(),
             rows: state.rows.clone(),
             partial: state.partial.clone(),
@@ -241,8 +243,8 @@ impl FreefallPanel {
                 view.input_mode == "dry-run",
                 set_mode("dry-run"),
             );
-        // Linux has no Background yet (window-only capture isn't in the fork's Linux build).
-        if !cfg!(target_os = "linux") {
+        // Not on Linux, and on Windows only with Keep to one app (`background_available`).
+        if view.background_available {
             menu = menu.menu_with_icon_check_callback(
                 "Background",
                 None,
@@ -538,13 +540,16 @@ impl FreefallPanel {
             FreefallPhase::On => {
                 let mut items = Vec::new();
                 if !view.missing_permissions.is_empty() {
-                    items.push(Self::paragraph(
+                    let message = if cfg!(windows) {
+                        // Windows reports no grants; only a missing microphone shows here.
+                        "Freefall can't find a microphone. Connect one, or allow desktop apps to use it in Settings > Privacy & security > Microphone, then turn Freefall on again.".to_string()
+                    } else {
                         format!(
                             "Freefall needs {} for Ghostex. Allow it in System Settings > Privacy & Security, then turn Freefall on again.",
                             view.missing_permissions.join(", ")
-                        ),
-                        colors.bad,
-                    ));
+                        )
+                    };
+                    items.push(Self::paragraph(message, colors.bad));
                 }
                 if view.rows.is_empty() && view.partial.is_none() {
                     items.push(Self::paragraph(
@@ -579,7 +584,7 @@ impl FreefallPanel {
             .into_any_element()
     }
 
-    /// A step Freefall asks about first (Linux; a Mac asks in Freefall's own overlay).
+    /// A step Freefall asks about first (Linux and Windows; a Mac asks in Freefall's own overlay).
     fn confirm_card(&self, confirm: &super::FreefallConfirm, colors: &Colors) -> AnyElement {
         let answer = |approved: bool| {
             Self::on_app(self.app.clone(), move |app, cx| {

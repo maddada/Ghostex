@@ -1,11 +1,12 @@
 //! Freefall: a voice and screen agent by Walid Boulanouar and contributors (MIT,
 //! https://github.com/walidboulanouar/freefall), run by Ghostex as the Freefall built-in
 //! extension, on a Mac and, through Ghostex's fork (https://github.com/maddada/freefall), on Linux
-//! with Hyprland or sway. gxserver owns its install (a pinned, reviewed commit built in Ghostex's own folder,
+//! with Hyprland or sway and on Windows (also with gxserver in WSL). gxserver owns its install (a pinned, reviewed commit built in Ghostex's own folder,
 //! `install.rs`), its API keys (sealed in the vault, `keys.rs`) and its brain, the Python process
 //! that talks to the models (`brain.rs`); the desktop app runs the small Swift driver that captures
 //! the screen and the microphone and acts (apps/desktop/src/app/freefall/), so macOS asks Ghostex
-//! for those permissions; on Linux that is the fork's `freefall-linux control`.
+//! for those permissions; on Linux and Windows that is the fork's `freefall-linux control` or
+//! `freefall-windows control`.
 //!
 //! CDXC:Freefall 2026-12-15 DECISION:
 //! User: "Please add an extension to ghostex for this: https://github.com/walidboulanouar/freefall show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have) i want it to have settings page under extensions for configuring stuff like which model etc". Q1654-Q1656: Mac only (Freefall itself is macOS 14+; replaced 2026-12-16 by Q1662: Linux too, Hyprland first, through a fork of Freefall that Ghostex publishes and installs, see install.rs), Ghostex installs a version we checked on first use (like Install Hex), and the mode does both: it starts in Live (always listening) and the panel switches to Ask (hold to talk or type) at any time.
