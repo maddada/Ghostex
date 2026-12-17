@@ -11500,7 +11500,7 @@ is off). An agent you turned off in Settings > Agents keeps only its switch,
 its command line group, Duplicate and Delete; its other rows come back when you
 turn it on. This is the same on the computer, in the browser and on the phone.
 
-Ghostex is free and open source. After you have sent a few messages, a small
+Ghostex is free and open source. The second time you open the app, a small
 card in the sidebar asks for a star on GitHub: **Star on GitHub** opens
 Ghostex's GitHub page in your browser, and **Dismiss** puts the card away for
 good. Once you have starred, a later day may bring one more card asking whether
