@@ -4,6 +4,7 @@
 //! through the link the viewer already has.
 
 pub(crate) mod approvals;
+mod diagnose;
 mod endpoint;
 mod gate;
 mod helper;

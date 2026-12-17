@@ -33,6 +33,8 @@ pub(crate) struct ScreenSessionInfo {
     pub(crate) max_pixels: Option<u64>,
     pub(crate) viewer_device_id: Option<String>,
     pub(crate) viewer_name: Option<String>,
+    /// What works only in part on this stream (watch without control), for every viewer joining it.
+    pub(crate) problems: Vec<super::diagnose::Problem>,
 }
 
 /// Where the proxy sends a request that carried the right ticket.
@@ -56,6 +58,8 @@ static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) enum StartError {
     HelperMissing,
     Failed(String),
+    /// The helper stopped, and its log says why.
+    Diagnosed(Vec<super::diagnose::Problem>),
 }
 
 pub(crate) struct StartOptions {
@@ -232,6 +236,8 @@ pub(crate) async fn start(
         .append(true)
         .open(&log_path)
         .map_err(|error| StartError::Failed(format!("Could not open the helper log: {error}")))?;
+    // Where this start's lines begin, so only they are read for problems.
+    let log_start = log.metadata().map(|meta| meta.len()).unwrap_or(0);
     let file_transfers_arg = if !options.file_transfers {
         "none"
     } else if options.view_only {
@@ -292,12 +298,20 @@ pub(crate) async fn start(
         Err((mut child, message)) => {
             let _ = child.kill();
             let _ = child.wait();
+            let problems = super::diagnose::from_helper_log(&log_since(&log_path, log_start));
+            if problems.iter().any(|problem| problem.blocking) {
+                return Err(StartError::Diagnosed(problems));
+            }
             return Err(StartError::Failed(format!(
                 "{message} {}",
                 log_tail(&log_path)
             )));
         }
     };
+    let problems: Vec<_> = super::diagnose::from_helper_log(&log_since(&log_path, log_start))
+        .into_iter()
+        .filter(|problem| !problem.blocking)
+        .collect();
     let info = ScreenSessionInfo {
         ticket,
         view_only: options.view_only,
@@ -309,6 +323,7 @@ pub(crate) async fn start(
         max_pixels: options.max_pixels,
         viewer_device_id: options.viewer_device_id,
         viewer_name: options.viewer_name,
+        problems,
     };
     *running() = Some(RunningHelper {
         child,
@@ -347,6 +362,13 @@ fn health_ok(port: u16) -> bool {
     }
     let mut answer = [0u8; 16];
     matches!(stream.read(&mut answer), Ok(count) if count >= 12 && &answer[9..12] == b"200")
+}
+
+/// The helper log from byte `start` on (this start's lines).
+fn log_since(path: &std::path::Path, start: u64) -> String {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let start = usize::try_from(start).unwrap_or(0).min(bytes.len());
+    String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
 fn log_tail(path: &std::path::Path) -> String {
