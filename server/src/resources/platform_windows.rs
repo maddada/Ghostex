@@ -61,7 +61,6 @@ pub(crate) fn sample_processes() -> Vec<SampledProcess> {
         return Vec::new();
     }
     let now = Instant::now();
-    let now_filetime = current_filetime();
     let mut raw_rows = Vec::new();
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
@@ -86,6 +85,8 @@ pub(crate) fn sample_processes() -> Vec<SampledProcess> {
         ok = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
     }
     unsafe { CloseHandle(snapshot) };
+    // Read after every process's CPU time, so a lifetime average can only come out a touch low.
+    let now_filetime = current_filetime();
 
     let mut prev = PREV_CPU.lock().unwrap_or_else(|e| e.into_inner());
     let mut next_prev = HashMap::with_capacity(raw_rows.len());

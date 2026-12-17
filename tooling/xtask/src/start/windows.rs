@@ -696,7 +696,7 @@ impl Start {
         #[cfg(not(windows))]
         {
             let script = format!(
-                "Get-Process -Id {} -ErrorAction SilentlyContinue | ForEach-Object {{ \"$($_.Id)`t$($_.Path)\" }}",
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Process -Id {} -ErrorAction SilentlyContinue | ForEach-Object {{ \"$($_.Id)`t$($_.Path)\" }}",
                 pids.join(",")
             );
             let Some(out) = util::stdout_if_ok(Command::new(powershell(self.is_wsl)).args([

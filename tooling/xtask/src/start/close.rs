@@ -118,23 +118,32 @@ impl Start {
 
     /// CDXC:Build 2026-12-18 WHY: an install closes the copy it replaces, never another copy of the app the user or a smoke test runs from a different folder with the same bundle id (the 13.7.0 Windows smoke lost its portable copy to an install). Bundle-id matches count only when the process's executable lives inside the bundle.
     pub fn pids_by_bundle_id_inside(&self, bundle_path: &Path) -> Vec<String> {
+        self.bundle_id_pids_split(bundle_path).0
+    }
+
+    fn only_bundle_with_bundle_id(&self, bundle_path: &Path) -> bool {
+        self.bundle_id_pids_split(bundle_path).1 == 0
+    }
+
+    /// The bundle-id pids inside `bundle_path`, and how many others share the id, from one snapshot.
+    fn bundle_id_pids_split(&self, bundle_path: &Path) -> (Vec<String>, usize) {
         let pids = self.pids_by_bundle_id();
         if pids.is_empty() {
-            return pids;
+            return (pids, 0);
         }
         let inside = format!("{}{MAIN_SEPARATOR}", bundle_path.display());
         let executables = macos_pid_executables(&pids);
-        pids.into_iter()
+        let total = pids.len();
+        let ours: Vec<String> = pids
+            .into_iter()
             .filter(|pid| {
                 executables
                     .iter()
                     .any(|(found, path)| found == pid && path.starts_with(&inside))
             })
-            .collect()
-    }
-
-    fn only_bundle_with_bundle_id(&self, bundle_path: &Path) -> bool {
-        self.pids_by_bundle_id().len() == self.pids_by_bundle_id_inside(bundle_path).len()
+            .collect();
+        let others = total - ours.len();
+        (ours, others)
     }
 
     pub fn pids_by_bundle_path(&self, bundle_path: &Path) -> Vec<String> {
