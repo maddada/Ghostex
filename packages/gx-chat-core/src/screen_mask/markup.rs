@@ -168,8 +168,8 @@ fn read_markdown(text: &str) -> Read {
 
 /// Every mask clipped to one shell word, after every detector and reading has run.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran past its value hid commands Run still executed (`sh -c "…"↵echo "OK"` lost its last line, `"abc123"&&pwd`, `?code=val123;pwd`, `` `--password` `echo ok` ``) and swallowed the fields after a value (`"cmd":"… abc123","API_KEY":…`); fixing each reader in turn kept opening new cases (desktop reviews). So one invariant holds for every mask, whatever found it: it covers characters of a single shell word only, and every quote inside it has its partner inside it; an unclosed quote, a command substitution (a backtick outside single quotes, `$(`) and a code span's or block's boundary are never covered. In code (what Run, Copy and Paste act on) a word ends at any unquoted whitespace, line end, `;`, `|`, `&` or line continuation, and quotes cross lines. In prose a word ends at whitespace, at `;`, `|` and `&` before whitespace or doubled (`&&`, `||`), so a link's `?token=abc;d123&code=…` stays one value, and quotes (also curly ones) close on their line. In runnable code (a shell, untagged or plain-text fence, a code span, a run link's label, and every command a card draws through `command_spans`: shell cards, approvals, permission cards, tool rows) `;`, `&`, `|`, `<`, `>` and a line end are never covered, also inside quotes and when escaped, because an inner shell (`sh -c '…'`) reads the text again, and every `'` quotes; a whole command substitution (`$(…)`, a backtick pair on its line) is never covered either, since it runs (tenth review: `?code=$(./deploy)`); a `#` starting a word (not a redirection's file) starts a comment to its line's end, where only a quote closed on that line holds a word. A mask that breaks it is clipped, never extended, until it holds: inside the quote around its start, before a quote it opens (or inside it, when it opens at its start), before what it may not cover, then to the word holding its start. What a clip cuts off is read again on its own (twice at most), so a value it held is still found (`?code=val123;API_KEY=secret456`). Plain text read without Markdown (`screen_spans`: terminals, labels, the server's pages) is clipped as prose the same way, so every masking path holds it. Exceptions: a mask over a code span's whole content with no shell operator or command substitution in it (the span is the value, `` Password: `correct horse` ``), a reference's label (`Reference`), a private key block, a saved value and the home folder (`C:\Users\Alice Smith`), which match exact text and never run on.
-/// A value cut at a hard boundary inside its own quote or word keeps every piece masked (`'abc123↵xyz456'` → `'••••••••↵••••••••'`, `abc\;xyz456` → `••••••••\;••••••••`, `Words::quoted_parts`): the boundary shows, the value does not.
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran past its value hid commands Run still executed (`sh -c "…"↵echo "OK"` lost its last line, `"abc123"&&pwd`, `?code=val123;pwd`, `` `--password` `echo ok` ``) and swallowed the fields after a value (`"cmd":"… abc123","API_KEY":…`); fixing each reader in turn kept opening new cases (desktop reviews). So one invariant holds for every mask, whatever found it: it covers characters of a single shell word only, and every quote inside it has its partner inside it; an unclosed quote, a command substitution (a backtick outside single quotes, `$(`) and a code span's or block's boundary are never covered. In code (what Run, Copy and Paste act on) a word ends at any unquoted whitespace, line end, `;`, `|`, `&` or line continuation, and quotes cross lines. In prose a word ends at whitespace, at `;`, `|` and `&` before whitespace or doubled (`&&`, `||`), so a link's `?token=abc;d123&code=…` stays one value, and quotes (also curly ones) close on their line. In runnable code (a shell, untagged or plain-text fence, a code span, a run link's label, and every command a card draws through `command_spans`: shell cards, approvals, permission cards, tool rows) `;`, `&`, `|`, `<`, `>` and a line end are never covered, also inside quotes and when escaped, because an inner shell (`sh -c '…'`) reads the text again, and every `'` quotes; a command substitution's marks (`$(` and its `)`, a backtick pair on its line) are never covered and a mask starting at one is dropped, since what it holds runs (tenth review: `?code=$(./deploy)`), while its inside is read as code of its own, so a token there is still found (eleventh review: `echo $(curl …?token=abc123)`); a single-quoted shell body (`sh -c '…'`, `eval '…'`) is read as code of its own too, with its quote marks never covered (`sh -c 'docker login --password "abc123$(./deploy)"'`), substitutions also run in a single-quoted word holding a space (`ssh host '…'`) but not in a quoted value (`API_KEY='abc`x`y'`), and a line continuation inside a word joins it but is never covered (`abc123\↵xyz456`); a `#` starting a word (not a redirection's file) starts a comment to its line's end, where only a quote closed on that line holds a word. A mask that breaks it is clipped, never extended, until it holds: inside the quote around its start, before a quote it opens (or inside it, when it opens at its start), before what it may not cover, then to the word holding its start. What a clip cuts off is read again on its own (twice at most), so a value it held is still found (`?code=val123;API_KEY=secret456`). Plain text read without Markdown (`screen_spans`: terminals, labels, the server's pages) is clipped as prose the same way, so every masking path holds it. Exceptions: a mask over a code span's whole content with no shell operator or command substitution in it (the span is the value, `` Password: `correct horse` ``), a reference's label (`Reference`), a private key block, a saved value and the home folder (`C:\Users\Alice Smith`), which match exact text and never run on.
+/// A value cut at a hard boundary inside its own quote or word keeps every piece masked (`'abc123↵xyz456'` → `'••••••••↵••••••••'`, `abc\;xyz456` → `••••••••\;••••••••`, `"abc123$(date)xyz456"` → `"••••••••$(date)••••••••"`, `Words::quoted_parts`): the boundary shows, the value does not.
 fn shell_words(text: &str, code: &[Code], spans: Vec<MaskSpan>) -> Vec<MaskSpan> {
     if spans.is_empty() {
         return spans;
@@ -344,8 +344,45 @@ struct Words {
     /// Each quote: its opening byte, where its inside starts and its closing byte, in order
     /// (quotes never nest or overlap).
     quotes: Vec<(usize, usize, usize)>,
-    /// What a mask never covers, in order: unclosed quotes, command substitutions.
+    /// What a mask never covers, in order: unclosed quotes, a command substitution's opening and
+    /// closing marks, and in runnable text its operators.
     stops: Vec<Range<usize>>,
+    /// Each command substitution, marks included, in order of its start (they may nest).
+    subs: Vec<Range<usize>>,
+    /// Each substitution's opening mark (`$(`, a backtick), in order: a mask never moves past one
+    /// into what runs.
+    opens: Vec<usize>,
+}
+
+/// How deep command substitutions are read inside each other; deeper ones are stops whole.
+const SUBSTITUTION_DEPTH: usize = 16;
+
+/// Whether the quote at `at` holds a command an inner shell runs: it follows `eval` or a shell's
+/// command option (`sh -c '…'`, `bash -lc "…"`), so its quotes and substitutions are the inner
+/// shell's and run.
+pub(crate) fn shell_body(bytes: &[u8], at: usize) -> bool {
+    let before = &bytes[..at];
+    let end = before
+        .iter()
+        .rposition(|b| !matches!(b, b' ' | b'\t'))
+        .map_or(0, |last| last + 1);
+    if end == at {
+        return false;
+    }
+    let start = before[..end]
+        .iter()
+        .rposition(|b| {
+            b.is_ascii_whitespace()
+                || matches!(*b, CODE_OPEN | b';' | b'|' | b'&' | b'(' | b'"' | b'\'')
+        })
+        .map_or(0, |last| last + 1);
+    let word = &before[start..end];
+    word == b"eval"
+        || (word.len() >= 2
+            && word.len() <= 6
+            && word[0] == b'-'
+            && word[1..].iter().all(u8::is_ascii_lowercase)
+            && word.ends_with(b"c"))
 }
 
 /// Whether `node` is or holds a code span.
@@ -401,6 +438,23 @@ fn substitution_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     None
 }
 
+/// The `"` closing the double quote at `at` before `end`, past escapes and command substitutions.
+fn double_quote_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
+    let mut cursor = at + 1;
+    while cursor < end {
+        match bytes[cursor] {
+            b'"' => return Some(cursor),
+            b'\\' => cursor += 2,
+            b'`' => cursor = substitution_end(bytes, cursor, end).unwrap_or(cursor + 1),
+            b'$' if bytes.get(cursor + 1) == Some(&b'(') => {
+                cursor = substitution_end(bytes, cursor, end).unwrap_or(cursor + 2)
+            }
+            _ => cursor += 1,
+        }
+    }
+    None
+}
+
 /// A byte that is a hard mask boundary in runnable code, quoted or escaped: `;`, `&`, `|`, `<`,
 /// `>` and a line end.
 fn is_operator(byte: u8) -> bool {
@@ -423,21 +477,77 @@ pub(crate) fn apostrophe(bytes: &[u8], at: usize, from: usize) -> bool {
 
 impl Words {
     fn close(&mut self, word: &mut Option<usize>, at: usize) {
-        if let Some(start) = word.take() {
+        if let Some(start) = word.take().filter(|start| *start < at) {
             self.words.push(start..at);
         }
     }
 
     /// The words of a code span's or block's content: they end at unquoted whitespace, `;`, `|`,
-    /// `&`, a line continuation and a backtick (a command substitution), and in `runnable` text
-    /// also at `<` and `>`. `'` quotes to the next `'`; `"` to the next unescaped one, across
-    /// lines. In runnable text `;`, `&`, `|`, `<`, `>` and a line end inside quotes are never
-    /// covered either, since an inner shell (`sh -c '…'`) reads them again; there an apostrophe
-    /// always quotes, as in a shell, while elsewhere one inside a word (`don't`) does not. A `#`
-    /// starting a word starts a comment to its line's end, where quotes open nothing.
+    /// `&`, and in `runnable` text also at `<` and `>`. `'` quotes to the next `'`; `"` to the next
+    /// unescaped one, across lines. In runnable text `;`, `&`, `|`, `<`, `>` and a line end inside
+    /// quotes are never covered either, since an inner shell (`sh -c '…'`) reads them again; there
+    /// an apostrophe always quotes, as in a shell, while elsewhere one inside a word (`don't`) does
+    /// not. A command substitution (`$(…)`, a backtick pair on its line, unquoted, in double
+    /// quotes, or anywhere in a shell body `sh -c '…'`) ends the words around it at its marks, and
+    /// its inside is read as code of its own. A `#` starting a word starts a comment to its line's
+    /// end, where quotes open nothing. A line continuation inside a word (`abc123\↵xyz456`) keeps
+    /// the word, as a shell joins it, and is never covered.
     fn code(bytes: &[u8], range: Range<usize>, runnable: bool) -> Self {
-        let end = range.end;
         let mut words = Self::default();
+        words.walk(bytes, range, runnable, 0);
+        words.words.sort_unstable_by_key(|word| word.start);
+        words.quotes.sort_unstable_by_key(|quote| quote.0);
+        words.subs.sort_unstable_by_key(|sub| sub.start);
+        words.opens.sort_unstable();
+        words.stops.sort_unstable_by_key(|stop| stop.start);
+        // Join overlapping stops, so they stay in order by both ends (`clip` searches them).
+        let mut joined: Vec<Range<usize>> = Vec::with_capacity(words.stops.len());
+        for stop in words.stops.drain(..) {
+            match joined.last_mut() {
+                Some(last) if stop.start < last.end => last.end = last.end.max(stop.end),
+                _ => joined.push(stop),
+            }
+        }
+        words.stops = joined;
+        words
+    }
+
+    /// The command substitution starting at `at` (`$(` or a backtick) inside `end`: its marks are
+    /// stops and its inside is read as code. Returns where reading goes on.
+    fn substitution(
+        &mut self,
+        bytes: &[u8],
+        at: usize,
+        end: usize,
+        runnable: bool,
+        depth: usize,
+    ) -> usize {
+        let open = if bytes[at] == b'`' { 1 } else { 2 };
+        match substitution_end(bytes, at, end) {
+            Some(close) if depth < SUBSTITUTION_DEPTH => {
+                self.stops.push(at..at + open);
+                self.opens.push(at);
+                self.walk(bytes, at + open..close - 1, runnable, depth + 1);
+                self.stops.push(close - 1..close);
+                self.subs.push(at..close);
+                close
+            }
+            Some(close) => {
+                self.stops.push(at..close);
+                self.opens.push(at);
+                self.subs.push(at..close);
+                close
+            }
+            None => {
+                self.stops.push(at..at + open);
+                at + open
+            }
+        }
+    }
+
+    fn walk(&mut self, bytes: &[u8], range: Range<usize>, runnable: bool, depth: usize) {
+        let end = range.end;
+        let words = self;
         let mut word: Option<usize> = None;
         let mut at = range.start;
         let mut comment = false;
@@ -495,15 +605,29 @@ impl Words {
                     at += 1;
                 }
                 b'`' => {
-                    // A command substitution runs: never masked, to its closing backtick.
-                    words.close(&mut word, at);
-                    let close = substitution_end(bytes, at, end).unwrap_or(at + 1);
-                    words.stops.push(at..close);
-                    at = close;
+                    let mark = at;
+                    words.close(&mut word, mark);
+                    at = words.substitution(bytes, mark, end, runnable, depth);
+                    // What follows a closed substitution is the same shell word (`` `id`#x ``
+                    // starts no comment).
+                    if words.subs.last().is_some_and(|sub| sub.start == mark) {
+                        word = Some(at);
+                    }
                 }
                 b'\\' if at + 1 < end && matches!(bytes[at + 1], b'\n' | b'\r') => {
-                    words.close(&mut word, at);
-                    at += 2;
+                    let after = at
+                        + if bytes[at + 1] == b'\r' && bytes.get(at + 2) == Some(&b'\n') {
+                            3
+                        } else {
+                            2
+                        };
+                    // Inside a word the shell joins the next line's text to it (`abc123\↵xyz456`).
+                    if word.is_some() && after < end && !bytes[after].is_ascii_whitespace() {
+                        words.stops.push(at..after);
+                    } else {
+                        words.close(&mut word, at);
+                    }
+                    at = after;
                 }
                 b'\\' => {
                     word.get_or_insert(at);
@@ -514,50 +638,89 @@ impl Words {
                     }
                     at = (at + 2).min(end);
                 }
-                b'$' if bytes.get(at + 1) == Some(&b'(') => {
-                    word.get_or_insert(at);
-                    match substitution_end(bytes, at, end) {
-                        Some(close) => {
-                            words.stops.push(at..close);
-                            at = close;
-                        }
-                        None => {
-                            words.stops.push(at..at + 2);
-                            at += 1;
-                        }
+                b'$' if bytes.get(at + 1) == Some(&b'(') && at + 1 < end => {
+                    let mark = at;
+                    at = words.substitution(bytes, mark, end, runnable, depth);
+                    // A closed substitution ends the word before it, and what follows it is the
+                    // same shell word (`$(id)#x` starts no comment); an unclosed `$(` is text.
+                    if words.subs.last().is_some_and(|sub| sub.start == mark) {
+                        words.close(&mut word, mark);
+                        word = Some(at);
+                    } else {
+                        word.get_or_insert(mark);
                     }
                 }
                 quote @ (b'\'' | b'"') if runnable || !apostrophe(bytes, at, range.start) => {
-                    word.get_or_insert(at);
-                    let mut cursor = at + 1;
-                    let mut closed = None;
-                    while cursor < end {
-                        let byte = bytes[cursor];
-                        if byte == quote {
-                            closed = Some(cursor);
-                            break;
+                    // A single-quoted shell body (`sh -c '…'`, `eval '…'`) is a command of its
+                    // own: its quotes, words and substitutions are read as the inner shell reads
+                    // them (`sh -c 'bash -c "… --password abc123"'` ends the value at its `"`). A
+                    // double-quoted one is read as a quote: its `\"` are the inner shell's quotes,
+                    // and its substitutions already run.
+                    if runnable
+                        && quote == b'\''
+                        && depth < SUBSTITUTION_DEPTH
+                        && shell_body(bytes, at)
+                    {
+                        let closing = bytes[at + 1..end]
+                            .iter()
+                            .position(|b| *b == b'\'')
+                            .map(|offset| at + 1 + offset);
+                        if let Some(closing) = closing {
+                            // Its quote marks are never covered, like a substitution's.
+                            words.close(&mut word, at);
+                            words.stops.push(at..at + 1);
+                            words.walk(bytes, at + 1..closing, runnable, depth + 1);
+                            words.stops.push(closing..closing + 1);
+                            at = closing + 1;
+                            continue;
                         }
-                        if quote == b'"'
+                    }
+                    let opens_word = word.is_none();
+                    word.get_or_insert(at);
+                    // Where it closes, found first: an unclosed quote is text, and nothing inside
+                    // it is read as quoted.
+                    let closing = if quote == b'\'' {
+                        bytes[at + 1..end]
+                            .iter()
+                            .position(|b| *b == b'\'')
+                            .map(|offset| at + 1 + offset)
+                    } else {
+                        double_quote_end(bytes, at, end)
+                    };
+                    let Some(closing) = closing else {
+                        words.stops.push(at..at + 1);
+                        at += 1;
+                        continue;
+                    };
+                    // A single-quoted word holding a space may be a command another program runs
+                    // (`ssh host '…'`): its substitutions run. A quoted value (`API_KEY='…'`) is
+                    // data.
+                    let body = runnable
+                        && quote == b'\''
+                        && opens_word
+                        && bytes[at + 1..closing].iter().any(u8::is_ascii_whitespace);
+                    let mut cursor = at + 1;
+                    while cursor < closing {
+                        let byte = bytes[cursor];
+                        if (quote == b'"' || body)
                             && (byte == b'`'
                                 || (byte == b'$' && bytes.get(cursor + 1) == Some(&b'(')))
                         {
-                            // A command substitution inside double quotes runs too, whole.
-                            match substitution_end(bytes, cursor, end) {
-                                Some(close) => {
-                                    words.stops.push(cursor..close);
-                                    cursor = close;
-                                    continue;
-                                }
-                                None => words
-                                    .stops
-                                    .push(cursor..cursor + 1 + usize::from(byte == b'$')),
+                            // A command substitution inside double quotes or a shell body runs:
+                            // the words around it end at its marks.
+                            let mark = cursor;
+                            cursor = words.substitution(bytes, mark, closing, runnable, depth);
+                            if words.subs.last().is_some_and(|sub| sub.start == mark) {
+                                words.close(&mut word, mark);
+                                word = Some(cursor);
                             }
+                            continue;
                         }
                         if runnable && is_operator(byte) {
                             words.stops.push(cursor..cursor + 1);
                         }
                         if quote == b'"' && byte == b'\\' {
-                            if runnable && cursor + 1 < end && is_operator(bytes[cursor + 1]) {
+                            if runnable && cursor + 1 < closing && is_operator(bytes[cursor + 1]) {
                                 words.stops.push(cursor..cursor + 2);
                             }
                             cursor += 2;
@@ -565,16 +728,8 @@ impl Words {
                             cursor += 1;
                         }
                     }
-                    match closed {
-                        Some(closing) => {
-                            words.quotes.push((at, at + 1, closing));
-                            at = closing + 1;
-                        }
-                        None => {
-                            words.stops.push(at..at + 1);
-                            at += 1;
-                        }
-                    }
+                    words.quotes.push((at, at + 1, closing));
+                    at = closing + 1;
                 }
                 _ => {
                     word.get_or_insert(at);
@@ -583,18 +738,6 @@ impl Words {
             }
         }
         words.close(&mut word, end);
-        words.stops.sort_unstable_by_key(|stop| stop.start);
-        // A substitution holds the operators inside it: join overlapping stops, so they stay in
-        // order by both ends (`clip` searches them).
-        let mut joined: Vec<Range<usize>> = Vec::with_capacity(words.stops.len());
-        for stop in words.stops.drain(..) {
-            match joined.last_mut() {
-                Some(last) if stop.start < last.end => last.end = last.end.max(stop.end),
-                _ => joined.push(stop),
-            }
-        }
-        words.stops = joined;
-        words
     }
 
     /// The words of the text outside code: they end at whitespace and at `;`, `|` or `&` before
@@ -761,18 +904,31 @@ impl Words {
                 || marks.contains(&at)
         };
         let mut parts = Vec::new();
+        let piece_of = |start: usize, at: usize, parts: &mut Vec<Range<usize>>| {
+            if start < at && !(start < kept.end && kept.start < at) {
+                parts.extend(
+                    self.clip(start..at)
+                        .filter(|part| part.end <= kept.start || part.start >= kept.end),
+                );
+            }
+        };
         let mut start = region.start;
-        for at in region.start..=region.end {
-            if at == region.end || boundary(at) {
-                if start < at && !(start < kept.end && kept.start < at) {
-                    parts.extend(
-                        self.clip(start..at)
-                            .filter(|part| part.end <= kept.start || part.start >= kept.end),
-                    );
-                }
+        let mut at = region.start;
+        while at < region.end {
+            // A command substitution is cut out whole: it runs, so none of it is the value's.
+            if let Ok(sub) = self.subs.binary_search_by_key(&at, |sub| sub.start) {
+                piece_of(start, at, &mut parts);
+                at = self.subs[sub].end.max(at + 1);
+                start = at;
+                continue;
+            }
+            if boundary(at) {
+                piece_of(start, at, &mut parts);
                 start = at + 1;
             }
+            at += 1;
         }
+        piece_of(start, region.end, &mut parts);
         parts
     }
 
@@ -803,8 +959,18 @@ impl Words {
                 }
             }
             // What a mask never covers: it starts after one at its start and ends before the next.
+            // A mask starting at a command substitution's mark is the substitution's, which
+            // runs: it is dropped, never moved inside (`?code=$(./deploy)`).
             let mut stop = self.stops.partition_point(|stop| stop.end <= start);
             while let Some(covered) = self.stops.get(stop).filter(|stop| stop.start <= start) {
+                let open = self.opens.partition_point(|open| *open < covered.start);
+                if self
+                    .opens
+                    .get(open)
+                    .is_some_and(|open| *open >= start.min(covered.start) && *open < covered.end)
+                {
+                    return None;
+                }
                 start = start.max(covered.end);
                 stop += 1;
             }

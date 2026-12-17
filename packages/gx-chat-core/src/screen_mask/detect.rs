@@ -134,7 +134,8 @@ fn query_value_tail(
             .unwrap_or(text.len() - end);
     // Only what follows the cut is trimmed: when that is all sentence punctuation
     // (`https://a.org/x.; next`), the separator ended the sentence, not a link, so nothing was cut.
-    let after_cut = text[end..link_end].trim_end_matches(['.', ',', ':', ';', '!', '?']);
+    let after_cut =
+        text[end..link_end].trim_end_matches(['.', ',', ':', ';', '!', '?', '*', '_', '~']);
     if after_cut.is_empty() {
         return None;
     }
@@ -305,21 +306,15 @@ fn url_spans(start: usize, url: &str, spans: &mut Vec<MaskSpan>) {
     let Some(query) = url.find(['?', '#']) else {
         return;
     };
+    // An address in the query (`&ip=10.20.30.40`).
+    ip_spans(start + query + 1, &url[query + 1..], spans);
     let mut offset = query + 1;
     for pair in url[query + 1..].split(['&', '#', ';']) {
         if let Some((name, value)) = pair.split_once('=') {
-            // A link inside a parameter (`?redirect=https://b.org/?token=…`) is read as a link.
-            if value.contains("://") && !secret_parameter(name) {
-                let from = offset + name.len() + 1;
-                if let Some(scheme) = value.find("://").and_then(|marker| {
-                    value[..marker]
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-                        .then_some(0)
-                        .filter(|_| marker > 0)
-                }) {
-                    url_spans(start + from + scheme, &value[scheme..], spans);
-                }
+            // A link or path with its own query inside a parameter
+            // (`?redirect=https://b.org/?token=…`, `?redirect=/login?token=…`) is read as a link.
+            if (value.contains("://") || value.contains(['?', '#'])) && !secret_parameter(name) {
+                url_spans(start + offset + name.len() + 1, value, spans);
             }
             if !value.is_empty() && secret_parameter(name) {
                 let from = offset + name.len() + 1;
@@ -811,11 +806,12 @@ fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<Mas
         };
         if !spaced {
             // In text a shell runs, an empty assignment (`API_KEY= curl …`, `API_KEY=` at a
-            // line's end) has no value: the next word is the command it runs. Elsewhere
-            // (`password= secret123` in a config file or a sentence, or quoted data:
-            // `echo 'password= secret123' > .env`) the value follows.
+            // line's end, also in a shell body: `sh -c 'API_KEY= ./deploy'`) has no value: the
+            // next word is the command it runs. Elsewhere (`password= secret123` in a config file
+            // or a sentence, or quoted data: `echo 'password= secret123' > .env`) the value
+            // follows.
             if runnable_here
-                && context.enclosing().is_none()
+                && (context.enclosing().is_none() || context.body)
                 && bytes[cursor] == b'='
                 && bytes[cursor - 1] != b' '
                 && bytes[cursor - 1] != b'\t'
@@ -921,6 +917,10 @@ struct Context {
     escaped: bool,
     /// In a `#` comment in code, to its line's end: quotes there open nothing.
     comment: bool,
+    /// The open quote holds a command an inner shell runs (`sh -c '…'`, `markup::shell_body`).
+    body: bool,
+    /// The inner shell's quote open inside such a body (`sh -c 'bash -c "…"'`).
+    inner: Option<u8>,
 }
 
 impl Context {
@@ -960,13 +960,34 @@ impl Context {
                     };
                     self.double = false;
                     self.single = false;
+                    self.inner = None;
                 }
                 b'\\' => self.escaped = true,
-                b'"' if !self.single => self.double = !self.double,
+                // A command substitution in double quotes runs its own command
+                // (`echo "$(API_KEY= ./deploy)"`).
+                b'$' if self.in_code && self.double && bytes.get(at + 1) == Some(&b'(') => {
+                    self.body = true;
+                }
+                b'"' if !self.single => {
+                    self.double = !self.double;
+                    self.inner = None;
+                    self.body = self.double && self.in_code && super::markup::shell_body(bytes, at);
+                }
                 b'\'' if !self.double => {
                     if self.single || !super::markup::apostrophe(bytes, at, 0) {
                         self.single = !self.single;
+                        self.inner = None;
+                        self.body =
+                            self.single && self.in_code && super::markup::shell_body(bytes, at);
                     }
+                }
+                // Inside a shell body the other quote is the inner shell's.
+                quote @ (b'"' | b'\'') if self.body => {
+                    self.inner = match self.inner {
+                        Some(open) if open == quote => None,
+                        None => Some(quote),
+                        open => open,
+                    };
                 }
                 _ => {}
             }
@@ -975,7 +996,9 @@ impl Context {
 
     /// The quote a value read here sits inside, which ends it.
     fn enclosing(&self) -> Option<u8> {
-        if self.double {
+        if self.inner.is_some() {
+            self.inner
+        } else if self.double {
             Some(b'"')
         } else if self.single {
             Some(b'\'')
@@ -1002,7 +1025,7 @@ struct Word {
 /// you are signed in.`) or that joins two options (`Use --token with --user.`). `after` is the
 /// text after the value.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is named after its flag, and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins two options or a condition (`and`, `or`, `with`, `instead`, `unless`, `if`, `when` …: `Use --token unless --password is set.`) at a line's end, before another option or before a shell operator; a condition word (`unless`, `if`, `when` …) also before any word (`Use --token unless API_KEY is set.`). Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
+/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is named after its flag (or, in lower case, is a generic word: `[--password arg]`), and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins or conditions a clause (`and`, `with`, `without`, `for`, `instead`, `unless`, `if`, `when` …), whatever follows (`Use --token with SSO.`, `Use --token unless API_KEY is set.`; eleventh review). Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
 fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool {
     let bare = value.trim_matches(['[', ']', '<', '>', '(', ')']);
     let words: Vec<String> = name_parts(bare);
@@ -1031,11 +1054,71 @@ fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool
                         | "arg"
                 )
         });
-    if metavariable {
+    // A help text's lower-case placeholder (`login [--password arg]`): a generic word only, never
+    // the flag's own (`--password password` may be the password).
+    let placeholder = !words.is_empty()
+        && bare
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || matches!(b, b'_' | b'-'))
+        && words.iter().all(|word| {
+            matches!(
+                word.as_str(),
+                "arg"
+                    | "args"
+                    | "argument"
+                    | "value"
+                    | "val"
+                    | "string"
+                    | "str"
+                    | "text"
+                    | "file"
+                    | "path"
+                    | "name"
+                    | "id"
+                    | "data"
+            )
+        });
+    if metavariable || placeholder {
         return true;
     }
     if !prose || value.is_empty() || !value.bytes().all(|b| b.is_ascii_lowercase()) {
         return false;
+    }
+    // A word that joins or conditions the sentence opens a clause whatever follows (`Use --token
+    // unless API_KEY is set.`, `Use --token with SSO.`, `Use --token for CI.`).
+    if matches!(
+        value,
+        "and"
+            | "or"
+            | "nor"
+            | "with"
+            | "without"
+            | "plus"
+            | "not"
+            | "but"
+            | "then"
+            | "vs"
+            | "instead"
+            | "too"
+            | "also"
+            | "so"
+            | "for"
+            | "from"
+            | "via"
+            | "the"
+            | "unless"
+            | "if"
+            | "when"
+            | "whenever"
+            | "where"
+            | "while"
+            | "until"
+            | "once"
+            | "before"
+            | "after"
+            | "because"
+    ) {
+        return true;
     }
     let line = after
         .iter()
@@ -1051,67 +1134,9 @@ fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool
         .rposition(|b| !matches!(b, b'.' | b',' | b';' | b':' | b'!' | b'?'))
         .map_or(&next[..0], |last| &next[..=last]);
     // A word the sentence goes on after: the next word is plain prose too.
-    if rest.first().is_some_and(u8::is_ascii_lowercase)
+    rest.first().is_some_and(u8::is_ascii_lowercase)
         && !next.is_empty()
         && next.iter().all(u8::is_ascii_lowercase)
-    {
-        return true;
-    }
-    // A condition opens a clause whatever word follows (`Use --token unless API_KEY is set.`).
-    if !rest.is_empty()
-        && matches!(
-            value,
-            "unless"
-                | "if"
-                | "when"
-                | "whenever"
-                | "where"
-                | "while"
-                | "until"
-                | "once"
-                | "before"
-                | "after"
-                | "because"
-        )
-    {
-        return true;
-    }
-    let rest = rest.strip_prefix(b".").unwrap_or(rest);
-    let command_ends = rest.trim_ascii().is_empty()
-        || rest.starts_with(b"-")
-        || matches!(
-            rest.first(),
-            Some(b'|' | b'&' | b';' | b'>' | b'<' | &CODE_CLOSE)
-        );
-    command_ends
-        && matches!(
-            value,
-            "and"
-                | "or"
-                | "nor"
-                | "with"
-                | "without"
-                | "plus"
-                | "not"
-                | "but"
-                | "then"
-                | "vs"
-                | "instead"
-                | "too"
-                | "also"
-                | "unless"
-                | "if"
-                | "when"
-                | "whenever"
-                | "where"
-                | "while"
-                | "until"
-                | "once"
-                | "before"
-                | "after"
-                | "because"
-                | "so"
-        )
 }
 
 /// A value read as one shell word from `at`: the bytes to mask and where the word ends.
@@ -1219,6 +1244,20 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
                 if byte == CODE_OPEN {
                     break;
                 }
+            }
+            // In code a line continuation inside a word joins the next line's text to it, as a
+            // shell does (`API_KEY=abc123\↵xyz456`).
+            b'\\'
+                if shell
+                    && multiline
+                    && cursor > at
+                    && bytes.get(cursor + 1) == Some(&b'\n')
+                    && bytes.get(cursor + 2).is_some_and(|next| {
+                        !next.is_ascii_whitespace() && !matches!(*next, CODE_OPEN | CODE_CLOSE)
+                    }) =>
+            {
+                just_closed = false;
+                cursor += 2;
             }
             // A code span's end is never escaped (`` `abc\` ``).
             b'\\'
@@ -1446,8 +1485,13 @@ fn secret_value(value: &str, whole: bool, quote: Option<u8>) -> bool {
         return false;
     }
     let first = value.chars().next().unwrap_or(' ');
-    let code =
-        !whole && (matches!(first, '*' | '[' | '(' | '&' | '|' | '!') || value.contains('('));
+    // A `(` that opens a command substitution inside the value (`abc123"$(cat suffix)"`) does
+    // not make it code: the literal around it is the value, and the substitution stays drawn.
+    let code = !whole
+        && (matches!(first, '*' | '[' | '(' | '&' | '|' | '!')
+            || value
+                .match_indices('(')
+                .any(|(at, _)| at == 0 || value.as_bytes()[at - 1] != b'$'));
     // A placeholder, also inside help's brackets (`[<value>]`): a variable, `<name>`, `{{name}}`,
     // `%NAME%` or `%s`. `%abc123` and `_$abc123` are values. (Chat Markdown's emphasis is taken
     // out by its parser before the detector reads it, `screen_mask/markup.rs`, so `**%TOKEN%**`
