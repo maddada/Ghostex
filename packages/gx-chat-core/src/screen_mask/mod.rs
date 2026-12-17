@@ -5,12 +5,14 @@
 
 mod detect;
 mod known;
+mod markup;
 mod piece;
 mod render;
 mod span;
 
 pub use detect::{screen_spans, screen_spans_with};
 pub use known::{known_values, known_values_generation, set_known_values, KnownKind, KnownValue};
+pub use markup::markdown_spans;
 pub use piece::mask_piece;
 pub use render::{apply_spans, mask_text, mask_text_cells, mask_text_with, MaskStyle};
 pub use span::{MaskKind, MaskSpan};

@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::screen_mask::{
-    apply_spans, known_values_generation, mask_piece, screen_spans, MaskSpan, MaskStyle,
+    apply_spans, known_values_generation, markdown_spans, mask_piece, MaskSpan, MaskStyle,
 };
 use crate::state::ChatState;
 use crate::transcript::native_markdown::NATIVE_MARK;
@@ -1095,7 +1095,8 @@ fn whole_mask(text: &str, spans: &[MaskSpan], style: MaskStyle) -> String {
 /// in every string the core had masked, which could hand one message's key to another. They are
 /// action payloads, like a card's `command` object, so they keep the real command.
 pub fn chat_spans(text: &str) -> Vec<MaskSpan> {
-    let spans = screen_spans(text);
+    // Read as Markdown, so markup that splits a value does not hide it (`screen_mask/markup.rs`).
+    let spans = markdown_spans(text);
     if spans.is_empty() {
         return spans;
     }

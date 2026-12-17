@@ -59,7 +59,13 @@ fn chunks(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut out = Vec::new();
     let mut start = None;
     for (index, c) in text.char_indices() {
-        if chunk_sep(c) {
+        // A `;` inside a link stays in it, so a query value runs to its `&` or `#` (`url_spans`).
+        let in_link = |begin: usize| {
+            c == ';'
+                && secret_like::url_prefix_len(&text[begin..])
+                    .is_some_and(|len| begin + len > index)
+        };
+        if chunk_sep(c) && !start.is_some_and(in_link) {
             if let Some(begin) = start.take() {
                 out.push((begin, &text[begin..index]));
             }
@@ -137,7 +143,8 @@ fn url_spans(start: usize, url: &str, spans: &mut Vec<MaskSpan>) {
         return;
     };
     let mut offset = query + 1;
-    for pair in url[query + 1..].split(['&', '#', ';']) {
+    // CDXC:ScreenshotMode 2026-12-17 WHY: a value ends only at the next `&` or `#`. Ending it at `;` too drew the rest of `?token=abc;d123` (phone review).
+    for pair in url[query + 1..].split(['&', '#']) {
         if let Some((name, value)) = pair.split_once('=') {
             if !value.is_empty() && secret_parameter(name) {
                 let from = offset + name.len() + 1;
@@ -494,10 +501,13 @@ fn bearer_tokens(text: &str, spans: &mut Vec<MaskSpan>) {
 fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
     let bytes = text.as_bytes();
     let ident = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
+    // CDXC:ScreenshotMode 2026-12-17 WHY: a name had to start after a byte that is not part of a name, and `-` is one, so the `--name` branches below never ran and `--password=abc123`, `--password abc123` and `--token value` stayed readable (phone review). A name may also start right after a `--` that itself starts a word, as the phone's `screenSpans.ts` rule does.
+    let flag_start =
+        |at: usize| at >= 2 && &bytes[at - 2..at] == b"--" && (at == 2 || !ident(bytes[at - 3]));
     let mut index = 0;
     while index < bytes.len() {
         if !(bytes[index].is_ascii_alphabetic() || bytes[index] == b'_')
-            || (index > 0 && ident(bytes[index - 1]))
+            || (index > 0 && ident(bytes[index - 1]) && !flag_start(index))
         {
             index += 1;
             continue;
@@ -546,12 +556,14 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
             None => text[value_start..]
                 .find(|c: char| {
                     c.is_whitespace()
-                        || matches!(c, ',' | ';' | '}' | ')' | ']' | '"' | '\'' | '`' | '|')
+                        || matches!(c, '`' | '|')
+                        || (!flag && matches!(c, ',' | ';' | '}' | ')' | ']' | '"' | '\''))
                 })
                 .unwrap_or(text.len() - value_start),
         };
         let value = &text[value_start..value_start + value_len];
-        if secret_value(value) {
+        // CDXC:ScreenshotMode 2026-12-17 WHY: a shell flag's value is one argument, so it runs to its closing quote or to whitespace and may hold `(` or `,`. Cut at the first `,` or rejected as a call, `--password pa,ss123` and `--password "abc(123)"` were drawn in full (phone review).
+        if secret_value(value, flag) {
             spans.push(MaskSpan::new(
                 value_start,
                 value_start + value_len,
@@ -634,8 +646,8 @@ fn name_parts(name: &str) -> Vec<String> {
 }
 
 /// A value worth masking: not empty, not a variable, placeholder, type, boolean, small number or
-/// call, and not already masked.
-fn secret_value(value: &str) -> bool {
+/// call (not for a shell `flag`'s value, which is one argument), and not already masked.
+fn secret_value(value: &str, flag: bool) -> bool {
     let value = value.trim();
     if value.chars().count() < 3 {
         return false;
@@ -644,7 +656,7 @@ fn secret_value(value: &str) -> bool {
     if matches!(
         first,
         '$' | '<' | '{' | '%' | '*' | '•' | '[' | '(' | '&' | '|' | '!'
-    ) || value.contains('(')
+    ) || (!flag && value.contains('('))
         || value.starts_with("process.env")
         || value.starts_with("os.environ")
         || value.starts_with("env.")

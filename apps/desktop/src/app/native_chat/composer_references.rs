@@ -86,38 +86,66 @@ pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
     references
 }
 
-/// A Broadcast mode mask over each key, email, IP or private value in the draft that no pill
-/// already stands for.
+/// A Broadcast mode mask over each key, email, IP or private value in the draft, cut around the
+/// pills it runs into.
 ///
 /// CDXC:ScreenshotMode 2026-12-16 WHY:
 /// A key pasted into the chat box on stream must not show, but it is still sent as typed (Broadcast mode is display only). The mask is an inline replacement like a pill: the buffer keeps the text, the caret steps over the mask as one piece and Delete removes it whole, and unlike a pill a double click never opens it (OrcDev: "Seeing a hidden value: Turn Broadcast mode off. No hover or click reveal."). It has no tooltip, so a hover shows nothing either.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran into a pill used to be dropped whole, so `password=abc123[1](https://a.b)` showed `abc123` once the link was a pill (phone review). The mask is cut around each pill instead, as the phone's chat box does; a piece cut from its value is drawn as a plain mask, so no part of the value's kind or prefix reads.
 fn broadcast_masks(draft: &str, references: &mut Vec<ComposerReference>) {
-    use ghostex_gx_chat_core::screen_mask::{MaskStyle, apply_spans, screen_spans};
+    use ghostex_gx_chat_core::screen_mask::{
+        MaskKind, MaskSpan, MaskStyle, apply_spans, screen_spans,
+    };
     let spans = screen_spans(draft);
     if spans.is_empty() {
         return;
     }
+    let mut pills: Vec<std::ops::Range<usize>> = references
+        .iter()
+        .map(|reference| reference.range.clone())
+        .collect();
+    pills.sort_by_key(|range| range.start);
     for span in spans {
-        if references
-            .iter()
-            .any(|reference| reference.range.start < span.end && span.start < reference.range.end)
-        {
-            continue;
+        let mut from = span.start;
+        let mut pieces = Vec::new();
+        for pill in &pills {
+            if pill.end <= from || pill.start >= span.end {
+                continue;
+            }
+            if pill.start > from {
+                pieces.push(from..pill.start);
+            }
+            from = from.max(pill.end);
         }
-        let local = ghostex_gx_chat_core::screen_mask::MaskSpan {
-            start: 0,
-            end: span.end - span.start,
-            ..span
-        };
-        let pill = apply_spans(&draft[span.start..span.end], &[local], MaskStyle::Fixed);
-        references.push(ComposerReference {
-            range: span.start..span.end,
-            kind: BROADCAST_MASK_KIND.to_owned(),
-            label: String::new(),
-            path: String::new(),
-            pill,
-            revealed: false,
-        });
+        if from < span.end {
+            pieces.push(from..span.end);
+        }
+        for piece in pieces {
+            let whole = piece == (span.start..span.end);
+            let local = MaskSpan {
+                start: 0,
+                end: piece.end - piece.start,
+                ..if whole {
+                    span
+                } else {
+                    MaskSpan {
+                        keep: 0,
+                        kind: MaskKind::Value,
+                        ..span
+                    }
+                }
+            };
+            let pill = apply_spans(&draft[piece.clone()], &[local], MaskStyle::Fixed);
+            references.push(ComposerReference {
+                range: piece,
+                kind: BROADCAST_MASK_KIND.to_owned(),
+                label: String::new(),
+                path: String::new(),
+                pill,
+                revealed: false,
+            });
+        }
     }
     references.sort_by_key(|reference| reference.range.start);
 }
