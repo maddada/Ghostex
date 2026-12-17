@@ -174,18 +174,22 @@ fn move_off_missing_agent(
 }
 
 /// New Chat (`agent_id` `None`) and Change Agent: a new session that takes over the old one's
-/// coordinator data; the old one is put to sleep and kept as an earlier chat.
+/// coordinator data; the old one is put to sleep and kept as an earlier chat. `picked` is the model
+/// and effort the user chose with the agent (the chat's model picker), kept like a hand pick made
+/// in the chat itself.
 pub(super) fn replace_chief(
     state: &AppState,
     agent_id: Option<&str>,
+    picked: Option<(String, Option<String>)>,
 ) -> Result<Value, DomainStateError> {
-    replace_pinned(state, agent_id, None)
+    replace_pinned(state, agent_id, None, picked)
 }
 
 fn replace_pinned(
     state: &AppState,
     agent_id: Option<&str>,
     expected: Option<&SessionKey>,
+    picked: Option<(String, Option<String>)>,
 ) -> Result<Value, DomainStateError> {
     let db = database(state)?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
@@ -215,13 +219,26 @@ fn replace_pinned(
         });
     }
     earlier.extend(live_earlier(&repository, old.earlier.clone()));
+    let hand_pick = match picked {
+        Some((model, effort)) => chief_agent_rows(&repository.list_projects()?)
+            .iter()
+            .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
+            .and_then(coordinator_launcher_family)
+            .map(|family| super::model::ChiefModel {
+                family: family.to_string(),
+                model,
+                effort,
+                by_hand: true,
+            }),
+        None => old.model.clone(),
+    };
     let record = create_chief_session(
         state,
         &db,
         &repository,
         &agent_id,
         earlier,
-        old.model.clone(),
+        hand_pick,
         Some(&old.key()),
         expected.is_some(),
     )?;
@@ -722,7 +739,7 @@ pub(super) fn handoff_chief(
             "compactionPolicy": compaction,
         }));
     }
-    let replaced = replace_pinned(state, agent_id, Some(&old_key))?;
+    let replaced = replace_pinned(state, agent_id, Some(&old_key), None)?;
     let new_project = replaced
         .pointer("/chief/projectId")
         .and_then(Value::as_str)

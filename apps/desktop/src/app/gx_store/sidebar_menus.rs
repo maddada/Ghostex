@@ -400,6 +400,11 @@ impl GhostexGpuiApp {
         } else {
             items
         };
+        let items = if action.is_none() {
+            self.with_native_sidebar_chief_rows(&session_id, items, cx)
+        } else {
+            items
+        };
         let owns_panel = self
             .native_sidebar
             .menu

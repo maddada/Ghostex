@@ -8,6 +8,7 @@ mod bots;
 mod bottom_rows;
 mod bring_back_fork;
 pub(crate) mod chief;
+pub(crate) mod chief_agents;
 pub(crate) mod chief_row_view;
 mod claude_cloud;
 mod cloud_box;

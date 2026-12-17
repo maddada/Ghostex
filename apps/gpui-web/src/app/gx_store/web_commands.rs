@@ -349,6 +349,11 @@ impl GhostexGpuiApp {
                 .map(|items| items.iter().map(MenuItem::to_json).collect::<Vec<Value>>())
             })
             .unwrap_or_default();
+        let items = if action.is_none() {
+            self.with_native_sidebar_chief_rows(session_id, items, cx)
+        } else {
+            items
+        };
         let panel_index = self
             .native_sidebar
             .menu

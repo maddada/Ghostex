@@ -3,7 +3,8 @@
 //! - `status` (any caller): whether Chief is on, its record, the agents it can run on, and the
 //!   one its first open starts on (`defaultAgentId`, the user's default agent).
 //! - `guide` (any caller): Chief's playbook.
-//! - `open { agentId? }` (no agent: the default one), `newChat`, `setAgent { agentId }`,
+//! - `open { agentId? }` (no agent: the default one), `newChat`,
+//!   `setAgent { agentId, agentModel?, agentEffort? }` (the model picked with it, else its best),
 //!   `prompt { prompt, agentId? }` (opens Chief if needed and sends `prompt`): only the owner's
 //!   devices and the user's own terminal (the token file). No session may create or move Chief,
 //!   Chief included, and none of them while Chief is turned off.
@@ -19,7 +20,7 @@ use serde_json::{json, Map, Value};
 use super::record::read_record;
 use super::session::{chief_agent_rows, handoff_chief, open_chief, replace_chief};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
-use crate::protocol::{rpc_error, rpc_success};
+use crate::protocol::rpc_success;
 use crate::security::Principal;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
@@ -32,6 +33,26 @@ pub(crate) fn may_change_chief(caller: &Principal) -> bool {
         caller,
         Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent
     )
+}
+
+/// Why `caller` was refused, for the caller and the log.
+///
+/// CDXC:Chief 2026-12-17 WHY (GitHub #1807): `ghostex chief handoff` typed in a Ghostex terminal
+/// tab, or run through an agent, carries that session's token, so gxserver sees the session and
+/// not the owner. The old refusal ("only you at your own device") told the owner sitting there
+/// nothing they could act on.
+fn change_refusal(caller: &Principal) -> &'static str {
+    match caller {
+        Principal::Session { .. } | Principal::LocalAgent => {
+            "Only you can change Ghostex AI, and this command ran inside Ghostex, where it counts as an agent's. Run it in a terminal outside Ghostex, or right-click Ghostex AI in the sidebar and pick Change Agent or New Chat."
+        }
+        Principal::Peer { .. } => {
+            "Another computer can't change Ghostex AI here. Do it on this computer, from Ghostex AI's row in the sidebar."
+        }
+        _ => {
+            "Only you can open Ghostex AI, start a new chat with it or change its agent, from its row in the sidebar."
+        }
+    }
 }
 
 pub(crate) async fn handle_chief_http(
@@ -61,11 +82,7 @@ pub(crate) async fn handle_chief_http(
             request_id,
             DomainStateError {
                 code: "forbidden",
-                message: if op == "handoff" {
-                    "Only you at your own device can run a pinned Chief handoff.".to_string()
-                } else {
-                    "Only you can open Ghostex AI, start a new chat with it or change its agent, from its row in the sidebar.".to_string()
-                },
+                message: change_refusal(caller).to_string(),
             },
         );
     }
@@ -126,16 +143,13 @@ fn error_response(
     request_id: String,
     error: DomainStateError,
 ) -> RoutedResponse {
-    let status = match error.code {
-        "forbidden" => StatusCode::FORBIDDEN,
-        "chiefNeedsAgent" => StatusCode::CONFLICT,
-        _ => return domain_error_response(endpoint_path, request_id, error),
-    };
-    routed_json(
-        Some(endpoint_path),
-        status,
-        rpc_error(error.code, error.message, Some(request_id)),
-    )
+    let needs_agent = error.code == "chiefNeedsAgent";
+    // `domain_error_response` also keeps the reason for the request log.
+    let mut routed = domain_error_response(endpoint_path, request_id, error);
+    if needs_agent {
+        *routed.response.status_mut() = StatusCode::CONFLICT;
+    }
+    routed
 }
 
 fn run(state: &AppState, op: &str, params: &Map<String, Value>) -> Result<Value, DomainStateError> {
@@ -149,14 +163,23 @@ fn run(state: &AppState, op: &str, params: &Map<String, Value>) -> Result<Value,
         "themeArtist" => Ok(super::theme_design::artist_value(
             super::theme_design::theme_artist(state),
         )),
-        "newChat" => replace_chief(state, None),
+        "newChat" => replace_chief(state, None, None),
         "setAgent" => {
             if agent_id.is_none_or(|id| id.trim().is_empty()) {
                 return Err(DomainStateError::bad_request(
                     "Pass the agentId Ghostex AI should run on.",
                 ));
             }
-            replace_chief(state, agent_id)
+            let text = |key: &str| {
+                params
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            };
+            let picked = text("agentModel").map(|model| (model, text("agentEffort")));
+            replace_chief(state, agent_id, picked)
         }
         "handoff" => {
             let dry_run = params.get("dryRun").and_then(Value::as_bool) == Some(true);
