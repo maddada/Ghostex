@@ -88,8 +88,13 @@ impl RemoteTab {
                     this.remote_screen.status = Some(status);
                     // The preview binary's Remote screen states scroll to the row once its rows
                     // are laid out (mod.rs `apply_preview_state`).
-                    if this.store.read(cx).request().preview_state.is_some()
-                        && this.open_fold == Some(super::RemoteFold::RemoteScreen)
+                    if this
+                        .store
+                        .read(cx)
+                        .request()
+                        .preview_state
+                        .as_deref()
+                        .is_some_and(|state| state.starts_with("remote-screen"))
                     {
                         this.scroll_to_folds_after_layout();
                     }
