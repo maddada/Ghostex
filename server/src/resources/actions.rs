@@ -2,21 +2,31 @@
 //! Linux RAM `/tmp` files, restart a bloated agent, sleep a single session (terminal or native),
 //! or sleep all idle agents.
 
+#[cfg(not(target_os = "windows"))]
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_os = "windows"))]
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
+#[cfg(not(target_os = "windows"))]
 use uuid::Uuid;
 
 use crate::domain::DomainStateError;
+#[cfg(not(target_os = "windows"))]
 use crate::memory_guard::{alive_members, signal_processes, Member, StopSignal};
 use crate::server::AppState;
 
-use super::model::{format_mb_compact, ProcessMember, ResourceRowKind};
+#[cfg(not(target_os = "windows"))]
+use super::model::format_mb_compact;
+use super::model::{ProcessMember, ResourceRowKind};
+#[cfg(not(target_os = "windows"))]
 use super::snapshot::is_ghostex_core_process;
 
+#[cfg(not(target_os = "windows"))]
 const STOP_BUILD_TERM_GRACE: Duration = Duration::from_secs(5);
+#[cfg(not(target_os = "windows"))]
 const STOP_BUILD_POLL: Duration = Duration::from_millis(100);
+#[cfg(not(target_os = "windows"))]
 const RESTART_LEFTOVER_GRACE: Duration = Duration::from_secs(2);
 
 pub(crate) async fn handle_action(
@@ -45,6 +55,22 @@ pub(crate) async fn handle_action(
 }
 
 async fn stop_build(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = (state, params);
+        return Err(DomainStateError::bad_request(
+            "Stopping builds from Resources is not supported on Windows yet.",
+        ));
+    }
+    #[cfg(not(target_os = "windows"))]
+    stop_build_unix(state, params).await
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn stop_build_unix(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
@@ -152,49 +178,41 @@ async fn stop_build(
             .unwrap_or_default();
     }
 
-    // Tell the owning agent that the user stopped this build from Resources so it doesn't loop.
-    if let (Some(project_id), Some(session_id)) = (project_id, session_id) {
-        let note = format!(
-            "I stopped {label} ({}) from Ghostex Resources to free memory. Don't restart it automatically unless I ask.",
-            format_mb_compact(estimated_freed_bytes as f64 / (1024.0 * 1024.0))
-        );
-        let request = Uuid::new_v4().to_string();
-        let interrupt_body = json!({
-            "params": {
-                "projectId": project_id,
-                "sessionId": session_id,
-                "sendRequestId": request,
-            }
-        });
-        let _ = crate::session_chat_send::handle_interrupt_session_chat_http(
-            state,
-            "/api/interruptSessionChat".to_string(),
-            Uuid::new_v4().to_string(),
-            &interrupt_body,
-        )
-        .await;
-        let send_body = json!({
-            "params": {
-                "projectId": project_id,
-                "sessionId": session_id,
-                "text": note,
-                "sendRequestId": request,
-            }
-        });
-        let _ = crate::session_chat_send::handle_send_session_chat_message_http(
-            state,
-            "/api/sendSessionChatMessage".to_string(),
-            Uuid::new_v4().to_string(),
-            &send_body,
-        )
-        .await;
+    let stopped_count = verified.len().saturating_sub(survivors.len());
+    // Tell the owning agent without interrupting its current turn so it doesn't restart the build.
+    if stopped_count > 0 {
+        if let (Some(project_id), Some(session_id)) = (project_id, session_id) {
+            let note = format!(
+                "I stopped {label} ({}) from Ghostex Resources to free memory. Don't restart it automatically unless I ask.",
+                format_mb_compact(estimated_freed_bytes as f64 / (1024.0 * 1024.0))
+            );
+            let send_body = json!({
+                "params": {
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                    "text": note,
+                    "sendRequestId": Uuid::new_v4().to_string(),
+                }
+            });
+            let _ = crate::session_chat_send::handle_send_session_chat_message_http(
+                state,
+                "/api/sendSessionChatMessage".to_string(),
+                Uuid::new_v4().to_string(),
+                &send_body,
+            )
+            .await;
+        }
     }
 
     Ok(json!({
         "ok": true,
-        "stoppedCount": verified.len().saturating_sub(survivors.len()),
+        "stoppedCount": stopped_count,
         "stillRunning": survivors.len(),
-        "freedBytes": estimated_freed_bytes,
+        "freedBytes": if stopped_count > 0 && survivors.is_empty() {
+            estimated_freed_bytes
+        } else {
+            0
+        },
     }))
 }
 
@@ -233,8 +251,8 @@ async fn restart_agent(
     reload_params.insert("sessionId".to_string(), json!(session_id));
     crate::session_chat_agent_restart::reload(state, &reload_params).await?;
 
-    let mut killed_leftovers = 0usize;
-    if !leftovers.is_empty() {
+    #[cfg(not(target_os = "windows"))]
+    let killed_leftovers = if !leftovers.is_empty() {
         tokio::time::sleep(RESTART_LEFTOVER_GRACE).await;
         let members: Vec<Member> = leftovers
             .into_iter()
@@ -243,7 +261,7 @@ async fn restart_agent(
                 start: m.start,
             })
             .collect();
-        killed_leftovers = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let sampled = super::platform::sample_processes();
             let safe: Vec<Member> = alive_members(&members)
                 .into_iter()
@@ -257,8 +275,15 @@ async fn restart_agent(
             signal_processes(&safe, StopSignal::Kill)
         })
         .await
-        .unwrap_or(0);
-    }
+        .unwrap_or(0)
+    } else {
+        0
+    };
+    #[cfg(target_os = "windows")]
+    let killed_leftovers = {
+        let _ = leftovers;
+        0usize
+    };
 
     Ok(json!({
         "ok": true,
@@ -272,6 +297,31 @@ async fn sleep_session(
 ) -> Result<Value, DomainStateError> {
     let project_id = required_str(params, "projectId")?;
     let session_id = required_str(params, "sessionId")?;
+    let confirmed = params
+        .get("confirmed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    // Server-side guard (Q1780): if a native chat has a live active build and the caller hasn't
+    // explicitly confirmed, ask for confirmation even if the client's cached snapshot was stale.
+    if !confirmed {
+        let live = super::read_snapshot(state, true).await;
+        let has_live_build = live.rows.iter().any(|row| {
+            row.kind == ResourceRowKind::Agent
+                && row.native_chat
+                && row.has_active_build
+                && row.owner_project_id.as_deref() == Some(project_id.as_str())
+                && row.owner_session_id.as_deref() == Some(session_id.as_str())
+        });
+        if has_live_build {
+            return Ok(json!({
+                "ok": true,
+                "slept": false,
+                "needsConfirm": true,
+            }));
+        }
+    }
+
     let body = json!({
         "params": {
             "projectId": project_id,
@@ -285,13 +335,12 @@ async fn sleep_session(
         &body,
     )
     .await;
-    if !routed.response.status().is_success() {
-        return Err(DomainStateError {
-            code: "invalidState",
-            message: "Couldn't put that agent to sleep.".to_string(),
-        });
-    }
-    Ok(json!({ "ok": true }))
+    let (slept, declined) = parse_sleep_lifecycle_outcome(routed).await?;
+    Ok(json!({
+        "ok": true,
+        "slept": slept,
+        "declined": declined,
+    }))
 }
 
 async fn sleep_idle(state: &AppState) -> Result<Value, DomainStateError> {
@@ -312,10 +361,13 @@ async fn sleep_idle(state: &AppState) -> Result<Value, DomainStateError> {
     let mut slept_count = 0usize;
     let mut estimated_freed_mb = 0.0_f64;
     for (project_id, session_id, memory_mb) in idle_targets {
+        // Use the guarded automatic sleep trigger so gxserver re-checks live keep-awake leases,
+        // queued messages, background work, and pending questions right before sleeping each row.
         let body = json!({
             "params": {
                 "projectId": project_id,
                 "sessionId": session_id,
+                "sleepTrigger": "automatic",
             }
         });
         let routed = crate::server::zmx_http::handle_zmx_lifecycle_http(
@@ -325,7 +377,7 @@ async fn sleep_idle(state: &AppState) -> Result<Value, DomainStateError> {
             &body,
         )
         .await;
-        if routed.response.status().is_success() {
+        if let Ok((true, _)) = parse_sleep_lifecycle_outcome(routed).await {
             slept_count += 1;
             estimated_freed_mb += memory_mb;
         }
@@ -336,6 +388,48 @@ async fn sleep_idle(state: &AppState) -> Result<Value, DomainStateError> {
         "sleptCount": slept_count,
         "estimatedFreedMb": estimated_freed_mb,
     }))
+}
+
+async fn parse_sleep_lifecycle_outcome(
+    routed: crate::server::RoutedResponse,
+) -> Result<(bool, Option<String>), DomainStateError> {
+    if !routed.response.status().is_success() {
+        return Err(DomainStateError {
+            code: "invalidState",
+            message: "Couldn't put that agent to sleep.".to_string(),
+        });
+    }
+    let bytes = axum::body::to_bytes(routed.response.into_body(), 1024 * 1024)
+        .await
+        .map_err(|_| DomainStateError {
+            code: "internalError",
+            message: "Couldn't read sleep outcome.".to_string(),
+        })?;
+    let payload: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if payload.get("ok").and_then(Value::as_bool) == Some(false) {
+        let message = payload
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Couldn't put that agent to sleep.")
+            .to_string();
+        return Err(DomainStateError {
+            code: "invalidState",
+            message,
+        });
+    }
+    let result = payload.get("result").unwrap_or(&Value::Null);
+    if let Some(reason) = result.get("declined").and_then(Value::as_str) {
+        return Ok((false, Some(reason.to_string())));
+    }
+    if result
+        .get("kill")
+        .and_then(|kill| kill.get("killed"))
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return Ok((false, Some("stillRunning".to_string())));
+    }
+    Ok((true, None))
 }
 
 fn parse_members(value: Option<&Value>) -> Vec<ProcessMember> {

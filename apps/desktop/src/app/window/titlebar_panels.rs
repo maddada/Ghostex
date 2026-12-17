@@ -224,7 +224,7 @@ impl GpuiTitlebarPopupWindow {
                                 .update(cx, |panel, cx| panel.dismiss_resources_menu(cx))
                                 .unwrap_or(false);
                             if !closed_menu {
-                                close_titlebar_popup_window(&app, popup_window, kind, cx);
+                                close_titlebar_popup_window(&app, popup_window, kind, None, cx);
                             }
                         }
                     }))

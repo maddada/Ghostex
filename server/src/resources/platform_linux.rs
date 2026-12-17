@@ -706,24 +706,26 @@ fn remove_stale_children(
         if meta.file_type().is_symlink()
             || meta.uid() != uid
             || root_dev.is_some_and(|dev| meta.dev() != dev)
-            || !entry_older_than(&meta, min_age)
         {
             continue;
         }
-        let mut visited = 0;
-        let size = bounded_entry_bytes(
-            &p,
-            root_dev,
-            None,
-            &mut visited,
-            Instant::now() + Duration::from_millis(50),
-        );
-        let ok = if meta.is_dir() {
-            fs::remove_dir_all(&p).is_ok()
-        } else {
-            fs::remove_file(&p).is_ok()
-        };
-        if ok {
+        if meta.is_dir() {
+            // Walk file-by-file so fresh artifacts written inside an old directory are never removed;
+            // only unlink the directory itself if it becomes empty afterward.
+            let (child_removed, child_freed) = remove_stale_children(&p, uid, root_dev, min_age);
+            removed += child_removed;
+            freed = freed.saturating_add(child_freed);
+            if entry_older_than(&meta, min_age) {
+                let _ = fs::remove_dir(&p);
+            }
+            continue;
+        }
+        if !meta.is_file() || !entry_older_than(&meta, min_age) {
+            continue;
+        }
+        let blocks = meta.blocks().saturating_mul(512);
+        let size = if blocks > 0 { blocks } else { meta.len() };
+        if fs::remove_file(&p).is_ok() {
             removed += 1;
             freed = freed.saturating_add(size);
         }

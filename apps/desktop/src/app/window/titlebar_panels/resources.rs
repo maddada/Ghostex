@@ -1529,18 +1529,33 @@ impl GpuiTitlebarReadingPanel {
                 {
                     match result {
                         Ok(val) => {
+                            let stopped_count = val["stoppedCount"].as_u64().unwrap_or(0);
+                            let still_running = val["stillRunning"].as_u64().unwrap_or(0);
                             let freed_mb = val["freedBytes"]
                                 .as_u64()
                                 .map(|b| b as f64 / (1024.0 * 1024.0))
-                                .filter(|mb| *mb > 0.5)
-                                .unwrap_or(fallback_mb);
-                            row_statuses.insert(
-                                row_id,
-                                ResourceRowStatus::Done(format!(
-                                    "Stopped · {} freed",
-                                    format_gpui_resource_memory_compact(freed_mb)
-                                )),
-                            );
+                                .unwrap_or(0.0);
+                            if still_running > 0 {
+                                row_statuses.remove(&row_id);
+                                this.show_resources_toast(
+                                    format!(
+                                        "Stopped {stopped_count} processes; {still_running} still running"
+                                    ),
+                                    cx,
+                                );
+                            } else if stopped_count == 0 {
+                                row_statuses.remove(&row_id);
+                                this.show_resources_toast("Build already finished", cx);
+                            } else {
+                                let shown_mb = if freed_mb > 0.5 { freed_mb } else { fallback_mb };
+                                row_statuses.insert(
+                                    row_id,
+                                    ResourceRowStatus::Done(format!(
+                                        "Stopped · {} freed",
+                                        format_gpui_resource_memory_compact(shown_mb)
+                                    )),
+                                );
+                            }
                             this.refresh_server_resources(true, cx);
                         }
                         Err(err) => {
@@ -1701,10 +1716,8 @@ impl GpuiTitlebarReadingPanel {
             return;
         }
         // Q1780: ask first before sleeping a native-chat session with an active build running.
-        if row.native_chat
-            && row.has_active_build
-            && confirm_sleep_row.as_deref() != Some(row.id.as_str())
-        {
+        let already_confirmed = confirm_sleep_row.as_deref() == Some(row.id.as_str());
+        if row.native_chat && row.has_active_build && !already_confirmed {
             *confirm_sleep_row = Some(row.id.clone());
             cx.notify();
             return;
@@ -1719,6 +1732,7 @@ impl GpuiTitlebarReadingPanel {
             "action": "sleepSession",
             "projectId": project_id,
             "sessionId": session_id,
+            "confirmed": already_confirmed,
         });
         let row_id = row.id.clone();
         let mem_mb = row.memory_mb;
@@ -1729,19 +1743,35 @@ impl GpuiTitlebarReadingPanel {
                 .spawn(async move { run_server_resources_action(&target, &payload) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if let GpuiTitlebarReadingPanelState::Resources { row_statuses, .. } =
-                    &mut this.state
+                if let GpuiTitlebarReadingPanelState::Resources {
+                    row_statuses,
+                    confirm_sleep_row,
+                    ..
+                } = &mut this.state
                 {
                     match result {
-                        Ok(_) => {
-                            row_statuses.insert(
-                                row_id,
-                                ResourceRowStatus::Done(format!(
-                                    "Asleep · {} freed",
-                                    format_gpui_resource_memory_compact(mem_mb)
-                                )),
-                            );
-                            this.refresh_server_resources(true, cx);
+                        Ok(val) => {
+                            if val["needsConfirm"].as_bool() == Some(true) {
+                                row_statuses.remove(&row_id);
+                                *confirm_sleep_row = Some(row_id);
+                                this.show_resources_toast(
+                                    "Active build running — click Sleep again to confirm",
+                                    cx,
+                                );
+                            } else if val["slept"].as_bool() == Some(false) {
+                                row_statuses.remove(&row_id);
+                                this.show_resources_toast("Agent stayed awake", cx);
+                                this.refresh_server_resources(true, cx);
+                            } else {
+                                row_statuses.insert(
+                                    row_id,
+                                    ResourceRowStatus::Done(format!(
+                                        "Asleep · {} freed",
+                                        format_gpui_resource_memory_compact(mem_mb)
+                                    )),
+                                );
+                                this.refresh_server_resources(true, cx);
+                            }
                         }
                         Err(err) => {
                             row_statuses.remove(&row_id);

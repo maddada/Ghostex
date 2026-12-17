@@ -18,9 +18,6 @@ pub(crate) mod platform {
     pub(crate) fn memory_metric_name() -> &'static str {
         "rss"
     }
-    pub(crate) fn read_tmpfs_stats() -> (bool, u64, u64) {
-        (false, 0, 0)
-    }
     pub(crate) fn read_system_memory() -> SystemMemory {
         SystemMemory::default()
     }
@@ -203,6 +200,7 @@ pub(crate) fn computer_load_memory_summary() -> Option<ComputerLoadMemorySummary
 }
 
 /// Fast Linux `/tmp` tmpfs stats for pressure evaluation (`memory_guard/pressure.rs`).
+#[cfg(target_os = "linux")]
 pub(crate) fn read_tmpfs_stats() -> (bool, u64, u64) {
     platform::read_tmpfs_stats()
 }

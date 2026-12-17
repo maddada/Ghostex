@@ -1,4 +1,5 @@
-//! Windows system memory (`GlobalMemoryStatusEx`) and per-process private bytes (`PrivateUsage`).
+//! Windows system memory (`GlobalMemoryStatusEx`) and per-process resident private working set
+//! (`PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`, falling back to `WorkingSetSize`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -10,7 +11,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::ProcessStatus::{
-    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
 };
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
@@ -31,10 +32,6 @@ pub(crate) fn memory_metric_name() -> &'static str {
     "private_working_set"
 }
 
-pub(crate) fn read_tmpfs_stats() -> (bool, u64, u64) {
-    (false, 0, 0)
-}
-
 pub(crate) fn read_system_memory() -> SystemMemory {
     let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
@@ -44,17 +41,14 @@ pub(crate) fn read_system_memory() -> SystemMemory {
     let total_bytes = status.ullTotalPhys;
     let available_bytes = status.ullAvailPhys;
     let used_bytes = total_bytes.saturating_sub(available_bytes);
-    let swap_total_bytes = status.ullTotalPageFile.saturating_sub(total_bytes);
-    let page_used = status
-        .ullTotalPageFile
-        .saturating_sub(status.ullAvailPageFile);
-    let swap_used_bytes = page_used.saturating_sub(used_bytes);
+    // `ullTotalPageFile` / `ullAvailPageFile` report commit limits rather than disk pagefile
+    // occupancy, so leave swap at 0 rather than fabricating swap numbers from commit charge.
     SystemMemory {
         total_bytes,
         available_bytes,
         used_bytes,
-        swap_total_bytes,
-        swap_used_bytes,
+        swap_total_bytes: 0,
+        swap_used_bytes: 0,
         tmpfs_is_ram: false,
         tmpfs_used_bytes: 0,
         tmpfs_total_bytes: 0,
@@ -164,15 +158,28 @@ fn inspect_windows_process(pid: u32) -> Option<(u64, u64, u64, Option<String>)> 
     };
     let times_ok =
         unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) } != 0;
-    let mut counters: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
-    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-    let mem_ok = unsafe {
+    // Prefer resident `PrivateWorkingSetSize` (Windows 10 2004+ / 11) so committed-but-unmapped
+    // virtual allocations aren't counted as physical RAM; fall back to resident `WorkingSetSize`.
+    let mut counters_ex2: PROCESS_MEMORY_COUNTERS_EX2 = unsafe { std::mem::zeroed() };
+    counters_ex2.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+    let resident_bytes = if unsafe {
         K32GetProcessMemoryInfo(
             handle,
-            (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
-            counters.cb,
+            (&mut counters_ex2 as *mut PROCESS_MEMORY_COUNTERS_EX2).cast(),
+            counters_ex2.cb,
         )
-    } != 0;
+    } != 0
+    {
+        Some(counters_ex2.PrivateWorkingSetSize as u64)
+    } else {
+        let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        if unsafe { K32GetProcessMemoryInfo(handle, &mut counters, counters.cb) } != 0 {
+            Some(counters.WorkingSetSize as u64)
+        } else {
+            None
+        }
+    };
     let mut path_buf = vec![0_u16; 1024];
     let mut path_len = path_buf.len() as u32;
     let full_path =
@@ -185,16 +192,12 @@ fn inspect_windows_process(pid: u32) -> Option<(u64, u64, u64, Option<String>)> 
             None
         };
     unsafe { CloseHandle(handle) };
-    if !mem_ok {
-        return None;
-    }
+    let memory_bytes = resident_bytes?;
     let start = if times_ok { filetime_u64(creation) } else { 0 };
     let cpu_hns = if times_ok {
         filetime_u64(kernel).saturating_add(filetime_u64(user))
     } else {
         0
     };
-    // PrivateUsage excludes shared DLL pages so summed rows don't double-count frameworks.
-    let private_bytes = counters.PrivateUsage as u64;
-    Some((start, cpu_hns, private_bytes, full_path))
+    Some((start, cpu_hns, memory_bytes, full_path))
 }

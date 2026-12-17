@@ -23,10 +23,6 @@ pub(crate) fn memory_metric_name() -> &'static str {
     "phys_footprint"
 }
 
-pub(crate) fn read_tmpfs_stats() -> (bool, u64, u64) {
-    (false, 0, 0)
-}
-
 pub(crate) fn read_system_memory() -> SystemMemory {
     let total_bytes = sysctl_u64(c"hw.memsize").unwrap_or(0);
     let (swap_total_bytes, swap_used_bytes) = read_swap_usage().unwrap_or((0, 0));
@@ -91,6 +87,7 @@ fn read_available_bytes(total_bytes: u64) -> Option<u64> {
         / std::mem::size_of::<libc::integer_t>())
         as libc::mach_msg_type_number_t;
     let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    #[allow(deprecated)]
     let host = unsafe { libc::mach_host_self() };
     let status = unsafe {
         libc::host_statistics64(

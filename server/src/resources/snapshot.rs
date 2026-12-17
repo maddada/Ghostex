@@ -97,6 +97,18 @@ pub(crate) fn build_snapshot(
             })
             .collect();
 
+        // On Windows (where the sampler only has image paths, not command-line argv), fall back
+        // to the session's provider/wmx root PID so running Windows agents still get AGENTS rows.
+        if daemon_roots.is_empty() {
+            if let Some(&hint_pid) = zmx_agent_pids.get(&meta.zmx_name) {
+                if !claimed.contains(&hint_pid) && !ghostex_pids.contains(&hint_pid) {
+                    if let Some(root) = processes.iter().find(|p| p.pid == hint_pid) {
+                        daemon_roots.push(root);
+                    }
+                }
+            }
+        }
+
         // Walk attached tree under zmx daemons/clients, stopping at Ghostex core processes.
         let mut attached_tree: Vec<&SampledProcess> = Vec::new();
         let mut local_seen: HashSet<u32> = HashSet::new();
@@ -153,8 +165,12 @@ pub(crate) fn build_snapshot(
         let mut extracted_pids: HashSet<u32> = HashSet::new();
         let mut has_active_build = false;
 
-        // 2a. Detached subtrees that look like builds/commands or exceed threshold -> BUILDS rows.
+        // 2a. Detached subtrees that look like builds/commands or exceed threshold -> BUILDS rows
+        // (keep detached MCP tool servers attached to their owning agent, never as stoppable Builds).
         for (idx, group) in detached_groups.iter().enumerate() {
+            if subtree_is_mcp(group) {
+                continue;
+            }
             let total_bytes: u64 = group.iter().map(|p| p.memory_bytes).sum();
             if total_bytes >= EXTRACT_DETACHED_BUILD_BYTES || group_is_build_like(group) {
                 for p in group {
@@ -585,7 +601,7 @@ fn build_command_row(
         has_active_build: false,
         bloated: false,
         can_focus: true,
-        can_stop_build: true,
+        can_stop_build: !cfg!(target_os = "windows"),
         can_restart_agent: false,
         can_sleep: false,
         can_close: false,
@@ -1172,14 +1188,20 @@ fn build_stop_tooltip(group: &[&SampledProcess], detached: bool, total_mb: f64) 
     }
 }
 
+/// True when a subtree contains an MCP helper (even behind a shell wrapper) and is not a compiler/build.
+fn subtree_is_mcp(group: &[&SampledProcess]) -> bool {
+    !group.is_empty() && !group_is_build_like(group) && group.iter().any(|p| is_mcp_helper(p))
+}
+
 fn should_extract_as_build(subtree: &[&SampledProcess], bytes: u64) -> bool {
     if subtree.is_empty() || bytes < EXTRACT_ATTACHED_BUILD_BYTES {
         return false;
     }
-    // Never extract the agent binary itself or pure MCP helpers into BUILDS.
-    if subtree
-        .iter()
-        .all(|p| is_mcp_helper(p) || is_agent_binary(p))
+    // Never extract the agent binary itself or MCP subtrees (including shell-wrapped MCP servers) into BUILDS.
+    if subtree_is_mcp(subtree)
+        || subtree
+            .iter()
+            .all(|p| is_mcp_helper(p) || is_agent_binary(p))
     {
         return false;
     }
