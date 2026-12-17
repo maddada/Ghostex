@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::{
     approvals::{self, ApprovalDecision},
-    gate, helper, lock,
+    diagnose, gate, helper, lock,
     proxy::REMOTE_SCREEN_PROXY_PREFIX,
 };
 use crate::{
@@ -148,7 +148,45 @@ async fn ensure_helper_for_agent(
             "remoteScreenFailed",
             message,
         )),
+        Err(helper::StartError::Diagnosed(problems)) => {
+            diagnose::record(&state.paths, Some("Agent"), &problems);
+            let problem = first_blocking(problems);
+            Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                problem.code,
+                problem.message(),
+            ))
+        }
     }
+}
+
+/// The problem a failed start answers with: the first that blocks the screen.
+fn first_blocking(problems: Vec<diagnose::Problem>) -> diagnose::Problem {
+    problems
+        .into_iter()
+        .find(|problem| problem.blocking)
+        .unwrap_or_else(|| diagnose::unexplained(""))
+}
+
+/// An error answer for a start that failed, with the problem's `title`, `steps` and `fixSteps`
+/// beside the usual `error` and `message`.
+fn problem_response(
+    endpoint_path: String,
+    request_id: String,
+    status: StatusCode,
+    problem: &diagnose::Problem,
+) -> RoutedResponse {
+    let mut body =
+        serde_json::to_value(rpc_error(problem.code, problem.message(), Some(request_id)))
+            .unwrap_or_else(|_| json!({}));
+    if let (Some(object), Value::Object(extra)) = (body.as_object_mut(), problem.json()) {
+        for (key, value) in extra {
+            if key != "code" {
+                object.insert(key, value);
+            }
+        }
+    }
+    routed_json(Some(endpoint_path), status, body)
 }
 
 pub(crate) async fn handle_remote_screen_http(
@@ -605,26 +643,34 @@ pub(crate) async fn handle_remote_screen_http(
                 viewer_device_id,
                 viewer_name,
             };
-            match helper::start(&state.paths, options).await {
+            let viewer = options.viewer_name.clone();
+            let (status, problem) = match helper::start(&state.paths, options).await {
                 Ok(info) => {
+                    diagnose::record(&state.paths, viewer.as_deref(), &info.problems);
                     broadcast_state_changed(state);
-                    session_json(&info)
+                    return routed_json(
+                        Some(endpoint_path),
+                        StatusCode::OK,
+                        rpc_success(request_id, session_json(&info)),
+                    );
                 }
                 Err(helper::StartError::HelperMissing) => {
-                    return fail(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "remoteScreenHelperMissing",
-                        "This computer's Ghostex has no screen helper.".to_string(),
-                    )
+                    (StatusCode::SERVICE_UNAVAILABLE, diagnose::helper_missing())
                 }
-                Err(helper::StartError::Failed(message)) => {
-                    return fail(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "remoteScreenFailed",
-                        message,
-                    )
+                Err(helper::StartError::Failed(message)) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    diagnose::unexplained(&message),
+                ),
+                Err(helper::StartError::Diagnosed(problems)) => {
+                    (StatusCode::SERVICE_UNAVAILABLE, first_blocking(problems))
                 }
-            }
+            };
+            diagnose::record(
+                &state.paths,
+                viewer.as_deref(),
+                std::slice::from_ref(&problem),
+            );
+            return problem_response(endpoint_path, request_id, status, &problem);
         }
         _ => {
             return fail(
@@ -651,6 +697,8 @@ fn session_json(info: &helper::ScreenSessionInfo) -> Value {
         "maxPixels": info.max_pixels,
         "viewerDeviceId": info.viewer_device_id,
         "viewerName": info.viewer_name,
+        // What works only in part (watch without control); older viewers ignore it.
+        "problems": info.problems.iter().map(diagnose::Problem::json).collect::<Vec<_>>(),
     })
 }
 
