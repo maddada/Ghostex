@@ -68,6 +68,7 @@ mod sidebar_ui;
 mod sidebar_view;
 pub mod test_files;
 pub mod unified_sidebar;
+pub mod user_presence;
 mod workspace_groups;
 
 pub use crate::active_project_context::{
@@ -285,12 +286,12 @@ pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
     close_project_successor_group_order, first_awake_successor_session_id, has_armed_actions,
-    is_awake_successor_row,
-    link_chips_that_fit, machine_state_copy, machine_state_is_busy, machine_state_is_failure,
-    machine_state_short_word, machine_tab_layout, machine_tab_reveal_offset,
-    machine_tabs_out_of_view, plan_space_sleep, plan_space_switch_restore, project_machine_key,
-    project_slot_plan, rename_shake_key, rendered_session_ids, reveal_plan, session_is_snoozed,
-    session_slot_plan, space_for_focused_row, space_landing_project_ids, ArmedAction, CleanupKept,
+    is_awake_successor_row, link_chips_that_fit, machine_state_copy, machine_state_is_busy,
+    machine_state_is_failure, machine_state_short_word, machine_tab_layout,
+    machine_tab_reveal_offset, machine_tabs_out_of_view, plan_space_sleep,
+    plan_space_switch_restore, project_machine_key, project_slot_plan, rename_shake_key,
+    rendered_session_ids, reveal_plan, session_is_snoozed, session_slot_plan,
+    space_for_focused_row, space_landing_project_ids, ArmedAction, CleanupKept,
     CloseAfterDoneInput, Collection, CollectionView, CollectionsState, CoordinatorBadge,
     CoordinatorBadgeTone, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, DelayedSendInput,
     DelayedSendView, DropLanding, DropWrites, EmptyState, FocusedRowSpace, FoldedStatus,

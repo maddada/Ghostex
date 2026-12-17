@@ -208,7 +208,10 @@ objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["
 # Windowless browser frames stay on the GPU: CEF's dmabufs are imported into GPUI's own wgpu
 # device (cef/shell/offscreen/gpu_frames/linux.rs). Already in the graph through gpui_platform.
 gpui_wgpu = { path = "../../.dependencies/zed/crates/gpui_wgpu" }
-x11rb = { version = "0.14", features = ["xinput", "shape", "randr"] }
+x11rb = { version = "0.14", features = ["xinput", "shape", "randr", "screensaver"] }
+# The compositor's idle notice (app/gx_store/computer_presence.rs); both already in the graph through gpui_platform.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 # CDXC:Notifications 2026-11-28 WHY: emits the com.canonical.Unity.LauncherEntry Update D-Bus
 # signal for the Linux app icon unread badge (app_icon_badge.rs); zbus 5 is already in the graph
@@ -266,6 +269,8 @@ windows-sys = { version = "0.61", features = [
     # The attach control pipe of a Windows terminal viewer (terminal_model/zmx_control.rs).
     "Win32_System_Pipes",
     "Win32_System_Registry",
+    # Whether the screen is locked (app/gx_store/computer_presence.rs).
+    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     # The native Settings colour swatch opens the system colour dialog (ChooseColorW), as the React `<input type="color">` did through CEF.

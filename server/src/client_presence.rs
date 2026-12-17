@@ -24,6 +24,13 @@
 //! dots) still alert. Focus/visible-session updates pass `interaction: false` so blurring or
 //! renewing a focused window never extends the 2-minute `quietPhoneWhileActive` interaction window.
 //!
+//! CDXC:Notifications 2026-12-17 DECISION:
+//! User, on GitHub #1816: "please fix". Narrows #1312: a chat that is on screen while nobody is at
+//! the computer is not seen, so its finished reply stays unread and alerts. The app decides who is
+//! there (gx-core `user_presence`) and says so as `userPresent`; an app that does not send it
+//! counts as before. Being on screen alone still keeps a session from being parked
+//! (`is_session_in_use`).
+//!
 //! SEE-ALSO: server/src/push/runtime.rs (the push gate), server/src/settings_sync/ (peer presence
 //! sharing over `/api/settingsSyncExchange`), server/src/agents/activity.rs and
 //! server/src/presentation/session_attributes.rs (`quietWhileViewing`),
@@ -77,6 +84,8 @@ pub(crate) enum ActivePresence {
 
 struct ViewedEntry {
     sessions: Vec<(String, String)>,
+    /// Somebody is at the computer to see them.
+    user_present: bool,
     updated_at: Instant,
 }
 
@@ -213,6 +222,7 @@ impl ClientPresence {
         &self,
         holder_id: &str,
         focused: bool,
+        user_present: bool,
         sessions: Vec<(String, String)>,
     ) -> usize {
         let holder_id = holder_id.trim();
@@ -268,15 +278,27 @@ impl ClientPresence {
             holder_id.to_string(),
             ViewedEntry {
                 sessions: deduped,
+                user_present,
                 updated_at: now,
             },
         );
         count
     }
 
-    /// Whether `(project_id, session_id)` is currently visible in any focused local Ghostex window
-    /// whose lease has not expired.
+    /// Whether somebody is seeing `(project_id, session_id)` right now: it is visible in a focused
+    /// local Ghostex window, and the user is at the computer.
     pub(crate) fn is_session_viewed(&self, project_id: &str, session_id: &str) -> bool {
+        self.is_session_on_screen(project_id, session_id, |entry| entry.user_present)
+    }
+
+    /// Whether `(project_id, session_id)` is currently visible in a focused local Ghostex window
+    /// whose lease has not expired and which `counts`.
+    fn is_session_on_screen(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        counts: impl Fn(&ViewedEntry) -> bool,
+    ) -> bool {
         let project_id = project_id.trim();
         let session_id = session_id.trim();
         if project_id.is_empty() || session_id.is_empty() {
@@ -287,6 +309,7 @@ impl ClientPresence {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.viewed_by_holder.values().any(|entry| {
             now.saturating_duration_since(entry.updated_at) < window
+                && counts(entry)
                 && entry
                     .sessions
                     .iter()
@@ -340,7 +363,7 @@ impl ClientPresence {
     /// Whether the user is using the session right now: on screen in a focused Ghostex window, or
     /// typed into within the viewed-session lease.
     pub(crate) fn is_session_in_use(&self, project_id: &str, session_id: &str) -> bool {
-        if self.is_session_viewed(project_id, session_id) {
+        if self.is_session_on_screen(project_id, session_id, |_| true) {
             return true;
         }
         let lease_ms = viewed_window().as_millis() as i64;
@@ -458,10 +481,16 @@ pub(crate) fn handle_report_client_activity_http(
         } else {
             Vec::new()
         };
-        let viewed_count =
-            state
-                .client_presence
-                .update_viewed_sessions(holder_id, window_focused, sessions);
+        let user_present = params
+            .and_then(|p| p.get("userPresent"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let viewed_count = state.client_presence.update_viewed_sessions(
+            holder_id,
+            window_focused,
+            user_present,
+            sessions,
+        );
         payload["windowFocused"] = json!(window_focused);
         payload["viewedCount"] = json!(viewed_count);
         payload["viewedWindowMs"] = json!(viewed_window().as_millis() as u64);
@@ -471,4 +500,31 @@ pub(crate) fn handle_report_client_activity_http(
         StatusCode::OK,
         rpc_success(request_id, payload),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat() -> Vec<(String, String)> {
+        vec![("P1".to_string(), "chat".to_string())]
+    }
+
+    /// GitHub #1816: the chat stays on screen, but it is seen only while somebody is there.
+    #[test]
+    fn a_chat_on_an_unattended_screen_is_in_use_but_not_seen() {
+        let presence = ClientPresence::new();
+        presence.update_viewed_sessions("desktop", true, true, chat());
+        assert!(presence.is_session_viewed("P1", "chat"));
+
+        presence.update_viewed_sessions("desktop", true, false, chat());
+        assert!(!presence.is_session_viewed("P1", "chat"));
+        assert!(presence.is_session_in_use("P1", "chat"));
+
+        // Somebody looking at it in another window here still sees it.
+        presence.update_viewed_sessions("web", true, true, chat());
+        assert!(presence.is_session_viewed("P1", "chat"));
+        presence.update_viewed_sessions("web", false, true, chat());
+        assert!(!presence.is_session_viewed("P1", "chat"));
+    }
 }

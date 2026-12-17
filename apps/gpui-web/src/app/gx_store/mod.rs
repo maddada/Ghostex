@@ -6,6 +6,7 @@ pub(crate) mod client_presence;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
+mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
