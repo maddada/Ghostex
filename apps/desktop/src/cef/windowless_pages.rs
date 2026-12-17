@@ -1,4 +1,4 @@
-//! Settings > Extensions > Experimental > Windowless web views (`windowlessWebViews`): which way
+//! Settings > Browser > Pages > Draw web pages in the window (`windowlessWebViews`): which way
 //! the app's web pages are made. Off, every page is a windowed CEF child view placed over the GPUI
 //! window, as before; on, every page (the Browser view and its side panel, work area pages, Files,
 //! extension pages and modals, sidebar and Live pages, docked DevTools) renders windowless and
@@ -6,11 +6,11 @@
 //! extension slots are windowless either way.
 //!
 //! CDXC:CefRuntime 2026-12-10 DECISION:
-//! User, on the "Windowless browser: what works today" page: "add a toggle that i can enable somewhere in the app in experimental place called "windowless web views" / I wanna test this for a while before I enable it for everyone". Off by default until they have tested it, and off keeps today's windowed pages exactly. The choice is fixed once per run: CEF's GPU frame switches and every page's kind are set before the first page is made, so turning it on or off takes effect after a restart (the setting's subtitle says so).
+//! User, on the "Windowless browser: what works today" page: "add a toggle that i can enable somewhere in the app in experimental place called "windowless web views" / I wanna test this for a while before I enable it for everyone". Off by default until they have tested it, and off keeps today's windowed pages exactly. The choice is fixed once per run: CEF's GPU frame switches and every page's kind are set before the first page is made, so turning it on or off takes effect after a restart (the setting's subtitle says so). Its place in Experimental was superseded on 2026-12-17 (Q1785): the switch is now Settings > Browser > Pages > Draw web pages in the window (CDXC:CefRuntime 2026-12-17 in packages/settings-catalog/src/help/mod.rs).
 //!
 //! CDXC:CefRuntime 2026-12-17 DECISION:
-//! User, on the "Windowless web views on by default?" page, kept it off by default for now (Q1772 "Not yet") and picked every way back to windowed pages (Q1773): a Settings row with a Restart now button, a "Page looks wrong?" row in the Browser's ⋯ menu, an automatic switch-back, and an off switch that works while the app is closed. The switch-back starts with windowed pages (1) on a computer without graphics acceleration, where a Windowless page drew 3 frames a second on 14 CPU cores on Arch (no card, nothing saved; the Settings card says why), (2) after two starts in a row with Windowless on that ended without a clean quit inside their first two minutes (release installs only, as the go-back crash count), and (3) after no Windowless page drew a single frame within 20 seconds of the first one showing; (2) and (3) save the setting off and say so on a "Web pages switched back" card with Try again. `ghostex settings set windowlessWebViews` with the app closed leaves its choice in `pending_choice_file`, saved here before the choice is read; `GHOSTEX_WINDOWLESS_WEB_VIEWS=0` starts one run windowed, and `=1` keeps Windowless on without graphics acceleration (testing).
-//! SEE-ALSO: packages/settings-catalog/src/data/official_extensions.rs (the row), main.rs (where it starts), cef/shell/offscreen/mod.rs (CDXC:CefRuntime 2026-12-09, what the windowless path is), cef/shell/offscreen/frame_slot.rs (the blank page watchdog), app/windowless_switch_back.rs (the cards), app/window/settings_modal/tabs/extensions/sections.rs (Restart now), server/src/ghostex_cli/settings.rs (the closed-app switch).
+//! User, on the "Windowless web views on by default?" page, kept it off by default for now (Q1772 "Not yet") and picked every way back to windowed pages (Q1773): a Settings row with a Restart now button, a "Page looks wrong?" row in the Browser's ⋯ menu, an automatic switch-back, and an off switch that works while the app is closed. The switch-back starts with windowed pages (1) on a computer without graphics acceleration, where a Windowless page drew 3 frames a second on 14 CPU cores on Arch (nothing saved; the Settings row says why), (2) after two starts in a row with Windowless on that ended without a clean quit inside their first two minutes (release installs only, as the go-back crash count), and (3) after no Windowless page drew a single frame within 20 seconds of the first one showing; (2) and (3) save the setting off and say so on a "Web pages switched back" card with Try again. `ghostex settings set windowlessWebViews` with the app closed leaves its choice in `pending_choice_file`, saved here before the choice is read; `GHOSTEX_WINDOWLESS_WEB_VIEWS=0` starts one run windowed, and `=1` keeps Windowless on without graphics acceleration (testing).
+//! SEE-ALSO: packages/settings-catalog/src/help/mod.rs (the row's place, CDXC:CefRuntime 2026-12-17 there), main.rs (where it starts), cef/shell/offscreen/mod.rs (CDXC:CefRuntime 2026-12-09, what the windowless path is), app/element/cef_surface.rs (the blank page watchdog), app/windowless_switch_back.rs (the cards), app/window/settings_modal/tabs/general/browser.rs (Restart Now), server/src/ghostex_cli/settings.rs (the closed-app switch).
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -80,14 +80,15 @@ fn write_json(path: &std::path::Path, value: &Value) {
 }
 
 /// Saves `windowlessWebViews` into the settings file before the app reads it. Only for `main`,
-/// before any window exists, as the other start-up migrations do (shared_settings/).
-fn save_setting_at_start(enabled: bool) {
+/// before any window exists, as the other start-up migrations do (shared_settings/). False when it
+/// could not be saved.
+fn save_setting_at_start(enabled: bool) -> bool {
     let settings_file = crate::shared_settings::shared_sidebar_settings_path();
     let mut object = match ghostex_paths::settings_file::read(&settings_file) {
         Ok(read) => read.object.unwrap_or_default(),
         Err(error) => {
             eprintln!("Ghostex could not read its settings to save Windowless web views: {error}");
-            return;
+            return false;
         }
     };
     object.insert(WINDOWLESS_WEB_VIEWS_KEY.to_string(), Value::Bool(enabled));
@@ -99,21 +100,30 @@ fn save_setting_at_start(enabled: bool) {
             for problem in problems {
                 log::error!("Settings file: {problem}");
             }
+            true
         }
-        Err(error) => eprintln!("Ghostex could not save Windowless web views: {error}"),
+        Err(error) => {
+            eprintln!("Ghostex could not save Windowless web views: {error}");
+            false
+        }
     }
 }
 
 /// The choice `ghostex settings set windowlessWebViews` left while the app was closed, saved now
-/// and removed. `None` when there is none.
+/// and removed once saved (kept for the next start when the save fails; this run uses it anyway).
+/// `None` when there is none.
 fn take_pending_choice() -> Option<bool> {
     let path = ghostex_paths::windowless_pages::pending_choice_file(&state_dir());
     let choice = read_json(&path)?
         .get(WINDOWLESS_WEB_VIEWS_KEY)
         .and_then(Value::as_bool);
-    let _ = std::fs::remove_file(&path);
-    let choice = choice?;
-    save_setting_at_start(choice);
+    let Some(choice) = choice else {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    };
+    if save_setting_at_start(choice) {
+        let _ = std::fs::remove_file(&path);
+    }
     Some(choice)
 }
 
@@ -203,7 +213,7 @@ pub(crate) fn start_windowless_pages(saved_setting: bool) {
             reason: Some(WindowedReason::StartOverride),
         }
     } else if count_start_and_check_unfinished() {
-        save_setting_at_start(false);
+        let _ = save_setting_at_start(false);
         write_json(
             &state_dir().join(SWITCHED_BACK_FILE),
             &json!({ "reason": "unfinishedStarts" }),
@@ -271,16 +281,21 @@ pub(crate) fn windowed_reason() -> Option<WindowedReason> {
     START.get().and_then(|start| start.reason)
 }
 
-/// A windowless page got a frame (CPU or GPU): pages draw in this run.
+/// An app page (not a chat extension slot) painted with a real frame: pages draw in this run.
 pub(crate) fn note_windowless_frame() {
     ANY_FRAME.store(true, Ordering::Relaxed);
 }
 
-/// The first windowless page showed on screen: if no page has drawn a frame
-/// `FIRST_FRAME_DEADLINE` later, pages cannot draw this way here, and `on_blank` runs on the main
-/// thread to save the setting off and say so. Only with Windowless web views on (chat extension
-/// slots are windowless either way).
-pub(crate) fn arm_blank_page_watchdog(cx: &mut gpui::App, on_blank: fn(&mut gpui::App)) {
+/// The first windowless app page showed on screen: if neither it nor any other app page has drawn
+/// a real frame `FIRST_FRAME_DEADLINE` later (`first_page_drew` asks the first one, which may be
+/// hidden again by then), pages cannot draw this way here, and `on_blank` runs on the main thread
+/// to save the setting off and say so. Only with Windowless web views on (chat extension slots are
+/// windowless either way, and do not count).
+pub(crate) fn arm_blank_page_watchdog(
+    cx: &mut gpui::App,
+    first_page_drew: impl Fn() -> bool + 'static,
+    on_blank: fn(&mut gpui::App),
+) {
     // Every page paint asks: a plain read once it is armed.
     if BLANK_WATCHDOG_ARMED.load(Ordering::Relaxed)
         || !windowless_pages()
@@ -290,7 +305,7 @@ pub(crate) fn arm_blank_page_watchdog(cx: &mut gpui::App, on_blank: fn(&mut gpui
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(FIRST_FRAME_DEADLINE).await;
-        if ANY_FRAME.load(Ordering::Relaxed) {
+        if ANY_FRAME.load(Ordering::Relaxed) || first_page_drew() {
             return;
         }
         eprintln!(
@@ -300,6 +315,25 @@ pub(crate) fn arm_blank_page_watchdog(cx: &mut gpui::App, on_blank: fn(&mut gpui
         let _ = cx.update(on_blank);
     })
     .detach();
+}
+
+/// Whether the settings file reads `windowlessWebViews` as `enabled` (a save landed; a file that
+/// leaves it out reads off, its default).
+pub(crate) fn windowless_setting_saved_as(enabled: bool) -> bool {
+    let Ok(read) =
+        ghostex_paths::settings_file::read(&crate::shared_settings::shared_sidebar_settings_path())
+    else {
+        return false;
+    };
+    let saved = read
+        .object
+        .and_then(|object| {
+            object
+                .get(WINDOWLESS_WEB_VIEWS_KEY)
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(false);
+    saved == enabled
 }
 
 /// The patch that turns Windowless web views on or off (the app saves it).

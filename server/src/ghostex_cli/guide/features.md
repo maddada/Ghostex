@@ -11796,8 +11796,9 @@ the page does not use goes on to Ghostex. It takes effect after you restart Ghos
 under it after a change); turn it off if a page looks wrong or stops responding, from
 its row or the Browser's ⋯ menu > Page looks wrong?, which restarts Ghostex. Ghostex turns it
 off by itself when pages cannot draw this way: on a computer without graphics acceleration it
-draws pages the older way and its row says why, and after two starts in a row that ended early
-or a page that never drew, it saves the switch off and says so with Try Again. With Ghostex
+draws pages the older way and its row says why; after two starts in a row that ended early it
+saves the switch off and says so with Try Again; and when no web page has drawn 20 seconds after
+the first one showed, it saves the switch off and offers Restart Now. With Ghostex
 closed, `ghostex settings set windowlessWebViews false` applies at its next start, and starting
 Ghostex with `GHOSTEX_WINDOWLESS_WEB_VIEWS=0` draws pages the older way for that run
 (`windowlessWebViews`). The separate Debugging page sits

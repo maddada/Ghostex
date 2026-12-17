@@ -43,7 +43,8 @@ pub(crate) fn web_pages_stayed_blank(cx: &mut gpui::App) {
         return;
     };
     let _ = app.update(cx, |app, cx| {
-        app.save_windowless(false, cx);
+        // When the save fails, Restart Now says so instead of restarting.
+        let _ = app.save_windowless(false, cx);
         app.app_notice_push(
             notice(
                 "windowless-web-views-blank",
@@ -67,13 +68,36 @@ impl GhostexGpuiApp {
         turn_on: Option<bool>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let Some(enabled) = turn_on {
-            self.save_windowless(enabled, cx);
+        if let Some(enabled) = turn_on
+            && !self.save_windowless(enabled, cx)
+        {
+            // A restart now would come back drawing pages the same way.
+            self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+            self.upsert_gpui_app_toast(
+                GpuiAppToast {
+                    id: format!("gpui-app-toast-{}", self.app_toast_id_counter),
+                    level: GpuiAppToastLevel::Error,
+                    title: "Settings not saved".to_string(),
+                    description: Some(
+                        "Ghostex could not save the change, so it did not restart. Try again from Settings > Browser > Pages.".to_string(),
+                    ),
+                    copy_text: None,
+                    action: None,
+                    loading: false,
+                    persistent: false,
+                    duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                    epoch: 0,
+                },
+                cx,
+            );
+            return;
         }
         cx.dispatch_action(&RestartGhostexGpui);
     }
 
-    fn save_windowless(&mut self, enabled: bool, cx: &mut gpui::Context<Self>) {
+    /// Saves the switch; false when the settings file does not hold the new value afterwards (the
+    /// save writes the file before it returns, and logs a failure instead of returning it).
+    fn save_windowless(&mut self, enabled: bool, cx: &mut gpui::Context<Self>) -> bool {
         self.handle_gpui_app_modal_update_settings_patch_message(
             &serde_json::json!({
                 "patch": cef::windowless_patch(enabled),
@@ -82,6 +106,7 @@ impl GhostexGpuiApp {
             }),
             cx,
         );
+        cef::windowless_setting_saved_as(enabled)
     }
 
     /// After a start that switched Windowless back (its last starts did not finish), once.

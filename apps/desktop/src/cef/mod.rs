@@ -9,13 +9,13 @@ child WindowInfo construction). Each supported OS provides that module via
 adapter keep the explicit `unsupported` stub instead of a fallback backend.
 */
 pub(crate) mod sidebar_bridge_manifest;
-// Settings > Extensions > Experimental > Windowless web views, fixed once per run, and the ways
+// Settings > Browser > Pages > Draw web pages in the window, fixed once per run, and the ways
 // back to windowed pages.
 mod windowless_pages;
 pub(crate) use windowless_pages::{
     WINDOWLESS_WEB_VIEWS_KEY, WindowedReason, arm_blank_page_watchdog, note_finished_start,
     note_windowless_frame, start_windowless_pages, take_switched_back, windowed_reason,
-    windowless_pages, windowless_patch, windowless_saved_at_start,
+    windowless_pages, windowless_patch, windowless_saved_at_start, windowless_setting_saved_as,
 };
 // The chat extension slot bridge's renderer half and shared names (shell/offscreen/ is the
 // browser half); the helper binary includes the same file.

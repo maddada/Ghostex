@@ -140,6 +140,8 @@ pub struct FrameSlot {
     pushed: std::sync::atomic::AtomicU64,
     /// An element has drawn the page's area on screen (`note_shown`).
     shown: AtomicBool,
+    /// A frame larger than Chromium's 1x1 placeholder came (`drew_page`).
+    drew: AtomicBool,
 }
 
 impl FrameSlot {
@@ -187,6 +189,18 @@ impl FrameSlot {
         }
     }
 
+    fn note_drawn(&self, width: u32, height: u32) {
+        if width > 1 && height > 1 {
+            self.drew.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether the page drew a real frame, not only the 1x1 placeholder Chromium sends before it
+    /// takes its viewport size (the blank page check, cef/windowless_pages.rs).
+    pub fn drew_page(&self) -> bool {
+        self.drew.load(Ordering::Acquire)
+    }
+
     /// Changes with every frame pushed.
     pub fn generation(&self) -> u64 {
         self.pushed.load(Ordering::Relaxed)
@@ -195,7 +209,8 @@ impl FrameSlot {
     /// A GPU frame from `gpu_frames/` (any thread). Latest wins: an untaken one is dropped.
     pub fn push_gpu(&self, frame: Arc<dyn GpuPageFrame>) {
         self.pushed.fetch_add(1, Ordering::Relaxed);
-        crate::cef::note_windowless_frame();
+        let (width, height) = frame.size();
+        self.note_drawn(width, height);
         {
             let mut state = self.state();
             state.gpu = Some(frame);
@@ -229,7 +244,9 @@ impl FrameSlot {
         height: u32,
     ) {
         self.pushed.fetch_add(1, Ordering::Relaxed);
-        crate::cef::note_windowless_frame();
+        if type_ == PaintElementType::VIEW {
+            self.note_drawn(width, height);
+        }
         {
             let mut state = self.state();
             if type_ == PaintElementType::VIEW {

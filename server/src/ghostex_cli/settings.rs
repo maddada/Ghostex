@@ -672,6 +672,22 @@ fn is_app_not_running(error: &CliError) -> bool {
     }
 }
 
+/// The command found no app to send it to (not one that did not answer in time: that one may
+/// still save it), on this computer's gxserver: the closed-app switch below may then leave the
+/// choice for the next start. Another computer's choice is never saved here.
+fn app_closed_on_this_computer(error: &CliError, flags: &Flags) -> bool {
+    let CliError::Rpc { response, .. } = error else {
+        return false;
+    };
+    let no_app = ["message", "error"].iter().any(|field| {
+        response.get(*field).and_then(Value::as_str) == Some(crate::events::NO_RENDERER_MESSAGE)
+    });
+    no_app
+        && is_app_not_running(error)
+        && rpc::resolve_gxserver_server_target(flags, &Value::Null)
+            .is_ok_and(|target| rpc::targets_this_computer(&target))
+}
+
 fn app_not_running_error(error: CliError, entry: &CatalogEntry) -> CliError {
     if is_app_not_running(&error) {
         CliError::Other(format!(
@@ -702,7 +718,7 @@ pub(super) fn apply_setting(
         "source": SETTINGS_UPDATE_SOURCE,
     });
     if let Err(error) = send_gxserver_cli_action("updateSettingsPatch", &payload, flags) {
-        if entry.key == WINDOWLESS_WEB_VIEWS_KEY && is_app_not_running(&error) {
+        if entry.key == WINDOWLESS_WEB_VIEWS_KEY && app_closed_on_this_computer(&error, flags) {
             return save_windowless_choice_for_next_start(entry, value, previous, flags);
         }
         return Err(app_not_running_error(error, entry));

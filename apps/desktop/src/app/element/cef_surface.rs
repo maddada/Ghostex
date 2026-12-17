@@ -1208,9 +1208,16 @@ impl CefElement {
     ) {
         // A page on screen arms the check that pages draw at all this way here (CDXC:CefRuntime
         // 2026-12-17 in cef/windowless_pages.rs).
+        // Only these app pages count: a chat extension slot's frames say nothing about them.
+        let view = self.browser.offscreen_view();
+        if view.frames().drew_page() {
+            crate::cef::note_windowless_frame();
+        }
         if bounds.size.width > px(0.0) && bounds.size.height > px(0.0) {
+            let view = view.clone();
             crate::cef::arm_blank_page_watchdog(
                 cx,
+                move || view.frames().drew_page(),
                 crate::app::windowless_switch_back::web_pages_stayed_blank,
             );
         }
