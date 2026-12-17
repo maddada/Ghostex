@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use markdown::mdast::{Node, ReferenceKind};
 
-use super::detect::{screen_spans, token_spans, CODE_CLOSE, CODE_OPEN};
+use super::detect::{link_spans, screen_spans, token_spans, CODE_CLOSE, CODE_OPEN};
 use super::span::{merge, MaskKind, MaskSpan};
 
 /// The source of a drawn byte that has none (a break or a code span's end the reading adds).
@@ -68,37 +68,81 @@ pub fn markdown_spans(text: &str) -> Vec<MaskSpan> {
         }
         at = end;
     }
-    let mut spans = merge(spans);
-    // A definition's label masked as its references' labels are, so they still match.
-    if !drawn.references.is_empty() && !drawn.definitions.is_empty() {
-        let mut copied = Vec::new();
-        for reference in &drawn.references {
-            let label = &text[reference.clone()];
-            let first = spans.partition_point(|span| span.end <= reference.start);
-            let inside: Vec<&MaskSpan> = spans[first..]
-                .iter()
-                .take_while(|span| span.start < reference.end)
-                .filter(|span| span.start >= reference.start && span.end <= reference.end)
-                .collect();
-            if inside.is_empty() {
-                continue;
-            }
-            for definition in &drawn.definitions {
-                if &text[definition.clone()] == label {
-                    copied.extend(inside.iter().map(|span| MaskSpan {
-                        start: span.start - reference.start + definition.start,
-                        end: span.end - reference.start + definition.start,
-                        ..**span
-                    }));
-                }
-            }
+    // An explicit link (`<https://…>`) runs to its `>`, wide punctuation included.
+    for address in &drawn.autolinks {
+        spans.extend(
+            link_spans(&text[address.clone()])
+                .into_iter()
+                .map(|inner| MaskSpan {
+                    start: inner.start + address.start,
+                    end: inner.end + address.start,
+                    ..inner
+                }),
+        );
+    }
+    let spans = merge(spans);
+    reference_groups(text, &drawn.labels, spans)
+}
+
+/// The labels of references and definitions, masked by identifier: when a mask touches any label
+/// of an identifier (a reference's `[abc123]`, `][abc123]` or a definition's `[abc123]:`), every
+/// label of that identifier is masked whole with that identifier's own mask (`Reference(group)`).
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: masking a reference's label broke its link (its definition no longer matched); copying the masks onto same-text definitions then missed `[ABC123]:` (identifiers match without case), left `[docs][abc123]` unmasked and broken, and made two masked identifiers draw alike so both links opened the first target (desktop reviews). Masking every label of an identifier the same way, and each identifier differently, keeps every reference resolving to its own definition.
+fn reference_groups(
+    text: &str,
+    labels: &[(String, Range<usize>)],
+    spans: Vec<MaskSpan>,
+) -> Vec<MaskSpan> {
+    if labels.is_empty() || spans.is_empty() {
+        return spans;
+    }
+    let touched = |range: &Range<usize>| {
+        let first = spans.partition_point(|span| span.end <= range.start);
+        spans
+            .get(first)
+            .is_some_and(|span| span.start < range.end.max(range.start + 1))
+    };
+    let mut order: Vec<&str> = Vec::new();
+    let mut members: std::collections::HashMap<&str, Vec<Range<usize>>> =
+        std::collections::HashMap::new();
+    for (identifier, range) in labels {
+        let list = members.entry(identifier.as_str()).or_default();
+        if list.is_empty() {
+            order.push(identifier.as_str());
         }
-        if !copied.is_empty() {
-            spans.extend(copied);
-            spans = merge(spans);
+        list.push(range.clone());
+    }
+    let mut covers: Vec<(Range<usize>, u16)> = Vec::new();
+    let mut group: u16 = 0;
+    for identifier in order {
+        let ranges = &members[identifier];
+        if ranges.iter().any(touched) {
+            covers.extend(
+                ranges
+                    .iter()
+                    .filter(|range| !range.is_empty() && range.end <= text.len())
+                    .map(|range| (range.clone(), group)),
+            );
+            group = group.saturating_add(1);
         }
     }
-    spans
+    if covers.is_empty() {
+        return spans;
+    }
+    covers.sort_by_key(|(range, _)| range.start);
+    let inside = |span: &MaskSpan| {
+        let after = covers.partition_point(|(range, _)| range.start <= span.start);
+        after > 0 && span.end <= covers[after - 1].0.end
+    };
+    let mut spans: Vec<MaskSpan> = spans.into_iter().filter(|span| !inside(span)).collect();
+    spans.extend(covers.into_iter().map(|(range, group)| MaskSpan {
+        start: range.start,
+        end: range.end,
+        keep: 0,
+        kind: MaskKind::Reference(group),
+    }));
+    merge(spans)
 }
 
 /// What to mask in a chat box draft: read as Markdown, and read as the chat box draws it, each
@@ -107,10 +151,27 @@ pub fn markdown_spans(text: &str) -> Vec<MaskSpan> {
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: a pill whose address is no Markdown link (a path with spaces, `[alice](/Users/me/My Project/main.rs)@example.com`) still draws its label next to the text after it, so the Markdown reading alone left the address readable (desktop review).
 pub fn draft_spans(text: &str, pills: &[(Range<usize>, Range<usize>)]) -> Vec<MaskSpan> {
-    let mut spans = markdown_spans(text);
     if pills.is_empty() {
-        return spans;
+        return markdown_spans(text);
     }
+    // Each pill's address made link-shaped for the parser, at the same length: a path with spaces
+    // (`[abc123](/Users/me/My Project/main.rs)`) is still a link to the chat box, so its label
+    // joins the text around it (`API_KEY=[abc123](…)`).
+    let mut linked = text.as_bytes().to_vec();
+    for (pill, label) in pills {
+        if text.as_bytes().get(label.end..label.end + 2) == Some(b"](") && pill.end > label.end + 2
+        {
+            for byte in &mut linked[label.end + 2..pill.end - 1] {
+                if byte.is_ascii_whitespace() || matches!(byte, b'<' | b'>') {
+                    *byte = b'_';
+                }
+            }
+        }
+    }
+    let mut spans = match String::from_utf8(linked) {
+        Ok(linked) => markdown_spans(&linked),
+        Err(_) => markdown_spans(text),
+    };
     let mut drawn = Vec::new();
     let mut at = Vec::new();
     let mut from = 0;
@@ -182,10 +243,11 @@ struct Drawn<'a> {
     block: bool,
     /// Whether code or inline markup sits between drawn pieces.
     inline_structure: bool,
-    /// The labels of shortcut and collapsed references (`[abc123]`, `[abc123][]`) and of
-    /// definitions (`[abc123]: …`), each inside its brackets.
-    references: Vec<Range<usize>>,
-    definitions: Vec<Range<usize>>,
+    /// Each reference's label or identifier and each definition's label, inside its brackets,
+    /// with the identifier it matches by.
+    labels: Vec<(String, Range<usize>)>,
+    /// Each explicit link's address (`<https://…>`), inside its brackets.
+    autolinks: Vec<Range<usize>>,
 }
 
 impl<'a> Drawn<'a> {
@@ -198,8 +260,8 @@ impl<'a> Drawn<'a> {
             last_end: 0,
             block: false,
             inline_structure: false,
-            references: Vec::new(),
-            definitions: Vec::new(),
+            labels: Vec::new(),
+            autolinks: Vec::new(),
         }
     }
 
@@ -252,28 +314,47 @@ impl<'a> Drawn<'a> {
             }
             Node::LinkReference(reference) => {
                 self.children(node);
-                if reference.reference_kind != ReferenceKind::Full {
-                    let end = label_end(&reference.children, range.start);
-                    self.references
-                        .push(range.start + 1..end.max(range.start + 1));
+                let end = label_end(&reference.children, range.start).max(range.start + 1);
+                let label = if reference.reference_kind == ReferenceKind::Full {
+                    // `][identifier]` after the label.
+                    let bytes = self.source.as_bytes();
+                    bytes[end.min(range.end)..range.end]
+                        .iter()
+                        .position(|b| *b == b']')
+                        .map(|at| end + at)
+                        .filter(|close| {
+                            bytes.get(close + 1) == Some(&b'[') && close + 2 < range.end
+                        })
+                        .map(|close| close + 2..range.end - 1)
+                } else {
+                    Some(range.start + 1..end)
+                };
+                if let Some(label) = label {
+                    self.labels.push((reference.identifier.clone(), label));
                 }
             }
-            Node::Definition(_) => {
+            Node::Definition(definition) => {
                 self.block = true;
                 // The label: from the first `[` to the `]:` that ends it.
                 let source = &self.source[range.clone()];
                 if let (Some(open), Some(close)) = (source.find('['), source.find("]:")) {
                     if open < close {
-                        self.definitions
-                            .push(range.start + open + 1..range.start + close);
+                        self.labels.push((
+                            definition.identifier.clone(),
+                            range.start + open + 1..range.start + close,
+                        ));
                     }
                 }
             }
             // Not drawn as text: read on their own source (`markdown_spans`).
             Node::Image(_) | Node::ImageReference(_) | Node::FootnoteReference(_) => {}
-            Node::Link(_) | Node::Emphasis(_) | Node::Strong(_) | Node::Delete(_) => {
+            Node::Link(_) => {
+                if self.source.as_bytes()[range.start] == b'<' && range.len() >= 2 {
+                    self.autolinks.push(range.start + 1..range.end - 1);
+                }
                 self.children(node)
             }
+            Node::Emphasis(_) | Node::Strong(_) | Node::Delete(_) => self.children(node),
             _ => {
                 self.block = true;
                 self.children(node);

@@ -101,6 +101,12 @@ fn push_fixed(out: &mut String, body: &str, span: &MaskSpan) {
         MaskKind::HomeFolder => out.push('~'),
         // No line breaks added: the text may be a JSON string inside a chat's visual block.
         MaskKind::PrivateKey => out.push_str(FIXED),
+        // One more bullet per reference group, so the labels of different groups never read
+        // alike and each reference still finds its own definition (`markup.rs`).
+        MaskKind::Reference(group) => {
+            out.push_str(FIXED);
+            out.extend(std::iter::repeat_n(BULLET, usize::from(group)));
+        }
         MaskKind::Key | MaskKind::Jwt | MaskKind::Known | MaskKind::Value => {
             let keep = clamp_keep(body, span.keep);
             out.push_str(&body[..keep]);

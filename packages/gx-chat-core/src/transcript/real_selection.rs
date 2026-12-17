@@ -338,24 +338,38 @@ impl RealLinks {
 
 /// A bare address ends at the wide punctuation the chat view ends it at (`…`, `，`;
 /// `transcript::markdown_links::ends_bare_link`), so `https://a.org/?token=abc123…` opens without
-/// its ellipsis, as it is drawn.
-fn bare_link_end(markdown: &str, range: Range<usize>, url: String) -> (Range<usize>, String) {
+/// its ellipsis, as it is drawn: cut and trimmed as the renderer cuts it, and no link at all when
+/// the cut would fall inside its host.
+fn bare_link_end(
+    markdown: &str,
+    range: Range<usize>,
+    url: String,
+) -> Option<(Range<usize>, String)> {
+    use crate::transcript::markdown_links::{bare_link_len, ends_bare_link, ends_in_host};
     let Some(source) = markdown.get(range.clone()) else {
-        return (range, url);
+        return Some((range, url));
     };
-    if source.starts_with(['[', '<']) {
-        return (range, url);
+    if source.starts_with(['[', '<']) || !url.ends_with(source) {
+        return Some((range, url));
     }
-    match source.find(crate::transcript::markdown_links::ends_bare_link) {
-        Some(cut) if cut > 0 => {
-            let removed = &source[cut..];
-            let url = url
-                .strip_suffix(removed)
-                .map_or(url.clone(), str::to_string);
-            (range.start..range.start + cut, url)
-        }
-        _ => (range, url),
+    let Some((cut, end)) = source
+        .char_indices()
+        .find(|(_, character)| ends_bare_link(*character))
+        .filter(|(cut, _)| *cut > 0)
+    else {
+        return Some((range, url));
+    };
+    let address = &source[..cut];
+    let after = source[cut + end.len_utf8()..].chars().next();
+    if ends_in_host(address, end, after) {
+        return None;
     }
+    let length = bare_link_len(address)?;
+    let url_cut = url.len() - (source.len() - length);
+    Some((
+        range.start..range.start + length,
+        url[..url_cut].to_string(),
+    ))
 }
 
 /// Every link of `markdown` with where its source sits and its address, in order: a reference
@@ -402,7 +416,7 @@ fn link_spans(markdown: &str) -> Vec<(Range<usize>, String)> {
     links
         .into_iter()
         .filter_map(|(range, url)| match url {
-            Ok(url) => Some(bare_link_end(markdown, range, url)),
+            Ok(url) => bare_link_end(markdown, range, url),
             Err(identifier) => definitions.get(&identifier).map(|url| (range, url.clone())),
         })
         .collect()
