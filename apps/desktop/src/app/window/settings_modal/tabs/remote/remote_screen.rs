@@ -213,7 +213,7 @@ pub(super) fn remote_screen_rows(
         t,
         "remote-screen-sound",
         "Sound",
-        "Let viewers hear what this computer plays. Each viewer starts muted, and nothing is captured until one turns sound on.",
+        "Let viewers hear this computer. Nothing is captured until one turns sound on.",
         tab.remote_screen_switch(SOUND, cx),
         SOUND,
         cx,
@@ -457,7 +457,7 @@ fn mac_permissions_row(
     let effect = if permissions.screen_recording {
         "your other devices can see this Mac but not control it"
     } else {
-        "your other devices can't see or hear this Mac"
+        "your other devices can't see this Mac"
     };
     let line = format!(
         "Turn on GhostexScreen under {missing} in System Settings > Privacy & Security. Until then {effect}."

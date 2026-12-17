@@ -62,7 +62,7 @@ impl RemoteScreenPermissions {
         let effect = if self.screen_recording {
             "you can see it but not control it"
         } else {
-            "you can't see or hear its screen"
+            "you can't see its screen"
         };
         Some(format!(
             "{name} still needs {missing} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then {effect}."

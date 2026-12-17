@@ -80,7 +80,7 @@ pub(crate) fn remote_screen() -> Section {
         vec![
             row("remoteScreenEnabled", "Allow remote screen", "Let your other computers and phone view and control this screen. Off by default; each new device asks first."),
             row("remoteScreenCapture", "Screen capture permission", "Whether this computer can share its screen, and the permission it needs."),
-            row("remoteScreenSound", "Sound", "Let viewers hear what this computer plays. Each viewer starts muted, and nothing is captured until one turns sound on."),
+            row("remoteScreenSound", "Sound", "Let viewers hear this computer. Nothing is captured until one turns sound on."),
             row("remoteScreenFileTransfer", "File transfers", "Allow viewers to send and download files while connected."),
             row("remoteScreenAgentAccess", "Allow agents to use this screen", "Off by default. Lets agents take screenshots and click when you ask."),
             row("remoteScreenApprovedDevices", "Always allowed devices", "The devices you answered Always allow. Remove one and it asks again next time."),

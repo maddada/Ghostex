@@ -208,6 +208,8 @@ impl SoundControl {
                             .h(px(20.0))
                             .cursor_pointer()
                             .child(fill().right_0().bg(rgba(0xffffff29)))
+                            // Under the thumb's left half, which the filled part starts after.
+                            .children(on.then(|| fill().w(px(8.0)).bg(bright)))
                             .child(
                                 SliderIndicator::new(&self.slider)
                                     .absolute()

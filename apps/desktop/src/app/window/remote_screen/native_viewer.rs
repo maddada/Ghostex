@@ -527,7 +527,7 @@ fn run_viewer_loop(
                     .then(|| SoundPlayer::new(sound.volume.clone()))
                     .flatten();
                 let asked = u8::from(player.is_some());
-                if asked == 0 {
+                if wanted && asked == 0 {
                     sound.on.store(false, Ordering::Relaxed);
                 }
                 let _ = socket.send(Message::Text(format!("au,{asked}").into()));
