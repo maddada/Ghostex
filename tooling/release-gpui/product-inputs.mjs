@@ -350,6 +350,10 @@ function windowsProduct(arch) {
       ...DESKTOP_APP_PATHSPECS,
       { pathspec: 'media/sounds/**' },
       { pathspec: 'tooling/release-gpui/windows.ps1' },
+      /* The remote screen helper beside gxserver (apps/screen-helper). */
+      { pathspec: 'apps/screen-helper/**' },
+      { pathspec: ':(exclude)apps/screen-helper/target' },
+      { pathspec: 'tooling/build-screen-helper.ps1' },
       { pathspec: 'tooling/release-gpui/windows-build-watchdog.ps1' },
       { pathspec: 'tooling/release-gpui/vpk-signpath-hook.ps1' },
       { pathspec: 'tooling/release-gpui/certum-sign.ps1' },
