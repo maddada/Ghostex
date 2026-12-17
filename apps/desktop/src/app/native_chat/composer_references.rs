@@ -82,7 +82,9 @@ pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
     if mask_key().is_none() {
         return parse_draft_references(draft, None);
     }
-    let spans = ghostex_gx_chat_core::screen_mask::screen_spans(draft);
+    // Read as the Markdown it is sent as: a pill is a link, and its label joins the text around it
+    // (`API_KEY=[abc123](…)`, `[alice](…)@example.com`).
+    let spans = ghostex_gx_chat_core::screen_mask::markdown_spans(draft);
     let mut references = parse_draft_references(draft, Some(&spans));
     broadcast_masks(draft, &spans, &mut references);
     references
@@ -109,11 +111,20 @@ fn broadcast_masks(
         .map(|reference| reference.range.clone())
         .collect();
     pills.sort_by_key(|range| range.start);
+    // Both are in order and the pills do not overlap: each span looks only at the pills from the
+    // first one not before it.
+    let mut first = 0;
     for &span in spans {
+        while pills.get(first).is_some_and(|pill| pill.end <= span.start) {
+            first += 1;
+        }
         let mut from = span.start;
         let mut pieces = Vec::new();
-        for pill in &pills {
-            if pill.end <= from || pill.start >= span.end {
+        for pill in pills[first..]
+            .iter()
+            .take_while(|pill| pill.start < span.end)
+        {
+            if pill.end <= from {
                 continue;
             }
             if pill.start > from {
@@ -157,7 +168,7 @@ fn broadcast_masks(
 /// a key, email, IP or private value is drawn from the masked label, and a pill inside a masked
 /// value (`API_KEY="[abc123](https://a.org)"`) is drawn as a mask.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: a pill draws its label, not the text under it, so the draft's masks never reached it: `[alice@example.com](https://a.org)` and a pill inside a quoted key drew their values (desktop reviews). The detector reads the whole label, before the pill shortens it, so a value the shortening would cut is still found. The pill keeps its address, so it still opens what it points at.
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a pill draws its label, not the text under it, so the draft's masks never reached it: `[alice@example.com](https://a.org)`, `API_KEY=[abc123](…)` and a pill inside a quoted key drew their values, also in a session pill's title and a page pill's tooltip (desktop reviews). The detector reads the whole label, before the pill shortens it, so a value the shortening would cut is still found. The pill keeps its address, so it still opens what it points at.
 fn parse_draft_references(
     draft: &str,
     spans: Option<&[ghostex_gx_chat_core::screen_mask::MaskSpan]>,
@@ -173,21 +184,27 @@ fn parse_draft_references(
         .filter_map(|reference| {
             let start = byte_offset(&boundaries, reference.start)?;
             let end = byte_offset(&boundaries, reference.end)?;
+            let mut label = reference.label;
             let pill = match spans {
                 None => reference.pill,
                 Some(spans) => {
                     // Where the pill's label is written (`[label](…)`); a mask inside its address
                     // (a link's secret parameter) leaves the label as it is.
-                    let label = match draft[start..end].find("](") {
+                    let written = match draft[start..end].find("](") {
                         Some(close) if draft[start..].starts_with('[') => start + 1..start + close,
                         _ => start..end,
                     };
                     // The spans are in order: the first one ending after the label starts.
-                    let first = spans.partition_point(|span| span.end <= label.start);
-                    let covered = spans.get(first).is_some_and(|span| span.start < label.end);
-                    match mask_text(&reference.label) {
+                    let first = spans.partition_point(|span| span.end <= written.start);
+                    let covered = spans
+                        .get(first)
+                        .is_some_and(|span| span.start < written.end);
+                    match mask_text(&label) {
                         _ if covered => {
-                            reference_pill_text("••••••••", &reference.path, reference.kind)
+                            // The label is drawn in the pill, a session pill's title and the
+                            // tooltips (`Live page: …`): all of them show the mask.
+                            label = "••••••••".to_string();
+                            reference_pill_text(&label, &reference.path, reference.kind)
                         }
                         std::borrow::Cow::Owned(label) => {
                             reference_pill_text(&label, &reference.path, reference.kind)
@@ -199,7 +216,7 @@ fn parse_draft_references(
             (start < end).then_some(ComposerReference {
                 range: start..end,
                 kind: reference.kind.as_str().to_owned(),
-                label: reference.label,
+                label,
                 path: reference.path,
                 pill,
                 revealed: false,
