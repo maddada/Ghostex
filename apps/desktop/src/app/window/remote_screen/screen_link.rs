@@ -178,8 +178,10 @@ impl ScreenLink {
         if !answer.status().is_success() {
             return Err(refusal(&mut answer));
         }
-        let target = free_name(folder, safe_file_name(save_as));
-        // Written under another name until it is whole.
+        // The name is taken now, so another download of the same file gets its own. Written under
+        // a name beside it until it is whole.
+        let target =
+            take_free_name(folder, safe_file_name(save_as)).map_err(|error| error.to_string())?;
         let partial = target.with_file_name(format!(
             ".{}.part",
             target.file_name().unwrap_or_default().to_string_lossy()
@@ -195,6 +197,7 @@ impl ScreenLink {
             Ok(()) => Ok(target),
             Err(error) => {
                 let _ = std::fs::remove_file(&partial);
+                let _ = std::fs::remove_file(&target);
                 Err(error.to_string())
             }
         }
@@ -299,18 +302,22 @@ fn safe_file_name(name: &str) -> String {
     }
 }
 
-/// `name` in `folder`, or `name (1).ext` and on when it is taken.
-fn free_name(folder: &Path, name: String) -> PathBuf {
-    let plain = folder.join(&name);
-    if !plain.exists() {
-        return plain;
-    }
+/// Makes an empty file called `name` in `folder`, or `name (1).ext` and on when that is taken.
+fn take_free_name(folder: &Path, name: String) -> std::io::Result<PathBuf> {
     let (stem, extension) = match name.rfind('.') {
         Some(at) if at > 0 => (&name[..at], &name[at..]),
         _ => (name.as_str(), ""),
     };
-    (1..)
-        .map(|number| folder.join(format!("{stem} ({number}){extension}")))
-        .find(|path| !path.exists())
-        .unwrap_or(plain)
+    let mut number = 0;
+    loop {
+        let path = folder.join(match number {
+            0 => name.clone(),
+            number => format!("{stem} ({number}){extension}"),
+        });
+        match std::fs::File::create_new(&path) {
+            Ok(_) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
 }

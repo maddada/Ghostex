@@ -261,7 +261,9 @@ fn refusal_words(code: &str) -> Option<&'static str> {
 
 struct RemoteScreenWindowRoot {
     bar: Entity<ScreenBar>,
+    /// Kept once opened, with the files it is moving, while `files_open` is off.
     files: Option<(Entity<FilesPanel>, Subscription)>,
+    files_open: bool,
     link: Option<ScreenLink>,
     /// For the bar's own close button, where the system does not close the window itself.
     #[cfg(target_os = "linux")]
@@ -270,6 +272,8 @@ struct RemoteScreenWindowRoot {
     ending: Ending,
     /// Full screen: the mouse is at the top edge, so the bar lies over the screen.
     bar_over_screen: bool,
+    /// Where the mouse was last, which an open menu keeps from hiding the bar.
+    mouse_at_bar: bool,
     /// How far the page was last told the bar pushed it down.
     #[cfg(not(target_os = "linux"))]
     inset: f32,
@@ -322,7 +326,7 @@ impl Render for RemoteScreenWindowRoot {
             let row = if full_screen { 0.0 } else { TOP_BAR_HEIGHT };
             let top = row + strips + inset;
             let viewport = window.viewport_size();
-            let files = if self.files.is_some() {
+            let files = if self.files_open {
                 FILES_PANEL_WIDTH
             } else {
                 0.0
@@ -412,14 +416,19 @@ impl Render for RemoteScreenWindowRoot {
                     .w_full()
                     .flex()
                     .child(screen)
-                    .children(self.files.as_ref().map(|(files, _)| {
-                        div()
-                            .flex_none()
-                            .h_full()
-                            .pt(px((bar_over - strips).max(0.0)))
-                            .bg(rgb(0x1c1c1c))
-                            .child(files.clone())
-                    })),
+                    .children(
+                        self.files
+                            .as_ref()
+                            .filter(|_| self.files_open)
+                            .map(|(files, _)| {
+                                div()
+                                    .flex_none()
+                                    .h_full()
+                                    .pt(px((bar_over - strips).max(0.0)))
+                                    .bg(rgb(0x1c1c1c))
+                                    .child(files.clone())
+                            }),
+                    ),
             )
             .when(self.bar_over_screen, |root| {
                 root.child(
@@ -572,7 +581,8 @@ impl RemoteScreenWindowRoot {
                 // older computer's page knows nothing of this and keeps its toolbar.
                 #[cfg(not(target_os = "linux"))]
                 let url = format!(
-                    "{url}?bar=1{}",
+                    "{url}{}bar=1{}",
+                    if url.contains('?') { '&' } else { '?' },
                     if self.own_screen { "&sound=off" } else { "" }
                 );
                 #[cfg(not(target_os = "linux"))]
@@ -615,6 +625,7 @@ impl RemoteScreenWindowRoot {
             BarEvent::Files(open) => self.show_files(*open, window, cx),
             BarEvent::FullScreen => {
                 self.bar_over_screen = false;
+                self.mouse_at_bar = false;
                 window.toggle_fullscreen();
             }
             #[cfg(target_os = "linux")]
@@ -624,9 +635,16 @@ impl RemoteScreenWindowRoot {
             }
             #[cfg(not(target_os = "linux"))]
             BarEvent::Menu(menu) => {
-                let closed = json!({ "t": "menu", "right": 0, "items": [] });
+                let mut menu = menu
+                    .clone()
+                    .unwrap_or_else(|| json!({ "t": "menu", "right": 0, "items": [] }));
+                // The bar measures from the window's right edge, the page from its own.
+                if self.files_open {
+                    let right = menu["right"].as_f64().unwrap_or(0.0);
+                    menu["right"] = json!(right - f64::from(FILES_PANEL_WIDTH));
+                }
                 if let Some(web_view) = &self.web_view {
-                    web_view.tell(menu.as_ref().unwrap_or(&closed));
+                    web_view.tell(&menu);
                 }
             }
             BarEvent::Refocus => self.focus_screen(window, cx),
@@ -661,7 +679,11 @@ impl RemoteScreenWindowRoot {
     }
 
     fn show_files(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.files = None;
+        self.files_open = open;
+        if let Some((files, _)) = self.files.as_ref().filter(|_| open) {
+            files.update(cx, |files, cx| files.read_folder(cx));
+            return;
+        }
         let offered = self.bar.read(cx).info().cloned();
         if let (true, Some(link), Some(info)) = (open, self.link.clone(), offered) {
             let panel = cx
@@ -669,7 +691,7 @@ impl RemoteScreenWindowRoot {
             let events =
                 cx.subscribe_in(&panel, window, |root, _, event, window, cx| match event {
                     FilesEvent::Closed => {
-                        root.files = None;
+                        root.files_open = false;
                         root.bar.update(cx, |bar, cx| bar.set_files_open(false, cx));
                         root.focus_screen(window, cx);
                         cx.notify();
@@ -682,6 +704,7 @@ impl RemoteScreenWindowRoot {
 
     /// Full screen: the mouse reached the top edge, or left the bar. An open menu keeps the bar.
     fn show_bar_over_screen(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.mouse_at_bar = show;
         if self.bar_over_screen == show || (!show && self.bar.read(cx).menu_open()) {
             return;
         }
@@ -722,9 +745,11 @@ impl RemoteScreenWindowRoot {
             "pick" => {
                 let row = message["id"].as_u64().unwrap_or(u64::MAX) as usize;
                 self.bar.update(cx, |bar, cx| bar.pick(row, cx));
+                self.show_bar_over_screen(self.mouse_at_bar, cx);
             }
             "menuClosed" => {
                 self.bar.update(cx, |bar, cx| bar.close_menu(cx));
+                self.show_bar_over_screen(self.mouse_at_bar, cx);
             }
             "edge" if window.is_fullscreen() => {
                 self.show_bar_over_screen(message["top"].as_bool() == Some(true), cx);
@@ -816,12 +841,14 @@ fn open_window(
             RemoteScreenWindowRoot {
                 bar,
                 files: None,
+                files_open: false,
                 link: None,
                 #[cfg(target_os = "linux")]
                 server,
                 #[cfg(target_os = "linux")]
                 ending,
                 bar_over_screen: false,
+                mouse_at_bar: false,
                 #[cfg(not(target_os = "linux"))]
                 inset: 0.0,
                 _bar_events: bar_events,

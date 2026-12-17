@@ -499,8 +499,13 @@ impl ScreenBar {
                         .on_mouse_down_out(cx.listener(
                             move |bar, event: &gpui::MouseDownEvent, _, cx| {
                                 // Its own button closes it on the click that follows.
-                                if !bar.button_place(kind).get().contains(&event.position) {
-                                    bar.close_menu(cx);
+                                if bar.button_place(kind).get().contains(&event.position) {
+                                    return;
+                                }
+                                bar.close_menu(cx);
+                                // Closing it is all this press does on the viewed computer.
+                                if event.position.y > px(TOP_BAR_HEIGHT) {
+                                    cx.stop_propagation();
                                 }
                             },
                         ))

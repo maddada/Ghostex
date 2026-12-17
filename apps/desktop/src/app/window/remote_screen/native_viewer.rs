@@ -67,6 +67,8 @@ pub(crate) struct NativeRemoteScreenViewer {
     sound: Arc<SoundSwitch>,
     /// What the bar was last told.
     info: ScreenInfo,
+    /// What the window last showed.
+    status: ViewerStatus,
     /// The person chose to only watch: nothing they do reaches the computer.
     view_only: bool,
     /// One pixel of the screen on one of this window's, instead of fitting it.
@@ -133,6 +135,10 @@ impl NativeRemoteScreenViewer {
                             }
                             changed = true;
                         }
+                        if sh.status != view.status {
+                            view.status = sh.status.clone();
+                            changed = true;
+                        }
                         let mut info = sh.info.clone();
                         drop(sh);
                         if view.sound.failed.swap(false, Ordering::Relaxed) {
@@ -170,6 +176,7 @@ impl NativeRemoteScreenViewer {
             last_viewport: Bounds::default(),
             sound,
             info: ScreenInfo::default(),
+            status: ViewerStatus::Connecting,
             view_only: false,
             actual_size: false,
             pan: Point::default(),
@@ -425,12 +432,7 @@ impl Focusable for NativeRemoteScreenViewer {
 
 impl Render for NativeRemoteScreenViewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let status = self
-            .shared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .status
-            .clone();
+        let status = self.status.clone();
 
         let base = div()
             .id("remote-screen-viewer")

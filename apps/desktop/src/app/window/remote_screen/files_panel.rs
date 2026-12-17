@@ -21,7 +21,7 @@ use gpui::{
 
 use super::screen_link::{Progress, ScreenLink, SharedFile};
 use super::top_bar::ICON;
-use crate::app::helpers::{gpui_reveal_path_in_finder, home_dir};
+use crate::app::helpers::{gpui_home_dir, gpui_reveal_path_in_finder};
 
 pub(super) const FILES_PANEL_WIDTH: f32 = 320.0;
 const MUTED: u32 = 0x9a9da6;
@@ -102,7 +102,8 @@ impl FilesPanel {
         cx.notify();
     }
 
-    fn read_folder(&mut self, cx: &mut Context<Self>) {
+    /// Reads the folder shown again, keeping what is listed until the answer.
+    pub(super) fn read_folder(&mut self, cx: &mut Context<Self>) {
         let link = self.link.clone();
         let folder = self.folder.clone();
         self._reading = cx.spawn(async move |panel, cx| {
@@ -152,14 +153,7 @@ impl FilesPanel {
             progress: progress.clone(),
             state: TransferState::Moving,
         });
-        while self.transfers.len() > KEPT_TRANSFERS
-            && let Some(finished) = self
-                .transfers
-                .iter()
-                .position(|transfer| !matches!(transfer.state, TransferState::Moving))
-        {
-            self.transfers.remove(finished);
-        }
+        self.drop_old_transfers();
         // Draws the bytes moved while anything moves.
         self._ticking = Some(cx.spawn(async move |panel, cx| {
             loop {
@@ -179,17 +173,23 @@ impl FilesPanel {
         (id, progress)
     }
 
+    fn drop_old_transfers(&mut self) {
+        while self.transfers.len() > KEPT_TRANSFERS
+            && let Some(finished) = self
+                .transfers
+                .iter()
+                .position(|transfer| !matches!(transfer.state, TransferState::Moving))
+        {
+            self.transfers.remove(finished);
+        }
+    }
+
+    /// A transfer the person stopped is no longer listed, and has no end to show.
     fn finish(&mut self, id: u64, state: TransferState, cx: &mut Context<Self>) {
         if let Some(transfer) = self.transfers.iter_mut().find(|transfer| transfer.id == id) {
-            // Stopped by the person: gone, not failed.
-            if transfer.progress.stopped.load(Ordering::Relaxed)
-                && matches!(state, TransferState::Failed(_))
-            {
-                self.transfers.retain(|transfer| transfer.id != id);
-            } else {
-                transfer.state = state;
-            }
+            transfer.state = state;
         }
+        self.drop_old_transfers();
         cx.notify();
     }
 
@@ -207,7 +207,7 @@ impl FilesPanel {
             let saved = cx
                 .background_executor()
                 .spawn(async move {
-                    let home = home_dir();
+                    let home = gpui_home_dir();
                     let downloads = home.join("Downloads");
                     let into = if downloads.is_dir() { downloads } else { home };
                     link.download(&path, &name, &into, &progress)
@@ -458,12 +458,15 @@ impl FilesPanel {
                     "titlebar/x.svg",
                     "Stop",
                     cx,
-                    move |panel, _| {
-                        if let Some(transfer) =
-                            panel.transfers.iter().find(|transfer| transfer.id == id)
-                        {
-                            transfer.progress.stopped.store(true, Ordering::Relaxed);
-                        }
+                    move |panel, cx| {
+                        // Gone at once: a connection that hangs notices only when it wakes.
+                        panel.transfers.retain(|transfer| {
+                            if transfer.id == id {
+                                transfer.progress.stopped.store(true, Ordering::Relaxed);
+                            }
+                            transfer.id != id
+                        });
+                        cx.notify();
                     },
                 ))
             })

@@ -9143,7 +9143,7 @@ the mouse to an edge to see more of it); Displays, when it has more than one;
 Files; the speaker and its volume; and Full screen. In full screen the bar
 hides, and comes back while the mouse is at the top edge. Files opens that
 computer's shared folder beside the screen: click a file to save it to your
-Downloads, and use Send files, or drop files there, to send yours. An older
+Downloads (your home folder when there is none), and use Send files, or drop files there, to send yours. An older
 Ghostex on that computer shows fewer of these.
 
 You can hear the computer you view. Sound starts off: click the speaker in the
