@@ -229,10 +229,12 @@ jobs:
             ~/.cache/zig
           key: zig-linux-${{ env.LINUX_ARCH }}-${{ steps.cache_keys.outputs.zig }}
           restore-keys: zig-linux-${{ env.LINUX_ARCH }}-
+      # libx264-dev and libopus-dev build the remote screen helper: tooling/build-screen-helper.sh
+      # --static-libs links them into ghostex-screen.
       - name: Install native packaging dependencies
         run: |
           tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
-          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y cmake ninja-build pkg-config rpm squashfs-tools zsync appstream zstd patchelf libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcb1-dev libxkbcommon-x11-dev
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y cmake ninja-build pkg-config rpm squashfs-tools zsync appstream zstd patchelf libx264-dev libopus-dev libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcb1-dev libxkbcommon-x11-dev
       - name: Install pinned Zig toolchain
         run: |
           tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
@@ -402,6 +404,7 @@ jobs:
           sudo test -x "$RPM_TEST_ROOT/opt/ghostex/Ghostex"
           # The Easy Connect helper is the sealed tailcat component (CDXC:RemotePairing 2026-12-03).
           sudo test ! -e "$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/tailcat"
+          sudo test -x "$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/ghostex-screen"
           sudo test -x "$RPM_TEST_ROOT/usr/bin/ghostex"
           sudo test -L "$RPM_TEST_ROOT/usr/bin/gx"
       - name: Build the portable tarball
@@ -483,6 +486,7 @@ jobs:
           # component, whose version tooling/tailcat/build-component.sh checked against the pin
           # (TOOLCHAIN.tailcat in product-inputs.mjs) when it packed it.
           test ! -e /opt/ghostex/gxserver/bin/tailcat
+          test -x /opt/ghostex/gxserver/bin/ghostex-screen
           test -L /usr/bin/gx
           test "$(dpkg-query --showformat='${Version}' --show ghostex)" = "${{ inputs.version }}"
       - name: Attest the RPM package

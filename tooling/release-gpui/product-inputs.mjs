@@ -307,6 +307,10 @@ function linuxDesktopProduct(format, arch = 'x64') {
       /* Linux and Windows stage the completion and copy sounds in resources/sounds. */
       { pathspec: 'media/sounds/**' },
       { pathspec: 'tooling/release-gpui/linux-stage.sh' },
+      /* The remote screen helper beside gxserver (apps/screen-helper). */
+      { pathspec: 'apps/screen-helper/**' },
+      { pathspec: ':(exclude)apps/screen-helper/target' },
+      { pathspec: 'tooling/build-screen-helper.sh' },
       { pathspec: `tooling/release-gpui/linux-${format}.sh` },
       ...(format === 'appimage'
         ? [
@@ -572,6 +576,10 @@ const PRODUCT_LIST = [
       { pathspec: 'apps/editor/web/**' },
       { pathspec: 'apps/editor/scripts/**' },
       { pathspec: 'tooling/release-gpui/macos.sh' },
+      /* The remote screen helper beside gxserver (apps/screen-helper). */
+      { pathspec: 'apps/screen-helper/**' },
+      { pathspec: ':(exclude)apps/screen-helper/target' },
+      { pathspec: 'tooling/build-screen-helper.sh' },
       { pathspec: 'tooling/release-gpui/macos-notary.sh' },
       { pathspec: 'tooling/release-gpui/macos-finalize.sh' },
       { pathspec: 'tooling/release-gpui/macos-prerequisite.sh' },
