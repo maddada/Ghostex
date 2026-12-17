@@ -6,7 +6,7 @@ use std::{
 
 use serde_json::{json, Value};
 
-use crate::ghostex_cli::args::parse_args;
+use crate::ghostex_cli::args::{parse_args, Flags};
 use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, resolve_local_gxserver_target, CliError,
     CliResult,
@@ -207,11 +207,21 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         if let Some(refusal) = question_placement_refusal(&page.html) {
             return Err(CliError::Other(refusal));
         }
-        let report = visual_page_check::check_for_show(&page.html).map_err(|error| {
-            CliError::Other(format!(
-                "Publish check could not run: {error}\nFix Chrome availability (set GHOSTEX_CHROME) or for a rare emergency pass --allow-broken --reason \"<why>\"."
-            ))
-        })?;
+        // A page read from another computer is published, and so checked, on this one.
+        let check_flags = match &computer {
+            Some(_) => Flags::default(),
+            None => parsed.flags.clone(),
+        };
+        let report = visual_page_check::check_for_show_from_cli(&page.html, &check_flags).map_err(
+            |error| match error {
+                // Without gxserver the page could not be published either, so skipping the check
+                // is no way out.
+                CliError::Connection(_) => error,
+                error => CliError::Other(format!(
+                    "Publish check could not run: {error}\nGhostex checks pages in Google Chrome, Chromium, Edge or Brave on this computer. For a rare emergency pass --allow-broken --reason \"<why>\"."
+                )),
+            },
+        )?;
         if !report.blocking.is_empty() {
             return Err(CliError::Other(refusal_note(
                 &report.blocking,
@@ -614,11 +624,7 @@ pub(crate) fn video_lines(report: &crate::visual_pages::MediaReport) -> Vec<Stri
 /// `--computer <name>`: the file is on that computer, which prepares it (with the images it embeds
 /// from beside it) the way `ghostex show` does there; the page is then published on this one
 /// (visual_pages/forward.rs, CDXC:Coordinators 2026-11-29).
-fn remote_page(
-    flags: &crate::ghostex_cli::args::Flags,
-    computer: &str,
-    file: &str,
-) -> CliResult<ShowPage> {
+fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage> {
     let path = PathBuf::from(file);
     if !crate::visual_pages::is_full_path_on_some_computer(file) {
         return Err(CliError::Other(format!(

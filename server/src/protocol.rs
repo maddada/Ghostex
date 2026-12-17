@@ -1486,6 +1486,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         `ghostex show` publishes a page an agent on this computer wrote, so only the loopback listener accepts it; the remote listener must not let another machine store pages that this gxserver then serves.
         */
         "/api/publishVisualPage" => full_local(path),
+        // CDXC:AgentSandbox 2026-12-18 WHY: a page check starts a browser on this computer (visual_page_check/request.rs), so like publishing it only the loopback listener takes it.
+        crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_ENDPOINT => full_local(path),
         // CDXC:GhostexApps 2026-11-25 WHY: like `ghostex show`, apps are published, opened and allowed powers only on this computer's own loopback listener, never by another machine through the remote one.
         crate::ghostex_apps::PUBLISH_GHOSTEX_APP_ENDPOINT
         | crate::ghostex_apps::LIST_GHOSTEX_APPS_ENDPOINT

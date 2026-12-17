@@ -584,6 +584,10 @@ ghostex visual check page.html   # 360, 600, 900 and 1280px, then 360 and 900px 
                                  # (add --screens for a working example's named screens)
 ```
 
+Run `ghostex visual check` and `ghostex show` as commands of their own that
+start with `ghostex` (not after `cd … &&`, and with no variables in front), so
+Codex's sandbox lets them reach Ghostex, which opens the page for you.
+
 It saves a screenshot of each size and lists, by CSS selector, every box
 whose content overflows it or is cut off, content a sideways scroller can't
 reach, and text drawn over other text; it ends with an error while any are

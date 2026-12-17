@@ -3532,7 +3532,8 @@ agent can check it before replying;
 1280px wide, and again with large text (130%) on a phone and a foldable, saves
 a screenshot of each and lists anything that overflows its box, is cut off or
 is drawn over other text, by its CSS selector (`--width N` and
-`--text-scale 130` check one size); it also fails a question asked under
+`--text-scale 130` check one size; Ghostex starts Chrome itself, so this works
+for an agent in a sandbox too); it also fails a question asked under
 pictures that has no Pick buttons. `ghostex visual build <spec.json>` writes an
 options or report page from a short spec (each option's picture, pros and cons,
 numbers and which one is recommended), with the Pick buttons, the Recommended
