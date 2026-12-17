@@ -3647,7 +3647,12 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         let codex_home = acp_envs
             .iter()
             .find(|(k, _)| k == "CODEX_HOME")
-            .map(|(_, v)| PathBuf::from(v));
+            .map(|(_, v)| PathBuf::from(v))
+            .or_else(|| {
+                std::env::var_os("CODEX_HOME")
+                    .filter(|home| !home.is_empty())
+                    .map(PathBuf::from)
+            });
         argv.extend(
             crate::agents::codex_lean::codex_background_compaction_flags(codex_home.as_deref()),
         );

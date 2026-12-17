@@ -282,12 +282,8 @@ pub(crate) fn codex_background_compaction_flags(
         .map(std::path::Path::to_path_buf)
         .or_else(|| Some(crate::resume_lookup::home_dir().join(".codex")))
         .and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok())
-        .is_some_and(|config| {
-            config.lines().any(|line| {
-                line.trim_start()
-                    .starts_with("model_auto_compact_token_limit")
-            })
-        });
+        .and_then(|config| config.parse::<toml_edit::DocumentMut>().ok())
+        .is_some_and(|config| config.contains_key("model_auto_compact_token_limit"));
     let feature = if !own_limit && codex_takes_compaction_threshold(&version) {
         "features.async_compaction={enabled=true,model_async_compact_threshold_percent=85}"
     } else {

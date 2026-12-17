@@ -680,6 +680,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "backgroundCompactionEnabled",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Experimental",
+        title: "Background compaction",
+        subtitle: "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Experimental, off by default.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "chatToolCallLines",
         tab: EXTENSIONS,
         group: None,

@@ -23,7 +23,7 @@
 //! Code, MIT), server/src/acp/driver_codex.rs (Codex's own background compaction under the same
 //! switch), packages/settings-catalog/src/data/official_extensions.rs (the switch).
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 
 use super::*;
 use crate::acp::claude_prepared_compaction as rules;
@@ -49,6 +49,8 @@ pub(super) struct BackgroundCompaction {
     tried_cut: Option<String>,
     /// Background shells and agents Claude has running (`background_tasks_changed`).
     pub(super) running_tasks: usize,
+    /// The host is ending: the copy being prepared stops and is deleted.
+    cancelled: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug)]
@@ -72,12 +74,12 @@ pub(crate) fn enabled() -> bool {
 
 /// Whether the account's own Claude settings turn background summaries off
 /// (`precomputeCompactionEnabled: false` in its settings, or the chat folder's).
-fn claude_opted_out(cwd: &str, acp_envs: &[(String, String)]) -> bool {
-    let config_dir = acp_envs
-        .iter()
-        .find(|(key, _)| key == "CLAUDE_CONFIG_DIR")
-        .map(|(_, value)| PathBuf::from(value))
-        .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from))
+fn claude_opted_out(
+    cwd: &str,
+    profile: &crate::acp::spec::AcpLaunchProfile,
+    acp_envs: &[(String, String)],
+) -> bool {
+    let config_dir = crate::acp::claude_chrome::resolve_claude_config_dir(profile, acp_envs)
         .unwrap_or_else(|| crate::resume_lookup::home_dir().join(".claude"));
     let folder = Path::new(cwd).join(".claude");
     [
@@ -91,16 +93,31 @@ fn claude_opted_out(cwd: &str, acp_envs: &[(String, String)]) -> bool {
     .any(|settings| settings.get("precomputeCompactionEnabled") == Some(&Value::Bool(false)))
 }
 
-/// Deletes a copy nobody uses. Only a file that carries the copy's title is touched.
-fn delete_copy(path: &Path) {
-    if fs::read_to_string(path).is_ok_and(|text| text.contains(rules::COPY_TITLE)) {
+/// Deletes a copy nobody uses. A file something else wrote to (the copy shows in Claude's own
+/// session list, so a user can resume it) is left alone.
+fn delete_copy(path: &Path, cut: &str) {
+    if fs::read_to_string(path).is_ok_and(|text| rules::holds_only_the_copy(&text, cut)) {
         let _ = fs::remove_file(path);
     }
 }
 
+/// Before the host exits or becomes the terminal app: stops a copy still being prepared and
+/// deletes the copies it made.
+pub(super) fn shut_down(state: &Mutex<ClaudeState>) {
+    lock(state)
+        .background
+        .cancelled
+        .store(true, Ordering::Release);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while lock(state).background.preparing && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop_ready(&mut lock(state).background);
+}
+
 fn drop_ready(background: &mut BackgroundCompaction) {
     if let Some(ready) = background.ready.take() {
-        delete_copy(&ready.path);
+        delete_copy(&ready.path, &ready.cut);
     }
 }
 
@@ -121,7 +138,6 @@ pub(super) fn start_watcher(watcher: Watcher) {
     thread::spawn(move || loop {
         thread::sleep(WATCH_INTERVAL);
         if watcher.shutting_down.load(Ordering::Acquire) {
-            drop_ready(&mut lock(&watcher.state).background);
             return;
         }
         let ready_turn = {
@@ -210,13 +226,15 @@ pub(super) fn start_watcher(watcher: Watcher) {
             let started = Instant::now();
             let outcome = prepare(&watcher, &source, model, effort, read_only, level);
             let mut s = lock(&watcher.state);
-            s.background.preparing = false;
             match outcome {
                 Ok(Some(ready)) => {
                     let still_current = s.native_session_id.as_deref() == Some(source.as_str())
                         && s.current_model == ready.model
                         && s.current_effort == ready.effort;
-                    if still_current && s.background.ready.is_none() {
+                    if still_current
+                        && s.background.ready.is_none()
+                        && !s.background.cancelled.load(Ordering::Acquire)
+                    {
                         println!(
                             "\r\n[Claude Native] Prepared a summary in the background ({:.1}s, {} to {} tokens).",
                             started.elapsed().as_secs_f64(),
@@ -225,7 +243,7 @@ pub(super) fn start_watcher(watcher: Watcher) {
                         );
                         s.background.ready = Some(ready);
                     } else {
-                        delete_copy(&ready.path);
+                        delete_copy(&ready.path, &ready.cut);
                     }
                 }
                 Ok(None) => {}
@@ -233,6 +251,7 @@ pub(super) fn start_watcher(watcher: Watcher) {
                     println!("\r\n[Claude Native] Background compaction skipped: {err}");
                 }
             }
+            s.background.preparing = false;
             let _ = std::io::stdout().flush();
         });
     });
@@ -258,13 +277,14 @@ fn prepare(
     let Some(cut) = rules::cut_point(&source_text) else {
         return Ok(None);
     };
-    {
+    let cancelled = {
         let mut s = lock(&watcher.state);
         if s.background.tried_cut.as_deref() == Some(cut.as_str()) {
             return Ok(None);
         }
         s.background.tried_cut = Some(cut.clone());
-    }
+        s.background.cancelled.clone()
+    };
     let copy = uuid::Uuid::new_v4().to_string();
     let copy_path = source_path.with_file_name(format!("{copy}.jsonl"));
     let rows = rules::copy_rows(&source_text, &cut, &copy)
@@ -281,21 +301,23 @@ fn prepare(
         level,
         &watcher.state,
     )?;
-    if claude_opted_out(&watcher.cwd, &launch.acp_envs) {
+    if claude_opted_out(&watcher.cwd, &watcher.parsed.profile, &launch.acp_envs)
+        || cancelled.load(Ordering::Acquire)
+    {
         return Ok(None);
     }
     fs::write(&copy_path, rows).map_err(|err| err.to_string())?;
-    let compacted = compact_copy(&watcher.cwd, launch, &copy);
+    let compacted = compact_copy(&watcher.cwd, launch, &copy, &cancelled);
     let (after_tokens, tokens_at_cut) = match compacted {
         Ok(tokens) => tokens,
         Err(err) => {
-            delete_copy(&copy_path);
+            delete_copy(&copy_path, &cut);
             return Err(err);
         }
     };
     let copy_text = fs::read_to_string(&copy_path).unwrap_or_default();
     if !rules::is_unused_compacted_copy(&copy_text, &cut) {
-        delete_copy(&copy_path);
+        delete_copy(&copy_path, &cut);
         return Err("Claude did not compact the copy".to_string());
     }
     Ok(Some(PreparedCopy {
@@ -331,7 +353,12 @@ fn without_precompute(argv: &mut Vec<String>) {
 
 /// Runs `/compact` on the copy and returns its size after and before (`post_tokens`,
 /// `pre_tokens` of the `compact_boundary`).
-fn compact_copy(cwd: &str, launch: ClaudeLaunch, copy: &str) -> Result<(u64, u64), String> {
+fn compact_copy(
+    cwd: &str,
+    launch: ClaudeLaunch,
+    copy: &str,
+    cancelled: &AtomicBool,
+) -> Result<(u64, u64), String> {
     let ClaudeLaunch {
         acp_envs,
         prog,
@@ -362,7 +389,7 @@ fn compact_copy(cwd: &str, launch: ClaudeLaunch, copy: &str) -> Result<(u64, u64
         .spawn()
         .map_err(|err| format!("could not start Claude for the copy: {err}"))?;
     let mut lifetime = crate::acp::child_lifetime::ChildLifetime::attach(&child, None);
-    let result = read_compaction(&mut child, copy);
+    let result = read_compaction(&mut child, copy, cancelled);
     if let Some(stdin) = child.stdin.take() {
         drop(stdin);
     }
@@ -370,7 +397,7 @@ fn compact_copy(cwd: &str, launch: ClaudeLaunch, copy: &str) -> Result<(u64, u64
     loop {
         match child.try_wait() {
             Ok(Some(_)) | Err(_) => break,
-            Ok(None) if Instant::now() >= deadline => {
+            Ok(None) if Instant::now() >= deadline || cancelled.load(Ordering::Acquire) => {
                 crate::acp::child_lifetime::force_kill_child(&mut child);
                 break;
             }
@@ -381,7 +408,11 @@ fn compact_copy(cwd: &str, launch: ClaudeLaunch, copy: &str) -> Result<(u64, u64
     result
 }
 
-fn read_compaction(child: &mut Child, copy: &str) -> Result<(u64, u64), String> {
+fn read_compaction(
+    child: &mut Child,
+    copy: &str,
+    cancelled: &AtomicBool,
+) -> Result<(u64, u64), String> {
     let mut stdin = child
         .stdin
         .take()
@@ -421,10 +452,14 @@ fn read_compaction(child: &mut Child, copy: &str) -> Result<(u64, u64), String> 
     let mut tokens: Option<(Option<u64>, Option<u64>)> = None;
     let mut notified = false;
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let message = rx
-            .recv_timeout(left)
-            .map_err(|_| "Claude did not finish compacting the copy".to_string())?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err("the chat closed".to_string());
+        }
+        let message = match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(message) => message,
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
+            Err(_) => return Err("Claude did not finish compacting the copy".to_string()),
+        };
         match message.get("type").and_then(Value::as_str) {
             Some("control_request") => {
                 // The copy only compacts; it never runs a tool.
@@ -474,6 +509,28 @@ fn read_compaction(child: &mut Child, copy: &str) -> Result<(u64, u64), String> 
             _ => {}
         }
     }
+}
+
+/// The copy's file as the chat takes it over: the summary, the chat's rows since the cut and the
+/// chat's own title. `None` when the chat no longer continues from the cut.
+fn adopted_copy(ready: &PreparedCopy) -> Option<String> {
+    let source = crate::agent_transcripts::find_claude_transcript(&ready.source)?;
+    rules::adopted_copy(
+        &fs::read_to_string(source).ok()?,
+        &fs::read_to_string(&ready.path).ok()?,
+        &ready.cut,
+        &ready.source,
+        &ready.copy,
+    )
+}
+
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let next = path.with_extension("jsonl.ghostex-tmp");
+    fs::write(&next, text)
+        .and_then(|()| fs::rename(&next, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&next);
+        })
 }
 
 /// What [`apply_before_send`] did.
@@ -548,7 +605,24 @@ pub(super) fn apply_before_send(
             }
             rules::ApplyDecision::Command | rules::ApplyDecision::Due => {}
         }
+        // Checked before Claude stops, so a copy the chat has left behind costs no restart; read
+        // again below, because Claude can still write a row while it ends.
+        if adopted_copy(&ready).is_none() {
+            drop_ready(&mut s.background);
+            return Applied::No;
+        }
         s.background.ready = None;
+        if message == rules::MessageKind::Compact {
+            // The move is this command's whole turn.
+            s.working = true;
+            s.turn_is_command = true;
+            s.turn_ran_no_model = false;
+            s.last_turn_interrupted = false;
+            s.turn_interrupt_requested = false;
+            s.last_turn_stop_error = None;
+            s.last_auth_error = None;
+            s.last_error = None;
+        }
         s.compacting = true;
         s.compacting_started_at = Some(now_iso_rfc3339());
         ready
@@ -563,34 +637,7 @@ pub(super) fn apply_before_send(
         child_pid,
     );
     lock(state).child_pid = 0;
-    let tail = crate::agent_transcripts::find_claude_transcript(&ready.source)
-        .and_then(|path| fs::read_to_string(path).ok())
-        .zip(fs::read_to_string(&ready.path).ok())
-        .and_then(|(source_text, copy_text)| {
-            let lines = rules::tail_lines(
-                &source_text,
-                &copy_text,
-                &ready.cut,
-                &ready.source,
-                &ready.copy,
-            )?;
-            Some((copy_text, lines))
-        });
-    let appended = tail.is_some_and(|(copy_text, lines)| {
-        let mut block = String::new();
-        if !copy_text.is_empty() && !copy_text.ends_with('\n') {
-            block.push('\n');
-        }
-        for line in lines {
-            block.push_str(&line);
-            block.push('\n');
-        }
-        OpenOptions::new()
-            .append(true)
-            .open(&ready.path)
-            .and_then(|mut file| file.write_all(block.as_bytes()))
-            .is_ok()
-    });
+    let written = adopted_copy(&ready).filter(|text| replace_file(&ready.path, text).is_ok());
     let restart = |session: &str, proc: &mut ClaudeProcess| {
         lock(state).native_session_id = Some(session.to_string());
         restart_claude_after_stop(
@@ -609,9 +656,18 @@ pub(super) fn apply_before_send(
             process_gen,
         )
     };
-    let switched = appended && restart(&ready.copy, proc).is_ok();
+    let switched = written.is_some() && restart(&ready.copy, proc).is_ok();
     if !switched {
-        delete_copy(&ready.path);
+        match &written {
+            // Filled with the chat's own rows by now, so it is no longer only a copy: it goes
+            // only while nothing was added to it.
+            Some(text) => {
+                if fs::read_to_string(&ready.path).is_ok_and(|now| now == *text) {
+                    let _ = fs::remove_file(&ready.path);
+                }
+            }
+            None => delete_copy(&ready.path, &ready.cut),
+        }
         if let Err(err) = restart(&ready.source, proc) {
             eprintln!(
                 "[Claude Native] Could not resume the chat after background compaction: {err}"
@@ -626,6 +682,13 @@ pub(super) fn apply_before_send(
         if switched {
             s.background.usage.clear();
             s.usage_used_tokens = None;
+        }
+        if message == rules::MessageKind::Compact {
+            s.working = false;
+            s.turn_ran_no_model = true;
+            if switched {
+                s.completed_turns = s.completed_turns.wrapping_add(1);
+            }
         }
     }
     activity.sync();

@@ -123,6 +123,9 @@ pub fn compact_command(args: &[String]) -> CliResult<()> {
     let command = answer["command"].as_str().unwrap_or("/compact").to_string();
     let before = answer["contextTokens"].as_u64();
     let watched = (!flags.truthy("noWait")).then(|| {
+        if answer["compacted"] == json!(true) {
+            return Watched::Finished;
+        }
         watch_compaction(
             &reference,
             timeout(wait_flags).unwrap_or(WAIT_COMPACTION),

@@ -1200,6 +1200,8 @@ struct ClaudeLaunch {
     argv: Vec<String>,
     prompt_suggestions: bool,
     suggestions_on: bool,
+    /// The level to enforce once Claude is up; always Ask for a `--read-only` chat.
+    explicit_approval_level: Option<AcpApprovalLevel>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1327,6 +1329,7 @@ fn claude_launch(
         argv,
         prompt_suggestions,
         suggestions_on,
+        explicit_approval_level,
     })
 }
 
@@ -1357,6 +1360,7 @@ fn spawn_and_init_claude(
         argv,
         prompt_suggestions,
         suggestions_on,
+        explicit_approval_level,
     } = claude_launch(
         spec,
         parsed,
@@ -2799,6 +2803,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         let down_sig = shutting_down.clone();
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
+        let state_sig = state.clone();
         thread::spawn(move || {
             if super::host::wait_for_termination(&down_sig) {
                 down_sig.store(true, Ordering::Release);
@@ -2811,6 +2816,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 }
                 let pid = pid_sig.swap(0, Ordering::AcqRel);
                 super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
+                background::shut_down(&state_sig);
                 if let Some(ep) = ep_sig.as_ref() {
                     ep.close_channel();
                 }
@@ -3702,6 +3708,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
     }
 
+    background::shut_down(&state);
     if switch_to_cli_requested {
         drop(signal_guard);
         let (sid, approval_level, read_only, carry_model, carry_effort) = {

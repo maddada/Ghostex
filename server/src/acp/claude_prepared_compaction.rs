@@ -334,14 +334,9 @@ pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
     let Some(entries) = parse_transcript(copy, false) else {
         return false;
     };
-    let titled = entries.iter().rev().any(|entry| {
-        str_field(entry, "type") == Some("custom-title")
-            && str_field(entry, "customTitle") == Some(COPY_TITLE)
-    });
-    let Some(cut_index) = entries.iter().position(|entry| uuid_of(entry) == Some(cut)) else {
+    let Some(after) = rows_after_cut(&entries, cut) else {
         return false;
     };
-    let after = &entries[cut_index + 1..];
     let Some(boundary) = after.iter().rposition(|entry| {
         str_field(entry, "type") == Some("system")
             && str_field(entry, "subtype") == Some("compact_boundary")
@@ -351,8 +346,31 @@ pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
     let summarized = after[boundary + 1..].iter().any(|entry| {
         is_chain_entry(entry) && entry.get("isCompactSummary") == Some(&Value::Bool(true))
     });
-    titled
-        && summarized
+    summarized && is_untouched_copy(&entries, after)
+}
+
+/// Whether the file is still only what Ghostex and the copy's own /compact wrote, compacted or
+/// not, so it can be deleted. The process compacting it may have been cut off mid-line.
+pub(crate) fn holds_only_the_copy(copy: &str, cut: &str) -> bool {
+    parse_transcript(copy, true).is_some_and(|entries| {
+        rows_after_cut(&entries, cut).is_some_and(|after| is_untouched_copy(&entries, after))
+    })
+}
+
+fn rows_after_cut<'a>(entries: &'a [Value], cut: &str) -> Option<&'a [Value]> {
+    let index = entries
+        .iter()
+        .position(|entry| uuid_of(entry) == Some(cut))?;
+    Some(&entries[index + 1..])
+}
+
+fn is_copy_title(entry: &Value) -> bool {
+    str_field(entry, "type") == Some("custom-title")
+        && str_field(entry, "customTitle") == Some(COPY_TITLE)
+}
+
+fn is_untouched_copy(entries: &[Value], after: &[Value]) -> bool {
+    entries.iter().any(is_copy_title)
         && after.iter().all(|entry| {
             if is_sidechain(entry) {
                 return true;
@@ -385,6 +403,41 @@ pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
                 _ => true,
             }
         })
+}
+
+/// The compacted copy's file as the chat takes it over: the source's rows after the cut added,
+/// and the source's newest titles in place of the copy's own, which would otherwise rename the
+/// chat. `None` when [`tail_lines`] cannot carry the rows over.
+pub(crate) fn adopted_copy(
+    source: &str,
+    copy: &str,
+    cut: &str,
+    source_session_id: &str,
+    copy_session_id: &str,
+) -> Option<String> {
+    let tail = tail_lines(source, copy, cut, source_session_id, copy_session_id)?;
+    let source_entries = parse_transcript(source, false)?;
+    let mut lines = Vec::new();
+    for line in copy.lines().filter(|line| !line.trim().is_empty()) {
+        if !is_copy_title(&serde_json::from_str(line).ok()?) {
+            lines.push(line.to_string());
+        }
+    }
+    lines.extend(tail);
+    for kind in ["custom-title", "ai-title"] {
+        if let Some(title) = source_entries
+            .iter()
+            .rev()
+            .find(|entry| str_field(entry, "type") == Some(kind))
+        {
+            let mut title = title.clone();
+            title["sessionId"] = json!(copy_session_id);
+            lines.push(title.to_string());
+        }
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    Some(text)
 }
 
 /// The lines that carry the source's rows after `cut` onto the compacted copy, or `None` when the
