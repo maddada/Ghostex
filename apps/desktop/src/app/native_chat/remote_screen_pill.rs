@@ -9,7 +9,8 @@
 //! but we need tooltip for it". It stays while that computer has Remote screen off or can't share:
 //! the window it opens says why and what to do. A session on the computer you are at, in a Cloud Box
 //! or in a box has no other screen to open, so it has no button, and neither does the web page, which
-//! opens no remote screen. The phone draws the same button in PillsStrip.tsx.
+//! opens no remote screen. A pane too narrow for it beside the pills that never fold leaves it out
+//! (pills_strip.rs `remote_screen_fits`); the rail's menu still opens the screen. The phone draws the same button in PillsStrip.tsx.
 
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use gpui::{
