@@ -10,6 +10,7 @@ fn request(session: &str) -> String {
     store::create(NewSecretRequest {
         project_id: "Ptest".to_string(),
         session_id: session.to_string(),
+        forwarded_to: None,
         label: "Example API token".to_string(),
         reason: "The example CLI needs it to deploy.".to_string(),
         placeholder: Some("Paste the token".to_string()),
@@ -170,6 +171,7 @@ fn a_session_cannot_pile_up_cards() {
         store::create(NewSecretRequest {
             project_id: "Ptest".to_string(),
             session_id: "pile".to_string(),
+            forwarded_to: None,
             label: "One more".to_string(),
             reason: "Too many".to_string(),
             placeholder: None,

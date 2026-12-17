@@ -232,6 +232,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "c62d86076c4f2f73",
         changes: "- **Overrides reach v2 coordinators again:** rules for every coordinator go in the overrides (`ghostex coordinator playbook --add-override \"<rule>\"`), the same text as the Control Panel's All projects Extra rules, and the guide prints them under \"The user's overrides\". This replaces the 2.28 note that global overrides apply to v1 coordinators only.",
     },
+    CoordinatorRelease {
+        version: "2.33",
+        instructions: "89002c37dcac966f",
+        changes: "- **Worker secret cards forward to your main chat:** when a worker thread runs `ghostex secret request` for a password, API key, or token, Ghostex now forwards the private secret card directly above the user's chat box here in your chat (desktop, web, and phone) and accepts the user's answer here without opening the worker thread. Never tell the user to open a worker thread from the sidebar to type a password or answer a forwarded card; wait silently (your passive digest notes it) while the worker receives the secret and continues.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

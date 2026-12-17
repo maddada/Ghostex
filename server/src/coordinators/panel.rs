@@ -486,6 +486,9 @@ fn row_is_stable(thread: &ThreadRecord, session: Option<&Value>) -> bool {
     {
         return false;
     }
+    if crate::secret_requests::has_pending_for_session(&thread.project_id, &thread.session_id) {
+        return false;
+    }
     thread.is_resolved() || effective_lifecycle_state(session) != "running"
 }
 
@@ -1188,6 +1191,11 @@ pub fn refresh_coordinator_panels_tick(
     refresh_coordinator_panels_tick_with_sessions(db, repository, None, &mut sessions)
 }
 
+/// Marks coordinator panels dirty so the next supervisor tick rebuilds instead of skipping.
+pub fn mark_coordinator_panels_dirty() {
+    PANEL_DIRTY_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
 /// Supervisor-tick entry point sharing the tick's coordinator list and [`TickSessionCache`].
 pub fn refresh_coordinator_panels_tick_with_sessions(
     db: &Connection,
@@ -1839,6 +1847,7 @@ fn rebuild_coordinator_panels(
     let has_working = next_fresh
         .values()
         .any(|(_, row)| row["state"] == "working")
+        || crate::secret_requests::has_any_pending()
         || !lead_links.is_empty()
         || remote_threads
             .iter()

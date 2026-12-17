@@ -1472,17 +1472,58 @@ fn supervise(
             ThreadState::Waiting => {
                 memory.not_working_since.remove(&key);
                 let (prompt_key, mut summary) = waiting_report_prompt(&session);
-                // A card the coordinator's chat relays is the user's to answer there
-                // (coordinators/relay.rs), an approval or any other screen the thread waits on.
-                if coordinators::relay_card(&session).is_some() {
-                    summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
-                }
-                (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
-                    ReportKind::Waiting {
-                        key: prompt_key,
-                        summary,
-                    },
+                let pending_secret = crate::secret_requests::pending_for_session(
+                    &thread.project_id,
+                    &thread.session_id,
                 )
+                .into_iter()
+                .next();
+                if let Some(secret) = pending_secret {
+                    if thread.reported_prompt_key.as_deref() == Some(prompt_key.as_str()) {
+                        None
+                    } else if coordinators::is_coordinator_v2(db, &coordinator_key) {
+                        // A worker thread's secret card is forwarded straight above the user's
+                        // chat box on the coordinator chat (CDXC:Secrets 2026-12-16): record a
+                        // passive digest line instead of waking the v2 coordinator.
+                        let thread_title = coordinators::session_title_of(&session);
+                        let _ = coordinators::record_thread_report(
+                            db,
+                            &thread.project_id,
+                            &thread.session_id,
+                            None,
+                            Some(&prompt_key),
+                        );
+                        coordinators::record_coordinator_digest(
+                            db,
+                            &coordinator_key,
+                            &format!(
+                                "Thread \"{thread_title}\" opened a secret request card (\"{}\") directly in your chat (the user answers it here; never tell them to open the worker thread)",
+                                secret.label
+                            ),
+                        );
+                        None
+                    } else {
+                        summary = format!(
+                            "{summary}\n\nThis secret card is also open directly above the user's chat box here in your chat. Never ask for the secret in chat or tell the user to open the worker thread to type it."
+                        );
+                        Some(ReportKind::Waiting {
+                            key: prompt_key,
+                            summary,
+                        })
+                    }
+                } else {
+                    // A card the coordinator's chat relays is the user's to answer there
+                    // (coordinators/relay.rs), an approval or any other screen the thread waits on.
+                    if coordinators::relay_card(&session).is_some() {
+                        summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
+                    }
+                    (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
+                        ReportKind::Waiting {
+                            key: prompt_key,
+                            summary,
+                        },
+                    )
+                }
             }
             ThreadState::Finished | ThreadState::Sleeping if thread.observed_working => {
                 let since = *memory.not_working_since.entry(key.clone()).or_insert(now);

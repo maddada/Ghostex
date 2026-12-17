@@ -91,6 +91,8 @@ pub struct ThreadPrompt {
 pub enum ThreadWaitKind {
     /// Permission prompt, hook approval, folder trust dialog, or Connectors card.
     Approval,
+    /// Private secret request card (`ghostex secret request`) waiting on the user.
+    Secret,
     /// Expired login or sign-in dialog requiring manual user action.
     SignIn,
     /// Usage or quota limit (either auto-recovering / waiting for reset, or exhausted pool).
@@ -107,6 +109,7 @@ impl ThreadWaitKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Approval => "approval",
+            Self::Secret => "secret",
             Self::SignIn => "signIn",
             Self::UsageLimit => "usageLimit",
             Self::Question => "question",
@@ -114,6 +117,26 @@ impl ThreadWaitKind {
             Self::Other => "other",
         }
     }
+}
+
+/// First pending secret request owned directly by `session`, if any.
+fn session_pending_secret(session: &Value) -> Option<crate::secret_requests::SecretRequestView> {
+    let pid = session.get("projectId").and_then(Value::as_str)?;
+    let sid = session.get("sessionId").and_then(Value::as_str)?;
+    crate::secret_requests::pending_for_session(pid, sid)
+        .into_iter()
+        .next()
+}
+
+/// Whether `session` itself currently has a pending secret request.
+fn session_has_pending_secret(session: &Value) -> bool {
+    let (Some(pid), Some(sid)) = (
+        session.get("projectId").and_then(Value::as_str),
+        session.get("sessionId").and_then(Value::as_str),
+    ) else {
+        return false;
+    };
+    crate::secret_requests::has_pending_for_session(pid, sid)
 }
 
 /// Structured wait metadata for a thread row (`waitKind`, `waitSummary`, `waitResetsAt`,
@@ -192,6 +215,11 @@ pub fn classify_thread_session(
     if applicable_screen_wait(session, working).is_some() {
         return ThreadState::Waiting;
     }
+    // A worker waiting inside `ghostex secret request` keeps its Bash tool hook at "working":
+    // treat it as Waiting so the stall watch never nudges it and its coordinator/sidebar show it.
+    if session_has_pending_secret(session) {
+        return ThreadState::Waiting;
+    }
     if working {
         return ThreadState::Working;
     }
@@ -244,6 +272,7 @@ pub fn waits_only_on_bare_attention(session: &Value) -> bool {
             )
         )
         && recorded_screen_wait(session).is_none()
+        && !session_has_pending_secret(session)
         && thread_prompt(session).is_none()
         && !crate::session_approval::session_has_question(session)
         && session_usage_limit_info(session, None, false).is_none()
@@ -277,6 +306,9 @@ fn is_antigravity_session(session: &Value) -> bool {
 /// chat is the coordinator's to answer, so it does not count. Usage limits, exited agents, and
 /// sign-in notices never count as approvals (CDXC:Coordinators 2026-11-22, Q4476-Q4478).
 pub fn thread_needs_user_approval(session: &Value) -> bool {
+    if session_has_pending_secret(session) {
+        return true;
+    }
     let screen = recorded_screen_wait(session);
     if let Some(wait) = screen.as_ref() {
         if wait.user_approval || wait.approval {
@@ -333,6 +365,15 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
             });
         }
     }
+    if let Some(secret) = session_pending_secret(session) {
+        return Some(ThreadWaitInfo {
+            kind: ThreadWaitKind::Secret,
+            summary: format!("Secret requested: {}", secret.label),
+            resets_at: None,
+            auto_recover: false,
+            needs_user: true,
+        });
+    }
     let screen = recorded_screen_wait(session);
     if let Some(wait) = screen
         .as_ref()
@@ -382,6 +423,13 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
             }),
             ThreadWaitKind::Approval => ThreadWaitInfo {
                 kind: ThreadWaitKind::Approval,
+                summary: wait.short_summary,
+                resets_at: None,
+                auto_recover: false,
+                needs_user: true,
+            },
+            ThreadWaitKind::Secret => ThreadWaitInfo {
+                kind: ThreadWaitKind::Secret,
                 summary: wait.short_summary,
                 resets_at: None,
                 auto_recover: false,
@@ -1091,6 +1139,17 @@ pub fn waits_on_screen(session: &Value) -> bool {
 /// Keys keep the `prompt:` prefix the supervisor always gave stored cards, so a thread already
 /// reported as waiting is not reported again after an upgrade.
 pub fn waiting_prompt(session: &Value) -> Option<ThreadPrompt> {
+    if let Some(secret) = session_pending_secret(session) {
+        let summary = if secret.reason.trim().is_empty() {
+            format!("Secret requested: {}", secret.label)
+        } else {
+            format!("Secret requested: {} ({})", secret.label, secret.reason)
+        };
+        return Some(ThreadPrompt {
+            key: format!("secret:{}", secret.id),
+            summary,
+        });
+    }
     let screen = recorded_screen_wait(session);
     match screen {
         Some(wait) if wait.from_notice || wait.blocking => Some(wait.prompt),

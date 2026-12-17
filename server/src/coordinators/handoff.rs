@@ -449,6 +449,14 @@ pub(crate) fn transfer_supplementary_handoff_state(
     }
 
     // 4. Passive coordinator digests & unlinked Live page reminders + held `--with-next` notes.
+    if !options.dry_run {
+        crate::secret_requests::repoint_coordinator(
+            &source_key.0,
+            &source_key.1,
+            &dest_key.0,
+            &dest_key.1,
+        );
+    }
     let (digest_lines_moved, unlinked_pages_moved) =
         transfer_coordinator_digests(db, source_key, dest_key, options.dry_run);
     if digest_lines_moved > 0 {
