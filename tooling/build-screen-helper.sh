@@ -83,10 +83,15 @@ fi
 # From inside the crate, so its rust-toolchain.toml picks the compiler.
 (cd "$HELPER_DIR" && "${CARGO:-cargo}" "${CARGO_ARGS[@]}")
 
+# Cargo writes to CARGO_TARGET_DIR when it is set (a relative one counts from the crate).
+TARGET_ROOT="${CARGO_TARGET_DIR:-$HELPER_DIR/target}"
+if [[ "$TARGET_ROOT" != /* ]]; then
+	TARGET_ROOT="$HELPER_DIR/$TARGET_ROOT"
+fi
 if [[ -n "$TARGET_TRIPLE" ]]; then
-	BUILT_BIN="$HELPER_DIR/target/$TARGET_TRIPLE/$PROFILE/ghostex-screen"
+	BUILT_BIN="$TARGET_ROOT/$TARGET_TRIPLE/$PROFILE/ghostex-screen"
 else
-	BUILT_BIN="$HELPER_DIR/target/$PROFILE/ghostex-screen"
+	BUILT_BIN="$TARGET_ROOT/$PROFILE/ghostex-screen"
 fi
 
 if [[ ! -x "$BUILT_BIN" ]]; then

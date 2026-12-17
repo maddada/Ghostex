@@ -34,6 +34,7 @@ mod linux {
         resolve_linux_desktop_launch_from_cli,
     };
     use crate::ghostex_cli::rpc::{CliError, CliResult};
+    use crate::platform::linux_desktop_env::{get, live_display, systemd_user_environment};
 
     const CEF_HELPER: &str = "ghostex-gpui-cef-helper";
     const QUIT_WAIT: Duration = Duration::from_secs(10);
@@ -270,13 +271,7 @@ mod linux {
                 Some((key.to_string(), value.to_string()))
             })
             .collect();
-        let manager = Command::new("systemctl")
-            .args(["--user", "show-environment"])
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| parse_show_environment(&String::from_utf8_lossy(&output.stdout)));
+        let manager = systemd_user_environment();
         let systemd_run = Command::new("systemd-run")
             .arg("--version")
             .stdout(Stdio::null())
@@ -324,114 +319,11 @@ mod linux {
         })
     }
 
-    fn get<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
-        env.iter()
-            .find(|(key, value)| key == name && !value.is_empty())
-            .map(|(_, value)| value.as_str())
-    }
-
     /// Variables a shell inside a Ghostex session or an agent carries that must not reach the app.
     fn is_shell_session_variable(key: &str) -> bool {
         (key.starts_with("GHOSTEX_") && key != "GHOSTEX_HOME")
             || key.starts_with("ZMX_")
             || key == "CLAUDECODE"
             || key.starts_with("CLAUDE_CODE_")
-    }
-
-    /// The display the environment points at when its socket exists, e.g. `WAYLAND_DISPLAY=wayland-1`.
-    fn live_display(env: &[(String, String)]) -> Option<String> {
-        if let Some(wayland) = get(env, "WAYLAND_DISPLAY") {
-            let socket = if wayland.starts_with('/') {
-                PathBuf::from(wayland)
-            } else {
-                Path::new(get(env, "XDG_RUNTIME_DIR").unwrap_or_default()).join(wayland)
-            };
-            if socket.exists() {
-                return Some(format!("WAYLAND_DISPLAY={wayland}"));
-            }
-        }
-        let x11 = get(env, "DISPLAY")?;
-        let number = x11
-            .strip_prefix(':')?
-            .split('.')
-            .next()
-            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))?;
-        Path::new(&format!("/tmp/.X11-unix/X{number}"))
-            .exists()
-            .then(|| format!("DISPLAY={x11}"))
-    }
-
-    /// `systemctl --user show-environment` prints `KEY=value`, quoting values with `$'...'` and C
-    /// escapes when they hold special characters.
-    fn parse_show_environment(text: &str) -> Vec<(String, String)> {
-        text.lines()
-            .filter_map(|line| {
-                let (key, value) = line.split_once('=')?;
-                if key.is_empty() {
-                    return None;
-                }
-                let value = match value
-                    .strip_prefix("$'")
-                    .and_then(|rest| rest.strip_suffix('\''))
-                {
-                    Some(quoted) => unescape_c(quoted),
-                    None => value.to_string(),
-                };
-                Some((key.to_string(), value))
-            })
-            .collect()
-    }
-
-    fn unescape_c(text: &str) -> String {
-        let mut bytes = Vec::with_capacity(text.len());
-        let mut chars = text.bytes().peekable();
-        while let Some(byte) = chars.next() {
-            if byte != b'\\' {
-                bytes.push(byte);
-                continue;
-            }
-            let Some(escape) = chars.next() else {
-                bytes.push(b'\\');
-                break;
-            };
-            match escape {
-                b'a' => bytes.push(0x07),
-                b'b' => bytes.push(0x08),
-                b'e' => bytes.push(0x1b),
-                b'f' => bytes.push(0x0c),
-                b'n' => bytes.push(b'\n'),
-                b'r' => bytes.push(b'\r'),
-                b't' => bytes.push(b'\t'),
-                b'v' => bytes.push(0x0b),
-                b'x' => {
-                    let mut value = 0u8;
-                    for _ in 0..2 {
-                        match chars.peek().and_then(|b| (*b as char).to_digit(16)) {
-                            Some(digit) => {
-                                value = value * 16 + digit as u8;
-                                chars.next();
-                            }
-                            None => break,
-                        }
-                    }
-                    bytes.push(value);
-                }
-                b'0'..=b'7' => {
-                    let mut value = u32::from(escape - b'0');
-                    for _ in 0..2 {
-                        match chars.peek().filter(|b| (b'0'..=b'7').contains(*b)) {
-                            Some(digit) => {
-                                value = value * 8 + u32::from(digit - b'0');
-                                chars.next();
-                            }
-                            None => break,
-                        }
-                    }
-                    bytes.push(value as u8);
-                }
-                other => bytes.push(other),
-            }
-        }
-        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
