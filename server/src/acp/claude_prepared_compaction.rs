@@ -1,0 +1,491 @@
+//! Background compaction for a Native Claude chat: the transcript side. Reads Claude Code's own
+//! session transcript to find where a copy can be cut, writes that copy, checks the copy was
+//! compacted and is still unused, and lists the source's rows after the cut to add to the copy.
+//!
+//! Plain functions over JSON lines with no Ghostex state, so the host (driver_claude_background_compaction.rs)
+//! and a measuring harness can share them.
+//!
+//! Ported from T3 Code (https://github.com/pingdotgg/t3code, apps/server/src/orchestration-v2/
+//! Adapters/claudePreparedCompaction.ts and BackgroundCompaction.ts), MIT License,
+//! Copyright (c) 2026 T3 Tools Inc. The licence text is kept in THIRD_PARTY_NOTICES.md.
+//!
+//! WHY: Claude Code's transcript format is not documented. Anything this does not recognise
+//! returns `None`, and the caller then compacts the normal way instead of losing turns.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{json, Value};
+
+/// How far towards the compaction point a chat must be before a summary is prepared beside it.
+pub(crate) const START_RATIO: f64 = 0.65;
+
+/// The title the copy carries, so Claude's own session list and Ghostex can tell it apart.
+pub(crate) const COPY_TITLE: &str = "Ghostex (background compaction)";
+
+const CHAIN_TYPES: [&str; 4] = ["user", "assistant", "attachment", "system"];
+
+/// What the message about to be sent is, for [`apply_decision`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MessageKind {
+    /// A bare `/compact`.
+    Compact,
+    /// Any other slash command, such as `/compact <focus>`: never takes the copy.
+    OtherSlash,
+    Normal,
+}
+
+impl MessageKind {
+    pub(crate) fn of(text: &str, has_images: bool) -> Self {
+        let trimmed = text.trim();
+        if !has_images && trimmed == "/compact" {
+            Self::Compact
+        } else if trimmed.starts_with('/') {
+            Self::OtherSlash
+        } else {
+            Self::Normal
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ApplyDecision {
+    /// The user asked for `/compact`: switch to the copy instead of compacting.
+    Command,
+    /// This message would carry the chat past the compaction point: switch to the copy first.
+    Due,
+    /// The copy plus what came after it would not fit: drop it.
+    DoesNotFit,
+    /// Not yet.
+    Later,
+}
+
+/// Whether a chat using `used` tokens of a `threshold` compaction point is far enough along to
+/// prepare a summary beside it.
+pub(crate) fn should_prepare(used: u64, threshold: u64) -> bool {
+    threshold > 0 && used as f64 >= START_RATIO * threshold as f64
+}
+
+/// Whether the next message switches to the prepared copy. `latest` and `previous` are the
+/// context sizes after the last two turns; the next turn is assumed to grow as much as the last.
+pub(crate) fn apply_decision(
+    message: MessageKind,
+    latest: Option<u64>,
+    previous: Option<u64>,
+    threshold: Option<u64>,
+    after_tokens: u64,
+    tokens_at_cut: u64,
+) -> ApplyDecision {
+    if message == MessageKind::OtherSlash {
+        return ApplyDecision::Later;
+    }
+    let (Some(latest), Some(threshold)) = (latest, threshold) else {
+        return ApplyDecision::Later;
+    };
+    let tail = latest.saturating_sub(tokens_at_cut);
+    if after_tokens + tail >= threshold {
+        return ApplyDecision::DoesNotFit;
+    }
+    if message == MessageKind::Compact {
+        return ApplyDecision::Command;
+    }
+    let Some(previous) = previous else {
+        return ApplyDecision::Later;
+    };
+    let growth = latest.saturating_sub(previous);
+    if latest + growth >= threshold {
+        ApplyDecision::Due
+    } else {
+        ApplyDecision::Later
+    }
+}
+
+fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn uuid_of(entry: &Value) -> Option<&str> {
+    str_field(entry, "uuid")
+}
+
+fn is_sidechain(entry: &Value) -> bool {
+    entry.get("isSidechain") == Some(&Value::Bool(true))
+}
+
+fn is_chain_entry(entry: &Value) -> bool {
+    uuid_of(entry).is_some()
+        && str_field(entry, "type").is_some_and(|kind| CHAIN_TYPES.contains(&kind))
+        && !is_sidechain(entry)
+}
+
+fn is_compaction_entry(entry: &Value) -> bool {
+    (str_field(entry, "type") == Some("system")
+        && str_field(entry, "subtype") == Some("compact_boundary"))
+        || entry.get("isCompactSummary") == Some(&Value::Bool(true))
+}
+
+fn content_blocks(entry: &Value) -> &[Value] {
+    entry
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+/// The ids of the tool calls (`tool_use`) or of the calls answered (`tool_result`) in a row.
+fn block_ids(entry: &Value, result: bool) -> Vec<String> {
+    let (kind, key) = if result {
+        ("tool_result", "tool_use_id")
+    } else {
+        ("tool_use", "id")
+    };
+    content_blocks(entry)
+        .iter()
+        .filter(|block| str_field(block, "type") == Some(kind))
+        .filter_map(|block| str_field(block, key).map(str::to_string))
+        .collect()
+}
+
+/// A tool result, or an assistant message that ended without calling a tool.
+fn is_completed_entry(entry: &Value) -> bool {
+    match str_field(entry, "type") {
+        Some("user") => !block_ids(entry, true).is_empty(),
+        Some("assistant") => entry
+            .pointer("/message/stop_reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason != "tool_use"),
+        _ => false,
+    }
+}
+
+fn assistant_message_id(entry: &Value) -> Option<&str> {
+    (str_field(entry, "type") == Some("assistant"))
+        .then(|| entry.pointer("/message/id").and_then(Value::as_str))
+        .flatten()
+}
+
+/// Every JSON row of a transcript; `None` when a row is not JSON. A running writer may still be
+/// writing the last line, so `live` drops an unfinished final line instead.
+pub(crate) fn parse_transcript(text: &str, live: bool) -> Option<Vec<Value>> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let last = lines.len().saturating_sub(1);
+    let mut entries = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Value>(line) {
+            Ok(entry) if entry.is_object() => entries.push(entry),
+            Ok(_) => return None,
+            Err(_) if live && index == last => break,
+            Err(_) => return None,
+        }
+    }
+    Some(entries)
+}
+
+/// The active branch from its first row to the newest one, following `parentUuid`. Rows such as
+/// progress can sit between two chain rows; the walk passes through them without keeping them.
+fn active_chain(entries: &[Value]) -> Option<Vec<&Value>> {
+    let mut by_uuid: HashMap<&str, &Value> = HashMap::new();
+    let mut head: Option<&Value> = None;
+    for entry in entries {
+        let Some(uuid) = uuid_of(entry) else {
+            continue;
+        };
+        if is_sidechain(entry) {
+            continue;
+        }
+        by_uuid.insert(uuid, entry);
+        if is_chain_entry(entry) {
+            head = Some(entry);
+        }
+    }
+    let mut chain = Vec::new();
+    let mut steps = 0usize;
+    let mut current = head;
+    while let Some(entry) = current {
+        if is_chain_entry(entry) {
+            chain.push(entry);
+        }
+        steps += 1;
+        if steps > by_uuid.len() {
+            return None;
+        }
+        match entry.get("parentUuid") {
+            None | Some(Value::Null) => break,
+            Some(Value::String(parent)) => current = Some(by_uuid.get(parent.as_str())?),
+            Some(_) => return None,
+        }
+    }
+    chain.reverse();
+    Some(chain)
+}
+
+fn compacted_after(entries: &[Value], uuid: &str) -> bool {
+    match entries
+        .iter()
+        .position(|entry| uuid_of(entry) == Some(uuid))
+    {
+        None => true,
+        Some(index) => entries[index + 1..].iter().any(is_compaction_entry),
+    }
+}
+
+/// The newest completed row on the session's active branch, where a copy can be cut: every tool
+/// call up to it has its result, so the rows after it never carry a result whose call the summary
+/// replaced. `None` when there is none, or the chat compacted after it.
+pub(crate) fn cut_point(transcript: &str) -> Option<String> {
+    let entries = parse_transcript(transcript, true)?;
+    let chain = active_chain(&entries)?;
+    let position: HashMap<*const Value, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry as *const Value, index))
+        .collect();
+    let chain_messages: HashSet<&str> = chain
+        .iter()
+        .filter_map(|entry| assistant_message_id(entry))
+        .collect();
+    // A message's parallel calls sit on sibling rows; only the first one's result continues the
+    // chain, so a parallel call's result is never the cut (the next assistant row is).
+    let mut calls_of: HashMap<&str, HashSet<String>> = HashMap::new();
+    for entry in &entries {
+        if is_sidechain(entry) {
+            continue;
+        }
+        if let Some(id) = assistant_message_id(entry) {
+            calls_of
+                .entry(id)
+                .or_default()
+                .extend(block_ids(entry, false));
+        }
+    }
+    let parallel_calls: HashSet<String> = calls_of
+        .values()
+        .filter(|ids| ids.len() > 1)
+        .flat_map(|ids| ids.iter().cloned())
+        .collect();
+    let mut answered: HashSet<String> = HashSet::new();
+    let mut open: HashSet<String> = HashSet::new();
+    let mut read = 0usize;
+    let mut cut: Option<&Value> = None;
+    for entry in &chain {
+        let at = *position.get(&(*entry as *const Value))?;
+        while read <= at {
+            let seen = &entries[read];
+            read += 1;
+            if is_sidechain(seen) {
+                continue;
+            }
+            answered.extend(block_ids(seen, true));
+            if assistant_message_id(seen).is_some_and(|id| chain_messages.contains(id)) {
+                open.extend(block_ids(seen, false));
+            }
+        }
+        open.extend(block_ids(entry, false));
+        open.retain(|id| !answered.contains(id));
+        let parallel_result = block_ids(entry, true)
+            .iter()
+            .any(|id| parallel_calls.contains(id));
+        if open.is_empty() && is_completed_entry(entry) && !parallel_result {
+            cut = Some(entry);
+        }
+    }
+    let cut_uuid = uuid_of(cut?)?;
+    (!compacted_after(&entries, cut_uuid)).then(|| cut_uuid.to_string())
+}
+
+/// The copy's rows: every conversation row of the source up to and including `cut`, renamed to
+/// `copy_session_id`, with background tasks the source owns detached (only the source session
+/// can still be told how they ended), then the copy's title. `None` when the cut is not there.
+pub(crate) fn copy_rows(source: &str, cut: &str, copy_session_id: &str) -> Option<String> {
+    let entries = parse_transcript(source, true)?;
+    let cut_index = entries
+        .iter()
+        .position(|entry| uuid_of(entry) == Some(cut))?;
+    let source_session = str_field(&entries[cut_index], "sessionId")?.to_string();
+    let mut out = String::new();
+    for entry in &entries[..=cut_index] {
+        if !is_chain_entry(entry) {
+            continue;
+        }
+        let mut row = entry.clone();
+        row["sessionId"] = json!(copy_session_id);
+        if let Some(result) = row.get_mut("toolUseResult").and_then(Value::as_object_mut) {
+            result.remove("backgroundTaskId");
+        }
+        out.push_str(&serde_json::to_string(&row).ok()?);
+        out.push('\n');
+    }
+    let title = json!({
+        "type": "custom-title",
+        "customTitle": COPY_TITLE,
+        "sessionId": copy_session_id,
+        "forkedFrom": { "sessionId": source_session, "messageUuid": cut },
+    });
+    out.push_str(&title.to_string());
+    out.push('\n');
+    Some(out)
+}
+
+/// Whether the copy holds a finished compaction after the cut and nothing else: no reply, no
+/// queued message. A copy something else wrote to is never adopted or deleted.
+pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
+    let Some(entries) = parse_transcript(copy, false) else {
+        return false;
+    };
+    let titled = entries.iter().rev().any(|entry| {
+        str_field(entry, "type") == Some("custom-title")
+            && str_field(entry, "customTitle") == Some(COPY_TITLE)
+    });
+    let Some(cut_index) = entries.iter().position(|entry| uuid_of(entry) == Some(cut)) else {
+        return false;
+    };
+    let after = &entries[cut_index + 1..];
+    let Some(boundary) = after.iter().rposition(|entry| {
+        str_field(entry, "type") == Some("system")
+            && str_field(entry, "subtype") == Some("compact_boundary")
+    }) else {
+        return false;
+    };
+    let summarized = after[boundary + 1..].iter().any(|entry| {
+        is_chain_entry(entry) && entry.get("isCompactSummary") == Some(&Value::Bool(true))
+    });
+    titled
+        && summarized
+        && after.iter().all(|entry| {
+            if is_sidechain(entry) {
+                return true;
+            }
+            match str_field(entry, "type") {
+                Some("assistant") => {
+                    entry.pointer("/message/model").and_then(Value::as_str) == Some("<synthetic>")
+                }
+                Some("user") => {
+                    if entry.get("isCompactSummary") == Some(&Value::Bool(true))
+                        || entry.get("isMeta") == Some(&Value::Bool(true))
+                    {
+                        return true;
+                    }
+                    entry
+                        .pointer("/message/content")
+                        .and_then(Value::as_str)
+                        .is_some_and(|text| {
+                            text.starts_with("<local-command")
+                                || text.starts_with("<command-name>/compact</command-name>")
+                                || text.starts_with("<command-message>")
+                        })
+                }
+                // Claude in stream-json mode records the copy's own /compact as an enqueue with
+                // no text; any other queued text is someone else's message.
+                Some("queue-operation") => {
+                    str_field(entry, "operation") != Some("enqueue")
+                        || matches!(str_field(entry, "content"), None | Some("/compact"))
+                }
+                _ => true,
+            }
+        })
+}
+
+/// The lines that carry the source's rows after `cut` onto the compacted copy, or `None` when the
+/// source no longer continues from the cut (compacted, rewound onto another branch) or a row is
+/// one this does not understand. Rows keep their ids, as Claude's own `--fork-session` does; the
+/// first one is re-parented onto the copy's newest row.
+pub(crate) fn tail_lines(
+    source: &str,
+    copy: &str,
+    cut: &str,
+    source_session_id: &str,
+    copy_session_id: &str,
+) -> Option<Vec<String>> {
+    let source_entries = parse_transcript(source, false)?;
+    let copy_entries = parse_transcript(copy, false)?;
+    if !is_unused_compacted_copy(copy, cut) {
+        return None;
+    }
+    let chain = active_chain(&source_entries)?;
+    if !chain.iter().any(|entry| uuid_of(entry) == Some(cut))
+        || compacted_after(&source_entries, cut)
+    {
+        return None;
+    }
+    let copy_head = uuid_of(
+        copy_entries
+            .iter()
+            .rev()
+            .find(|entry| is_chain_entry(entry))?,
+    )?;
+    let cut_index = source_entries
+        .iter()
+        .position(|entry| uuid_of(entry) == Some(cut))?;
+    // Every row after the cut must hang off the cut or a row already taken: a row on another
+    // branch (a rewind) cannot be placed.
+    let mut reachable: HashSet<&str> = HashSet::from([cut]);
+    let mut tail: Vec<&Value> = Vec::new();
+    for entry in &source_entries[cut_index + 1..] {
+        if !is_chain_entry(entry) {
+            continue;
+        }
+        if str_field(entry, "sessionId") != Some(source_session_id) {
+            return None;
+        }
+        let parent = entry.get("parentUuid").and_then(Value::as_str)?;
+        if !reachable.contains(parent) {
+            return None;
+        }
+        reachable.insert(uuid_of(entry)?);
+        tail.push(entry);
+    }
+    if let Some(head) = chain.last() {
+        if !tail.is_empty() && !tail.iter().any(|entry| uuid_of(entry) == uuid_of(head)) {
+            return None;
+        }
+    }
+    // Each call in the tail gets exactly one result after it and no row repeats, or the copy would
+    // not load the way Claude expects. A call a Stop cut off falls back too.
+    let mut calls: HashSet<String> = HashSet::new();
+    let mut results: HashSet<String> = HashSet::new();
+    let mut uuids: HashSet<&str> = HashSet::new();
+    for entry in &tail {
+        if !uuids.insert(uuid_of(entry)?) {
+            return None;
+        }
+        for id in block_ids(entry, false) {
+            if !calls.insert(id) {
+                return None;
+            }
+        }
+        for id in block_ids(entry, true) {
+            if !calls.contains(&id) || !results.insert(id) {
+                return None;
+            }
+        }
+    }
+    if results.len() != calls.len() {
+        return None;
+    }
+    let mut lines = Vec::with_capacity(tail.len() + 1);
+    for entry in &tail {
+        let mut row = (*entry).clone();
+        let object = row.as_object_mut()?;
+        object.remove("logicalParentUuid");
+        object.insert("sessionId".to_string(), json!(copy_session_id));
+        if object.get("parentUuid").and_then(Value::as_str) == Some(cut) {
+            object.insert("parentUuid".to_string(), json!(copy_head));
+        }
+        lines.push(serde_json::to_string(&row).ok()?);
+    }
+    // Claude resumes at the newest `last-prompt` leaf when the copy has one.
+    if let Some(last) = tail.last().and_then(|entry| uuid_of(entry)) {
+        if copy_entries
+            .iter()
+            .any(|entry| str_field(entry, "type") == Some("last-prompt"))
+        {
+            lines.push(
+                json!({ "type": "last-prompt", "leafUuid": last, "sessionId": copy_session_id })
+                    .to_string(),
+            );
+        }
+    }
+    Some(lines)
+}

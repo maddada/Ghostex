@@ -3783,6 +3783,17 @@ On a Codex chat whose last turn is more than 30 minutes old (its prompt cache is
 shows an "Option + Enter to compact then send" hint ("Alt + Enter" on Windows and Linux) until the next turn.
 Compact context in Session details (the context ring) sends `/compact` the same way a typed
 `/compact` goes, and says why in the chat box when it can't run.
+Background compaction (Settings > Extensions, Experimental tab, off by default) makes compacting
+take seconds in Native Claude and Codex chats. Once a reply ends with a Claude chat about two
+thirds of the way to the point where Claude compacts by itself, Ghostex has Claude write the
+summary on a copy of the chat while you keep working; when your next message would fill the chat
+(or you send `/compact`), the chat moves onto that summary in a few seconds, with everything
+since the copy kept word for word. If anything changed in between (another model, a rewind, a
+compaction already done) the copy is dropped and the chat compacts the usual way. Codex chats turn
+on Codex's own background compaction instead. Each background summary counts toward your plan's
+usage, even one that is never needed; setting `"precomputeCompactionEnabled": false` in your own
+Claude settings turns it off for Claude. Terminal-based Claude chats already get Claude Code's own
+background summary. Setting: `backgroundCompactionEnabled`.
 Approval and dialog cards (Claude Code, Codex and the other agents) list the
 agent's choices as numbered rows: press a row's number or click it. Cmd+Enter
 (Ctrl+Enter on Windows and Linux) picks the row highlighted in the terminal and

@@ -11143,6 +11143,18 @@
       "agentWritable": false
     },
     {
+      "key": "backgroundCompactionEnabled",
+      "title": "backgroundCompactionEnabled",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "compactBeforeSendingChoice",
       "title": "compactBeforeSendingChoice",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -14772,6 +14784,17 @@
       "key": "floatingCapture",
       "title": "Floating Capture",
       "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "backgroundCompaction",
+      "title": "Background compaction",
+      "subtitle": "Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

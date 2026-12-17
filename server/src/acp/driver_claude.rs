@@ -51,8 +51,16 @@ const CLAUDE_SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
 /// exits answers at once (the reader drops pending requests), so this only stretches a slow boot.
 const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
+#[path = "driver_claude_background_compaction.rs"]
+mod background;
 #[path = "driver_claude_rewind.rs"]
 mod rewind;
+
+/// Whether Background compaction is on (Settings > Extensions > Experimental); Native Codex asks
+/// too, for its own background compaction.
+pub(super) fn background_compaction_enabled() -> bool {
+    background::enabled()
+}
 
 struct ClaudeTransport {
     stdin: Mutex<Option<ChildStdin>>,
@@ -367,6 +375,8 @@ struct ClaudeState {
     /// Claude's guess at the user's next message after the last turn (`prompt_suggestion`), until
     /// the next turn starts (see [`PROMPT_SUGGESTION_ENV`]).
     prompt_suggestion: Option<String>,
+    /// The summary prepared beside the chat (driver_claude_background_compaction.rs).
+    background: background::BackgroundCompaction,
 }
 
 impl ClaudeState {
@@ -438,6 +448,7 @@ impl ClaudeState {
             resume_session_at: None,
             fresh_session_id: None,
             prompt_suggestion: None,
+            background: background::BackgroundCompaction::default(),
         }
     }
 
@@ -1180,12 +1191,22 @@ fn stop_claude_gracefully(
 /// SEE-ALSO: `promptSuggestion` in server/src/session_chat_options/detection.rs, packages/gx-chat-core/src/composer/next_message.rs.
 const PROMPT_SUGGESTION_ENV: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 
-fn spawn_and_init_claude(
+/// What starts a Native Claude: its program, flags and extra environment. The live chat and its
+/// background compaction copy (driver_claude_background_compaction.rs) start from the same flags,
+/// so the copy reads the same tools and settings and its summary hits the chat's prompt cache.
+struct ClaudeLaunch {
+    acp_envs: Vec<(String, String)>,
+    prog: String,
+    argv: Vec<String>,
+    prompt_suggestions: bool,
+    suggestions_on: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn claude_launch(
     spec: &AcpAgentSpec,
     parsed: &HostArgs,
     cwd: &str,
-    spool_session_id: &str,
-    record_target: Option<&super::child_lifetime::ChildRecordTarget>,
     resume_session_id: Option<&str>,
     fork_session: bool,
     model: Option<&str>,
@@ -1193,14 +1214,7 @@ fn spawn_and_init_claude(
     read_only: bool,
     explicit_approval_level: Option<AcpApprovalLevel>,
     state: &Arc<Mutex<ClaudeState>>,
-    turn_notify: &Arc<Condvar>,
-    activity: &ClaudeActivityReporter,
-    mode_sync_lock: &Arc<Mutex<()>>,
-    child_pid: &Arc<AtomicU32>,
-    active_transport: &Arc<Mutex<Option<Arc<ClaudeTransport>>>>,
-    process_gen: &Arc<AtomicU64>,
-    my_gen: u64,
-) -> Result<ClaudeProcess, String> {
+) -> Result<ClaudeLaunch, String> {
     let Some((acp_envs, prog, mut argv)) =
         build_acp_server_argv(spec, parsed.cli_command.as_deref(), &parsed.profile)
     else {
@@ -1307,6 +1321,54 @@ fn spawn_and_init_claude(
     }
     // Last: `--mcp-config` and `--allowedTools` each take several values.
     argv.extend(crate::connectors::native_connector_tool_args("claude"));
+    Ok(ClaudeLaunch {
+        acp_envs,
+        prog,
+        argv,
+        prompt_suggestions,
+        suggestions_on,
+    })
+}
+
+fn spawn_and_init_claude(
+    spec: &AcpAgentSpec,
+    parsed: &HostArgs,
+    cwd: &str,
+    spool_session_id: &str,
+    record_target: Option<&super::child_lifetime::ChildRecordTarget>,
+    resume_session_id: Option<&str>,
+    fork_session: bool,
+    model: Option<&str>,
+    effort: Option<&str>,
+    read_only: bool,
+    explicit_approval_level: Option<AcpApprovalLevel>,
+    state: &Arc<Mutex<ClaudeState>>,
+    turn_notify: &Arc<Condvar>,
+    activity: &ClaudeActivityReporter,
+    mode_sync_lock: &Arc<Mutex<()>>,
+    child_pid: &Arc<AtomicU32>,
+    active_transport: &Arc<Mutex<Option<Arc<ClaudeTransport>>>>,
+    process_gen: &Arc<AtomicU64>,
+    my_gen: u64,
+) -> Result<ClaudeProcess, String> {
+    let ClaudeLaunch {
+        acp_envs,
+        prog,
+        argv,
+        prompt_suggestions,
+        suggestions_on,
+    } = claude_launch(
+        spec,
+        parsed,
+        cwd,
+        resume_session_id,
+        fork_session,
+        model,
+        effort,
+        read_only,
+        explicit_approval_level,
+        state,
+    )?;
 
     let mut command = Command::new(&prog);
     // A resumed session's first request otherwise goes out before its MCP servers connect, and
@@ -2755,6 +2817,14 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     );
     let _ = std::io::stdout().flush();
     activity.sync();
+    background::start_watcher(background::Watcher {
+        spec: *spec,
+        parsed: parsed.clone(),
+        cwd: cwd.clone(),
+        state: state.clone(),
+        active_transport: active_transport.clone(),
+        shutting_down: shutting_down.clone(),
+    });
 
     // 3. Main `/api/agentChatChannel` long-poll loop.
     let mut switch_to_cli_requested = false;
@@ -3336,6 +3406,46 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             continue;
                         }
                     };
+                    if !is_working {
+                        match background::apply_before_send(
+                            &mut proc,
+                            spec,
+                            &parsed,
+                            &cwd,
+                            &spool_session_id,
+                            record_target.as_ref(),
+                            &state,
+                            &turn_notify,
+                            &activity,
+                            &mode_sync_lock,
+                            &child_pid,
+                            &active_transport,
+                            &process_gen,
+                            &text,
+                            !images.is_empty(),
+                        ) {
+                            background::Applied::Compacted => {
+                                let snap = state
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .snapshot_json();
+                                ep.ack(
+                                    id,
+                                    true,
+                                    json!({
+                                        "accepted": true,
+                                        "compacted": true,
+                                        "sessionId": snap["nativeSessionId"],
+                                        "transcriptPath": snap["transcriptPath"],
+                                        "childPid": snap["childPid"],
+                                    }),
+                                    None,
+                                );
+                                continue;
+                            }
+                            background::Applied::Switched | background::Applied::No => {}
+                        }
+                    }
                     if is_working && !interrupt {
                         let sid = state
                             .lock()

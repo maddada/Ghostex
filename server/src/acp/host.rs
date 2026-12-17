@@ -350,6 +350,7 @@ impl Drop for TerminationSignalGuard {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct HostArgs {
     pub(super) family: String,
     pub(super) cli_command: Option<String>,
