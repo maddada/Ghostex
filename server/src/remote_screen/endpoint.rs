@@ -127,6 +127,7 @@ async fn ensure_helper_for_agent(
     let options = helper::StartOptions {
         view_only: false,
         file_transfers: gate::remote_screen_file_transfer_enabled(&state.paths),
+        sound: gate::remote_screen_sound_enabled(&state.paths),
         display: None,
         max_pixels: None,
         viewer_device_id: None,
@@ -639,6 +640,7 @@ pub(crate) async fn handle_remote_screen_http(
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 file_transfers: gate::remote_screen_file_transfer_enabled(&state.paths),
+                sound: gate::remote_screen_sound_enabled(&state.paths),
                 display: params
                     .get("display")
                     .and_then(|value| match value {
@@ -737,6 +739,11 @@ pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
         "portalTokenSaved": gate::portal_token_saved(&state.paths),
         "askOnce": gate::remote_screen_ask_once(&state.paths),
         "fileTransferEnabled": gate::remote_screen_file_transfer_enabled(&state.paths),
+        // Viewers may hear this computer, and one of them has its sound on now.
+        "soundEnabled": gate::remote_screen_sound_enabled(&state.paths),
+        "listening": session
+            .as_ref()
+            .is_some_and(|info| super::watch::listening(&info.ticket)),
         "agentAccessEnabled": gate::remote_screen_agent_access_enabled(&state.paths),
         "approvedDevices": approvals::list_approved(&state.paths),
         "pendingApprovals": approvals::list_pending(),

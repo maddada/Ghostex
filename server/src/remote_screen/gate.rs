@@ -12,6 +12,9 @@ pub(crate) const REMOTE_SCREEN_SETTING: &str = "remoteScreenEnabled";
 pub(crate) const REMOTE_SCREEN_ASK_ONCE_SETTING: &str = "remoteScreenAskOnce";
 /// Allow file upload/download through the remote screen viewer (defaults to true).
 pub(crate) const REMOTE_SCREEN_FILE_TRANSFER_SETTING: &str = "remoteScreenFileTransfer";
+/// Let viewers hear this computer (defaults to true; a viewer starts muted and nothing is captured
+/// until it turns sound on).
+pub(crate) const REMOTE_SCREEN_SOUND_SETTING: &str = "remoteScreenSound";
 /// Allow agents to take screenshots and drive input (off by default).
 pub(crate) const REMOTE_SCREEN_AGENT_ACCESS_SETTING: &str = "remoteScreenAgentAccess";
 
@@ -36,6 +39,10 @@ pub(crate) fn remote_screen_ask_once(paths: &GxserverPaths) -> bool {
 
 pub(crate) fn remote_screen_file_transfer_enabled(paths: &GxserverPaths) -> bool {
     read_bool_setting(paths, REMOTE_SCREEN_FILE_TRANSFER_SETTING, true)
+}
+
+pub(crate) fn remote_screen_sound_enabled(paths: &GxserverPaths) -> bool {
+    read_bool_setting(paths, REMOTE_SCREEN_SOUND_SETTING, true)
 }
 
 pub(crate) fn remote_screen_agent_access_enabled(paths: &GxserverPaths) -> bool {

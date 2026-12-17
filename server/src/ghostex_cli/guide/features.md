@@ -9039,7 +9039,8 @@ computer's whole screen, not only Ghostex. It is off until you turn on Allow
 remote screen in Settings > Devices > Remote screen. With it on, the same row
 shows whether this computer can capture its screen (on Linux with GNOME or KDE
 the desktop asks for screen sharing once, and Reset permission makes it ask
-again), File transfers (viewers can send and download files, on by default),
+again), Sound (viewers can hear this computer, on by default), File transfers
+(viewers can send and download files, on by default),
 Allow agents to use this screen (off by default) and the devices you always
 allow, each with Remove. Those rows hide while Remote screen is off.
 
@@ -9074,13 +9075,27 @@ minute). While the computer you view is locked, its window says so above the
 screen until someone unlocks it. While someone views this computer, a thin bar across the top of the
 Ghostex window says "Your screen is shared with" the device, with Stop
 sharing, which ends it for every viewer at once. Turning Remote screen off also
-stops sharing. On the phone, tap the computer you are on in the computer strip for its card
+stops sharing.
+
+You can hear the computer you view. Sound starts off: move the mouse to the top
+right of the screen and click the speaker, and set the volume beside it (on the
+phone, tap the speaker at the bottom right and use the volume keys). Your
+choice is remembered on that device. The other computer also keeps playing
+through its own speakers, and nothing is captured while nobody listens. While
+someone listens, the bar on the computer being viewed says "Your screen and
+sound are shared with" the device. To never share sound, turn off Sound on that
+computer in Settings > Devices > Remote screen; it stops at once for whoever is
+watching. No speaker shows when that computer's Ghostex is too old for sound,
+its Sound is off, or it is Linux without PulseAudio or PipeWire installed.
+
+On the phone, tap the computer you are on in the computer strip for its card
 with Open screen, or open a computer's page and tap Open screen.
 
 When a screen can't open, or opens without mouse and keyboard, its window (and
 the phone) says why and what to do on that computer. On a Mac, turn on
-GhostexScreen in System Settings > Privacy & Security > Screen Recording to see
-it and Accessibility to control it, then open the screen again. Turning Remote
+GhostexScreen in System Settings > Privacy & Security > Screen & System Audio
+Recording to see and hear it (one switch covers both; sound needs nothing more)
+and Accessibility to control it, then open the screen again. Turning Remote
 screen on in a Mac's Settings asks macOS for both and, while one is still off,
 shows a notification plus a line under Remote screen with Open Screen Recording
 and Open Accessibility buttons; other devices see the same "still needs" line
@@ -9091,8 +9106,8 @@ with the details, ready to paste to an agent on that computer or into Send Bug /
 Feedback. Each failed start is logged on the computer being viewed (`ghostex
 logs --file remote-screen-connect.jsonl`).
 
-Related settings and commands: `remoteScreenEnabled`, `remoteScreenFileTransfer`,
-`remoteScreenAgentAccess`; `ghostex screen enable|disable [--computer <name>]`,
+Related settings and commands: `remoteScreenEnabled`, `remoteScreenSound`,
+`remoteScreenFileTransfer`, `remoteScreenAgentAccess`; `ghostex screen enable|disable [--computer <name>]`,
 `ghostex screen status`, `ghostex screen stop`,
 `ghostex screen open --machine <id>`, and, with agent access on, `ghostex screen
 screenshot`, `wait`, `click`, `type`, `key` and `scroll`.

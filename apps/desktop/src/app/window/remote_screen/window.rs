@@ -253,6 +253,9 @@ struct RemoteScreenWindowRoot {
     web_view: Option<RemoteScreenWebView>,
     #[cfg(target_os = "linux")]
     native_viewer: Option<gpui::Entity<NativeRemoteScreenViewer>>,
+    /// This computer viewing itself: sound played here would be captured and played again, so its
+    /// viewer offers none.
+    own_screen: bool,
     error: Option<ScreenProblem>,
     /// What works only in part on the open screen, shown above it.
     partial: Option<ScreenProblem>,
@@ -460,6 +463,12 @@ impl RemoteScreenWindowRoot {
                 }
                 self.partial = problems.into_iter().next();
                 #[cfg(not(target_os = "linux"))]
+                let url = if self.own_screen {
+                    format!("{url}?sound=off")
+                } else {
+                    url
+                };
+                #[cfg(not(target_os = "linux"))]
                 match RemoteScreenWebView::new(window, &url) {
                     Ok(web_view) => self.web_view = Some(web_view),
                     Err(error) => {
@@ -470,8 +479,10 @@ impl RemoteScreenWindowRoot {
                 }
                 #[cfg(target_os = "linux")]
                 {
-                    self.native_viewer =
-                        Some(cx.new(|cx| NativeRemoteScreenViewer::new(url, window, cx)));
+                    let own_screen = self.own_screen;
+                    self.native_viewer = Some(
+                        cx.new(|cx| NativeRemoteScreenViewer::new(url, own_screen, window, cx)),
+                    );
                 }
             }
         }
@@ -507,6 +518,7 @@ fn open_window(
         ..Default::default()
     };
     let status_key = server.status_key();
+    let own_screen = matches!(server, ScreenServer::ThisComputer);
     let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(&title);
         // The window's own close ends the stream on that computer, off the main thread.
@@ -527,6 +539,7 @@ fn open_window(
             web_view: None,
             #[cfg(target_os = "linux")]
             native_viewer: None,
+            own_screen,
             error: None,
             partial: None,
             copied: false,

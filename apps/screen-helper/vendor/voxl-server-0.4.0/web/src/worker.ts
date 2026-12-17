@@ -3,6 +3,7 @@
 // frames to the page when it presents them through <video>.
 import { Bin, cmd, parseVideoHeader, VIDEO_HEADER_BYTES } from './protocol';
 import type {
+	AudioMode,
 	FromWorker,
 	PcmChunk,
 	ServerMessage,
@@ -24,7 +25,7 @@ let audioDecoder: AudioDecoder | null = null;
 let audioPort: MessagePort | null = null;
 let audioTs = 0;
 let wantVideo = true;
-let wantAudio = false;
+let wantAudio: AudioMode = 0;
 
 // The screen arrives as independent H.264 stripes, one decoder each. A frame is a
 // set of stripe updates sharing an id; frames are presented whole and in order.
@@ -103,6 +104,9 @@ function connect() {
 				break;
 			case Bin.Audio:
 				onAudio(b);
+				break;
+			case Bin.AudioPcm:
+				onAudioPcm(e.data);
 				break;
 			case Bin.Cursor:
 				post({ t: 'cursor', buf: e.data }, [e.data]);
@@ -346,6 +350,21 @@ function onAudio(b: Uint8Array) {
 	} catch {}
 }
 
+function onAudioPcm(buf: ArrayBuffer) {
+	if (!audioPort) return;
+	// After the type byte, so the samples are not aligned for an Int16Array.
+	const v = new DataView(buf, 1);
+	const n = v.byteLength >> 2;
+	const l = new Float32Array(n);
+	const r = new Float32Array(n);
+	for (let i = 0; i < n; i++) {
+		l[i] = v.getInt16(i * 4, true) / 32768;
+		r[i] = v.getInt16(i * 4 + 2, true) / 32768;
+	}
+	const chunk: PcmChunk = { l, r };
+	audioPort.postMessage(chunk, [l.buffer, r.buffer]);
+}
+
 setInterval(() => {
 	const now = performance.now();
 	const dt = (now - st.lastReport) / 1000;
@@ -394,8 +413,10 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
 			break;
 		case 'audioPort':
 			audioPort = m.port;
-			wantAudio = true;
-			send(cmd.audio(true));
+			break;
+		case 'audio':
+			wantAudio = m.mode;
+			send(cmd.audio(m.mode));
 			break;
 	}
 });

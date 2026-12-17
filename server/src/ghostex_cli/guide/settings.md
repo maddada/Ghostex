@@ -1012,6 +1012,7 @@ How to use this file:
 
 - **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Off by default; each new device asks first.
 - **Screen capture permission** `remoteScreenCapture` (Settings UI row without a settings key; use `ghostex settings open`): Whether this computer can share its screen, and the permission it needs.
+- **Sound** `remoteScreenSound` (boolean, default true) [not agent-writable]: Let viewers hear this computer. Nothing is captured until one turns sound on.
 - **File transfers** `remoteScreenFileTransfer` (boolean, default true) [not agent-writable]: Allow viewers to send and download files while connected.
 - **Allow agents to use this screen** `remoteScreenAgentAccess` (boolean, default false) [not agent-writable]: Off by default. Lets agents take screenshots and click when you ask.
 - **Always allowed devices** `remoteScreenApprovedDevices` (Settings UI row without a settings key; use `ghostex settings open`): The devices you answered Always allow. Remove one and it asks again next time.

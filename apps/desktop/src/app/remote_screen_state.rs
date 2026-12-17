@@ -14,6 +14,9 @@
 //! view and control this computer's screen. You can stop sharing at any time." and Decline, Allow
 //! once, Always allow, as drawn (Q666); while someone views this computer a thin bar runs across
 //! the top of the Ghostex window, "Your screen is shared with <device>", with Stop sharing (Q667).
+//! Since 2026-12-17 ("we need to allow listening to audio on the screen we're accessing") the prompt
+//! adds "and hear its sound" while this computer's Sound switch is on, and the bar says "Your screen
+//! and sound are shared" while a viewer has its sound on.
 //! The status comes from each computer's gxserver: read when its event stream goes live, then
 //! from its `remoteScreenStateChanged` frames.
 //! SEE-ALSO: packages/gx-protocol/src/remote_screen.rs, server/src/remote_screen/watch.rs.
@@ -315,7 +318,12 @@ impl GhostexGpuiApp {
         status: &RemoteScreenStatus,
         cx: &mut gpui::Context<Self>,
     ) {
-        let shown: Vec<String> = status_of("")
+        let old = status_of("");
+        // The notice says whether the sound is asked for too, so it follows the Sound switch.
+        let same_words = old
+            .as_ref()
+            .is_some_and(|old| old.sound_enabled == status.sound_enabled);
+        let shown: Vec<String> = old
             .map(|old| {
                 old.pending_approvals
                     .into_iter()
@@ -333,7 +341,7 @@ impl GhostexGpuiApp {
             }
         }
         for pending in &status.pending_approvals {
-            if shown.contains(&pending.approval_id) {
+            if same_words && shown.contains(&pending.approval_id) {
                 continue;
             }
             let device = if pending.device_name.trim().is_empty() {
@@ -346,9 +354,15 @@ impl GhostexGpuiApp {
                     id: format!("{ASK_ID_PREFIX}{}", pending.approval_id),
                     level: GpuiAppToastLevel::Warning,
                     title: "Allow screen control?".to_string(),
-                    description: Some(format!(
-                        "{device} wants to view and control this computer's screen. You can stop sharing at any time."
-                    )),
+                    description: Some(if status.sound_enabled {
+                        format!(
+                            "{device} wants to view and control this computer's screen and hear its sound. You can stop sharing at any time."
+                        )
+                    } else {
+                        format!(
+                            "{device} wants to view and control this computer's screen. You can stop sharing at any time."
+                        )
+                    }),
                     copy_text: None,
                     action: Some(GpuiAppToastAction::RemoteScreenApproval {
                         approval_id: pending.approval_id.clone(),
@@ -404,6 +418,7 @@ impl GhostexGpuiApp {
         };
         Some(shared_screen_bar(
             &viewer,
+            status_of("").is_some_and(|status| status.listening),
             SharedBarColors {
                 text: titlebar_active_text_color(),
                 muted: titlebar_inactive_text_color(),

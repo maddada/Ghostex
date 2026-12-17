@@ -1,7 +1,7 @@
 # Ghostex changes to voxl-server 0.4.0
 
-This is the published voxl-server 0.4.0 crate (MIT, https://github.com/tembo/voxl), with one change
-for Ghostex's remote screen helper. It is meant to go upstream; drop this copy once a release has it.
+This is the published voxl-server 0.4.0 crate (MIT, https://github.com/tembo/voxl), with the changes below
+for Ghostex's remote screen helper. They are meant to go upstream; drop this copy once a release has them.
 
 ## Windows: `--max-capture-pixels`
 
@@ -22,3 +22,21 @@ stream (level 5.2), which many phones decode slowly or refuse. The same option n
 - `build.rs`: clears `OPUS_NO_PKG_CONFIG` before probing Opus. The Ghostex repository's `.cargo/config.toml` sets it for another crate (audiopus_sys), and cargo passes it to this build script too, where it made the pkg-config lookup of Opus abort.
 
 `.cargo-ok` was removed (a registry marker); nothing else differs from the crate.
+
+## Sound a viewer asks for, and a sound button in the page
+
+Published voxl captures sound for every viewer whose browser decodes Opus, starts it on the first
+click and has no control for it. Here nothing is captured until a viewer turns sound on:
+
+- `web/`: the toolbar has a speaker button and a volume slider (`#snd`, `src/client/audio.ts`). Sound
+  starts off; the choice is kept in the `ghostex_screen_sound` cookie. `?sound=off` hides it.
+- A viewer sends `au,0|1|2` (off, Opus, PCM). PCM (message `0x05`, 16-bit stereo, 48 kHz) is for
+  web views without WebCodecs audio. `/stats` says which each viewer has on.
+- `src/audio_out.rs`: what the three systems' captures share (encoding, silence, who wants what);
+  `src/{audio,mac/audio,win/audio}.rs` only capture.
+- At most 200 ms of sound waits for one viewer (`Client::send_audio`), so a slow connection drops sound
+  instead of delaying the picture and the messages behind it.
+- `src/audio.rs`: Linux opens `libpulse-simple.so.0` when it needs it, so the helper starts on a
+  computer without it, and captures `@DEFAULT_MONITOR@`.
+- `allow_audio()` in `src/lib.rs`: the embedding program can refuse sound while viewers watch; they
+  are told with `{"t":"audio","on":false}`.

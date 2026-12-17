@@ -124,12 +124,17 @@ fn run_helper(ask: bool, timeout: Duration) -> Option<Permissions> {
     Some(permissions)
 }
 
-/// What is still off, in words for a person ("Screen Recording and Accessibility").
+/// What is still off, in words for a person, as System Settings names it.
+///
+/// CDXC:RemoteScreen 2026-12-17 WHY: since macOS 15 (the oldest Ghostex runs on) Screen Recording is
+/// called "Screen & System Audio Recording", and that one switch covers the screen's picture and its
+/// sound, so hearing a Mac needs no permission of its own.
+/// SEE-ALSO: packages/gx-protocol/src/remote_screen.rs (`RemoteScreenPermissions::missing_words`).
 pub(crate) fn missing_words(permissions: Permissions) -> Option<&'static str> {
     match (permissions.screen_recording, permissions.accessibility) {
         (true, true) => None,
-        (false, false) => Some("Screen Recording and Accessibility"),
-        (false, true) => Some("Screen Recording"),
+        (false, false) => Some("Screen & System Audio Recording and Accessibility"),
+        (false, true) => Some("Screen & System Audio Recording"),
         (true, false) => Some("Accessibility"),
     }
 }
@@ -160,7 +165,7 @@ pub(crate) fn note_turned_on(state: &AppState) {
             title: format!("Allow screen sharing on {name}"),
             subtitle: name.clone(),
             body: format!(
-                "Remote screen is on, but {missing} is off for GhostexScreen. Open System Settings > Privacy & Security and turn on GhostexScreen under {missing}, or your other devices can't see or control this Mac."
+                "Remote screen is on, but {missing} is off for GhostexScreen. Open System Settings > Privacy & Security and turn on GhostexScreen under {missing}, or your other devices can't see, hear or control this Mac."
             ),
             agent_name: None,
             attention_event_id: None,

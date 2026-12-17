@@ -6,16 +6,24 @@
 //! User (plan page, Q5110): build remote control on voxl, and "it's fine to use gpl code in ghostex as long as it's a external lib or linked from outside basically". voxl links x264 (GPL-2.0-or-later), so it lives in this separate program that gxserver launches, never compiled into gxserver or the app; deny.toml and THIRD_PARTY_NOTICES.md say so.
 //! SEE-ALSO: server/src/remote_screen/helper.rs (starts it), deny.toml (the licence exception).
 
-use std::io::Read;
-
 /// Flags gxserver may not override: the helper answers on loopback only (gxserver is its one
-/// client) and has no sound, microphone or file panel until the first version turns them on.
+/// client) and never plays the viewer's microphone here. Sound is always built in but captured only
+/// while a viewer listens and gxserver allows it ([`SOUND_FLAG`]).
 const FIXED_FLAGS: &[&str] = &[
     "--addr=127.0.0.1",
     "--title=Ghostex",
-    "--audio-enabled=false",
+    "--audio-enabled=true",
     "--microphone-enabled=false",
 ];
+
+/// `--ghostex-sound=true`: viewers may hear this computer (the owner's Sound switch, off unless
+/// given). While the helper runs gxserver changes it with a `sound on` or `sound off` line on
+/// stdin.
+///
+/// CDXC:RemoteScreen 2026-12-17 WHY: the switch comes over stdin, not HTTP, because the viewer
+/// reaches every HTTP route of this helper through gxserver's ticket proxy, and whoever is watching
+/// must not be able to turn the sound back on.
+const SOUND_FLAG: &str = "--ghostex-sound=";
 
 fn main() {
     #[cfg(target_os = "macos")]
@@ -41,18 +49,31 @@ fn main() {
     // closes and the screen stops being shared.
     if std::env::var_os("GHOSTEX_SCREEN_EXIT_ON_STDIN_EOF").is_some() {
         std::thread::spawn(|| {
-            let mut sink = [0u8; 64];
-            let mut stdin = std::io::stdin();
-            while matches!(stdin.read(&mut sink), Ok(count) if count > 0) {}
+            for line in std::io::stdin().lines() {
+                match line.as_deref().map(str::trim) {
+                    Ok("sound on") => voxl::allow_audio(true),
+                    Ok("sound off") => voxl::allow_audio(false),
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
             std::process::exit(0);
         });
     }
+    voxl::allow_audio(
+        passed
+            .iter()
+            .filter_map(|arg| arg.strip_prefix(SOUND_FLAG))
+            .next_back()
+            == Some("true"),
+    );
     let mut args: Vec<String> = passed
         .into_iter()
         .filter(|arg| {
-            !FIXED_FLAGS
-                .iter()
-                .any(|fixed| arg.split('=').next() == fixed.split('=').next())
+            !arg.starts_with(SOUND_FLAG)
+                && !FIXED_FLAGS
+                    .iter()
+                    .any(|fixed| arg.split('=').next() == fixed.split('=').next())
         })
         .collect();
     args.extend(FIXED_FLAGS.iter().map(|flag| flag.to_string()));

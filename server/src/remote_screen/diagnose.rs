@@ -102,15 +102,15 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
         push(
             "remoteScreenNeedsScreenRecording",
             true,
-            format!("Screen Recording is off on {name}."),
-            format!("On {name}, open System Settings > Privacy & Security and turn on GhostexScreen under Screen Recording, and under Accessibility so you can control it too. Then open the screen again."),
+            format!("Screen & System Audio Recording is off on {name}."),
+            format!("On {name}, open System Settings > Privacy & Security and turn on GhostexScreen under Screen & System Audio Recording, so you can see the screen and hear it, and under Accessibility so you can control it. Then open the screen again."),
         );
     } else if no_recording {
         push(
             "remoteScreenNeedsScreenRecording",
             true,
-            format!("Screen Recording is off on {name}."),
-            format!("On {name}, open System Settings > Privacy & Security > Screen Recording and turn on GhostexScreen. Then open the screen again."),
+            format!("Screen & System Audio Recording is off on {name}."),
+            format!("On {name}, open System Settings > Privacy & Security > Screen & System Audio Recording and turn on GhostexScreen. It covers the screen and its sound. Then open the screen again."),
         );
     } else if no_accessibility {
         push(

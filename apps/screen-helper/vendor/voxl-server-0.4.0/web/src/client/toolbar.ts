@@ -1,6 +1,6 @@
 // Toolbar (top right on hover; bottom right and always visible on touch devices):
-// display picker, on-screen keyboard, trackpad mode, files, microphone and fullscreen
-// buttons.
+// display picker, sound, on-screen keyboard, trackpad mode, files, microphone and
+// fullscreen buttons.
 import { cmd } from '../protocol';
 import type { Hello } from '../protocol';
 import type { App } from './app';
@@ -135,7 +135,7 @@ export function setupToolbar(
 				show(2500);
 		});
 	// Clicks on the toolbar must not reach the desktop surface underneath.
-	for (const b of tools.querySelectorAll('button, [role="listbox"]'))
+	for (const b of tools.querySelectorAll('button, input, [role="listbox"]'))
 		b.addEventListener('pointerdown', (e) => e.stopPropagation());
 
 	kbBtn.addEventListener('click', () => {
@@ -188,10 +188,16 @@ export function setupToolbar(
 		fsBtn.classList.toggle('on', !!document.fullscreenElement);
 		onFullscreenChange();
 	});
+	let shownOnOpen = touch;
 	// Called with each hello.
 	return (info: Hello['displays']) => {
 		applyTrackpad();
 		closeMenu(false);
+		// A screen that just opened shows where its controls are.
+		if (!shownOnOpen) {
+			shownOnOpen = true;
+			show(4000);
+		}
 		picker.hidden = !info || info.available.length < 2 || app.readOnly;
 		displayBtn.disabled = false;
 		selected = info?.selected ?? 0;

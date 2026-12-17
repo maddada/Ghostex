@@ -13,6 +13,8 @@ export const Bin = {
 	Cursor: 0x03,
 	/** Server: clipboard image (PNG). */
 	ClipImage: 0x04,
+	/** Server: desktop audio as PCM (s16le stereo 48 kHz), for `au,2`. */
+	AudioPcm: 0x05,
 	/** Client: clipboard image (PNG). */
 	ClipImageUp: 0x11,
 	/** Client: microphone Opus packet. */
@@ -20,6 +22,9 @@ export const Bin = {
 	/** Client: microphone PCM (s16le mono 48 kHz). */
 	MicPcm: 0x13,
 } as const;
+
+/** What sound the viewer asks for: 0 none, 1 Opus, 2 PCM (no Opus decoder in this browser). */
+export type AudioMode = 0 | 1 | 2;
 
 /** A horizontal band of the screen encoded as its own H.264 stream: [y, height]. */
 export type Stripe = [y: number, h: number];
@@ -55,6 +60,8 @@ export type ServerMessage =
 	| { t: 'ping'; s: number }
 	| { t: 'clip'; d: string }
 	| { t: 'mic'; on: boolean }
+	/** The host turned its sound for viewers on or off (the hello's `audio`, later). */
+	| { t: 'audio'; on: boolean }
 	| { t: 'close' };
 
 /** Text commands to the server. */
@@ -68,7 +75,7 @@ export const cmd = {
 	releaseAll: 'r',
 	clipboard: (text: string) => `c,${text}`,
 	video: (on: boolean) => `v,${on ? 1 : 0}`,
-	audio: (on: boolean) => `au,${on ? 1 : 0}`,
+	audio: (mode: AudioMode) => `au,${mode}`,
 	mic: (on: boolean) => `mi,${on ? 1 : 0}`,
 	/** Ask for a desktop of this size (dynamic resolution). */
 	resize: (w: number, h: number) => `sz,${w},${h}`,
@@ -137,10 +144,21 @@ export type ToWorker =
 	| { t: 'send'; d: string }
 	| { t: 'sendBin'; d: ArrayBuffer }
 	| { t: 'video'; on: boolean }
+	| { t: 'audio'; mode: AudioMode }
 	| { t: 'audioPort'; port: MessagePort };
 
 /** Worker -> desktop audio worklet: one decoded chunk, planar. */
 export interface PcmChunk {
 	l: Float32Array;
 	r: Float32Array;
+}
+
+/** Desktop audio worklet -> page, once a second with `?stats`. */
+export interface SoundStats {
+	/** Sound waiting to be played, in ms. */
+	bufferMs: number;
+	/** Times the player ran dry while sound was coming. */
+	gaps: number;
+	/** Times it dropped old sound to stay close to the video. */
+	drops: number;
 }

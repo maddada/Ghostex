@@ -32,6 +32,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) const ENABLED: &str = "remoteScreenEnabled";
 const FILE_TRANSFER: &str = "remoteScreenFileTransfer";
+const SOUND: &str = "remoteScreenSound";
 const AGENT_ACCESS: &str = "remoteScreenAgentAccess";
 
 /// What the page keeps about Remote screen on this computer.
@@ -51,14 +52,14 @@ pub(crate) struct RemoteScreenView {
 }
 
 impl RemoteTab {
-    /// A setting's switch, as the settings file has it (gxserver's default when unset: only File
-    /// transfers starts on, server/src/remote_screen/gate.rs).
+    /// A setting's switch, as the settings file has it (gxserver's default when unset: File
+    /// transfers and Sound start on, server/src/remote_screen/gate.rs).
     fn remote_screen_switch(&self, key: &str, cx: &gpui::App) -> bool {
         self.store
             .read(cx)
             .value(key)
             .as_bool()
-            .unwrap_or(key == FILE_TRANSFER)
+            .unwrap_or(matches!(key, FILE_TRANSFER | SOUND))
     }
 
     fn set_remote_screen_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
@@ -208,6 +209,15 @@ pub(super) fn remote_screen_rows(
         .render(&t.p)
     });
     rows.push(remote_row_with_card(capture_row(tab, t, cx), reset_card));
+    rows.push(switch_row(
+        t,
+        "remote-screen-sound",
+        "Sound",
+        "Let viewers hear this computer. Nothing is captured until one turns sound on.",
+        tab.remote_screen_switch(SOUND, cx),
+        SOUND,
+        cx,
+    ));
     rows.push(switch_row(
         t,
         "remote-screen-file-transfer",
@@ -384,7 +394,7 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
             Some(permissions) => return mac_permissions_row(tab, t, permissions, cx),
             // An older gxserver can't check.
             None => (
-                "macOS asks for Screen Recording and Accessibility, under System Settings > Privacy & Security.",
+                "macOS asks for Screen & System Audio Recording and Accessibility, under System Settings > Privacy & Security.",
                 "Needs permission",
                 false,
             ),
@@ -438,7 +448,8 @@ fn mac_permissions_row(
             titled(
                 t,
                 TITLE,
-                "Screen Recording and Accessibility are on for GhostexScreen.".to_string(),
+                "Screen & System Audio Recording and Accessibility are on for GhostexScreen."
+                    .to_string(),
             ),
             Some(value_text(t, "Ready")),
         );

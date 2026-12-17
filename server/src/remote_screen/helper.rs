@@ -22,6 +22,7 @@ const HELPER_STEM: &str = "ghostex-screen";
 const HELPER_PATH_VARIABLE: &str = "GHOSTEX_SCREEN_HELPER";
 /// How long a starting helper has to answer its health check.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+const STATS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What a viewer needs to reach the running helper through gxserver.
 #[derive(Clone, Debug)]
@@ -65,6 +66,8 @@ pub(crate) enum StartError {
 pub(crate) struct StartOptions {
     pub(crate) view_only: bool,
     pub(crate) file_transfers: bool,
+    /// Viewers may hear this computer; changed while the helper runs with [`sync_sound`].
+    pub(crate) sound: bool,
     pub(crate) display: Option<String>,
     /// Stream a smaller copy of a display with more pixels than this (a phone asks for about
     /// 1080p); `None` streams the display's own size.
@@ -142,6 +145,42 @@ pub(crate) fn active_target() -> Option<HelperTarget> {
         return None;
     }
     Some(helper.target.clone())
+}
+
+/// Lets the running helper's viewers hear this computer, or stops their sound at once.
+///
+/// CDXC:RemoteScreen 2026-12-17 WHY: a line on the helper's stdin, not one of its HTTP routes: the
+/// viewer reaches those through the ticket proxy (proxy.rs), and whoever is watching must not be
+/// able to turn the sound back on.
+/// SEE-ALSO: apps/screen-helper/src/main.rs (`SOUND_FLAG`).
+pub(crate) fn sync_sound(paths: &GxserverPaths) {
+    if let Some(stdin) = running()
+        .as_mut()
+        .and_then(|helper| helper.child.stdin.as_mut())
+    {
+        // Read under the same lock as the write: two callers at once must not leave the helper with
+        // the older choice.
+        let on = super::gate::remote_screen_sound_enabled(paths);
+        let line: &[u8] = if on { b"sound on\n" } else { b"sound off\n" };
+        let _ = stdin.write_all(line).and_then(|()| stdin.flush());
+    }
+}
+
+/// Whether a viewer of the running helper has its sound on now; `None` when the helper does not
+/// answer within `STATS_TIMEOUT`.
+pub(crate) async fn viewer_listening() -> Option<bool> {
+    let target = active_target()?;
+    let stats = request_helper(&target, axum::http::Method::GET, "/stats", None);
+    let Ok(Ok((200, _, body))) = tokio::time::timeout(STATS_TIMEOUT, stats).await else {
+        return None;
+    };
+    let stats: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    Some(stats.get("clients")?.as_array()?.iter().any(|client| {
+        client
+            .get("audio")
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|mode| mode != 0)
+    }))
 }
 
 /// Sends an authenticated HTTP request to the running loopback helper.
@@ -252,6 +291,7 @@ pub(crate) async fn start(
         .arg("--enable-resize=false")
         .arg(format!("--file-transfers={file_transfers_arg}"))
         .arg(format!("--read-only={}", options.view_only))
+        .arg(format!("--ghostex-sound={}", options.sound))
         .env("VOXL_PASSWORD", &password)
         .env("GHOSTEX_SCREEN_EXIT_ON_STDIN_EOF", "1")
         .stdin(Stdio::piped())
@@ -330,6 +370,8 @@ pub(crate) async fn start(
         target: HelperTarget { port, password },
         info: info.clone(),
     });
+    // The switch may have moved while the helper started.
+    sync_sound(paths);
     Ok(info)
 }
 
