@@ -35,7 +35,7 @@ Usage: tooling/build-screen-helper.sh [--target <triple>] [--dest <dir>] [--debu
 Builds apps/screen-helper (`ghostex-screen`), the standalone GPL-2.0-or-later
 remote screen helper, and copies it (plus LICENSE.ghostex-screen and
 LICENSE.voxl, and LICENSE.opus when Opus is linked statically) into --dest when
-provided.
+provided. SOURCES.ghostex-screen records the exact library versions in it.
 
 On macOS x264 and Opus come from pkg-config (Homebrew: `brew install x264 opus
 pkg-config`) and are linked statically, so the helper runs on a computer
@@ -107,6 +107,7 @@ if [[ "$STATIC_LIBS" == "1" && "$(uname -s)" == "Linux" ]]; then
 		fi
 		cp "$archive" "$STATIC_DIR/"
 		cat >"$STATIC_DIR/$library.pc" <<-EOF
+			includedir=$(pkg-config --variable=includedir "$library")
 			Name: $library
 			Description: static $library for ghostex-screen
 			Version: $(pkg-config --modversion "$library")
@@ -167,6 +168,37 @@ if [[ "$STATIC_LIBS" == "1" && "$(uname -s)" == "Linux" ]]; then
 	fi
 fi
 
+# The GPL asks for the source of exactly what ships, and x264 and Opus come from whatever version
+# the build computer has, so each copy carries a record of them (LICENSE.ghostex-screen points here).
+write_sources() {
+	local commit config pointver opus library package
+	commit="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+	config="$(pkg-config --variable=includedir x264)/x264_config.h"
+	# Ends in the commit x264 was built from: "0.165.3222 b35605a".
+	pointver="$(sed -n 's/^#define X264_POINTVER "\(.* .*\)"$/\1/p' "$config")"
+	opus="$(pkg-config --modversion opus)"
+	if [[ -z "$pointver" ]]; then
+		echo "$config does not say which x264 this is." >&2
+		return 1
+	fi
+	cat >"$1" <<-EOF
+		This copy of ghostex-screen was built from:
+		ghostex-screen: https://github.com/maddada/Ghostex/tree/$commit/apps/screen-helper
+		Rust crates: the versions in Cargo.lock there, from https://crates.io
+		x264 ${pointver% *}: https://code.videolan.org/videolan/x264/-/tree/${pointver##* }
+		Opus $opus: https://github.com/xiph/opus/tree/v$opus
+	EOF
+	for library in x264 opus; do
+		if [[ "$(uname -s)" == "Darwin" ]]; then
+			echo "$library was built by Homebrew: https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/${library:0:1}/$library.rb" >>"$1"
+		elif [[ "$STATIC_LIBS" == "1" ]]; then
+			# shellcheck disable=SC2016 # dpkg-query's own placeholders
+			package="$(dpkg-query -W -f='${source:Package}/${source:Version}' "lib$library-dev")"
+			echo "$library was built by the distribution, with its changes: https://launchpad.net/ubuntu/+source/$package" >>"$1"
+		fi
+	done
+}
+
 if [[ -n "$DEST_BIN_DIR" ]]; then
 	mkdir -p "$DEST_BIN_DIR"
 	install -p -m 755 "$BUILT_BIN" "$DEST_BIN_DIR/ghostex-screen"
@@ -178,6 +210,7 @@ if [[ -n "$DEST_BIN_DIR" ]]; then
 	elif [[ "$STATIC_LIBS" == "1" ]]; then
 		install -p -m 644 /usr/share/doc/libopus-dev/copyright "$DEST_BIN_DIR/LICENSE.opus"
 	fi
+	write_sources "$DEST_BIN_DIR/SOURCES.ghostex-screen"
 	echo "Staged ghostex-screen at $DEST_BIN_DIR/ghostex-screen"
 else
 	echo "$BUILT_BIN"

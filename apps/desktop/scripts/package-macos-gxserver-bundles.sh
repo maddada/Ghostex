@@ -158,8 +158,8 @@ else
 fi
 if [[ -n "$SCREEN_BINARY" ]]; then
 	write_bundle "$SCREEN_BUNDLE" ghostex-screen "$SCREEN_BINARY" com.madda.ghostex.screen "Ghostex Screen"
-	# The licence texts build-screen-helper.sh stages beside the binary (GPL for the helper, MIT for voxl, BSD for Opus).
-	for licence in LICENSE.ghostex-screen LICENSE.voxl LICENSE.opus; do
+	# The licence texts build-screen-helper.sh stages beside the binary (GPL for the helper, MIT for voxl, BSD for Opus) and the versions in it.
+	for licence in LICENSE.ghostex-screen SOURCES.ghostex-screen LICENSE.voxl LICENSE.opus; do
 		cp "$(dirname "$SCREEN_BINARY")/$licence" "$PACKAGE_DIR/$SCREEN_BUNDLE/Contents/Resources/$licence"
 	done
 else
