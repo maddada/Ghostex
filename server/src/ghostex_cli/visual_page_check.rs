@@ -10,22 +10,31 @@
 //! User, with a screenshot of a page on their Android foldable (two option cards side by side where they did not fit, mockups cut at their card's edge, stat boxes drawn over each other, the answered pill over a card): "Please also make sure inline htmls don't look like this where stuff is over flowing and overlapping." That page had passed the check at 390 and 1280px, but the foldable's screen is about 750 to 900 CSS px with large text, a width neither run saw. So the check now opens every page at 360, 600, 900 and 1280px and again at 360 and 900px with text at 130% (Android's font size setting scales text, not boxes), and inspects the page itself rather than only what the kit fitted: a box whose own content spills past its edge or is cut off by `overflow:hidden` without an ellipsis, content a sideways scroller cannot scroll back to, text drawn over other text, and fixed boxes over text. (2026-11-15: the answered pill shows always, the user's "Always show", so it is checked only with the page scrolled to its end, where it must cover no text or control.) Each problem names its CSS selector and the width it showed at.
 //! SEE-ALSO: server/src/visual_pages/fit.rs (`window.__ghostexFit`), server/src/visual_pages/kit.rs (the safe layout defaults), server/src/ghostex_cli/visual_guide.md (tells agents to run the check).
 
+mod browser;
+mod gate;
+mod limits;
+#[cfg(unix)]
+mod link_pipe;
+#[cfg(windows)]
+mod link_port;
+mod request;
+
 use std::{
-    io::{ErrorKind, Read, Write},
-    net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
     time::{Duration, Instant, SystemTime},
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
 
-use crate::ghostex_cli::rpc::{CliError, CliResult};
+pub(crate) use self::request::{
+    handle_check_visual_page_http, CHECK_VISUAL_PAGE_BODY_LIMIT_BYTES, CHECK_VISUAL_PAGE_ENDPOINT,
+};
+use self::{browser::Browser, gate::Gate};
+use crate::ghostex_cli::{
+    args::Flags,
+    rpc::{CliError, CliResult},
+};
 #[cfg(test)]
 use crate::visual_pages::prepare_page;
 
@@ -58,11 +67,10 @@ const MOBILE_MAX_WIDTH: u32 = 1024;
 const SCREENSHOT_PART_HEIGHT: f64 = 6000.0;
 /// The most of a page screenshotted, in CSS pixels; anything longer is cut there.
 const SCREENSHOT_MAX_HEIGHT: f64 = 48000.0;
-const CHROME_START_TIMEOUT: Duration = Duration::from_secs(20);
-const CDP_TIMEOUT: Duration = Duration::from_secs(20);
-const CDP_POLL_TIMEOUT: Duration = Duration::from_millis(250);
-const BROWSER_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
-const BROWSER_CLOSE_IO_TIMEOUT: Duration = Duration::from_secs(1);
+/// The most PNG bytes kept of one size's screenshot; a longer page is cut there. An answer from
+/// gxserver holds at least one size (request.rs `ANSWER_MAX_BYTES`).
+const SCREENSHOT_MAX_BYTES: usize = 18 * 1024 * 1024;
+const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const SCRATCH_PREFIX: &str = "ghostex-page-check-";
 const OWNER_PID_FILE: &str = "owner.pid";
 const STALE_SCRATCH_AGE: Duration = Duration::from_secs(10 * 60);
@@ -188,7 +196,7 @@ pub(crate) fn check_page_command(
         .as_deref()
         .and_then(crate::visual_pages::generic_title_refusal);
     let placement_refusal = crate::visual_pages::question_placement_refusal(&source);
-    let results = check_prepared_html(&prepared.html, &checks)?;
+    let results = request::check_from_cli(&prepared.html, &checks, &Flags::default())?;
     let mut broken = 0;
     for result in &results {
         let shot = if result.screenshots.is_empty() {
@@ -366,9 +374,24 @@ pub(crate) fn has_chrome() -> bool {
 }
 
 /// Runs the full six-size check (`DEFAULT_CHECKS`, no screenshots) on already-prepared HTML,
-/// returning blocking defects separately from non-blocking warnings. Used by `ghostex show`
-/// (both local and `--computer` remote pages) and `forward_thread_pages`.
+/// returning blocking defects separately from non-blocking warnings. Runs in gxserver, for
+/// `forward_thread_pages` and the page it builds from a long reply.
 pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport> {
+    let results = check_prepared_html(prepared_html, &show_checks())?;
+    Ok(publish_gate_report(&results))
+}
+
+/// The same check for `ghostex show` (both local and `--computer` remote pages), run by the
+/// gxserver the page is published on.
+pub(crate) fn check_for_show_from_cli(
+    prepared_html: &str,
+    flags: &Flags,
+) -> CliResult<PublishGateReport> {
+    let results = request::check_from_cli(prepared_html, &show_checks(), flags)?;
+    Ok(publish_gate_report(&results))
+}
+
+fn show_checks() -> Vec<PageCheck> {
     let mut checks: Vec<PageCheck> = DEFAULT_CHECKS
         .iter()
         .map(|&(width, text_scale)| PageCheck {
@@ -388,10 +411,13 @@ pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport
         screenshot: None,
         screen: None,
     });
-    let results = check_prepared_html(prepared_html, &checks)?;
+    checks
+}
+
+fn publish_gate_report(results: &[PageCheckResult]) -> PublishGateReport {
     let mut blocking = Vec::new();
     let mut phone = Vec::new();
-    for result in &results {
+    for result in results {
         let label = screen_label(result.width, result.text_scale);
         for problem in problem_findings(&result.report) {
             blocking.push(format!("{label}: {problem}"));
@@ -409,13 +435,13 @@ pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport
         blocking.extend(repeated_findings(&result.report));
         blocking.extend(pick_findings(&result.report));
     }
-    let fill = super::visual_page_fill::findings_across(&results);
-    Ok(PublishGateReport {
+    let fill = super::visual_page_fill::findings_across(results);
+    PublishGateReport {
         blocking,
         phone,
         picks,
         fill,
-    })
+    }
 }
 
 /// Prepares the page as `ghostex show` would and opens it once per width.
@@ -428,36 +454,88 @@ pub(crate) fn check_page(path: &Path, checks: &[PageCheck]) -> CliResult<Vec<Pag
     check_prepared_html(&prepared.html, checks)
 }
 
-/// Opens already-prepared HTML in headless Chrome once per requested `(width, text_scale)`.
+/// Opens already-prepared HTML in headless Chrome once per requested `(width, text_scale)`, in this
+/// process. A CLI goes through `request::check_from_cli` instead.
 pub(crate) fn check_prepared_html(
     prepared_html: &str,
     checks: &[PageCheck],
 ) -> CliResult<Vec<PageCheckResult>> {
-    let chrome = chrome_binary().ok_or_else(|| {
-        CliError::Other(
-            "Checking a page needs Google Chrome, Chromium, Edge or Brave; none was found. Set GHOSTEX_CHROME to the browser's program to use another one."
-                .to_string(),
-        )
-    })?;
-    let _interrupt = InterruptGuard::install();
-    let scratch = ScratchDir::new()?;
-    let page = scratch.path().join("page.html");
-    std::fs::write(&page, prepared_html)
-        .map_err(|error| CliError::Other(format!("Could not write the page to check: {error}")))?;
-    let profile = scratch.path().join("profile");
-    let browser = Browser::start(&chrome, &profile)?;
-    let mut cdp = browser.connect()?;
     let mut results = Vec::new();
-    for check in checks {
-        check_interrupted()?;
-        results.push(check_width(&mut cdp, &page, check)?);
-    }
+    inspect_page(prepared_html, checks, |check, inspected| {
+        results.push(inspected.saved(check)?);
+        Ok(true)
+    })?;
     Ok(results)
 }
 
-fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageCheckResult> {
+/// What the browser answered for one size, before anything is written.
+struct Inspected {
+    report: Value,
+    /// The screenshot's PNG files, top to bottom.
+    screenshots: Vec<Vec<u8>>,
+}
+
+impl Inspected {
+    /// Writes the screenshots where the check asked for them.
+    fn saved(self, check: &PageCheck) -> CliResult<PageCheckResult> {
+        let mut screenshots = Vec::new();
+        if let Some(out) = &check.screenshot {
+            if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    CliError::Other(format!("Could not create {}: {error}", parent.display()))
+                })?;
+            }
+            for png in self.screenshots {
+                let file = part_path(out, screenshots.len() + 1);
+                std::fs::write(&file, png).map_err(|error| {
+                    CliError::Other(format!("Could not write {}: {error}", file.display()))
+                })?;
+                screenshots.push(file);
+            }
+        }
+        Ok(PageCheckResult {
+            width: check.width,
+            screen: check.screen.clone(),
+            text_scale: check.text_scale,
+            report: self.report,
+            screenshots,
+        })
+    }
+}
+
+/// Runs the checks in order, handing each answer to `take` until it returns false.
+fn inspect_page(
+    prepared_html: &str,
+    checks: &[PageCheck],
+    mut take: impl FnMut(&PageCheck, Inspected) -> CliResult<bool>,
+) -> CliResult<()> {
+    let chrome = chrome_binary().ok_or_else(|| {
+        CliError::Other(
+            "Checking a page needs Google Chrome, Chromium, Edge or Brave on this computer; none was found."
+                .to_string(),
+        )
+    })?;
+    let _turn = limits::Turn::take()?;
+    let scratch = ScratchDir::new()?;
+    let gate = Gate::open(prepared_html)?;
+    let mut browser = Browser::start(
+        &chrome,
+        &scratch.path().join("profile"),
+        &gate,
+        Instant::now() + limits::RUN_TIME_LIMIT,
+    )?;
+    for check in checks {
+        let inspected = check_width(&mut browser, gate.page_url(), check)?;
+        if !take(check, inspected)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn check_width(browser: &mut Browser, page_url: &str, check: &PageCheck) -> CliResult<Inspected> {
     let mobile = check.width <= MOBILE_MAX_WIDTH;
-    cdp.call(
+    browser.call(
         "Emulation.setDeviceMetricsOverride",
         json!({
             "width": check.width,
@@ -466,7 +544,7 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
             "mobile": mobile,
         }),
     )?;
-    cdp.call(
+    browser.call(
         "Emulation.setTouchEmulationEnabled",
         json!({ "enabled": mobile }),
     )?;
@@ -475,12 +553,11 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
     // a navigation to the same address with only the fragment kept the previous one.
     static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let load = LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let url = format!("{}?gx-check={load}#gx-theme={theme}", file_url(page));
-    cdp.call("Page.navigate", json!({ "url": url }))?;
-    let deadline = Instant::now() + CDP_TIMEOUT;
+    let url = format!("{}?gx-check={load}#gx-theme={theme}", page_url);
+    browser.call("Page.navigate", json!({ "url": url }))?;
+    let deadline = Instant::now() + LOAD_TIMEOUT;
     loop {
-        check_interrupted()?;
-        let answer = cdp.call(
+        let answer = browser.call(
             "Runtime.evaluate",
             json!({ "expression": PROBE, "awaitPromise": true, "returnByValue": true }),
         )?;
@@ -500,7 +577,7 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
     }
     let mut screen_shown = None;
     if let Some(name) = &check.screen {
-        let answer = cdp.call(
+        let answer = browser.call(
             "Runtime.evaluate",
             json!({
                 "expression": format!("({SHOW_SCREEN})({})", Value::String(name.clone())),
@@ -515,7 +592,7 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
                 .unwrap_or(false),
         );
     }
-    let answer = cdp.call(
+    let answer = browser.call(
         "Runtime.evaluate",
         json!({
             "expression": format!("({INSPECT})({})", check.text_scale),
@@ -537,7 +614,7 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
         .cloned()
         .unwrap_or(Value::Null);
     // The page's own page-wide colour, read with the theme's rules lifted (visual_page_fill.rs).
-    let fill = cdp.call(
+    let fill = browser.call(
         "Runtime.evaluate",
         json!({ "expression": super::visual_page_fill::PROBE, "returnByValue": true }),
     )?;
@@ -548,21 +625,16 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
         report.insert("screenShown".to_string(), Value::Bool(shown));
     }
     let mut screenshots = Vec::new();
-    if let Some(out) = &check.screenshot {
+    if check.screenshot.is_some() {
         let height = report
             .get("height")
             .and_then(Value::as_f64)
             .unwrap_or(900.0)
             .clamp(1.0, SCREENSHOT_MAX_HEIGHT);
-        if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                CliError::Other(format!("Could not create {}: {error}", parent.display()))
-            })?;
-        }
-        let mut top = 0.0;
+        let (mut top, mut bytes) = (0.0, 0);
         while top < height {
             let part = (height - top).min(SCREENSHOT_PART_HEIGHT);
-            let shot = cdp.call(
+            let shot = browser.call(
                 "Page.captureScreenshot",
                 json!({
                     "format": "png",
@@ -574,18 +646,15 @@ fn check_width(cdp: &mut Cdp, page: &Path, check: &PageCheck) -> CliResult<PageC
             let png = BASE64_STANDARD.decode(data).map_err(|error| {
                 CliError::Other(format!("Chrome's screenshot could not be read: {error}"))
             })?;
-            let file = part_path(out, screenshots.len() + 1);
-            std::fs::write(&file, png).map_err(|error| {
-                CliError::Other(format!("Could not write {}: {error}", file.display()))
-            })?;
-            screenshots.push(file);
+            bytes += png.len();
+            if bytes > SCREENSHOT_MAX_BYTES && !screenshots.is_empty() {
+                break;
+            }
+            screenshots.push(png);
             top += part;
         }
     }
-    Ok(PageCheckResult {
-        width: check.width,
-        screen: check.screen.clone(),
-        text_scale: check.text_scale,
+    Ok(Inspected {
         report,
         screenshots,
     })
@@ -652,7 +721,7 @@ fn with_screen(shot: &Path, screen: &str) -> PathBuf {
 /// Waits for the page to load and settle, then reads the kit's fit report and the page's size.
 /// `page` is false while Chrome still shows the blank tab it started with.
 const PROBE: &str = r#"(function(){
-if(location.protocol!=="file:")return Promise.resolve({page:false});
+if(location.hostname!=="page.localhost")return Promise.resolve({page:false});
 return new Promise(function(done){
   function settle(){setTimeout(function(){requestAnimationFrame(function(){requestAnimationFrame(function(){
     var d=document.documentElement,fit=window.__ghostexFit||null,kit=window.__ghostexKit||null;
@@ -1407,30 +1476,8 @@ fn absolute(file: &str) -> PathBuf {
         .unwrap_or(path)
 }
 
-fn file_url(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    let encoded = text
-        .split('/')
-        .map(|part| {
-            part.bytes()
-                .map(|byte| match byte {
-                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b':' => {
-                        (byte as char).to_string()
-                    }
-                    _ => format!("%{byte:02X}"),
-                })
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("/");
-    if encoded.starts_with('/') {
-        format!("file://{encoded}")
-    } else {
-        format!("file:///{encoded}")
-    }
-}
-
-/// A Chromium browser to check with: `GHOSTEX_CHROME` when set, else a standalone headless shell
+/// A Chromium browser to check with: the `GHOSTEX_CHROME` of this process's own environment
+/// (gxserver's, never a caller's) when set, else a standalone headless shell
 /// when installed (no Dock icon on macOS, no 2 GB code-sign bundle copy), else the usual install
 /// places.
 fn chrome_binary() -> Option<PathBuf> {
@@ -1839,434 +1886,6 @@ fn is_pid_alive(pid: u32) -> bool {
     }
 }
 
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-
-fn check_interrupted() -> CliResult<()> {
-    if INTERRUPTED.load(Ordering::Relaxed) {
-        return Err(CliError::Other("Page check was interrupted.".to_string()));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-struct InterruptGuard;
-
-#[cfg(unix)]
-struct SavedSignals {
-    depth: usize,
-    prev_int: Option<libc::sigaction>,
-    prev_term: Option<libc::sigaction>,
-}
-
-#[cfg(unix)]
-static SIGNAL_STATE: Mutex<SavedSignals> = Mutex::new(SavedSignals {
-    depth: 0,
-    prev_int: None,
-    prev_term: None,
-});
-
-#[cfg(unix)]
-extern "C" fn handle_interrupt(_sig: libc::c_int) {
-    INTERRUPTED.store(true, Ordering::SeqCst);
-}
-
-#[cfg(unix)]
-impl InterruptGuard {
-    fn install() -> Self {
-        let mut state = SIGNAL_STATE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.depth == 0 {
-            INTERRUPTED.store(false, Ordering::SeqCst);
-            state.prev_int = Self::install_one(libc::SIGINT);
-            state.prev_term = Self::install_one(libc::SIGTERM);
-        }
-        state.depth += 1;
-        Self
-    }
-
-    fn install_one(sig: libc::c_int) -> Option<libc::sigaction> {
-        // SAFETY: Installs an async-signal-safe handler only when the signal currently uses
-        // `SIG_DFL`, so we never clobber a caller's custom signal handler.
-        unsafe {
-            let mut old: libc::sigaction = std::mem::zeroed();
-            if libc::sigaction(sig, std::ptr::null(), &mut old) != 0 {
-                return None;
-            }
-            if old.sa_sigaction != libc::SIG_DFL {
-                return None;
-            }
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = handle_interrupt as *const () as usize;
-            libc::sigemptyset(&mut action.sa_mask);
-            action.sa_flags = 0;
-            if libc::sigaction(sig, &action, std::ptr::null_mut()) == 0 {
-                Some(old)
-            } else {
-                None
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for InterruptGuard {
-    fn drop(&mut self) {
-        let mut state = SIGNAL_STATE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.depth = state.depth.saturating_sub(1);
-        if state.depth == 0 {
-            if let Some(prev) = state.prev_int.take() {
-                // SAFETY: Restores the exact `sigaction` saved when installed.
-                unsafe {
-                    libc::sigaction(libc::SIGINT, &prev, std::ptr::null_mut());
-                }
-            }
-            if let Some(prev) = state.prev_term.take() {
-                // SAFETY: Restores the exact `sigaction` saved when installed.
-                unsafe {
-                    libc::sigaction(libc::SIGTERM, &prev, std::ptr::null_mut());
-                }
-            }
-        }
-    }
-}
-
-#[cfg(not(unix))]
-struct InterruptGuard;
-
-#[cfg(not(unix))]
-impl InterruptGuard {
-    fn install() -> Self {
-        Self
-    }
-}
-
-fn read_devtools_active_port(profile: &Path) -> Option<(u16, Option<String>)> {
-    let text = std::fs::read_to_string(profile.join("DevToolsActivePort")).ok()?;
-    let mut lines = text.lines();
-    let port = lines.next()?.trim().parse::<u16>().ok()?;
-    let ws_path = lines
-        .next()
-        .map(str::trim)
-        .filter(|path| path.starts_with('/'))
-        .map(str::to_string);
-    Some((port, ws_path))
-}
-
-/// A headless Chrome with its own throwaway profile, closed cleanly via CDP `Browser.close` when
-/// dropped (falling back to killing only its own PID if it does not exit in time).
-struct Browser {
-    child: Child,
-    port: u16,
-    browser_ws_path: Option<String>,
-    profile: PathBuf,
-}
-
-impl Browser {
-    fn start(chrome: &Path, profile: &Path) -> CliResult<Browser> {
-        let mut cmd = Command::new(chrome);
-        cmd.args([
-            "--headless=new",
-            "--remote-debugging-port=0",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--hide-scrollbars",
-            "--mute-audio",
-            "--allow-file-access-from-files",
-            // Without these Chrome asks the macOS keychain for its "Chrome Safe Storage" key, and where
-            // the sandbox blocks ~/Library/Keychains macOS shows a "Keychain Not Found" popup.
-            "--use-mock-keychain",
-            "--password-store=basic",
-        ]);
-        // On macOS, full Chrome clones its ~2 GB app bundle into
-        // `$TMPDIR/../X/com.google.Chrome.code_sign_clone/` on startup unless this feature is
-        // disabled; disabling it prevents stranded clones even if our process is killed abruptly.
-        #[cfg(target_os = "macos")]
-        cmd.arg("--disable-features=MacAppCodeSignClone");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let child = cmd
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg("about:blank")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| {
-                CliError::Other(format!("Could not start {}: {error}", chrome.display()))
-            })?;
-        let mut browser = Browser {
-            child,
-            port: 0,
-            browser_ws_path: None,
-            profile: profile.to_path_buf(),
-        };
-        let deadline = Instant::now() + CHROME_START_TIMEOUT;
-        loop {
-            check_interrupted()?;
-            if let Some((port, ws_path)) = read_devtools_active_port(profile) {
-                browser.port = port;
-                browser.browser_ws_path = ws_path;
-                return Ok(browser);
-            }
-            if Instant::now() >= deadline || browser.child.try_wait().ok().flatten().is_some() {
-                return Err(CliError::Other(format!(
-                    "{} did not start a headless browser to check the page with.",
-                    chrome.display()
-                )));
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-
-    /// The DevTools socket of the browser's page tab (a new one when it shows none).
-    fn connect(&self) -> CliResult<Cdp> {
-        let deadline = Instant::now() + CHROME_START_TIMEOUT;
-        loop {
-            check_interrupted()?;
-            let pages = http(self.port, "GET", "/json/list").unwrap_or(Value::Null);
-            let socket = pages.as_array().and_then(|pages| {
-                pages
-                    .iter()
-                    .find(|page| page.get("type").and_then(Value::as_str) == Some("page"))
-                    .and_then(|page| page.get("webSocketDebuggerUrl").and_then(Value::as_str))
-                    .map(str::to_string)
-            });
-            let socket = socket.or_else(|| {
-                http(self.port, "PUT", "/json/new?about:blank")
-                    .ok()
-                    .and_then(|page| {
-                        page.get("webSocketDebuggerUrl")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    })
-            });
-            if let Some(socket) = socket {
-                return Cdp::connect(self.port, &socket);
-            }
-            if Instant::now() >= deadline {
-                return Err(CliError::Other(
-                    "Chrome opened no page to check with.".to_string(),
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(150));
-        }
-    }
-
-    fn browser_ws_url(&self) -> Option<String> {
-        if self.port == 0 {
-            return None;
-        }
-        if let Some(path) = &self.browser_ws_path {
-            return Some(format!("ws://127.0.0.1:{}{path}", self.port));
-        }
-        if let Ok(version) =
-            http_with_timeout(self.port, "GET", "/json/version", BROWSER_CLOSE_IO_TIMEOUT)
-        {
-            if let Some(url) = version
-                .get("webSocketDebuggerUrl")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-            {
-                return Some(url);
-            }
-        }
-        http_with_timeout(self.port, "GET", "/json/list", BROWSER_CLOSE_IO_TIMEOUT)
-            .ok()
-            .and_then(|pages| {
-                pages
-                    .as_array()?
-                    .first()?
-                    .get("webSocketDebuggerUrl")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-    }
-
-    /// Asks the browser to shut down via CDP `Browser.close` so macOS Chrome deletes any temporary
-    /// code-sign clone and flushes/removes its socket files, waits up to `BROWSER_CLOSE_TIMEOUT`,
-    /// and only falls back to killing this child's own PID if it did not exit in time.
-    fn close_cleanly(&mut self) {
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
-            return;
-        }
-        if self.port == 0 {
-            if let Some((port, ws_path)) = read_devtools_active_port(&self.profile) {
-                self.port = port;
-                self.browser_ws_path = ws_path;
-            }
-        }
-        if let Some(url) = self.browser_ws_url() {
-            let _ = send_browser_close(self.port, &url);
-            let deadline = Instant::now() + BROWSER_CLOSE_TIMEOUT;
-            while Instant::now() < deadline {
-                if matches!(self.child.try_wait(), Ok(Some(_))) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Drop for Browser {
-    fn drop(&mut self) {
-        self.close_cleanly();
-    }
-}
-
-fn send_browser_close(port: u16, url: &str) -> Result<(), String> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let stream =
-        TcpStream::connect_timeout(&addr, BROWSER_CLOSE_IO_TIMEOUT).map_err(|e| e.to_string())?;
-    let _ = stream.set_read_timeout(Some(BROWSER_CLOSE_IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(BROWSER_CLOSE_IO_TIMEOUT));
-    let (mut socket, _) = tungstenite::client::client(url, stream).map_err(|e| e.to_string())?;
-    let payload = json!({ "id": 1, "method": "Browser.close", "params": {} }).to_string();
-    socket
-        .send(tungstenite::Message::Text(payload.into()))
-        .map_err(|e| e.to_string())?;
-    let _ = socket.read();
-    let _ = socket.close(None);
-    Ok(())
-}
-
-/// One small HTTP request to the browser's DevTools endpoint, answered with JSON (HTTP/1.1: Chrome
-/// answers an HTTP/1.0 request with nothing).
-fn http(port: u16, method: &str, path: &str) -> Result<Value, String> {
-    http_with_timeout(port, method, path, Duration::from_secs(5))
-}
-
-fn http_with_timeout(
-    port: u16,
-    method: &str,
-    path: &str,
-    timeout: Duration,
-) -> Result<Value, String> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream =
-        TcpStream::connect_timeout(&addr, timeout).map_err(|error| error.to_string())?;
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-    write!(
-        stream,
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\n\r\n"
-    )
-    .map_err(|error| error.to_string())?;
-    // Chrome keeps the connection open after answering, so the body is read to its length.
-    let mut answer = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
-    loop {
-        let read = stream.read(&mut chunk).map_err(|error| error.to_string())?;
-        if read == 0 {
-            break;
-        }
-        answer.extend_from_slice(&chunk[..read]);
-        let text = String::from_utf8_lossy(&answer);
-        if let Some((head, body)) = text.split_once("\r\n\r\n") {
-            let length = head.lines().find_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                name.trim()
-                    .eq_ignore_ascii_case("content-length")
-                    .then(|| value.trim().parse::<usize>().ok())?
-            });
-            if length.is_some_and(|length| body.len() >= length) {
-                break;
-            }
-        }
-    }
-    let text = String::from_utf8_lossy(&answer);
-    let body = text.split_once("\r\n\r\n").map_or("", |(_, body)| body);
-    serde_json::from_str(body).map_err(|error| error.to_string())
-}
-
-/// The page tab's DevTools socket: calls in order, events dropped.
-struct Cdp {
-    socket: tungstenite::WebSocket<TcpStream>,
-    next_id: u64,
-}
-
-impl Cdp {
-    fn connect(port: u16, url: &str) -> CliResult<Cdp> {
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
-            .map_err(|error| CliError::Other(format!("Could not reach Chrome: {error}")))?;
-        let _ = stream.set_read_timeout(Some(CDP_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(CDP_TIMEOUT));
-        let (socket, _) = tungstenite::client::client(url, stream)
-            .map_err(|error| CliError::Other(format!("Could not reach Chrome: {error}")))?;
-        Ok(Cdp { socket, next_id: 1 })
-    }
-
-    fn call(&mut self, method: &str, params: Value) -> CliResult<Value> {
-        check_interrupted()?;
-        let id = self.next_id;
-        self.next_id += 1;
-        let payload = json!({ "id": id, "method": method, "params": params }).to_string();
-        self.socket
-            .send(tungstenite::Message::Text(payload.into()))
-            .map_err(|error| CliError::Other(format!("Chrome stopped answering: {error}")))?;
-        let deadline = Instant::now() + CDP_TIMEOUT;
-        loop {
-            check_interrupted()?;
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(CliError::Other(format!(
-                    "Chrome did not answer {method} in time."
-                )));
-            }
-            let _ = self
-                .socket
-                .get_mut()
-                .set_read_timeout(Some(remaining.min(CDP_POLL_TIMEOUT)));
-            let message = match self.socket.read() {
-                Ok(message) => message,
-                Err(tungstenite::Error::Io(ref error))
-                    if matches!(
-                        error.kind(),
-                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                    ) =>
-                {
-                    continue;
-                }
-                Err(error) => {
-                    return Err(CliError::Other(format!(
-                        "Chrome stopped answering: {error}"
-                    )));
-                }
-            };
-            let tungstenite::Message::Text(text) = message else {
-                continue;
-            };
-            let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-                continue;
-            };
-            if parsed.get("id").and_then(Value::as_u64) != Some(id) {
-                continue;
-            }
-            if let Some(error) = parsed.get("error") {
-                let message = error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown error");
-                return Err(CliError::Other(format!(
-                    "Chrome refused {method}: {message}"
-                )));
-            }
-            return Ok(parsed.get("result").cloned().unwrap_or(Value::Null));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2410,20 +2029,26 @@ mod tests {
             "<!doctype html><html><head><meta name=\"ghostex-page\" content=\"v2\"><title>Pick</title></head><body>{body}</body></html>"
         );
         let prepared = prepare_page(&html, dir.path()).expect("a prepared page");
-        let page = dir.path().join("page.html");
-        std::fs::write(&page, prepared.html).expect("the page");
-        let browser = Browser::start(&chrome, &dir.path().join("profile")).expect("a browser");
-        let mut cdp = browser.connect().expect("a connection");
-        cdp.call(
-            "Emulation.setDeviceMetricsOverride",
-            json!({ "width": DESKTOP_WIDTH, "height": 900, "deviceScaleFactor": 1, "mobile": false }),
+        let gate = Gate::open(&prepared.html).expect("a gate");
+        let mut browser = Browser::start(
+            &chrome,
+            &dir.path().join("profile"),
+            &gate,
+            Instant::now() + limits::RUN_TIME_LIMIT,
         )
-        .expect("a window size");
-        cdp.call("Page.navigate", json!({ "url": file_url(&page) }))
+        .expect("a browser");
+        browser
+            .call(
+                "Emulation.setDeviceMetricsOverride",
+                json!({ "width": DESKTOP_WIDTH, "height": 900, "deviceScaleFactor": 1, "mobile": false }),
+            )
+            .expect("a window size");
+        browser
+            .call("Page.navigate", json!({ "url": gate.page_url() }))
             .expect("the page opens");
-        let deadline = Instant::now() + CDP_TIMEOUT;
+        let deadline = Instant::now() + LOAD_TIMEOUT;
         loop {
-            let answer = cdp
+            let answer = browser
                 .call(
                     "Runtime.evaluate",
                     json!({ "expression": PROBE, "awaitPromise": true, "returnByValue": true }),
@@ -2439,7 +2064,7 @@ mod tests {
             assert!(Instant::now() < deadline, "the page did not load");
             std::thread::sleep(Duration::from_millis(150));
         }
-        let answer = cdp
+        let answer = browser
             .call(
                 "Runtime.evaluate",
                 json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }),
@@ -2721,13 +2346,6 @@ mod tests {
         assert!(card_findings(&json!({"kit":null})).is_empty());
     }
 
-    #[test]
-    fn file_urls_escape_spaces() {
-        assert_eq!(
-            file_url(Path::new("/tmp/a b/page.html")),
-            "file:///tmp/a%20b/page.html"
-        );
-    }
     /// What the page sends when its Send button is pressed, as JSON text (`ghostex.submit` caught).
     const SENT: &str = r#"(function(){var sent=null;ghostex.submit=function(out){sent=out;return Promise.resolve({});};
       document.querySelector(".gx-send-button").click();return JSON.stringify({sent:sent,keys:sent?Object.keys(sent):[],notes:document.querySelectorAll(".gx-notes").length});})()"#;

@@ -1077,6 +1077,14 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_ENDPOINT => {
+            crate::ghostex_cli::visual_page_check::handle_check_visual_page_http(
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         crate::visual_pages::PUBLISH_VISUAL_PAGE_ENDPOINT => {
             crate::server::blocking_section(|| {
                 crate::visual_pages::handle_publish_visual_page_http(

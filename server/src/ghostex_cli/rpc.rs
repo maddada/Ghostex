@@ -869,7 +869,7 @@ fn connection_error_for_target(target: &Target, _detail: &str) -> CliError {
         )
     } else if is_local_gxserver_target(target) && in_codex_sandbox_without_network() {
         format!(
-            "Could not connect to local gxserver at {}: Codex's sandbox cuts this command off from Ghostex. Run the ghostex command as a command of its own that starts with `ghostex` (not after `cd … &&`, in a pipe or `$(…)`, or by its full path), so Codex runs it outside the sandbox.",
+            "Could not connect to local gxserver at {}: Codex's sandbox cuts this command off from Ghostex. Run the ghostex command as a command of its own that starts with `ghostex` (not after `cd … &&`, with variables set in front, in a pipe or `$(…)`, or by its full path), so Codex runs it outside the sandbox.",
             target.base_url
         )
     } else if is_local_gxserver_target(target) {
