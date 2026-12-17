@@ -754,6 +754,7 @@ pub(crate) fn attach_gpui_app_modal_window_to_main_window(
     window: &mut Window,
     main_window_native_view: *mut std::ffi::c_void,
 ) {
+    super::popup_frame::note_dialog_window(window);
     let Ok(handle) = window.window_handle() else {
         return;
     };
@@ -769,9 +770,10 @@ pub(crate) fn attach_gpui_app_modal_window_to_main_window(
 
 #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
 pub(crate) fn attach_gpui_app_modal_window_to_main_window(
-    _window: &mut Window,
+    window: &mut Window,
     _main_window_native_view: *mut std::ffi::c_void,
 ) {
+    super::popup_frame::note_dialog_window(window);
 }
 
 pub(crate) struct GpuiAppToastWindow {

@@ -219,6 +219,7 @@ pub(crate) fn attach_to_main_window(
 ) {
     #[cfg(all(target_os = "macos", not(ghostex_web)))]
     if let Ok(native) = crate::app::helpers::cef_parent_native_view(window) {
+        crate::app::window::popup_frame::note_dialog_window(window);
         crate::app::ghostex_capture::platform::attach_page_window_to_main_window(
             native as usize,
             main_window_native_view,
