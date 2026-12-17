@@ -1,4 +1,4 @@
-//! Canonical Resources engine in gxserver: background-cached PSS/footprint/private-bytes snapshots,
+//! Canonical Resources engine in gxserver: background-cached PSS/footprint/private-working-set snapshots,
 //! Linux RAM `/tmp` inspection, session RAM lookups, and safe one-click actions.
 
 mod actions;

@@ -627,8 +627,10 @@ impl Start {
     /// CDXC:PlatformSupport 2026-09-18:
     /// Local Windows development can be driven entirely by the WSL bash launcher. Query the product-specific image names with tasklist instead of using a PowerShell CIM pipeline; no other application ships these executable names, and taskkill closes each matching process before the staged directory is replaced.
     /// Supersedes the 2026-08-02 two-name list, which omitted ghostex-gpui-runtime.exe. An installed release runs Ghostex.exe only as the CEF-free bootstrap; the long-lived app is the runtime it launches. Killing just the bootstrap and the CEF helpers left the runtime alive, and it respawned its helpers faster than the exit wait polled, so every start failed with "Ghostex did not exit". GhostexEditor.exe is bundled under resources/ and holds open handles inside the install directory, which Windows will not let the installer replace.
-    pub fn windows_app_pids(&self) -> Vec<String> {
-        let mut pids = Vec::new();
+    ///
+    /// CDXC:Build 2026-12-18 WHY: the names alone matched every copy of the app, so installing closed a portable test copy running from another folder (13.7.0 Windows smoke). Only processes whose executable lives inside `app_dir`, the folder being replaced, are the app here.
+    pub fn windows_app_pids(&self, app_dir: &Path) -> Vec<String> {
+        let mut named = Vec::new();
         for image in [
             "Ghostex.exe",
             "ghostex-gpui-runtime.exe",
@@ -657,11 +659,61 @@ impl Start {
                     && !pid.is_empty()
                     && pid.bytes().all(|b| b.is_ascii_digit())
                 {
-                    pids.push(pid.to_string());
+                    named.push(pid.to_string());
                 }
             }
         }
-        pids
+        if named.is_empty() {
+            return named;
+        }
+        let Ok(app_dir) = windows_path_for_host_path(app_dir, self.is_wsl) else {
+            return Vec::new();
+        };
+        let windows_form = |path: &str| path.replace('/', "\\").to_lowercase();
+        let inside = format!("{}\\", windows_form(&app_dir).trim_end_matches('\\'));
+        let paths = self.windows_process_paths(&named);
+        named
+            .into_iter()
+            .filter(|pid| {
+                paths
+                    .iter()
+                    .any(|(found, path)| found == pid && windows_form(path).starts_with(&inside))
+            })
+            .collect()
+    }
+
+    /// `(pid, executable path)` for the pids whose path this token may read.
+    fn windows_process_paths(&self, pids: &[String]) -> Vec<(String, String)> {
+        #[cfg(windows)]
+        {
+            pids.iter()
+                .filter_map(|pid| {
+                    let path = super::windows_native::process_image_path(pid.parse().ok()?)?;
+                    Some((pid.clone(), path))
+                })
+                .collect()
+        }
+        #[cfg(not(windows))]
+        {
+            let script = format!(
+                "Get-Process -Id {} -ErrorAction SilentlyContinue | ForEach-Object {{ \"$($_.Id)`t$($_.Path)\" }}",
+                pids.join(",")
+            );
+            let Some(out) = util::stdout_if_ok(Command::new(powershell(self.is_wsl)).args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &script,
+            ])) else {
+                return Vec::new();
+            };
+            out.lines()
+                .filter_map(|line| {
+                    let (pid, path) = line.trim().split_once('\t')?;
+                    (!path.is_empty()).then(|| (pid.to_string(), path.to_string()))
+                })
+                .collect()
+        }
     }
 
     /// CDXC:PlatformSupport 2026-09-18 WHY:
