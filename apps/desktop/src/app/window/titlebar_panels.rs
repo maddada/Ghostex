@@ -112,6 +112,8 @@ pub(crate) struct GpuiTitlebarPopupWindow {
     in_window: bool,
     kind: GpuiTitlebarPopupKind,
     content: GpuiTitlebarPopupContent,
+    /// Its root's focus: a panel drawn inside the main window takes the keyboard on it.
+    focus_handle: gpui::FocusHandle,
     _dismiss_subscription: Option<gpui::Subscription>,
 }
 
@@ -212,9 +214,14 @@ impl GpuiTitlebarPopupWindow {
                 in_window,
                 kind,
                 content,
+                focus_handle: cx.focus_handle(),
                 _dismiss_subscription: dismiss_subscription,
             }
         })
+    }
+
+    pub(crate) fn focus_handle(&self) -> gpui::FocusHandle {
+        self.focus_handle.clone()
     }
 
     pub(crate) fn replace_menu(
@@ -346,9 +353,9 @@ pub(crate) fn close_titlebar_popup_window(
         let in_window = Some(popup_window) == main_window;
         run_in_main_app(&main_app, cx, |app, main_window, cx| {
             if in_window {
-                // Only the menu that asked: a replacement opened since (a submenu, a menu shown
-                // again in its place) stays open.
-                if !app.titlebar_popup_in_window_is(view) {
+                // Only the dropdown that asked: a replacement opened since (a submenu, a menu
+                // shown again in its place) stays open.
+                if !app.in_window_popup_is(view, kind) {
                     return;
                 }
                 app.close_titlebar_popup_in_window(main_window, cx);
@@ -369,6 +376,7 @@ impl Render for GpuiTitlebarPopupWindow {
             .id("ghostex-gpui-titlebar-popup-window")
             .size_full()
             .overflow_hidden()
+            .track_focus(&self.focus_handle)
             .key_context(TITLEBAR_DROPDOWN_KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &TitlebarDropdownCancel, window, cx| {
                 if this.dismiss_account_reset_menu(window, cx) {

@@ -711,11 +711,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let kind = GpuiTitlebarPopupKind::AccountUsage(id);
-        let (Some(state), Some(popup), Some(main)) = (
+        let (Some(state), Some(main)) = (
             self.titlebar_popup_menu
                 .as_ref()
                 .filter(|state| state.kind == kind),
-            self.titlebar_popup_window,
             self.main_window_handle,
         ) else {
             return;
@@ -735,6 +734,13 @@ impl GhostexGpuiApp {
                 crate::app::native_chat::child_window::window_native_view(window),
             )
         }) else {
+            return;
+        };
+        // Drawn inside the main window, it takes that frame there (titlebar/in_window_popup.rs).
+        if self.place_titlebar_popup_in_window(kind, frame, cx) {
+            return;
+        }
+        let Some(popup) = self.titlebar_popup_window else {
             return;
         };
         let popup = gpui::AnyWindowHandle::from(popup);
@@ -838,10 +844,13 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        if let Some(account) = usage_popup_account(&self.titlebar_accounts, id.as_str())
-            && let Some(popup) = self.titlebar_popup_window
-        {
-            let account = popup_account(&account);
+        let Some(account) = usage_popup_account(&self.titlebar_accounts, id.as_str()) else {
+            return;
+        };
+        let account = popup_account(&account);
+        if let Some(view) = self.in_window_popup_view() {
+            view.update(cx, |popup, cx| popup.update_account_usage(account, cx));
+        } else if let Some(popup) = self.titlebar_popup_window {
             let _ = popup.update(cx, |popup, _, cx| popup.update_account_usage(account, cx));
         }
     }

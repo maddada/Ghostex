@@ -18,7 +18,7 @@ fn popup_open_offset(delta: f32) -> f32 {
     POPUP_OPEN_RISE * (1.0 - delta)
 }
 
-fn popup_open_animation(reduce_motion: bool) -> Option<Animation> {
+pub(crate) fn popup_open_animation(reduce_motion: bool) -> Option<Animation> {
     popup_open_duration(
         reduce_motion,
         crate::app::panel_motion::panel_motion_duration(),
@@ -222,16 +222,36 @@ pub(crate) type PopupHoldState = std::rc::Rc<std::cell::Cell<PopupHold>>;
 ///
 /// CDXC:AppModal 2026-11-13 DECISION:
 /// User: the Share popover appeared "with tiny height then stretching weirdly until it gets to full height after 1 s ... make it appear like the Claude Usage modals ... make showing like this Claude usage thingy always (with fade and a static height that doesn't grow)". Every popover panel (the header's Share, Jobs and usage popovers, Resources, Notifications, Remote Sites, the Links list, and the chat box's pill, context ring and Accounts & limits panels) opens at its final size and fades in once. One that measures itself opens transparent, without glass, and shows only once it has its content and its window has that height; it may still resize afterwards when what it shows changes. Supersedes nothing: the usage popup's 2026-11-11 decision was the first case of this rule.
+/// Drawn inside the main window (titlebar/in_window_popup.rs) the popover takes `height` there
+/// instead, through `main_app`: resizing `window` would resize the main window.
 pub(crate) fn fit_popup_window_to_content(
     height: f32,
     ready: bool,
     hold: &PopupHoldState,
+    main_app: &gpui::WeakEntity<crate::GhostexGpuiApp>,
     window: &mut Window,
     cx: &mut gpui::App,
     reveal: impl FnOnce(&mut gpui::App) + 'static,
 ) {
-    let current = window.bounds().size;
+    // The web build has no web pages to draw over, so its dropdowns never draw in the window.
+    #[cfg(not(ghostex_web))]
+    let in_window = crate::app::titlebar::in_window_popup::in_window_place(window);
+    #[cfg(ghostex_web)]
+    let in_window: Option<gpui::Size<gpui::Pixels>> = None;
+    let current = in_window.unwrap_or(window.bounds().size);
     if (current.height.as_f32() - height).abs() > 0.5 {
+        #[cfg(not(ghostex_web))]
+        if in_window.is_some() {
+            let main_app = main_app.clone();
+            cx.defer(move |cx| {
+                let _ = main_app.update(cx, |app, cx| {
+                    app.set_titlebar_popup_in_window_height(height, cx)
+                });
+            });
+            return;
+        }
+        #[cfg(ghostex_web)]
+        let _ = main_app;
         let width = current.width;
         window.on_next_frame(move |window, _| {
             window.resize(gpui::size(width, px(height)));
