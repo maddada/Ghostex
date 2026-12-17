@@ -11791,8 +11791,8 @@ prevents sleep while agents work or for a chosen duration.
 Draw web pages in the window (Settings > Browser > Pages, off by default; also called Windowless web views) draws every web
 page (the Browser and its side panel, Files, Live pages, extension pages and DevTools) as part
 of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and
-clip with the rest of the app; the header's menus and right-click menus then open inside the
-window instead of in windows of their own. A page you clicked into still gets its keys first; a shortcut
+clip with the rest of the app; the header's menus, the Browser's menus and Ghostex's right-click
+menus then open inside the window instead of in windows of their own. A page you clicked into still gets its keys first; a shortcut
 the page does not use goes on to Ghostex. It takes effect after you restart Ghostex (Restart Now shows
 under it after a change); turn it off if a page looks wrong or stops responding, from
 its row or the Browser's ⋯ menu > Page looks wrong?, which restarts Ghostex. Ghostex turns it

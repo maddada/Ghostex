@@ -195,7 +195,7 @@ impl GpuiTitlebarPopupWindow {
                         }
                         if key.key == "escape" && !key.modifiers.modified() {
                             cx.stop_propagation();
-                            close_titlebar_popup_window(&app, popup_window, kind, cx);
+                            close_titlebar_popup_window(&app, popup_window, kind, None, cx);
                         }
                     }))
                 }
@@ -234,7 +234,13 @@ impl GpuiTitlebarPopupWindow {
     /// CDXC:Titlebar 2026-12-11 WHY:
     /// Issue #1561: the app crashed (Windows, "cannot update GpuiTitlebarPopupWindow while it is already being updated"). A dropdown's row, Escape or dismiss called the app from inside the dropdown's own update, and the app updates the dropdown back (closing it, refreshing its rows or feed), re-entering it. `update_in` also found the app's window from whichever window last drew the app, so the call could land in the dropdown's window or another one. The dropdown now reaches the app only once its own update has ended, in the app's own window, and closes through its own window handle.
     fn close_from_popup_window(&mut self, cx: &mut gpui::Context<Self>) {
-        close_titlebar_popup_window(&self.main_app, self.popup_window, self.kind, cx);
+        close_titlebar_popup_window(
+            &self.main_app,
+            self.popup_window,
+            self.kind,
+            Some(cx.entity_id()),
+            cx,
+        );
     }
 
     /// An action the main window's root handles (render/root_actions.rs): drawn inside the main
@@ -329,6 +335,7 @@ pub(crate) fn close_titlebar_popup_window(
     main_app: &gpui::WeakEntity<GhostexGpuiApp>,
     popup_window: gpui::AnyWindowHandle,
     kind: GpuiTitlebarPopupKind,
+    view: Option<gpui::EntityId>,
     cx: &mut App,
 ) {
     let main_app = main_app.clone();
@@ -336,18 +343,20 @@ pub(crate) fn close_titlebar_popup_window(
         let main_window = main_app
             .upgrade()
             .and_then(|app| app.read(cx).main_window_handle);
+        let in_window = Some(popup_window) == main_window;
         run_in_main_app(&main_app, cx, |app, main_window, cx| {
-            if app
-                .titlebar_popup_menu
-                .as_ref()
-                .is_some_and(|state| state.kind == kind)
-            {
+            if in_window {
+                // Only the menu that asked: a replacement opened since (a submenu, a menu shown
+                // again in its place) stays open.
+                if !app.titlebar_popup_in_window_is(view) {
+                    return;
+                }
                 app.close_titlebar_popup_in_window(main_window, cx);
             }
             app.clear_gpui_titlebar_popup_from_window(kind, cx);
         });
         // A dropdown drawn inside the main window has no window of its own to remove.
-        if Some(popup_window) != main_window {
+        if !in_window {
             let _ = popup_window.update(cx, |_, window, _| window.remove_window());
         }
     });
@@ -728,6 +737,7 @@ impl GpuiTitlebarReadingPanel {
             &self.main_app,
             gpui::Window::window_handle(window),
             kind,
+            None,
             cx,
         );
     }

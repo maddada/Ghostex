@@ -548,6 +548,10 @@ impl Render for GhostexGpuiApp {
                         },
                     );
                 }
+                // A menu drawn in the window has the keyboard (titlebar/in_window_popup.rs).
+                if this.in_window_menu_has_keyboard(window, cx) {
+                    return;
+                }
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;
                 };

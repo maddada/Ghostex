@@ -85,6 +85,21 @@ impl GhostexGpuiApp {
         true
     }
 
+    /// Whether `view` is the dropdown drawn inside the window now.
+    pub(crate) fn titlebar_popup_in_window_is(&self, view: Option<gpui::EntityId>) -> bool {
+        self.titlebar_popup_in_window
+            .as_ref()
+            .is_some_and(|popup| Some(popup.view.entity_id()) == view)
+    }
+
+    /// Whether a dropdown drawn inside the window has the keyboard: its keys are the menu's, so
+    /// the root's terminal text fallback leaves them alone (render/root.rs).
+    pub(crate) fn in_window_menu_has_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.titlebar_popup_in_window
+            .as_ref()
+            .is_some_and(|popup| popup.menu_focus.contains_focused(window, cx))
+    }
+
     /// Forgets the dropdown drawn inside the window and gives the keyboard back.
     pub(crate) fn close_titlebar_popup_in_window(
         &mut self,
