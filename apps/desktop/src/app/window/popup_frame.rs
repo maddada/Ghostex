@@ -336,7 +336,10 @@ pub(crate) fn child_window_decorations() -> Option<gpui::WindowDecorations> {
 /// frame reaches. On Windows and X11 frames are global and displays report their real origin, but
 /// Windows replaces bounds whose centre is not on the named display with that display's default
 /// spot (the chat menus opened "behind" the main window, 2026-09-23), so there the display is the
-/// one under the frame's centre, else the owner's. Windows placed from the OS pointer use
+/// owner's when the frame's centre is on it, else the one under the centre, else the owner's. The
+/// owner's comes first because a Windows display's frame is its own pixels over its own scale: with
+/// displays at different scales the frames overlap, and the first display "under" a menu was often
+/// the main display, which placed it at the wrong scale and spot (#1739, 2026-12-17). Windows placed from the OS pointer use
 /// `place_global` instead. Supersedes the 2026-09-23 and 2026-10-01 notes on `display_at`, which
 /// let a caller pick a display without naming the window its frame was measured from.
 /// SEE-ALSO: GhostexGpuiPointerScreenLocation and GhostexGpuiCaptureWindowFrame (native/macos), which
@@ -374,10 +377,23 @@ impl PopupOwner {
         if cfg!(all(target_os = "macos", not(ghostex_web))) {
             return self.display_id;
         }
-        cx.displays()
-            .into_iter()
-            .find(|display| display.bounds().contains(&frame.center()))
-            .map(|display| display.id())
+        let center = frame.center();
+        let displays = cx.displays();
+        // The owner's display first: on Windows each display's frame is its own pixels over its
+        // own scale, so with mixed scales the frames overlap and another display can claim a
+        // centre that lies on the owner's (#1739).
+        let on_owner = self.display_id.filter(|id| {
+            displays
+                .iter()
+                .any(|display| display.id() == *id && display.bounds().contains(&center))
+        });
+        on_owner
+            .or_else(|| {
+                displays
+                    .iter()
+                    .find(|display| display.bounds().contains(&center))
+                    .map(|display| display.id())
+            })
             .or(self.display_id)
     }
 
