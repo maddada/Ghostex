@@ -50,7 +50,7 @@ impl Queue {
     }
 }
 
-struct OpusDecoder(*mut audiopus_sys::OpusDecoder);
+struct OpusDecoder(*mut opusic_sys::OpusDecoder);
 
 // libopus keeps no thread state; the decoder is only ever used by its owner.
 unsafe impl Send for OpusDecoder {}
@@ -58,14 +58,14 @@ unsafe impl Send for OpusDecoder {}
 impl OpusDecoder {
     fn new() -> Option<Self> {
         let mut error: c_int = 0;
-        let decoder = unsafe { audiopus_sys::opus_decoder_create(RATE as i32, 2, &mut error) };
-        (error == audiopus_sys::OPUS_OK as c_int && !decoder.is_null()).then_some(Self(decoder))
+        let decoder = unsafe { opusic_sys::opus_decoder_create(RATE as i32, 2, &mut error) };
+        (error == opusic_sys::OPUS_OK as c_int && !decoder.is_null()).then_some(Self(decoder))
     }
 
     /// Decodes one packet into `out` (interleaved stereo) and answers its samples.
     fn decode<'a>(&mut self, packet: &[u8], out: &'a mut [f32]) -> &'a [f32] {
         let frames = unsafe {
-            audiopus_sys::opus_decode_float(
+            opusic_sys::opus_decode_float(
                 self.0,
                 packet.as_ptr(),
                 packet.len() as i32,
@@ -80,7 +80,7 @@ impl OpusDecoder {
 
 impl Drop for OpusDecoder {
     fn drop(&mut self) {
-        unsafe { audiopus_sys::opus_decoder_destroy(self.0) };
+        unsafe { opusic_sys::opus_decoder_destroy(self.0) };
     }
 }
 

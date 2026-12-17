@@ -222,8 +222,8 @@ cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = fals
 # zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-# CDXC:RemoteScreen 2026-12-17 WHY: the same viewer decodes the remote computer's sound (app/window/remote_screen/native_sound.rs). The libopus packages/video-convert already builds from source (BSD-3-Clause), linked in, so no Linux package needs a new dependency.
-audiopus_sys = { version = "0.2.2", features = ["static"] }
+# CDXC:RemoteScreen 2026-12-17 WHY: the same viewer decodes the remote computer's sound (app/window/remote_screen/native_sound.rs) with libopus (BSD-3-Clause), built from the crate's own source and linked in, so no Linux package needs a new dependency. Not audiopus_sys, which packages/video-convert uses: it is unmaintained (RUSTSEC-2026-0150) and the dependency check covers this crate.
+opusic-sys = "0.7"
 
 # CDXC:CefRuntime 2026-07-04: the Windows CEF adapter (src/cef/windows.rs)
 # drives a message-only pump HWND and child-HWND frame/visibility/focus through

@@ -296,7 +296,7 @@ The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and whe
 
 - voxl, <https://github.com/tembo/voxl>, MIT, Copyright (c) 2026 Tembo. The helper builds a modified copy of voxl-server 0.4.0 (apps/screen-helper/vendor/voxl-server-0.4.0, its changes in GHOSTEX-CHANGES.md there), with voxl's LICENSE beside it.
 - x264, <https://code.videolan.org/videolan/x264>, GPL-2.0-or-later, Copyright (C) 2003-2025 x264 project. Because the helper links x264, the helper binary as a whole is distributed under the GPL; the binaries are under version 3, because they also contain Apache-2.0 libraries that version 2 does not allow. x264 comes from Homebrew on macOS, Ubuntu's libx264-dev on Linux and vcpkg on Windows.
-- Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors. It comes from the same places as x264. The Linux app also contains it (the copy in the audiopus_sys crate), to play the sound of the computer it views; LICENSE.opus covers both.
+- Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors. It comes from the same places as x264. The Linux app also contains it (the copy in the opusic-sys crate), to play the sound of the computer it views; LICENSE.opus covers both.
 - libyuv, <https://chromium.googlesource.com/libyuv/libyuv>, BSD-3-Clause, Copyright 2011 The LibYuv Project Authors. Windows only, from vcpkg.
 
 ## Ghostex terminal palettes
