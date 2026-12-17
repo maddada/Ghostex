@@ -139,6 +139,22 @@ impl Render for SidePanelWindowRoot {
     }
 }
 
+/// The fill of a popped-out window's whole content: what the docked panel sits on. Must come before
+/// the content's other children.
+///
+/// CDXC:SidePanel 2026-12-17 DECISION:
+/// User, of a popped-out side panel whose artwork was much brighter than the docked panel's: "make it like this instead (how it looks like when not popped out)". In the main window the work area column tints the artwork or glass once and everything in it is clear (`glass_clear`), so a window without that column has to paint the same tint itself, with terminals cut out of it the same way.
+/// SEE-ALSO: app/render/root.rs (the column), app/session_popup/render.rs.
+fn work_area_window_background<E: gpui::Styled + gpui::ParentElement>(content: E) -> E {
+    if terminal_glass_cutout_active() {
+        content.relative().child(workspace_column_glass_tint())
+    } else if window_glass_active() {
+        content.bg(workspace_column_background())
+    } else {
+        content.bg(project_editor_shell_background_color())
+    }
+}
+
 impl GhostexGpuiApp {
     /// A popped-out side panel's window (instance.rs): its title band and the panel's view under
     /// it. Built inside the panel's own app, so the menus, shortcuts and drags here reach its
@@ -200,7 +216,7 @@ impl GhostexGpuiApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(glass_clear(project_editor_shell_background_color()))
+            .map(work_area_window_background)
             // Drags that started here (a divider between browser panes, a tab) follow the pointer
             // anywhere in the window, as in the main window.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
@@ -381,7 +397,7 @@ impl GhostexGpuiApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(glass_clear(project_editor_shell_background_color()))
+            .map(work_area_window_background)
             .child(header)
             .child(body)
             .into_any_element()

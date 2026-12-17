@@ -268,6 +268,13 @@ impl GhostexGpuiApp {
         let shortcut = view_picker_shortcut(mode);
         let dashed = mode.is_addon_view();
         let (fill, border, hover) = view_picker_card_colors();
+        // A card that can't open says why where its description was, at full strength: only its
+        // icon, name and fill dim, so the reason stays readable over an artwork.
+        let description = match item.disabled_reason {
+            Some(reason) if !available => reason.into(),
+            _ => description,
+        };
+        let dim = if available { 1.0 } else { 0.5 };
         div()
             .id(format!(
                 "ghostex-gpui-view-picker-card-{}",
@@ -285,9 +292,8 @@ impl GhostexGpuiApp {
             .border_1()
             .when(dashed, |this| this.border_dashed())
             .border_color(border)
-            .bg(fill)
+            .bg(fill.opacity(dim))
             .cursor_default()
-            .when(!available, |this| this.opacity(0.5))
             .when_some(full_description, |this, description| {
                 this.tooltip(move |window, cx| titlebar_tooltip(description.clone(), window, cx))
             })
@@ -307,6 +313,7 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .items_center()
                     .gap(px(8.0))
+                    .opacity(dim)
                     .child(icon)
                     .child(
                         div()
@@ -334,16 +341,8 @@ impl GhostexGpuiApp {
                         .child(description),
                 )
             })
-            .when_some(item.disabled_reason, |this, reason| {
-                this.child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .text_color(titlebar_disabled_text_color())
-                        .child(reason),
-                )
-            })
-            .when_some(shortcut, |this, shortcut| {
+            // Its letter does nothing while the view can't open.
+            .when_some(shortcut.filter(|_| available), |this, shortcut| {
                 this.child(
                     div()
                         .absolute()
