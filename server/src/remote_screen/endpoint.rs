@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::{
     approvals::{self, ApprovalDecision},
-    diagnose, gate, helper, lock,
+    diagnose, gate, helper, lock, permissions,
     proxy::REMOTE_SCREEN_PROXY_PREFIX,
 };
 use crate::{
@@ -32,6 +32,8 @@ pub(crate) const REMOTE_SCREEN_APPROVE_ENDPOINT: &str = "/api/remoteScreenApprov
 pub(crate) const REMOTE_SCREEN_REVOKE_ENDPOINT: &str = "/api/remoteScreenRevoke";
 pub(crate) const REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT: &str =
     "/api/remoteScreenResetPortalToken";
+/// Shows macOS's prompts for GhostexScreen's permissions on this Mac (its own Settings asks).
+pub(crate) const REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT: &str = "/api/remoteScreenAskPermissions";
 pub(crate) const REMOTE_SCREEN_DISPLAYS_ENDPOINT: &str = "/api/remoteScreenDisplays";
 pub(crate) const REMOTE_SCREEN_SCREENSHOT_ENDPOINT: &str = "/api/remoteScreenScreenshot";
 pub(crate) const REMOTE_SCREEN_WAIT_ENDPOINT: &str = "/api/remoteScreenWait";
@@ -48,6 +50,7 @@ pub(crate) const REMOTE_SCREEN_ENDPOINTS: &[&str] = &[
     REMOTE_SCREEN_APPROVE_ENDPOINT,
     REMOTE_SCREEN_REVOKE_ENDPOINT,
     REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT,
+    REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT,
     REMOTE_SCREEN_DISPLAYS_ENDPOINT,
     REMOTE_SCREEN_SCREENSHOT_ENDPOINT,
     REMOTE_SCREEN_WAIT_ENDPOINT,
@@ -231,7 +234,22 @@ pub(crate) async fn handle_remote_screen_http(
         Err(error) => return fail(StatusCode::BAD_REQUEST, "badRequest", error.message),
     };
     let result = match endpoint_path.as_str() {
-        REMOTE_SCREEN_STATUS_ENDPOINT => status_json(state, enabled),
+        REMOTE_SCREEN_STATUS_ENDPOINT => {
+            let _ = tokio::task::spawn_blocking(permissions::current).await;
+            status_json(state, enabled)
+        }
+        REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT => {
+            if !may_manage_screen(caller) {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Only this computer can ask for its own permissions.".to_string(),
+                );
+            }
+            let _ = tokio::task::spawn_blocking(permissions::ask).await;
+            broadcast_state_changed(state);
+            status_json(state, enabled)
+        }
         REMOTE_SCREEN_STOP_ENDPOINT => {
             let stopped = helper::stop();
             if stopped {
@@ -714,6 +732,8 @@ pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
         "viewerDeviceId": session.as_ref().and_then(|info| info.viewer_device_id.clone()),
         "viewerName": session.as_ref().and_then(|info| info.viewer_name.clone()),
         "platform": gate::platform_label(),
+        // macOS only: whether GhostexScreen may record the screen and use Accessibility.
+        "permissions": permissions::cached().map(permissions::Permissions::json),
         "portalTokenSaved": gate::portal_token_saved(&state.paths),
         "askOnce": gate::remote_screen_ask_once(&state.paths),
         "fileTransferEnabled": gate::remote_screen_file_transfer_enabled(&state.paths),

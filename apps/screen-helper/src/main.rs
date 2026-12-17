@@ -21,6 +21,15 @@ fn main() {
     #[cfg(target_os = "macos")]
     become_own_privacy_identity();
     let passed: Vec<String> = std::env::args().skip(1).collect();
+    // `--ghostex-permissions` (or `=ask`): print whether this helper may capture the screen and
+    // control input, as JSON, and exit; `ask` first shows macOS's own prompts.
+    if let Some(mode) = passed
+        .iter()
+        .find_map(|arg| arg.strip_prefix(PERMISSIONS_FLAG))
+    {
+        print_permissions(mode == "=ask");
+        return;
+    }
     if passed
         .iter()
         .any(|arg| arg == "--help" || arg == "--version")
@@ -48,6 +57,89 @@ fn main() {
         .collect();
     args.extend(FIXED_FLAGS.iter().map(|flag| flag.to_string()));
     voxl::run(args);
+}
+
+/// The permission check gxserver runs (server/src/remote_screen/permissions.rs).
+const PERMISSIONS_FLAG: &str = "--ghostex-permissions";
+
+/// CDXC:RemoteScreen 2026-12-17 WHY: macOS answers "may this program record the screen / use
+/// Accessibility" only for the program asking, and the grants belong to GhostexScreen.app, not to
+/// gxserver or the Ghostex app. So gxserver asks this helper (after it has become its own privacy
+/// identity) and shows the answer where you turn Remote screen on, instead of the viewer finding
+/// out on connect. With `ask`, macOS's own prompts appear, which also list GhostexScreen in
+/// System Settings so there is a switch to turn on. Other systems need no grant here.
+fn print_permissions(ask: bool) {
+    #[cfg(target_os = "macos")]
+    let (screen, input) = mac_permissions::check(ask);
+    #[cfg(not(target_os = "macos"))]
+    let (screen, input) = {
+        let _ = ask;
+        (true, true)
+    };
+    println!("{{\"screenRecording\":{screen},\"accessibility\":{input}}}");
+}
+
+#[cfg(target_os = "macos")]
+mod mac_permissions {
+    use std::ffi::c_void;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+        static kAXTrustedCheckOptionPrompt: *const c_void;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFBooleanTrue: *const c_void;
+        static kCFTypeDictionaryKeyCallBacks: u8;
+        static kCFTypeDictionaryValueCallBacks: u8;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            count: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// (Screen Recording, Accessibility) for this program; `ask` shows the prompts for what is off.
+    pub(super) fn check(ask: bool) -> (bool, bool) {
+        // SAFETY: plain system calls; the dictionary is built from constant CF objects and released.
+        unsafe {
+            let mut screen = CGPreflightScreenCaptureAccess();
+            if ask && !screen {
+                screen = CGRequestScreenCaptureAccess();
+            }
+            let mut input = AXIsProcessTrusted();
+            if ask && !input {
+                let keys = [kAXTrustedCheckOptionPrompt];
+                let values = [kCFBooleanTrue];
+                let options = CFDictionaryCreate(
+                    std::ptr::null(),
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    1,
+                    (&raw const kCFTypeDictionaryKeyCallBacks).cast(),
+                    (&raw const kCFTypeDictionaryValueCallBacks).cast(),
+                );
+                if !options.is_null() {
+                    input = AXIsProcessTrustedWithOptions(options);
+                    CFRelease(options);
+                }
+            }
+            (screen, input)
+        }
+    }
 }
 
 /// CDXC:RemoteScreen 2026-11-27 WHY: macOS charges a child's Screen Recording and Accessibility

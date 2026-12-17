@@ -42,6 +42,8 @@ pub(crate) struct RemoteScreenView {
     /// The always allowed device whose Remove is on its way.
     pub(super) removing: Option<String>,
     pub(super) resetting: bool,
+    /// Open Screen Recording / Open Accessibility is asking macOS.
+    pub(super) asking: bool,
     /// Why the last Remove did not work.
     pub(super) error: Option<String>,
     /// Why the last Reset permission did not work.
@@ -110,6 +112,25 @@ impl RemoteTab {
                 if let Err(error) = answer {
                     this.remote_screen.error = Some(error);
                 }
+                this.refresh_remote_screen(cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Has gxserver show macOS's prompt (which also lists GhostexScreen in that pane), then opens
+    /// the pane so the switch is right there.
+    fn ask_remote_screen_permission(&mut self, pane: &'static str, cx: &mut Context<Self>) {
+        self.remote_screen.asking = true;
+        cx.notify();
+        self.rpc(
+            "/api/remoteScreenAskPermissions",
+            json!({}),
+            TIMEOUT,
+            cx,
+            move |this, _answer, cx| {
+                this.remote_screen.asking = false;
+                cx.open_url(pane);
                 this.refresh_remote_screen(cx);
                 cx.notify();
             },
@@ -359,11 +380,15 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
             false,
         ),
         "linux-x11" => ("X11: the screen is captured directly.", "Ready", false),
-        "macos" => (
-            "macOS asks for Screen Recording and Accessibility, under System Settings > Privacy & Security.",
-            "Needs permission",
-            false,
-        ),
+        "macos" => match status.permissions {
+            Some(permissions) => return mac_permissions_row(tab, t, permissions, cx),
+            // An older gxserver can't check.
+            None => (
+                "macOS asks for Screen Recording and Accessibility, under System Settings > Privacy & Security.",
+                "Needs permission",
+                false,
+            ),
+        },
         "windows" => ("The screen is captured directly.", "Ready", false),
         _ => ("This computer can share its screen.", "Ready", false),
     };
@@ -391,6 +416,77 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
         })
         .into_any_element();
     remote_row(titled(t, TITLE, line.to_string()), Some(value))
+}
+
+/// System Settings' pane for each permission GhostexScreen needs.
+const SCREEN_RECORDING_PANE: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+const ACCESSIBILITY_PANE: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+
+/// On a Mac: whether GhostexScreen may record the screen and use Accessibility, with a button to
+/// each pane that is still off (CDXC:RemoteScreen 2026-12-17 in server/src/remote_screen/permissions.rs).
+fn mac_permissions_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    permissions: ghostex_gx_protocol::remote_screen::RemoteScreenPermissions,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    const TITLE: &str = "Screen capture permission";
+    let Some(missing) = permissions.missing_words() else {
+        return remote_row(
+            titled(
+                t,
+                TITLE,
+                "Screen Recording and Accessibility are on for GhostexScreen.".to_string(),
+            ),
+            Some(value_text(t, "Ready")),
+        );
+    };
+    let effect = if permissions.screen_recording {
+        "your other devices can see this Mac but not control it"
+    } else {
+        "your other devices can't see this Mac"
+    };
+    let line = format!(
+        "Turn on GhostexScreen under {missing} in System Settings > Privacy & Security. Until then {effect}."
+    );
+    let asking = tab.remote_screen.asking;
+    let button =
+        |id: &'static str, label: &'static str, pane: &'static str, cx: &mut Context<RemoteTab>| {
+            compact_button(
+                &t.p,
+                id,
+                label,
+                None,
+                Look::Filled,
+                24.0,
+                12.0,
+                None,
+                asking,
+                None,
+                move |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(pane, cx),
+                cx,
+            )
+        };
+    let mut value = h_flex().flex_shrink_0().items_center().gap(px(8.0));
+    if !permissions.screen_recording {
+        value = value.child(button(
+            "remote-screen-open-screen-recording",
+            "Open Screen Recording",
+            SCREEN_RECORDING_PANE,
+            cx,
+        ));
+    }
+    if !permissions.accessibility {
+        value = value.child(button(
+            "remote-screen-open-accessibility",
+            "Open Accessibility",
+            ACCESSIBILITY_PANE,
+            cx,
+        ));
+    }
+    remote_row(titled(t, TITLE, line), Some(value.into_any_element()))
 }
 
 /// The devices answered with Always allow, each with Remove.
@@ -514,7 +610,11 @@ pub(super) fn open_screen_panel(
             .child(titled(
                 t,
                 "Remote screen",
-                "Opens this computer's screen in its own window.".to_string(),
+                crate::app::remote_screen_state::remote_screen_permission_hint(
+                    machine_id,
+                    "This computer",
+                )
+                .unwrap_or_else(|| "Opens this computer's screen in its own window.".to_string()),
             ))
             .child(compact_button(
                 &t.p,

@@ -1089,3 +1089,11 @@ pub(crate) mod broadcast_cover {
         gpui::IntoElement::into_any_element(gpui::div())
     }
 }
+
+/// Settings › Remote's Open screen row asks what the computer still has to allow
+/// (app/remote_screen_state.rs); the preview reaches no gxserver, so nothing is missing.
+pub(crate) mod remote_screen_state {
+    pub(crate) fn remote_screen_permission_hint(_machine_id: &str, _name: &str) -> Option<String> {
+        None
+    }
+}

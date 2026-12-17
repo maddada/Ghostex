@@ -9072,7 +9072,11 @@ with Open screen, or open a computer's page and tap Open screen.
 When a screen can't open, or opens without mouse and keyboard, its window (and
 the phone) says why and what to do on that computer. On a Mac, turn on
 GhostexScreen in System Settings > Privacy & Security > Screen Recording to see
-it and Accessibility to control it, then open the screen again. On Linux, the
+it and Accessibility to control it, then open the screen again. Turning Remote
+screen on in a Mac's Settings asks macOS for both and, while one is still off,
+shows a notification plus a line under Remote screen with Open Screen Recording
+and Open Accessibility buttons; other devices see the same "still needs" line
+under Open screen for that Mac. On Linux, the
 computer needs a signed-in desktop, PipeWire and its desktop's portal, and
 someone there allows the screen sharing dialog. Copy fix steps copies the steps
 with the details, ready to paste to an agent on that computer or into Send Bug /

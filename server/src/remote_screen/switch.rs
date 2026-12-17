@@ -103,7 +103,10 @@ pub(crate) async fn dispatch(
         .and_then(Value::as_str)
         .unwrap_or("status")
     {
-        "status" => Ok(status(state)),
+        "status" => {
+            let _ = tokio::task::spawn_blocking(super::permissions::current).await;
+            Ok(status(state))
+        }
         "set" => set(state, caller, params).await,
         _ => Err(DomainStateError::bad_request(
             "Unknown Remote screen action.",

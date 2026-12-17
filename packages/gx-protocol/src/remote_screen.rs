@@ -34,6 +34,28 @@ pub struct RemoteScreenApprovedDevice {
     pub approved_at_ms: u64,
 }
 
+/// What macOS lets the screen helper (GhostexScreen) do on that Mac.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RemoteScreenPermissions {
+    /// Viewers can see the screen.
+    pub screen_recording: bool,
+    /// Viewers can use the mouse and keyboard.
+    pub accessibility: bool,
+}
+
+impl RemoteScreenPermissions {
+    /// What is still off, in words for a person ("Screen Recording and Accessibility").
+    pub fn missing_words(self) -> Option<&'static str> {
+        match (self.screen_recording, self.accessibility) {
+            (true, true) => None,
+            (false, false) => Some("Screen Recording and Accessibility"),
+            (false, true) => Some("Screen Recording"),
+            (true, false) => Some("Accessibility"),
+        }
+    }
+}
+
 /// One computer's Remote screen status. Every field is optional on the wire, so an older or newer
 /// gxserver's answer still reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +78,9 @@ pub struct RemoteScreenStatus {
     pub platform: String,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub portal_token_saved: bool,
+    /// macOS only, from a gxserver new enough to check: GhostexScreen's Screen Recording and
+    /// Accessibility (server/src/remote_screen/permissions.rs).
+    pub permissions: Option<RemoteScreenPermissions>,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub file_transfer_enabled: bool,
     #[serde(deserialize_with = "crate::de::null_as_default")]
