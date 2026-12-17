@@ -92,7 +92,8 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        cx.dispatch_action(&RestartGhostexGpui);
+        // Deferred: dispatched while a window is mid-update, the restart is dropped.
+        cx.defer(|cx| cx.dispatch_action(&RestartGhostexGpui));
     }
 
     /// Saves the switch; false when the settings file does not hold the new value afterwards (the

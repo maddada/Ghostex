@@ -211,7 +211,10 @@ fn windowless_rows(
                 false,
                 None,
                 |_: &mut GeneralTab, _window, cx| {
-                    cx.dispatch_action(&crate::RestartGhostexGpui);
+                    // WHY: App::dispatch_action updates the active window, which is this
+                    // Settings window, already borrowed during the click, so the restart was
+                    // dropped. Deferred, it runs once the click returns.
+                    cx.defer(|cx| cx.dispatch_action(&crate::RestartGhostexGpui));
                 },
                 cx,
             ),
