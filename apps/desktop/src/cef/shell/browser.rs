@@ -643,6 +643,16 @@ impl CefBrowser {
     }
 
     /// Where the window's content starts on screen, in logical pixels (`set_bounds`; windowless).
+    /// The window and its monitor, for the page's `window.screen` (windowless pages only).
+    pub fn set_host_display(&self, display: HostDisplay) {
+        if !self.windowless || !self.view.set_display(display) {
+            return;
+        }
+        if let Some(host) = self.browser.borrow().host() {
+            host.notify_screen_info_changed();
+        }
+    }
+
     pub fn set_screen_origin(&self, origin: gpui::Point<Pixels>) {
         let origin = (
             origin.x.as_f32().round() as i32,

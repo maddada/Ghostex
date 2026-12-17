@@ -1342,6 +1342,22 @@ impl Element for CefElement {
             // Sized first, so the frame Chromium paints when the page comes back on screen is
             // already the element's size (a frame of another size is not drawn).
             self.browser.set_screen_origin(window.bounds().origin);
+            if let Some(display) = window.display(cx) {
+                let rect = |b: gpui::Bounds<Pixels>| {
+                    (
+                        b.origin.x.as_f32().round() as i32,
+                        b.origin.y.as_f32().round() as i32,
+                        b.size.width.as_f32().round() as i32,
+                        b.size.height.as_f32().round() as i32,
+                    )
+                };
+                self.browser
+                    .set_host_display(crate::cef::shell::HostDisplay {
+                        window: rect(window.bounds()),
+                        screen: rect(display.bounds()),
+                        work_area: rect(display.visible_bounds()),
+                    });
+            }
             self.browser.set_bounds(bounds, window.scale_factor());
             self.browser.set_visible(true);
             return Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
