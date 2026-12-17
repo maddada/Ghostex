@@ -439,7 +439,15 @@ fn compress(wav: &Path) -> PathBuf {
         let mut cmd = crate::platform::process::background_command(ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(wav)
-            .args(["-vn", "-c:a", "aac", "-b:a", "32k", "-movflags", "+faststart"])
+            .args([
+                "-vn",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "32k",
+                "-movflags",
+                "+faststart",
+            ])
             .arg(&m4a);
         run_with_timeout(cmd, AUDIO_CONVERT_TIMEOUT)
     } else {
@@ -474,7 +482,8 @@ pub(super) fn decode_m4a_to_wav(path: &Path) -> Result<PathBuf, String> {
         run_with_timeout(cmd, AUDIO_CONVERT_TIMEOUT)
     } else {
         return Err(
-            "This recording is AAC (.m4a), which requires afconvert or ffmpeg to decode.".to_string(),
+            "This recording is AAC (.m4a), which requires afconvert or ffmpeg to decode."
+                .to_string(),
         );
     };
     if ok && fs::metadata(&wav).is_ok_and(|meta| meta.len() >= 44) {

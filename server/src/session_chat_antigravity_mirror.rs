@@ -833,7 +833,8 @@ fn write_mirror(
 /// CDXC:ServerDaemon 2026-12-16 DECISION (Q1712):
 /// Inactive `antigravity-chat-mirror` `.jsonl` files older than 7 days are gzip-compressed in
 /// place to `.jsonl.gz` during the daily storage sweep and transparently decompressed when read.
-const MIRROR_GZIP_MIN_AGE: Duration = Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
+const MIRROR_GZIP_MIN_AGE: Duration =
+    Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
 
 fn compressed_mirror_path(mirror_path: &Path) -> PathBuf {
     let mut os = mirror_path.as_os_str().to_os_string();
