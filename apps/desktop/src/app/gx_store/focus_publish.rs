@@ -112,6 +112,10 @@ impl FocusPublish {
     pub(super) fn quick_automations_open(&self, stamp: u64) -> bool {
         self.quick_automations_since == Some(stamp)
     }
+
+    pub(super) fn has_published_focus(&self) -> bool {
+        self.published_focus.is_some()
+    }
 }
 
 impl GhostexGpuiApp {

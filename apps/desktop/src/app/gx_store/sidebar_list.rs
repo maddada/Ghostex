@@ -488,6 +488,7 @@ impl GhostexGpuiApp {
         let ui_generation = self.gx_store.sidebar_ui.generation();
         let changes = std::mem::take(&mut self.gx_store.sidebar_list.changes);
         let dirty = std::mem::take(&mut self.gx_store.sidebar_list.dirty);
+        self.gx_store.remote.note_sidebar_flushed();
         self.gx_store_hud_store_changed(&changes, cx);
         self.gx_store_notification_feeds_store_changed(cx);
         self.gx_store_quick_access_store_changed(true, cx);
