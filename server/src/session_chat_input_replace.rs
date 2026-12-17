@@ -240,21 +240,7 @@ async fn agent_exited(target: &super::SessionChatSendTarget) -> bool {
     let Some(screen) = super::capture_session_terminal_text(&target.zmx_name).await else {
         return false;
     };
-    let (project_id, session_id, session) = (
-        target.project_id.clone(),
-        target.session_id.clone(),
-        target.session.clone(),
-    );
-    tokio::task::spawn_blocking(move || {
-        crate::session_chat_start_failure::agent_exited_to_shell(
-            &project_id,
-            &session_id,
-            &session,
-            &screen,
-        )
-    })
-    .await
-    .unwrap_or(false)
+    crate::session_chat_start_failure::target_exited_to_shell(target, screen).await
 }
 
 async fn place_session_chat_draft(

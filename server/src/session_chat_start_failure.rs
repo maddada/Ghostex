@@ -237,6 +237,23 @@ pub(crate) fn agent_exited_to_shell(
         && agent_process_running(session, false) == Some(false)
 }
 
+/// [`agent_exited_to_shell`] off the async runtime, for a send or a restart that holds the screen.
+pub(crate) async fn target_exited_to_shell(
+    target: &crate::session_chat_send::SessionChatSendTarget,
+    screen: String,
+) -> bool {
+    let (project_id, session_id, session) = (
+        target.project_id.clone(),
+        target.session_id.clone(),
+        target.session.clone(),
+    );
+    tokio::task::spawn_blocking(move || {
+        agent_exited_to_shell(&project_id, &session_id, &session, &screen)
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// Whether the process tree proves there is no agent in the session to repaint: only for the
 /// agents whose process the snapshot names on every platform.
 pub(crate) fn no_agent_to_repaint(session: &Value, agent: Option<&str>) -> bool {
@@ -471,14 +488,13 @@ fn advance_gone_watch(
 /// trusts (`cached`: the shared two-second snapshot); `None` when it is unreadable.
 fn agent_process_running(session: &Value, cached: bool) -> Option<bool> {
     let zmx_name = crate::zmx::provider_zmx_session_name(session).ok()?;
-    let names = std::slice::from_ref(&zmx_name);
     let home = crate::resume_lookup::home_dir();
-    let identities = if cached {
-        crate::zmx::read_cached_zmx_session_process_identities(names, &home)
-    } else {
-        crate::zmx::read_zmx_session_process_identities(names, &home)
-    };
-    identities
+    if !cached {
+        return crate::zmx::read_proven_zmx_session_process_identity(&zmx_name, &home)
+            .ok()
+            .map(|identity| identity.is_some());
+    }
+    crate::zmx::read_cached_zmx_session_process_identities(std::slice::from_ref(&zmx_name), &home)
         .ok()
         .map(|identities| identities.contains_key(&zmx_name))
 }

@@ -1111,6 +1111,32 @@ pub(crate) fn kill_zmx_session(session_name: &str, zmx_executable_path: &str) ->
     }
 }
 
+/// The agent process of one session, read now: `Ok(None)` only when its daemon answered (or is
+/// gone) and no agent runs in it. [`read_zmx_session_process_identities`] reads a daemon that did
+/// not answer in time as having no agent, which is no proof that the agent exited.
+pub(crate) fn read_proven_zmx_session_process_identity(
+    session_name: &str,
+    home_dir: &Path,
+) -> ZmxEndpointResult<Option<ZmxProcessIdentity>> {
+    let names = [session_name.to_string()];
+    #[cfg(unix)]
+    let mut identities = {
+        use super::unix_client::SocketProbeOutcome;
+        let root_pids = match super::unix_client::probe_session_info(session_name) {
+            SocketProbeOutcome::Alive(pid) => HashMap::from([(session_name.to_string(), pid)]),
+            SocketProbeOutcome::Missing => return Ok(None),
+            SocketProbeOutcome::TimedOut | SocketProbeOutcome::Unresponsive => {
+                return Err(process_snapshot_unreadable())
+            }
+            SocketProbeOutcome::ProtocolMismatch => run_unix_zmx_list_cli_pids()?,
+        };
+        zmx_session_process_identities_from_root_pids(&root_pids, &names, home_dir)
+    };
+    #[cfg(windows)]
+    let mut identities = read_zmx_session_process_identities(&names, home_dir)?;
+    Ok(identities.remove(session_name))
+}
+
 pub fn read_zmx_session_process_identities(
     session_names: &[String],
     home_dir: &Path,

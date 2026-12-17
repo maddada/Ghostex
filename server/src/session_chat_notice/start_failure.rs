@@ -474,6 +474,16 @@ impl SessionChatTerminalNotice {
                 .any(|action| action.id == SESSION_CHAT_NOTICE_ACTION_RESTART_EXITED)
     }
 
+    /// An exit notice that offers nothing but the ordinary restart and the terminal, unlike a
+    /// failed start, a missing login or a conversation that cannot be found.
+    pub fn plain_exit(&self) -> bool {
+        self.kind == SESSION_CHAT_NOTICE_AGENT_EXITED
+            && self
+                .actions
+                .iter()
+                .all(|action| matches!(action.id.as_str(), "restartAgent" | "switchToTerminal"))
+    }
+
     /// The cswap slot a `missing_login` card is about, read back from its screen tail.
     pub fn missing_login_slot(&self) -> Option<String> {
         self.missing_login()

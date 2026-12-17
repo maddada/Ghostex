@@ -213,7 +213,13 @@ pub(crate) async fn restart(
             .get_session(&target.project_id, &target.session_id)?
             .ok_or_else(|| invalid("This session no longer exists."))?;
         crate::accounts::endpoint::cycle(&state, &repository, &session, "/api/sleepSession")?;
-        crate::accounts::endpoint::cycle(&state, &repository, &session, "/api/wakeSession")
+        crate::accounts::endpoint::cycle(&state, &repository, &session, "/api/wakeSession")?;
+        crate::accounts::recovery::end_exited_agent_wait(
+            &state,
+            &repository,
+            &target.project_id,
+            &target.session_id,
+        )
     })
     .await
     .map_err(|error| invalid(error.to_string()))?
@@ -539,10 +545,9 @@ pub(crate) async fn heal_failed_start(
     let exited = match notice.as_ref() {
         Some(notice) => notice.kind == SESSION_CHAT_NOTICE_AGENT_EXITED,
         None => {
-            crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id)
-                || crate::session_chat_notice::session_chat_screen_ends_at_shell(
-                    &composer.screen_tail.join("\n"),
-                )
+            let tail = composer.screen_tail.join("\n");
+            session_chat_screen_ends_with_shell_prompt(&tail)
+                || crate::session_chat_start_failure::target_exited_to_shell(&target, tail).await
         }
     };
     if !exited

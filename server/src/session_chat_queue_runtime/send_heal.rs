@@ -268,11 +268,12 @@ pub(super) async fn restart_exited_agent_before_send(
         return None;
     }
     // CDXC:SessionChat 2026-10-31 WHY: an agent's own exit words are not always known: Antigravity CLI's `/exit` prints a resume hint and the shell prompt, which read as no notice, and a chat message was then typed at the shell ("zsh: command not found: Reply", reproduced 2026-10-31). A screen ending in a shell prompt is no agent's input box, whichever agent it was; the process tree below still has the last word.
+    let tail = detection.composer.screen_tail.join("\n");
     let exit_on_screen = detection.notice.as_ref().is_some_and(|notice| {
         notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_EXITED
-    }) || crate::session_chat_notice::session_chat_screen_ends_at_shell(
-        &detection.composer.screen_tail.join("\n"),
-    );
+    })
+        || crate::session_chat_notice::session_chat_screen_ends_with_shell_prompt(&tail)
+        || crate::session_chat_start_failure::target_exited_to_shell(target, tail).await;
     // Claude and Codex are the agents whose process the snapshot is known to name on every
     // platform; any other agent needs its own exit screen before its absence is believed.
     let input_box_missing = detection.captured
@@ -403,6 +404,26 @@ pub(crate) async fn restart_agent_for_send(
     cycle_session(state, &target.project_id, &target.session_id)
         .await
         .inspect_err(|_| release_automatic_restart(target))?;
+    {
+        let (state, project_id, session_id) = (
+            state.clone(),
+            target.project_id.clone(),
+            target.session_id.clone(),
+        );
+        // A recovery that keeps waiting only delays the message; the restart itself went through.
+        let _ = tokio::task::spawn_blocking(move || {
+            let db = open_gxserver_database(&state.paths).ok()?;
+            let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+            crate::accounts::recovery::end_exited_agent_wait(
+                &state,
+                &repository,
+                &project_id,
+                &session_id,
+            )
+            .ok()
+        })
+        .await;
+    }
     record(
         state,
         target,
@@ -1275,6 +1296,7 @@ pub(super) fn exited_agent_healer(
     state: &AppState,
     target: &crate::session_chat_send::SessionChatSendTarget,
     text: &str,
+    image_paths: &[String],
 ) -> crate::session_chat_watchdog::SessionChatSendHealer {
     let state = state.clone();
     let (project_id, session_id, zmx_name) = (
@@ -1283,7 +1305,7 @@ pub(super) fn exited_agent_healer(
         target.zmx_name.clone(),
     );
     let session = target.session.clone();
-    let text = text.to_string();
+    let (text, image_paths) = (text.to_string(), image_paths.to_vec());
     Arc::new(move || {
         let state = state.clone();
         let target = crate::session_chat_send::SessionChatSendTarget {
@@ -1292,7 +1314,7 @@ pub(super) fn exited_agent_healer(
             zmx_name: zmx_name.clone(),
             session: session.clone(),
         };
-        let text = text.clone();
+        let (text, image_paths) = (text.clone(), image_paths.clone());
         Box::pin(async move {
             let restarted = restart_agent_for_send(&state, &target, false).await;
             if let Err(reason) = restarted.or_else(|reason| match reason {
@@ -1309,7 +1331,7 @@ pub(super) fn exited_agent_healer(
                 )
                 .is_ok();
             }
-            queue_restart_startup_send(&state, &target, &text, &[]).is_ok()
+            queue_restart_startup_send(&state, &target, &text, &image_paths).is_ok()
         })
     })
 }

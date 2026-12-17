@@ -2077,7 +2077,7 @@ async fn send_session_chat_message_locked(
                     "session-chat-watchdog",
                 );
             }),
-            exited_agent_healer(state, &target, drafted_text),
+            exited_agent_healer(state, &target, drafted_text, image_paths),
         );
     }
     /*

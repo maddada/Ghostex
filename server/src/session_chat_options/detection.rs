@@ -1858,13 +1858,17 @@ pub fn detect_session_chat_terminal_state(
         ),
         None => crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id),
     };
-    if notice.is_none() && agent_gone {
-        notice = crate::session_chat_start_failure::agent_exited_again(
+    // A crash that printed its words reads as an exit notice of its own, which is hidden once the
+    // same words were answered before: the card of a spent restart takes its place.
+    if agent_gone && notice.as_ref().is_none_or(|notice| notice.plain_exit()) {
+        if let Some(again) = crate::session_chat_start_failure::agent_exited_again(
             repository,
             project_id,
             session_id,
             screen.map(|capture| capture.text.as_str()),
-        );
+        ) {
+            notice = Some(again);
+        }
     }
     let attempted = capture.is_none()
         || options.is_some()
