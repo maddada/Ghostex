@@ -334,6 +334,9 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::ProjectFileTrust { ask_id } => {
                 crate::app::project_file_trust::answer(ask_id, true);
             }
+            GpuiAppToastAction::WindowlessRestart { turn_on, .. } => {
+                self.windowless_save_and_restart(*turn_on, cx);
+            }
             GpuiAppToastAction::RemoteScreenApproval {
                 approval_id,
                 decision,

@@ -216,6 +216,9 @@ impl GhostexGpuiApp {
             // Raised only by the app's approval notices (app/owner_security/ui.rs); asking to
             // manage a computer needs this computer's own owner keys, which a page has not.
             GpuiAppToastAction::AskToManage { .. } => {}
+            // Raised only by the desktop app, whose web pages a browser page does not draw
+            // (app/windowless_switch_back.rs).
+            GpuiAppToastAction::WindowlessRestart { .. } => {}
             // A page's calls never ask gxserver to wait for this question
             // (app/project_file_trust.rs); answered for completeness.
             GpuiAppToastAction::ProjectFileTrust { ask_id } => {

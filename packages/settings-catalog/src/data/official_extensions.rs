@@ -626,21 +626,6 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("platforms", J::Arr(&[J::Str("macos")])),
     ]),
     // CDXC:Settings 2026-12-11 DECISION: User, on GitHub #1564: "let's please remove 'Faster rendering' from the app". The Experimental switch is gone and every window draws in full each frame; a saved `fasterRendering` is ignored (older versions still read their own value). Supersedes the 2026-10-08 and 2026-11-09 Faster rendering decisions.
-    // CDXC:CefRuntime 2026-12-10 DECISION: User, on the "Windowless browser: what works today"
-    // page: "add a toggle that i can enable somewhere in the app in experimental place called
-    // "windowless web views" / I wanna test this for a while before I enable it for everyone".
-    // Off by default until they have tested it; off keeps today's web pages exactly. Read once at
-    // start, so it takes effect after a restart (apps/desktop/src/cef/windowless_pages.rs).
-    J::Obj(&[
-        ("description", J::Str("Applies after you restart Ghostex. Draws web pages inside the Ghostex window, so menus, tooltips and popups show over them and pages slide and clip with the rest of the app.")),
-        ("category", J::Str("experimental")),
-        ("id", J::Str("windowlessWebViews")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("windowlessWebViews")),
-        ("settingsKeyEnables", J::Bool(true)),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Windowless web views")),
-    ]),
     // CDXC:SessionChat 2026-11-09 DECISION: User, after picking design C for the tool calls ("one
     // quiet line per run, rows inside"): "let's keep the current way how things work as is ... still
     // keep the new behavior under a toggle please". Off by default; the tool rows stay the look

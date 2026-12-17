@@ -10322,7 +10322,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Details.
   Experimental holds features that are still early, each off until you turn it
   on: GBots (beta), Read aloud, Connectors, Default Apps, All Automations,
-  Terminal shaders (macOS), Tool call lines and Windowless web views. They replace
+  Terminal shaders (macOS) and Tool call lines. They replace
   the single Enable Experimental Features switch; anyone who had it on keeps
   each of these as it was.
   Built-in holds whole parts of Ghostex you can switch off to keep the app
@@ -10335,7 +10335,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `openInTitlebarButtonHidden`, `sidebarSpacesEnabled`, `cloudBoxesEnabled`,
   `delayedSendEnabled`, `closeAfterDoneEnabled`, `workspacesHidden`; Experimental: `gbotsEnabled`, `readAloudHidden`, `connectorsHidden`, `osIntegrationHidden`,
   `allAutomationsEnabled`, `terminalShadersEnabled`,
-  `chatToolCallLines`, `windowlessWebViews`.
+  `chatToolCallLines`.
   **Sidebar extensions** (such as Workbench) put their own content in the
   sidebar, drawn by Ghostex with its own rows and menus. One can add a button to
   the sidebar's top row that shows its panel instead of your projects (press it
@@ -11694,7 +11694,7 @@ you pick a fixed one from 100% to 300% if it gets it wrong; a fixed one takes
 effect when Ghostex restarts. On Automatic, Ghostex follows a scale change while it
 runs: a new primary screen or a changed scale on GNOME, KDE, COSMIC and Xfce, and on
 Hyprland the scale of the screen its window moves to. Web pages keep the scale they
-started with until Ghostex restarts, unless Windowless web views is on. The first time Ghostex finds a display scale above 100% on
+started with until Ghostex restarts, unless Draw web pages in the window is on. The first time Ghostex finds a display scale above 100% on
 COSMIC while UI Scale is raised, it offers once to set UI Scale back
 to 100%.
 Settings: `interfaceScalePercent`, `interfaceScaleAreasSeparately`, `linuxDisplayScale`, `agentManagerZoomPercent`, `sessionChatZoomPercent`, `filesZoomPercent`, `terminalFontSize`.
@@ -11788,12 +11788,20 @@ On Linux, transparency works on Xorg and Wayland desktops (the desktop app curre
 While glass is on, four sliders tune it, each in dark mode and in light mode: Sidebar tint and Work area tint set how much of the desktop each area hides, independently, so either can be the darker one; lower shows more of your desktop.
 Keep Awake (Settings > Power & Sleep > Power, and the sidebar's menu, macOS)
 prevents sleep while agents work or for a chosen duration.
-Windowless web views (Settings > Extensions > Experimental, off by default) draws every web
+Draw web pages in the window (Settings > Browser > Pages, off by default; also called Windowless web views) draws every web
 page (the Browser and its side panel, Files, Live pages, extension pages and DevTools) as part
 of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and
 clip with the rest of the app. A page you clicked into still gets its keys first; a shortcut
-the page does not use goes on to Ghostex. It takes effect after you restart Ghostex; turn it
-off if a page stops drawing or responding (`windowlessWebViews`). The separate Debugging page sits
+the page does not use goes on to Ghostex. It takes effect after you restart Ghostex (Restart Now shows
+under it after a change); turn it off if a page looks wrong or stops responding, from
+its row or the Browser's ⋯ menu > Page looks wrong?, which restarts Ghostex. Ghostex turns it
+off by itself when pages cannot draw this way: on a computer without graphics acceleration it
+draws pages the older way and its row says why; after two starts in a row that ended early it
+saves the switch off and says so with Try Again; and when no web page has drawn 20 seconds after
+the first one showed, it saves the switch off and offers Restart Now. With Ghostex
+closed, `ghostex settings set windowlessWebViews false` applies at its next start, and starting
+Ghostex with `GHOSTEX_WINDOWLESS_WEB_VIEWS=0` draws pages the older way for that run
+(`windowlessWebViews`). The separate Debugging page sits
 in the Settings sidebar's Extensions group and is listed
 while its Debugging extension is on (it is by default;
 switch it off in Settings > Extensions, or `debuggingHidden`, to drop the page). It starts with Show debug UI controls.

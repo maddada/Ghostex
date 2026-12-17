@@ -11,7 +11,10 @@
 //! them for every workspace). The Grok Bot rows stay on Files & Links (`tools::grok_web`).
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/general/browser.rs (the page).
 use crate::data::*;
-use crate::help::AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING;
+use crate::help::{
+    AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING, WINDOWLESS_WEB_VIEWS_SETTING,
+    WINDOWLESS_WEB_VIEWS_SUBTITLE,
+};
 use crate::rows::{row, section, Section};
 
 pub(crate) fn agents() -> Section {
@@ -50,6 +53,7 @@ pub(crate) fn pages() -> Section {
                 "Choose when inactive browser panes sleep, or turn Auto Sleep off. Off also keeps the Browser awake when more than three views are open. Power & Sleep's Views auto sleep after sets it too.",
             )
             .num_options(AUTO_SLEEP_IDLE_MINUTE_OPTIONS),
+            row(WINDOWLESS_WEB_VIEWS_SETTING, "Draw web pages in the window", WINDOWLESS_WEB_VIEWS_SUBTITLE),
         ],
     )
 }

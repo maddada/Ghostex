@@ -65,6 +65,7 @@ impl GhostexGpuiApp {
         crate::app::helpers::web_runtime::set_web_runtime_state(
             crate::app::helpers::web_runtime::WebRuntimeState::Running,
         );
+        self.show_windowless_switched_back_card(cx);
         if !cef::context_initialized() {
             if self.cef_context_initialization_waiting {
                 return;
