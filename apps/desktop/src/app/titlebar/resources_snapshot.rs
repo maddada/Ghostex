@@ -437,6 +437,25 @@ impl GhostexGpuiApp {
             if gpui_native_resource_is_app_shell_process(process) {
                 continue;
             }
+            // Agent CLIs (such as `agy`) open internal loopback IPC sockets; never list an agent
+            // itself as a Dev Server or let Stop Servers kill the agent.
+            if matches!(
+                gpui_native_resource_process_name(process)
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "agy"
+                    | "antigravity"
+                    | "claude"
+                    | "codex"
+                    | "opencode"
+                    | "pi"
+                    | "gemini"
+                    | "copilot"
+                    | "grok"
+                    | "hermes"
+            ) {
+                continue;
+            }
             let runs_in_active_project = project_root.as_deref().is_some_and(|root| {
                 listener_cwds
                     .get(&server.pid)

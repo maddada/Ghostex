@@ -2139,8 +2139,10 @@ first, and repeats send only turns added since the last Bring back:
   included, and keeps the views of projects you leave loaded too. When the
   Code view sleeps, its editor restarts: open files and unsaved changes come back, but its
   terminals start fresh. Resources (Tools in
-  the sidebar's menu) sleeps many at once and shows CPU and RAM per session. Clean RAM
-  copies a diagnosis prompt; paste it into an agent session to reduce RAM use.
+  the sidebar's menu) shows real memory use (shared memory counted once) across
+  temp files, builds, apps and agents, sorted heaviest first or by project, with
+  one-click Sleep idle, Stop build, Clean safe /tmp files (on Linux RAM tmpfs),
+  Restart bloated agent, Sleep, and Ask an agent… inside its ⋯ menu.
   Sleeping sidebar sessions keep their normal title color and show a dimmer
   last-active time on the right; turn on Settings > Sidebar > Power User Flags > Dim sleeping
   sessions to fade the whole row instead (`dimSleepingSessions`). Dim inactive projects
@@ -8082,25 +8084,29 @@ agents, a connection from either side is enough.
   computer's own sessions. Low memory and disk warnings are off by default:
   turn them on per computer under Settings > Extensions > Experimental > Low
   memory and disk warnings (`computerLoadWarningsEnabled`); the Resources
-  popup works either way. With them on, when a computer is low on memory (memory
-  pressure at the system's warning level) or has under 20 GB of disk free, a
-  notice at the bottom of the sidebar says so and names that computer ("Disk
-  almost full on M7-Desktop", "Memory low on …"), one per computer; it goes by
-  itself once there is room again. That computer also sends one notification
-  to the bell and to your paired phones each time it runs low. Clicking the
-  notice or the notification starts a new No project session on that
-  computer with a message typed but not sent, asking the agent to free up
-  room: it does the clearly safe cleanups itself (caches and build outputs
-  that come back on their own, the trash, leftover dev servers agents
-  started) and puts everything it is not sure about on a Live page, with
-  sizes and how to remove each, for you to choose. Read it, change it if you
-  like, and press Enter. Clicking again opens that same session instead of
-  starting another. To hide the notice, click its ×, or mark its bell row read
-  or dismiss it: it stays hidden on every device until that computer has room
-  again, and comes back only if it runs low again later. Turning off "Warn
-  when a computer is low on space" (Settings > Extensions > Storage,
-  `storageLowSpaceWarning`) stops the disk notification; the sidebar notice
-  still shows.
+  popup works either way. With them on, when a computer is low on memory
+  (sustained for 60 seconds so short compile spikes are ignored) or has under
+  20 GB of disk free, a notice at the bottom of the sidebar says so and names
+  that computer ("Disk almost full on M7-Desktop", "Memory low on …"), one per
+  computer; it goes by itself once there is room again. Disk notices send a
+  bell row and phone push right away; memory notices stay a quiet sidebar row
+  at Warning and ring the bell and paired phones only at Critical or after 5
+  minutes of sustained tightness. Clicking **Memory low** opens the Resources
+  panel for that computer (on desktop and phone) so you can see what is using
+  RAM and stop a build, sleep idle agents, clean safe `/tmp` files, snooze
+  alerts for 2 hours, or choose Ask an agent… from its ⋯ menu. Clicking **Disk
+  almost full** starts a new No project session on that computer with a
+  message typed but not sent, asking the agent to free up space: it does the
+  clearly safe cleanups itself (caches and build outputs that come back on
+  their own, the trash) and puts everything it is not sure about on a Live
+  page, with sizes and how to remove each, for you to choose. Read it, change
+  it if you like, and press Enter. Clicking again opens that same session
+  instead of starting another. To hide the notice, click its ×, or mark its
+  bell row read or dismiss it: it stays hidden on every device until that
+  computer has room again (30 minutes of calm for memory), and comes back only
+  if it runs low again later. Turning off "Warn when a computer is low on
+  space" (Settings > Extensions > Storage, `storageLowSpaceWarning`) stops the
+  disk notification; the sidebar notice still shows.
 - **One sidebar, shared projects (yes, the default)**: with Separate by
   machine off (Settings > Sidebar, `sidebarSeparateByMachine`, off
   by default) every connected computer's projects and sessions are in one
@@ -11090,8 +11096,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
 - Extensions, Dev servers and Resources are under Tools in the sidebar's menu
   (Ask Ghostex AI is the rail's). Each opens a panel under the menu
   button that closes when you click away. Ask Ghostex AI and Resources are
-  available in every project. Resources lists what Ghostex is running with
-  per-session CPU and RAM, and can put a session or the editor to sleep; Ask
+  available in every project. Resources shows real CPU and memory use across
+  temp files, builds, apps and agents (shared memory counted once, heaviest
+  first or by project) with one-click Stop build, Sleep idle, Clean safe /tmp,
+  Restart bloated agent, Sleep, Snooze alerts 2h and Ask an agent…; Ask
   Ghostex AI lists sample questions, and picking one opens a Ghostex Help chat
   with the question staged so the user can edit it and press Enter. Dev
   servers lists the development servers running on this computer and on your

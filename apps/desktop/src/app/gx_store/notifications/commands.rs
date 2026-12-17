@@ -544,7 +544,10 @@ impl GhostexGpuiApp {
                 return;
             }
             if target.computer_load {
-                self.fix_computer_load(&computer_load_machine_id(&target.machine), cx);
+                self.open_computer_load_notification(
+                    &computer_load_machine_id(&target.machine),
+                    cx,
+                );
                 return;
             }
             if target.security {
@@ -602,7 +605,7 @@ impl GhostexGpuiApp {
                     if let Some(message) = marked {
                         this.gx_store_store_notification_feed(machine.clone(), message, cx);
                     }
-                    this.fix_computer_load(&computer_load_machine_id(&machine), cx);
+                    this.open_computer_load_notification(&computer_load_machine_id(&machine), cx);
                 });
             })
             .detach();

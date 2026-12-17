@@ -1052,6 +1052,8 @@ pub struct GhostexGpuiApp {
     /// (titlebar/in_window_popup.rs).
     pub(crate) titlebar_popup_in_window:
         Option<crate::app::titlebar::in_window_popup::InWindowTitlebarPopup>,
+    /// Machine targeted by an open Resources popup (`None` = this computer).
+    pub(crate) resources_popup_machine_id: Option<String>,
     /// The top bar's update button, which anchors the Updates list (titlebar/updates_menu.rs).
     pub(crate) titlebar_update_button_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// A header dropdown asked to open before its trigger button had painted (a hotkey, a menu row

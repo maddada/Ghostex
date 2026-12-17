@@ -1,9 +1,18 @@
 //! `/api/readComputerLoad`: whether this computer is short of memory or free disk, for the
 //! warning the apps show before the agents slow down or a worktree fails to write.
 //!
-//! CDXC:Resources 2026-12-16 DECISION:
-//! User: "move disk full and similar notifications to the bottom of the sidebar please and show it as notification on phone and pc also for which machine has this issue. make clicking on it start a session in "no project" folder with text written but not sent about fixing the storage being full -> safe actions done automatically, stuff not sure about it gives a live page about what can be done to fix those". The warning sits at the bottom of the sidebar, one per computer, naming the computer; gxserver also raises one notification per episode in the bell and on the paired phones (`notice.rs`); clicking either starts a No project session with the fix message (`fixDraft`) typed but not sent. That message has the agent do the clearly safe cleanups itself and put everything it is unsure about on a Live page. Supersedes the 2026-12-03 placement (Q5900, a chip in the sidebar's top row that opened Resources). Kept from 2026-12-03 (Q5399, Q5901): memory is low at the system's own warning level (macOS memory pressure yellow or red, Linux PSI or under 10% available; `memory_guard/pressure.rs`); disk is low under 20 GB free on the volume of the home folder, where projects and their worktrees live. Windows reads neither yet.
-//! SEE-ALSO: apps/desktop/src/app/computer_load_warning.rs (the desktop notice), apps/mobile/app (the phone's notice), packages/shared/notification-feed/notification-feed-contract.ts (`computerLoad` rows).
+//! CDXC:Resources 2026-12-17 DECISION:
+//! User (W582, Q1778–Q1779): clicking Memory low opens the upgraded Resources popup directly (Disk
+//! almost full keeps PR #1745's No project fix-agent chat, and "Ask an agent…" lives inside
+//! Resources' `⋯` menu). Brief `< 60s` memory spikes are ignored; sustained Warning shows the
+//! quiet bottom sidebar row; desktop bell + phone push fire only at Critical or after Warning
+//! holds 5+ minutes (`notice.rs`). Keeps PR #1745's synced dismiss until 30-min calm plus an
+//! optional 2-hour snooze (`snoozeMinutes`). All new wire fields (`memoryAction`, `memorySummary`,
+//! `memorySnoozedUntilMs`) are optional so 11.2.1+ phones keep working untouched.
+//! Supersedes the 2026-12-16 click rule for memory-only warnings (disk-low keeps 2026-12-16's fix
+//! chat and bottom-sidebar placement).
+//! SEE-ALSO: apps/desktop/src/app/computer_load_warning.rs, server/src/resources/mod.rs,
+//! apps/mobile/app/src/machines/computerLoad.ts.
 
 mod notice;
 
@@ -95,18 +104,19 @@ impl ComputerLoad {
 }
 
 /// The reading the apps show: `{computerName, memoryPressure, lowMemory, freeDiskBytes, lowDisk,
-/// lowDiskBytes, fixDraft, fixSession}`. `lowMemory` and `lowDisk` are false for a low the user
-/// dismissed (`notice::dismiss`), so every client hides it, older ones too. `fixDraft` is the
-/// unsent message a click on the warning or its bell row starts a No project session with, null
-/// while nothing is low; `fixSession` (`{projectId, sessionId}`) is the session such a click
-/// already started this episode, which a second click opens instead of starting another.
+/// lowDiskBytes, fixDraft, fixSession, memoryAction, memorySummary, memorySnoozedUntilMs}`.
+/// `lowMemory` and `lowDisk` are false for a low the user dismissed or snoozed (`notice::dismiss`),
+/// and `lowMemory` also requires the sustained 60-second hold (`notice::sustained_memory_low`) so
+/// short compile spikes never flash the sidebar row. Existing fields stay intact so 11.2.1+ phones
+/// keep working unchanged.
 pub(crate) fn read_endpoint_value(state: &crate::server::AppState) -> Value {
     let raw = ComputerLoad::read();
     let name = crate::connected_computers::this_computer_name();
-    let (disk_dismissed, memory_dismissed) = notice::dismissed();
+    let (disk_dismissed, memory_hidden) = notice::hidden();
     // Warnings off: nothing reads as low, so every client (older phones too) hides the notice;
     // the raw figures stay for whoever shows them.
-    let load = if warnings_on(&state.paths) {
+    let enabled = warnings_on(&state.paths);
+    let load = if enabled {
         raw
     } else {
         ComputerLoad {
@@ -114,25 +124,60 @@ pub(crate) fn read_endpoint_value(state: &crate::server::AppState) -> Value {
             free_disk: None,
         }
     };
-    let draft = fix_draft(&name, load);
+    let sustained_memory = if enabled {
+        notice::sustained_memory_low(load.pressure)
+    } else {
+        false
+    };
+    let visible_disk = load.low_disk() && !disk_dismissed;
+    let visible_memory = sustained_memory && !memory_hidden;
+    let effective_load = ComputerLoad {
+        pressure: sustained_memory.then_some(load.pressure).flatten(),
+        free_disk: load.free_disk,
+    };
+    let draft = fix_draft(&name, effective_load);
     let fix_session = draft
         .as_ref()
-        .and_then(|_| existing_fix_session(state, &name, load));
+        .and_then(|_| existing_fix_session(state, &name, effective_load));
+    let memory_action = if visible_memory && !visible_disk {
+        Some("resources")
+    } else if visible_disk || visible_memory {
+        Some("fixAgent")
+    } else {
+        None
+    };
+    let memory_summary = crate::resources::computer_load_memory_summary();
     json!({
         "computerName": name,
         "memoryPressure": raw.pressure.map(|level| level.as_str()),
-        "lowMemory": load.low_memory() && !memory_dismissed,
+        "lowMemory": visible_memory,
         "freeDiskBytes": raw.free_disk,
-        "lowDisk": load.low_disk() && !disk_dismissed,
+        "lowDisk": visible_disk,
         "lowDiskBytes": LOW_DISK_BYTES,
         "fixDraft": draft,
         "fixSession": fix_session,
+        "memoryAction": memory_action,
+        "memorySummary": memory_summary,
+        "memorySnoozedUntilMs": notice::memory_snoozed_until_ms(),
     })
 }
 
-/// `/api/dismissComputerLoad`: hides what is low now until it clears, then answers the new reading.
-pub(crate) fn dismiss_endpoint_value(state: &crate::server::AppState) -> Value {
-    notice::dismiss(state, true);
+/// `/api/dismissComputerLoad`: hides what is low now until it clears, or snoozes memory alerts for
+/// `snoozeMinutes` (e.g. 120 for 2 hours), then answers the new reading.
+pub(crate) fn dismiss_endpoint_value(
+    state: &crate::server::AppState,
+    params: &serde_json::Map<String, Value>,
+) -> Value {
+    let snooze_minutes = params
+        .get("snoozeMinutes")
+        .and_then(Value::as_u64)
+        .filter(|minutes| *minutes > 0)
+        .map(|minutes| minutes.min(24 * 60));
+    if let Some(minutes) = snooze_minutes {
+        notice::snooze_memory(state, minutes);
+    } else {
+        notice::dismiss(state, true);
+    }
     read_endpoint_value(state)
 }
 
