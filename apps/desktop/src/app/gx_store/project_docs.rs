@@ -168,14 +168,11 @@ impl GhostexGpuiApp {
         // A reorder in the one list is computed against the list itself and saved in this
         // computer's own order, whichever computers the two projects are on (gx-core
         // `merged_project_move.rs`), so it reads this computer's documents.
-        let merged_order = self.gx_store_merged_order_move(command);
-        let merged_remote = (!merged_order
-            && self.gx_store.sidebar_list.last_inputs.host.merge_machines)
-            .then(|| merged_move_machine(command))
-            .flatten();
-        let remote_machine_id = self
-            .gx_store_selected_remote_machine_id()
-            .or_else(|| merged_remote.clone());
+        let ProjectMoveRoute {
+            merged_order,
+            merged_remote,
+            remote_machine_id,
+        } = self.gx_store_project_move_route(command);
         if remote_machine_id.is_none() {
             // Both documents have to be in hand before an edit lands on top of one: a move computed
             // against a document this app has not read yet would write an order over what it cannot
@@ -201,38 +198,13 @@ impl GhostexGpuiApp {
             }
         }
         let (collections, spaces) = self.gx_store_project_documents(remote_machine_id.as_deref());
-        let plan = if merged_order {
-            let store = &self.gx_store;
-            plan_merged_project_move(
-                &store.core,
-                &store.sidebar_list.last_inputs,
-                &store.sidebar_list.view().merged_project_rows,
-                &collections,
-                spaces.as_ref(),
-                command,
-                super::host::now_ms() as i64,
-            )
-        } else {
-            let store = &self.gx_store;
-            let mut machine_inputs;
-            let inputs = match &merged_remote {
-                Some(machine_id) => {
-                    machine_inputs = store.sidebar_list.last_inputs.clone();
-                    machine_inputs.ui.selected_machine_id = machine_id.clone();
-                    machine_inputs.host.merge_machines = false;
-                    &machine_inputs
-                }
-                None => &store.sidebar_list.last_inputs,
-            };
-            plan_project_move(
-                &store.core,
-                inputs,
-                &collections,
-                spaces.as_ref(),
-                command,
-                super::host::now_ms() as i64,
-            )
-        };
+        let plan = self.gx_store_plan_routed_project_move(
+            merged_order,
+            merged_remote.as_deref(),
+            &collections,
+            spaces.as_ref(),
+            command,
+        );
         let Some(plan) = plan else {
             self.gx_store.project_moves.hand_offs += 1;
             return false;
@@ -309,31 +281,29 @@ impl GhostexGpuiApp {
             },
             _ => return None,
         };
-        let remote_machine_id = self.gx_store_selected_remote_machine_id();
+        // The documents and machine the drop itself will use (`gx_store_project_move_route`), so
+        // the line shows only where releasing changes something.
+        let ProjectMoveRoute {
+            merged_order,
+            merged_remote,
+            remote_machine_id,
+        } = self.gx_store_project_move_route(command);
         let (collections, spaces) = self.gx_store_project_documents(remote_machine_id.as_deref());
-        let merged_order = self.gx_store_merged_order_move(command);
-        let store = &self.gx_store;
-        let plan = match merged_order {
-            true => plan_merged_project_move(
-                &store.core,
-                &store.sidebar_list.last_inputs,
-                &store.sidebar_list.view().merged_project_rows,
-                &collections,
-                spaces.as_ref(),
-                command,
-                super::host::now_ms() as i64,
-            ),
-            false => plan_project_move(
-                &store.core,
-                &store.sidebar_list.last_inputs,
-                &collections,
-                spaces.as_ref(),
-                command,
-                super::host::now_ms() as i64,
-            ),
-        }?;
-        project_drop_landing(store.sidebar_list.view(), &collections, &plan, kind, id)
-            .map(|landing| (command.clone(), landing))
+        let plan = self.gx_store_plan_routed_project_move(
+            merged_order,
+            merged_remote.as_deref(),
+            &collections,
+            spaces.as_ref(),
+            command,
+        )?;
+        project_drop_landing(
+            self.gx_store.sidebar_list.view(),
+            &collections,
+            &plan,
+            kind,
+            id,
+        )
+        .map(|landing| (command.clone(), landing))
     }
 
     /// Whether a `moveToSpace` drop would change which Space holds the project or folder, from the
@@ -386,6 +356,67 @@ impl GhostexGpuiApp {
 
     /// Whether this is a reorder in the one list that holds every computer's projects
     /// (gx-core `merged_project_move.rs`).
+    /// Which machine's documents a project move edits, and how it is planned. The drop line
+    /// (`gx_store_preview_project_drop`) and the drop (`gx_store_run_project_move`) both read it.
+    ///
+    /// CDXC:Projects 2026-12-17 WHY:
+    /// Issue #1700: with every computer in one list, a project dragged onto a Project Group showed the drop line but releasing did nothing. The line was planned against this computer's documents while the drop of a project another computer holds was planned and written against that computer's documents, so the two could disagree and a line promised a change the drop never made. Both now take the route from here.
+    fn gx_store_project_move_route(&self, command: &Value) -> ProjectMoveRoute {
+        let merged_order = self.gx_store_merged_order_move(command);
+        let merged_remote = (!merged_order
+            && self.gx_store.sidebar_list.last_inputs.host.merge_machines)
+            .then(|| merged_move_machine(command))
+            .flatten();
+        let remote_machine_id = self
+            .gx_store_selected_remote_machine_id()
+            .or_else(|| merged_remote.clone());
+        ProjectMoveRoute {
+            merged_order,
+            merged_remote,
+            remote_machine_id,
+        }
+    }
+
+    fn gx_store_plan_routed_project_move(
+        &self,
+        merged_order: bool,
+        merged_remote: Option<&str>,
+        collections: &CollectionsDocument,
+        spaces: Option<&SpacesDocument>,
+        command: &Value,
+    ) -> Option<ghostex_gx_core::ProjectMovePlan> {
+        let store = &self.gx_store;
+        if merged_order {
+            return plan_merged_project_move(
+                &store.core,
+                &store.sidebar_list.last_inputs,
+                &store.sidebar_list.view().merged_project_rows,
+                collections,
+                spaces,
+                command,
+                super::host::now_ms() as i64,
+            );
+        }
+        let mut machine_inputs;
+        let inputs = match merged_remote {
+            Some(machine_id) => {
+                machine_inputs = store.sidebar_list.last_inputs.clone();
+                machine_inputs.ui.selected_machine_id = machine_id.to_string();
+                machine_inputs.host.merge_machines = false;
+                &machine_inputs
+            }
+            None => &store.sidebar_list.last_inputs,
+        };
+        plan_project_move(
+            &store.core,
+            inputs,
+            collections,
+            spaces,
+            command,
+            super::host::now_ms() as i64,
+        )
+    }
+
     fn gx_store_merged_order_move(&self, command: &Value) -> bool {
         command.get("type").and_then(Value::as_str) == Some("moveGroup")
             && self.gx_store.sidebar_list.last_inputs.host.merge_machines
@@ -573,6 +604,12 @@ impl GhostexGpuiApp {
 
 /// The remote machine a one-list project move belongs to: the machine of the project it moves (or
 /// moves onto), when that is not this computer.
+struct ProjectMoveRoute {
+    merged_order: bool,
+    merged_remote: Option<String>,
+    remote_machine_id: Option<String>,
+}
+
 fn merged_move_machine(command: &Value) -> Option<String> {
     let project_source = command.get("sourceKind").and_then(Value::as_str) != Some("collection");
     ["groupId", "targetGroupId", "sourceId"]
