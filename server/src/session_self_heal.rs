@@ -304,6 +304,35 @@ pub fn gave_up_sessions() -> HashMap<SessionKey, i64> {
         .unwrap_or_default()
 }
 
+/// Gives a session Ghostex gave up on its restarts back, so the next ticks start it again: what
+/// stopped it is fixed (its account signed in again, accounts/login_expired.rs). False when
+/// Ghostex had not given up on it.
+pub fn forget_give_up(key: &SessionKey) -> bool {
+    let Ok(mut book) = book().lock() else {
+        return false;
+    };
+    let Some(watched) = book
+        .watched
+        .get_mut(key)
+        .filter(|watched| watched.gave_up_at.is_some())
+    else {
+        return false;
+    };
+    watched.gave_up_at = None;
+    watched.restarts.clear();
+    watched.failures = 0;
+    watched.next_try_at = 0;
+    // A "could not keep it running" report nobody read yet is no longer true.
+    if book
+        .reports
+        .get(key)
+        .is_some_and(|report| matches!(report.kind, HealReportKind::GaveUp { .. }))
+    {
+        book.reports.remove(key);
+    }
+    true
+}
+
 /// What a panel row says about a session Ghostex gave up on.
 pub fn attention_detail(project_id: &str, session_id: &str) -> Option<&'static str> {
     let key = (project_id.to_string(), session_id.to_string());

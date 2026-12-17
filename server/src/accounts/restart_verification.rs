@@ -50,6 +50,20 @@ async fn accept_remembered_trust(target: &AccountReadyTarget<'_>, agent: &str) {
     .await;
 }
 
+/// Why the switched-to agent refused to start, once its Native host reported it. It never opens a
+/// channel then, so waiting on would only end in "has not started yet" (GitHub #1772).
+fn failed_start(target: &AccountReadyTarget<'_>) -> Option<String> {
+    let error = crate::acp::startup_error::get(target.project_id, target.session_id)?;
+    if error.is_auth {
+        return Some(
+            "The selected account's login has expired. Sign in to it again in Settings > Accounts, then try again."
+                .to_string(),
+        );
+    }
+    let first = crate::acp::startup_error::first_line_for_log(&error.message);
+    Some(format!("The selected account could not start: {first}"))
+}
+
 /// The login of the agent the switch started: `None` while no new agent of this kind runs in the
 /// session, `Some(None)` when its login cannot be read.
 async fn observe_new_login(
@@ -228,6 +242,9 @@ pub(crate) async fn wait_for_account_ready(
     loop {
         if cancelled() {
             return Err("The account switch was cancelled.".to_string());
+        }
+        if let Some(reason) = failed_start(&target) {
+            return Err(reason);
         }
         if let Some((acp_snap, acp_identity)) = observe_new_acp_login(
             target.project_id,

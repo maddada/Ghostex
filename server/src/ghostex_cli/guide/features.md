@@ -4936,8 +4936,10 @@ has already worked again since the error), and when you finish, the session (and
 other session on that account showing the same card) restarts on its own
 conversation, so you don't retype anything. The account shows Sign in needed in
 Settings > Accounts and `ghostex accounts` from the moment a session reports
-the error, and new sessions and automatic switches skip it until it signs in
-again or one of its sessions answers again. A Claude session on its own login
+the error (also when a chat can't start because of it), and new sessions and
+automatic switches skip it until it signs in again or one of its sessions
+answers again. Signing in again also restarts the chats Ghostex had stopped
+restarting because of the expired login. A Claude session on its own login
 (not a saved account) gets Reconnect as `/login` typed into Claude, whose
 sign-in steps then show in the chat.
 A chat whose agent (Claude Code, Codex or Antigravity) isn't signed in
