@@ -2,6 +2,104 @@
 
 ## Unreleased
 
+## 13.6.0 - 2026-12-17
+
+**Ghostex 13.6.0 is out.** Broadcast mode hides what is private on screen while you stream, any two of your computers can be linked from a third, PR Watch can pick the right chat by itself, menus open inside the window with Draw web pages in the window on, the new Storage and Freefall extensions, and a lighter Ghostex again.
+
+### 🎥 Broadcast mode
+
+- **Broadcast mode hides what is private on screen while you stream, record or take screenshots** (it was Screenshot mode). Emails, keys and tokens, IP addresses, hosts, pairing codes, account names and your home folder are masked in chats, terminals, Files, Changes, Settings, Inbox, menus, tooltips and Live pages, and web pages stay covered until you press Show this tab. Agents still get the real text and Copy copies it. Turn it on in Settings > Accounts > Privacy > Broadcast privacy, with Toggle Broadcast Mode in the command palette, the tray, or `ghostex broadcast on`; a red Broadcasting pill in the header turns it off, thanks to @TheOrcDev.
+- **It turns on by itself while you share this computer's screen** or your phone records or mirrors its screen, and syncs to your other computers, thanks to @TheOrcDev.
+- **Allowed Browser tabs are masked too**: once you show a tab, private text on the page is drawn as dots, and it comes back exactly when Broadcast mode is off, thanks to @TheOrcDev.
+
+### 🌐 Devices and remote computers
+
+- **Link any two of your computers from a third.** In Settings > Devices, Connect to… on one computer and pick another: Link these computers (or Connect both ways) now works for any two computers this app reaches, including computers it reaches over SSH. A computer that has not let this app manage it says where to approve that once.
+- **Browser tabs in a remote project stay signed in** across app restarts and dropped connections, and two windows share one connection to that computer.
+- **Pick the computer in Settings > Voice Agent**, as in Dictation: its provider, key, voice, speed, language and call settings are read and saved on that computer, so a computer without the app can use the voice agent too. Polish joins the call languages.
+- **Remote screen works on Macs installed from the download, Homebrew or an update.** The screen helper was missing from those installs.
+- **A chat says Can't reach and the computer's name instead of calling it offline** when this computer can't get there, with Retry and what to check: both computers on and online, and Tailscale or your VPN running on both. A computer whose sign-in or pairing failed says Can't connect instead. On the computer, the web and the phone.
+- **Connections over Easy Connect no longer drop every few seconds** when a second Ghostex started by mistake kept its own connection.
+
+### 🔔 Notices and notifications
+
+- **Low memory and disk warnings, off by default:** turn them on for a computer in Settings > Extensions > Experimental > Low memory and disk warnings, and when it runs low it gets a notice at the bottom of the sidebar and a notification on the computer and the phone. Click the notice to start a chat in that computer's No project with a fix message ready to send; × hides it until there is room again.
+- **Notification cards drop their Show full text row.** Hover a card that is cut off to read all of it.
+- **The Inbox bar no longer shows a count of unread statuses.**
+
+### 🧩 Extensions
+
+- **Storage shows what fills each computer's disk.** Install it in Settings > Extensions > Storage; the Storage button on the rail opens a map of the disk, a list of what Ghostex left behind (old worktrees, build output, test copies, agent temp folders) and a Review step before anything is removed. Its automatic cleanups stay off until you turn them on. Built on disktree by Tobi Lütke.
+- **Freefall drives your computer for you**: say or type what you want done, and it looks at the screen, clicks and types, and tells you what it did. Turn it on in Settings > Extensions > Freefall (off by default) for a parachute button on the rail. On the Mac, Linux (Hyprland and sway) and Windows. Freefall is an open-source project by Walid Boulanouar and contributors.
+
+### 🔗 Pull requests
+
+- **Watch pull requests automatically** (Settings > Browser > Links, off by default) picks one chat per open pull request to watch it: the one whose agent opened it, else one on its branch, else one that linked it to review it. With Coordinator, a thread's watch goes to its coordinator. A pull request you switched Watch off for is never watched again by itself.
+- **Watch also tells the agent** when a pull request goes from Draft to Ready, someone is asked to review it, or it is assigned.
+- **A watched pull request shows an eye** on the Links pill and the sidebar badge, and its row says Watching, when it last told the agent, or why checking fails.
+- **A chat is parked for a merged pull request only when it saw that pull request open**, so a new chat on an old branch is no longer parked at its first quiet minute.
+
+### 💬 Chat
+
+- **The first message to a fresh Claude chat sends again.** Claude's grey "Try …" example in an empty input box was read as typed text, so the message failed and the chat restarted.
+- **Native Claude chats compact themselves after about 52 minutes idle**, when Claude's auto-compact is on, so the next message after a break starts sooner. `ghostex compact-command <session>` compacts a chat now.
+- **Chats you slept stay asleep**: a chat listed asleep that was still running stops when you choose Sleep.
+- **Import Chats brings chats in asleep**, so they start only when you open them instead of all at once.
+- **A Command Code model change during a reply waits for the reply to end** instead of saying your plan may not offer the model.
+- **Codex model changes find models further down a long model list.**
+- **File paths with accents, Chinese or other non-English letters, or &, are links in the chat.**
+- **Send Bug / Feedback starts your Default Prompt Agent** and shows the agent and model on the card, with a pill to pick another, on the computer and the phone.
+- **The chat box hint mentions + for agents.**
+
+### 🧭 Coordinators and Live pages
+
+- **The stopped worker threads card names each thread**, has Continue, and an Automatically continue next time box that keeps threads going after a restart (Settings > Coordinators).
+- **A thread working in another project shows that project's name** under its title.
+- **ZCode is in Settings > Coordinators > Thread models.**
+- **Autopilot no longer interrupts an idle coordinator** that is waiting on threads or answers.
+- **Live pages have one floating send bar**, every question page uses the same buttons (Submit, Send to agent once you typed, Answered after), and a card's Pick button sits at the right of its label.
+- **A replaced Live page no longer sticks as Kept** after its answers moved to the new page.
+- **A Live page's right-click menu closes on Escape and when you scroll,** and Inspect element shows only with Show debug UI controls on.
+
+### ⚡ Faster and lighter
+
+- **Ghostex does less while idle**: it checks git, chats, the tray, chat search and connected computers less often when nothing changes.
+- **Chats use less memory**: fewer hidden chats stay loaded and their caches are trimmed while they wait.
+- **Linux: gxserver uses less memory.**
+- **Ghostex keeps less on disk**: old logs, crash reports, retired Live pages and their pictures, and dictation recordings older than 60 days are cleaned up by themselves.
+- **macOS 26.3: agent hooks no longer leak system memory** each time they start.
+
+### 🐧 Linux and Windows
+
+- **Linux: Ghostex follows your display scale while it runs**, when Display scale is Automatic: a new primary screen or a changed scale in GNOME, KDE, COSMIC, Xfce or Hyprland applies at once.
+- **Windows: one click on the chat box takes the keyboard back from a web page.**
+- **Windows: menus open on Ghostex's own display** when your displays use different scales, and the Changes commit bar's menus are no longer cut off.
+- **Windows: a Live page no longer hides itself right after it opens.**
+
+### 📱 On the phone
+
+- **The low disk or memory notice**, when it is turned on for that computer, with dismiss and one fix chat.
+- **Watch marks** on the Links pill, the session badge and each link's row.
+- **Settings › Voice: provider and API key for the picked computer.**
+- **Touch and hold a notification card for its full text.**
+- **The stopped worker threads card** and its Continue worker threads switch, and the project name under a thread working in another project.
+- **The phone cleans up its old logs, crash reports and caches** by itself.
+- **The phone reconnects after it comes back from the background**, a stuck Reconnecting offers Retry, and a chat you scrolled up in keeps your place.
+
+### 🩹 Fixes and polish
+
+- **Draw web pages in the window moved to Settings > Browser > Pages**, with ways back: Page looks wrong? in the Browser's ⋯ menu turns it off, and Ghostex switches back by itself on a computer without graphics acceleration or when pages stop drawing.
+- **With Draw web pages in the window on, menus and panels open inside the window**: the header's menus, the Browser's menus, right-click menus, Notifications, Resources, Dev servers, Jobs, Share, an account's usage and a chat's Links list. With it off, nothing changes.
+- **macOS: renaming a project, project group or session group in the sidebar takes your typing** instead of beeping.
+- **Dragging a project onto a group moves it whenever the drop line shows**, also for a project on another computer.
+- **Menus and Catch up stay over web pages** when a view is redrawn from its cache.
+- **A new chat in a project the selected Space hides** selects that project's Space so the chat shows in the sidebar.
+- **Switch to Terminal-based says why it is refused** by a chat that can't switch, instead of saying the chat is starting.
+- **Searching Settings for a Devices setting finds it every time**, also after Escape or clearing the search.
+- **Searching chats no longer crashes** on some whitespace characters.
+- **Session details and the Settings rail panels look even**: matched card fill, inset and corners, and the Inbox row's ⋯ matches the row's buttons.
+- **The sidebar's empty-list notes match the rest of the sidebar text.**
+
 ## 13.5.0 - 2026-12-15
 
 **Ghostex 13.5.0 is out.** A faster and lighter Ghostex, projects with several folders, your computers and phones in one Settings > Devices page, Manual accounts that keep their chats, a Background model you pick yourself, and a Catch up that goes through your whole Inbox.
