@@ -6636,7 +6636,8 @@ drawn with its computer icon, this computer first.
   stays under Ghostex AI, asleep and named after the day it started ("Ghostex
   AI · 8 Nov, 13:30"; a chat you renamed keeps your name); right-click
   the row for **Earlier Chats…** to open one again (closed ones are in Ghostex
-  AI's History). Change Agent moves it to another agent the same way. A new chat's
+  AI's History). Change Agent moves it to another agent the same way, and so does
+  picking another agent's model in its chat. A new chat's
   first message waits for Start too. Closing Ghostex AI's chat closes it
   like any session (it stays in History); the next time you open Ghostex
   AI it starts a fresh chat that keeps its memory and threads. On the phone, a
@@ -6664,7 +6665,10 @@ drawn with its computer icon, this computer first.
   never in your home folder.
 
 `ghostex chief status`, `ghostex chief guide`, `ghostex chief new-chat`,
-`ghostex chief set-agent <agent-id>`, `ghostex chief send [--computer <name>]
+`ghostex chief set-agent <agent-id> [--model <model>] [--effort <level>]`,
+`ghostex chief handoff --agent <agent-id>` (run the ones that change it in a
+terminal outside Ghostex: a tab inside Ghostex counts as an agent's),
+`ghostex chief send [--computer <name>]
 "<text>"`, `ghostex chief design-theme` (Settings > Themes' Design a theme),
 `ghostex chief theme-artist`. Settings: `chiefShowOnAllSpaces`, `homeSecretFolders`.
 

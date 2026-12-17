@@ -104,7 +104,7 @@ pub fn refuse_duplicate_chief_create(
         if crate::chief::read_record(db).is_some() {
             return Err(DomainStateError {
                 code: "forbidden",
-                message: "Cannot create a duplicate Chief outside its pinned chat. Use the owner-controlled Chief transition (`ghostex chief handoff` or New Chat on Ghostex AI's row)."
+                message: "Ghostex AI already has its chat on this computer. To move it to another agent, right-click Ghostex AI in the sidebar and pick Change Agent."
                     .to_string(),
             });
         }

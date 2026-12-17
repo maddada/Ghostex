@@ -1042,6 +1042,13 @@ impl GhostexGpuiApp {
             let _ = self.dispatch_gpui_workspace_terminal_switch_account(session_id, agent_id, cx);
             return;
         }
+        // Another agent's model picked in Ghostex AI's chat (native_sidebar/chief_agents.rs).
+        if action == "changeChiefAgent" {
+            if let Some(session) = self.workspace_terminal_session_key(session_id) {
+                self.change_chief_agent_from_chat(&session, &message, cx);
+            }
+            return;
+        }
         if action == "handoffToModel" {
             let text = |key: &str| {
                 message
