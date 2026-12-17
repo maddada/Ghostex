@@ -77,6 +77,17 @@ pub(crate) fn remote_screen_locked(key: &str) -> bool {
     status_of(key).is_some_and(|status| status.locked)
 }
 
+/// What a connected Mac with Remote screen on still has to allow before you can see or control it
+/// ("MacBook 14 still needs Accessibility …"), from its status; `None` when nothing is off or it
+/// can't say (CDXC:RemoteScreen 2026-12-17 in server/src/remote_screen/permissions.rs).
+pub(crate) fn remote_screen_permission_hint(machine_id: &str, name: &str) -> Option<String> {
+    let status = status_of(machine_id)?;
+    if !status.enabled {
+        return None;
+    }
+    status.permissions?.hint(name)
+}
+
 impl GhostexGpuiApp {
     /// Reads a computer's status when its event stream goes live. A connected computer whose
     /// gxserver has no Remote screen is not asked.

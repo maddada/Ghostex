@@ -21,6 +21,8 @@ pub(super) static LAST_RUNNING: std::sync::atomic::AtomicBool =
 static LAST_LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The four switches at the last settings read (`None` before the first one).
 static LAST_SWITCHES: std::sync::Mutex<Option<[bool; 4]>> = std::sync::Mutex::new(None);
+/// The server, for the permission check that runs off the async threads when the switch turns on.
+static STATE: std::sync::OnceLock<Arc<AppState>> = std::sync::OnceLock::new();
 
 /// The settings file changed (shared_settings_watch.rs): stop sharing when the switch went off,
 /// and tell the clients either way (the frame carries the switches they draw).
@@ -33,12 +35,20 @@ pub(crate) fn note_settings_changed(state: &AppState) {
         super::gate::remote_screen_file_transfer_enabled(paths),
         super::gate::remote_screen_agent_access_enabled(paths),
     ];
-    let moved = {
+    let (moved, turned_on) = {
         let mut last = LAST_SWITCHES.lock().unwrap_or_else(|e| e.into_inner());
         let moved = last.is_some_and(|last| last != switches);
+        let turned_on = enabled && last.is_some_and(|last| !last[0]);
         *last = Some(switches);
-        moved
+        (moved, turned_on)
     };
+    if turned_on {
+        // A Mac that has not allowed GhostexScreen yet asks now, not when a viewer connects
+        // (CDXC:RemoteScreen 2026-12-17 in permissions.rs).
+        if let Some(state) = STATE.get().cloned() {
+            tokio::task::spawn_blocking(move || super::permissions::note_turned_on(&state));
+        }
+    }
     if !enabled && super::helper::stop() {
         LAST_RUNNING.store(false, Ordering::Relaxed);
     }
@@ -48,6 +58,7 @@ pub(crate) fn note_settings_changed(state: &AppState) {
 }
 
 pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
+    let _ = STATE.set(state.clone());
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         // The switches as gxserver starts, so the first settings change compares against them.

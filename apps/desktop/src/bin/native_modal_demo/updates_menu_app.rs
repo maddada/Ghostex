@@ -1089,3 +1089,17 @@ pub(crate) mod broadcast_cover {
         gpui::IntoElement::into_any_element(gpui::div())
     }
 }
+
+/// Settings › Remote's Open screen row asks what the computer still has to allow
+/// (app/remote_screen_state.rs); the preview reaches no gxserver, so only its
+/// `remote-screen-machine-permission` state has something missing.
+pub(crate) mod remote_screen_state {
+    pub(crate) fn remote_screen_permission_hint(_machine_id: &str, name: &str) -> Option<String> {
+        let state = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_STATE").unwrap_or_default();
+        ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
+            screen_recording: true,
+            accessibility: state != "remote-screen-machine-permission",
+        }
+        .hint(name)
+    }
+}

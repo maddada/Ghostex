@@ -9,6 +9,7 @@ mod endpoint;
 mod gate;
 mod helper;
 mod lock;
+mod permissions;
 mod proxy;
 mod switch;
 mod watch;

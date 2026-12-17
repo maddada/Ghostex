@@ -1211,7 +1211,10 @@ impl RemoteTab {
                 self.open_fold = Some(RemoteFold::ThisComputer);
             }
             "remote-tailscale" => self.open_fold = Some(RemoteFold::Tailscale),
-            "remote-screen" | "remote-screen-off" => {
+            "remote-screen"
+            | "remote-screen-off"
+            | "remote-screen-mac"
+            | "remote-screen-mac-control" => {
                 self.open_fold = Some(RemoteFold::RemoteScreen);
                 self.pending_scroll = Some(ScrollTarget::Folds);
             }

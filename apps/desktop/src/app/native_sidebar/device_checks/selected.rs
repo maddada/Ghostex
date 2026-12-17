@@ -405,6 +405,11 @@ impl GhostexGpuiApp {
         // the steps to do it there (Q1513, CDXC:RemoteScreen 2026-12-14 in
         // app/remote_screen_state.rs).
         let can_turn_on = self.remote_screen_can_turn_on(&id);
+        if let Some(hint) =
+            crate::app::remote_screen_state::remote_screen_permission_hint(&id, &name)
+        {
+            panel = panel.child(muted(hint));
+        }
         if can_turn_on {
             panel = panel.child(muted(format!(
                 "Remote screen is off on {name}. Turn it on from here; agent screen control stays off."
