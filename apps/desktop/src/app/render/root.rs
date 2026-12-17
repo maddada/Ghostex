@@ -358,6 +358,12 @@ impl Render for GhostexGpuiApp {
                 */
                 let this = this.key_context(TITLEBAR_DROPDOWN_KEY_CONTEXT);
                 let dismiss = cx.listener(|app, event: &MouseDownEvent, window, cx| {
+                    // A press on a dropdown drawn in this window is its own
+                    // (titlebar/in_window_popup.rs); the bell's window-wide listener below
+                    // sees it too.
+                    if app.in_window_popup_contains(event.position) {
+                        return;
+                    }
                     let outside_popup_menu_trigger = app
                         .titlebar_popup_menu
                         .as_ref()
@@ -469,6 +475,11 @@ impl Render for GhostexGpuiApp {
                 {
                     return;
                 }
+                // A dropdown drawn in the window has the keyboard (titlebar/in_window_popup.rs):
+                // its keys neither wake a sleeping terminal under it nor type into one.
+                if this.in_window_popup_has_keyboard(window, cx) {
+                    return;
+                }
                 if this
                     .wake_focused_sleeping_command_placeholder_from_keystroke(&event.keystroke, cx)
                 {
@@ -547,10 +558,6 @@ impl Render for GhostexGpuiApp {
                             "otherFocus"
                         },
                     );
-                }
-                // A menu drawn in the window has the keyboard (titlebar/in_window_popup.rs).
-                if this.in_window_menu_has_keyboard(window, cx) {
-                    return;
                 }
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;
@@ -817,9 +824,9 @@ impl Render for GhostexGpuiApp {
             .child(self.extension_web_blocks_frame_end(cx))
             // The app's toasts where they are drawn in the window (Linux; window/toast.rs
             // `app_toasts_draw_in_window`), bottom centre above everything.
-            // A menu dropdown drawn in the window with Windowless web views on
+            // A dropdown (menu or popover panel) drawn in the window with Windowless web views on
             // (titlebar/in_window_popup.rs).
-            .children(self.render_in_window_titlebar_popup(cx))
+            .children(self.render_in_window_titlebar_popup(window, cx))
             .children(self.render_in_window_app_toasts())
             // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
             .children(self.render_freefall_panel(window, cx))

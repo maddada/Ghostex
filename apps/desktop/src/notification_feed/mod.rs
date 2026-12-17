@@ -727,12 +727,18 @@ impl GhostexGpuiApp {
         self.apply_app_icon_badge();
         self.deliver_reset_expiry_banners(&state, cx);
         self.deliver_computer_load_banners(&state, cx);
-        if notifications_open && let Some(handle) = self.titlebar_popup_window {
+        let in_window = self.in_window_popup_view();
+        if notifications_open && (in_window.is_some() || self.titlebar_popup_window.is_some()) {
             let state = self.notification_feed_for_panel(state);
-            let _ = handle.update(cx, |popup, window, cx| {
-                popup.update_notifications_feed(state, cx);
-                window.refresh();
-            });
+            if let Some(view) = in_window {
+                // Drawn inside the main window (titlebar/in_window_popup.rs).
+                view.update(cx, |popup, cx| popup.update_notifications_feed(state, cx));
+            } else if let Some(handle) = self.titlebar_popup_window {
+                let _ = handle.update(cx, |popup, window, cx| {
+                    popup.update_notifications_feed(state, cx);
+                    window.refresh();
+                });
+            }
             if !unseen_machines.is_empty() {
                 self.gx_store_mark_machines_notifications_seen(unseen_machines, cx);
             }

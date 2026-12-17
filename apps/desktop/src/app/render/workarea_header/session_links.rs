@@ -64,11 +64,10 @@ impl GhostexGpuiApp {
     /// (`fit_account_usage_popup`).
     pub(crate) fn fit_session_links_popup(&mut self, height: f32, cx: &mut Context<Self>) -> bool {
         let kind = GpuiTitlebarPopupKind::SessionLinks;
-        let (Some(state), Some(popup), Some(main)) = (
+        let (Some(state), Some(main)) = (
             self.titlebar_popup_menu
                 .as_ref()
                 .filter(|state| state.kind == kind),
-            self.titlebar_popup_window,
             self.main_window_handle,
         ) else {
             return false;
@@ -88,6 +87,14 @@ impl GhostexGpuiApp {
                 crate::app::native_chat::child_window::window_native_view(window),
             )
         }) else {
+            return false;
+        };
+        // Drawn inside the main window, it takes that frame there (titlebar/in_window_popup.rs).
+        if self.place_titlebar_popup_in_window(kind, frame, cx) {
+            self.reveal_titlebar_popup_in_window(kind, cx);
+            return true;
+        }
+        let Some(popup) = self.titlebar_popup_window else {
             return false;
         };
         let popup = gpui::AnyWindowHandle::from(popup);

@@ -752,6 +752,13 @@ pub(crate) mod titlebar {
             ))
         }
     }
+
+    /// app/titlebar/in_window_popup.rs: the preview's usage pop-up is always its own window.
+    pub(crate) mod in_window_popup {
+        pub(crate) fn titlebar_popup_viewport_height(window: &gpui::Window) -> gpui::Pixels {
+            window.viewport_size().height
+        }
+    }
 }
 
 /// The link menu (app/link_menu.rs), which the previews leave out.

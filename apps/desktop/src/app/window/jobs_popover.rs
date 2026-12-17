@@ -92,14 +92,16 @@ impl Render for JobsPopoverPanel {
                     .height
                     .as_f32()
                     .clamp(60.0, JOBS_POPOVER_MAX_HEIGHT);
+                let reveal_app = main_app.clone();
                 crate::app::window::popup_frame::fit_popup_window_to_content(
                     height,
                     true,
                     &hold,
+                    &main_app,
                     window,
                     cx,
                     move |cx| {
-                        let _ = main_app.update(cx, |app, cx| {
+                        let _ = reveal_app.update(cx, |app, cx| {
                             app.reveal_titlebar_popup(GpuiTitlebarPopupKind::Jobs, cx)
                         });
                     },

@@ -1986,9 +1986,15 @@ impl Render for SessionLinksList {
         // web page sizes its card from `fitted_height` as it draws.
         #[cfg(not(ghostex_web))]
         {
+            // Drawn inside the main window, its hover cards draw there and it takes its height
+            // there; it never resizes this window, the main window (titlebar/in_window_popup.rs).
+            let in_main_window =
+                crate::app::titlebar::in_window_popup::drawn_in_main_window(window);
             // Its rows' hover cards are often taller than this window, so they draw in the tooltip
             // host window rather than inside it (window/frosted_host.rs).
-            crate::app::window::frosted_host::host_window_tooltips_always(window, cx);
+            if !in_main_window {
+                crate::app::window::frosted_host::host_window_tooltips_always(window, cx);
+            }
             let fitted = self.fitted_height();
             if self.fitted_height != Some(fitted) {
                 self.fitted_height = Some(fitted);
@@ -2011,7 +2017,7 @@ impl Render for SessionLinksList {
                         && main_app
                             .update(cx, |app, cx| app.fit_session_links_popup(fitted, cx))
                             .unwrap_or(false);
-                    if !anchored {
+                    if !anchored && !in_main_window {
                         let _ = handle.update(cx, |_, window, _| {
                             window.resize(gpui::size(window.bounds().size.width, px(fitted)))
                         });
