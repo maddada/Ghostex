@@ -8,6 +8,7 @@ mod known;
 mod markup;
 mod piece;
 mod render;
+mod shell;
 mod span;
 
 pub use detect::{screen_spans, screen_spans_with};

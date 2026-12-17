@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use super::known::{with_known_values, KnownKind, KnownValue};
+use super::shell::{escaped, Kind as ShellKind, Part, Shell};
 use super::span::{merge, MaskKind, MaskSpan};
 use crate::composer::secret_like;
 
@@ -72,9 +73,17 @@ fn spans_with(
     let mut spans = Vec::new();
     private_key_blocks(text, &mut spans);
     known_values(text, known, &mut spans);
+    // Runnable text as bash reads it, for every reader of it.
+    let shells: Vec<Shell> = runnable
+        .iter()
+        .map(|range| Shell::new(text.as_bytes(), range.clone()))
+        .collect();
     if values {
         bearer_tokens(text, &mut spans);
-        secret_assignments(text, runnable, &mut spans);
+        secret_assignments(text, runnable, &shells, &mut spans);
+    }
+    for shell in &shells {
+        shell_link_values(text.as_bytes(), shell, &mut spans);
     }
     let mut covered = 0;
     for (start, chunk) in chunks(text) {
@@ -150,7 +159,7 @@ fn query_value_tail(
             None => return Some(link_end),
         },
     };
-    for pair in text[offset..link_end].split(['&', '#']) {
+    for pair in text[offset..link_end].split(['&', '#', '?']) {
         if let Some((name, value)) = pair.split_once('=') {
             if !value.is_empty() && secret_parameter(name) {
                 let from = offset + name.len() + 1;
@@ -731,7 +740,12 @@ fn bearer_tokens(text: &str, spans: &mut Vec<MaskSpan>) {
 /// The value of `NAME=value`, `NAME: value`, `"name": "value"` and `--name value` when the name
 /// sounds like a secret (`API_KEY`, `password`, `clientSecret`, `GITHUB_TOKEN`). Placeholders,
 /// variables, types and code (`$TOKEN`, `<key>`, `string`, `getToken()`) stay readable.
-fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<MaskSpan>) {
+fn secret_assignments(
+    text: &str,
+    runnable: &[Range<usize>],
+    shells: &[Shell],
+    spans: &mut Vec<MaskSpan>,
+) {
     let bytes = text.as_bytes();
     let ident = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
     // CDXC:ScreenshotMode 2026-12-17 WHY: a name had to start after a byte that is not part of a name, and `-` is one, so the `--name` branches below never ran and `--password=abc123`, `--password abc123` and `--token value` stayed readable (phone review). A name may also start right after a `--` that itself starts a word, as the phone's `screenSpans.ts` rule does.
@@ -793,9 +807,24 @@ fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<Mas
                 continue;
             }
         }
+        let runnable_at = runnable.partition_point(|range| range.end <= name_start);
         let runnable_here = runnable
-            .get(runnable.partition_point(|range| range.end <= name_start))
+            .get(runnable_at)
             .is_some_and(|range| range.start <= name_start);
+        // In an unquoted shell word, the value is the word's literal text after the separator.
+        if runnable_here
+            && shell_assignment(
+                bytes,
+                &shells[runnable_at],
+                name_start,
+                index,
+                flag,
+                name,
+                spans,
+            )
+        {
+            continue;
+        }
         let mut cursor = index;
         let after_spaces = |mut at: usize| {
             while matches!(bytes.get(at), Some(b' ' | b'\t')) {
@@ -935,6 +964,386 @@ fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<Mas
             } else {
                 end
             };
+        }
+    }
+}
+
+/// A secret's value in an unquoted shell word of runnable text, read with the shell tokenizer
+/// (`shell.rs`): after `NAME=` or `--name=`, the rest of that word; after `--name` or `NAME:` ending
+/// a word, the next word of its command. The value is every literal part of that word (unquoted,
+/// quoted, escaped, a parameter), never a command substitution, which runs. Returns whether the
+/// name was such a word's (whether a mask was found or not); a name inside quotes is quoted data,
+/// read as before.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: the value reader found a value's end with rules of its own and kept disagreeing with bash: a quoted `)` inside `$(…)` ended it early and hid `--force` while showing `xyz456` (`"abc123$(./deploy --format '%s)' --force)xyz456"`), and literal parts after a substitution showed (`"$(cat "my key")xyz456"`, `` `cat key`xyz456 ``, `$(cat key)"xyz456"`) (thirteenth review). Reading the word the tokenizer gives makes every part agree with bash. A value that is only substitutions and parameters, or one followed by a path (`$HOME/t`, `$(cat t)/x`), is a placeholder; a word right before `(` is a call (`TOKEN=getToken()`).
+fn shell_assignment(
+    bytes: &[u8],
+    shell: &Shell,
+    name_start: usize,
+    name_end: usize,
+    flag: bool,
+    name: &str,
+    spans: &mut Vec<MaskSpan>,
+) -> bool {
+    let Some(word) = shell.word_at(name_start) else {
+        return false;
+    };
+    let Some(part) = shell
+        .parts_of(word)
+        .iter()
+        .find(|part| part.range.start <= name_start && name_start < part.range.end)
+    else {
+        return false;
+    };
+    if part.kind != ShellKind::Plain || name_end > part.range.end {
+        return false;
+    }
+    // A value that would start past the code span the name is in (`` `API_KEY=`abc123 ``,
+    // `` `--token`=`abc123` ``, `` `Password:` abc123 ``) is read as before, across the span's end.
+    let past_code = |at: usize| matches!(bytes.get(at), None | Some(&CODE_CLOSE));
+    let (value_word, from) = match bytes.get(name_end) {
+        Some(b'=') if bytes.get(name_end + 1) != Some(&b'=') && name_end < part.range.end => {
+            if past_code(name_end + 1) {
+                return false;
+            }
+            (word, name_end + 1)
+        }
+        Some(b':') if !flag && name_end < part.range.end => {
+            if name_end + 1 < word.range.end {
+                (word, name_end + 1)
+            } else {
+                match shell.next_word(word) {
+                    Some(next) => (next, next.range.start),
+                    None if past_code(name_end + 1) => return false,
+                    None => return true,
+                }
+            }
+        }
+        _ if flag && name_end == word.range.end => match shell.next_word(word) {
+            Some(next) => (next, next.range.start),
+            None if past_code(name_end) => return false,
+            None => return true,
+        },
+        _ => return false,
+    };
+    let parts: Vec<Part> = shell
+        .parts_of(value_word)
+        .iter()
+        .filter(|part| part.range.end > from)
+        .map(|part| Part {
+            range: part.range.start.max(from)..part.range.end,
+            kind: part.kind,
+        })
+        .collect();
+    // An empty assignment: the next word is the command it runs (`API_KEY= ./deploy`).
+    if parts.is_empty() {
+        return true;
+    }
+    // A quote that never closes is no shell word bash would read (it is a syntax error): the value
+    // is read as before, which stops at that quote.
+    if parts.iter().any(|part| {
+        part.kind == ShellKind::Mark && shell.unclosed.binary_search(&part.range.start).is_ok()
+    }) {
+        return false;
+    }
+    let literal_kind = |kind: ShellKind| {
+        matches!(
+            kind,
+            ShellKind::Plain | ShellKind::Single | ShellKind::Double | ShellKind::Escape
+        )
+    };
+    let Some(first_text) = parts.iter().position(|part| literal_kind(part.kind)) else {
+        // Only variables and what commands print: a placeholder.
+        return true;
+    };
+    // A flag's value is never the next flag (`--password --token abc123`).
+    if from == value_word.range.start && bytes[from..].starts_with(b"--") {
+        return true;
+    }
+    // A variable followed by a path or punctuation (`$HOME/t`, `$(cat t)/x`, `${T}.`).
+    let first = parts.iter().position(|part| part.kind != ShellKind::Mark);
+    if first.is_some_and(|first| {
+        first < first_text
+            && matches!(parts[first].kind, ShellKind::Sub(_) | ShellKind::Param)
+            && matches!(
+                bytes[parts[first_text].range.start],
+                b'/' | b']' | b')' | b':' | b'.' | b','
+            )
+    }) {
+        return true;
+    }
+    // A call (`TOKEN=getToken()`).
+    if !flag && bytes.get(value_word.range.end) == Some(&b'(') {
+        return true;
+    }
+    let mut literal = Vec::new();
+    for part in &parts {
+        if literal_kind(part.kind) || part.kind == ShellKind::Param {
+            literal.extend_from_slice(&bytes[part.range.clone()]);
+        }
+    }
+    let literal = String::from_utf8_lossy(&literal);
+    let quote = match parts[first_text].kind {
+        ShellKind::Single => Some(b'\''),
+        ShellKind::Double => Some(b'"'),
+        _ => None,
+    };
+    let readable = flag
+        && quote.is_none()
+        && readable_argument(name, &literal, false, &bytes[value_word.range.end..]);
+    let number = !literal.is_empty() && literal.bytes().all(|b| b.is_ascii_digit());
+    if readable
+        || (number && !secret_flag(name))
+        || !secret_value(&literal, flag || quote.is_some(), quote)
+    {
+        return true;
+    }
+    for piece in value_pieces(bytes, &parts) {
+        spans.push(MaskSpan::new(piece.start, piece.end, 0, MaskKind::Value));
+    }
+    true
+}
+
+/// The masks of a value made of `parts` of one shell word: the whole value (the inside of one
+/// quoted string), or, when a substitution, a line continuation or a hard boundary (`;`, `&`, `|`,
+/// `<`, `>`, a line end, also quoted or escaped) cuts it, every literal piece between them, its
+/// quote marks left drawn (`"••••••••$(date)••••••••"`, `'••••••••↵••••••••'`).
+fn value_pieces(bytes: &[u8], parts: &[Part]) -> Vec<Range<usize>> {
+    let operator = |b: u8| matches!(b, b';' | b'&' | b'|' | b'<' | b'>' | b'\n' | b'\r');
+    // A curly quote is text to a shell, but it closes the prose around a command, so it always
+    // ends a value (`“API_KEY=abc123”`).
+    let curly = |at: usize| matches!(bytes.get(at..at + 3), Some([0xE2, 0x80, 0x98..=0x9F]));
+    let split = parts.iter().any(|part| match part.kind {
+        ShellKind::Sub(_) | ShellKind::Continuation => true,
+        ShellKind::Param => bytes[part.range.clone()]
+            .iter()
+            .any(|b| b.is_ascii_whitespace() || *b == b'\\'),
+        ShellKind::Plain => part.range.clone().any(curly),
+        ShellKind::Single | ShellKind::Double => {
+            bytes[part.range.clone()].iter().any(|b| operator(*b)) || part.range.clone().any(curly)
+        }
+        ShellKind::Escape => operator(bytes[escaped(bytes, &part.range).start]),
+        _ => false,
+    });
+    if !split {
+        let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
+            return Vec::new();
+        };
+        let one_quote = parts.len() >= 3
+            && first.kind == ShellKind::Mark
+            && last.kind == ShellKind::Mark
+            && first.range.len() == 1
+            && last.range.len() == 1
+            && bytes[first.range.start] == bytes[last.range.start]
+            && parts[1..parts.len() - 1]
+                .iter()
+                .all(|part| part.kind != ShellKind::Mark);
+        if one_quote {
+            return vec![first.range.end..last.range.start];
+        }
+        let start = first.range.start;
+        let mut end = last.range.end;
+        // A sentence's punctuation after an unquoted value (`--token abc123.`).
+        if last.kind == ShellKind::Plain {
+            while end > start + 1 && matches!(bytes[end - 1], b'.' | b',' | b':' | b'!' | b'?') {
+                end -= 1;
+            }
+        }
+        return vec![start..end];
+    }
+    let mut pieces: Vec<Range<usize>> = Vec::new();
+    let mut current: Option<Range<usize>> = None;
+    let flush = |current: &mut Option<Range<usize>>, pieces: &mut Vec<Range<usize>>| {
+        if let Some(piece) = current.take() {
+            let slice = &bytes[piece.clone()];
+            if let (Some(start), Some(end)) = (
+                slice.iter().position(|b| !b.is_ascii_whitespace()),
+                slice.iter().rposition(|b| !b.is_ascii_whitespace()),
+            ) {
+                pieces.push(piece.start + start..piece.start + end + 1);
+            }
+        }
+    };
+    let extend = |current: &mut Option<Range<usize>>,
+                  pieces: &mut Vec<Range<usize>>,
+                  range: Range<usize>| {
+        match current {
+            Some(piece) if piece.end == range.start => piece.end = range.end,
+            _ => {
+                flush(current, pieces);
+                *current = Some(range);
+            }
+        }
+    };
+    for part in parts {
+        match part.kind {
+            ShellKind::Plain | ShellKind::Single | ShellKind::Double => {
+                let mut at = part.range.start;
+                while at < part.range.end {
+                    if curly(at) {
+                        flush(&mut current, &mut pieces);
+                        at += 3;
+                        continue;
+                    }
+                    if operator(bytes[at]) {
+                        flush(&mut current, &mut pieces);
+                    } else {
+                        extend(&mut current, &mut pieces, at..at + 1);
+                    }
+                    at += 1;
+                }
+            }
+            ShellKind::Escape => {
+                if operator(bytes[escaped(bytes, &part.range).start]) {
+                    flush(&mut current, &mut pieces);
+                } else {
+                    extend(&mut current, &mut pieces, part.range.clone());
+                }
+            }
+            // A parameter holding a blank or a line end (`$[1 + 2]`, `$abc\↵def`) is cut like a
+            // substitution.
+            ShellKind::Param
+                if !bytes[part.range.clone()]
+                    .iter()
+                    .any(|b| b.is_ascii_whitespace() || *b == b'\\') =>
+            {
+                extend(&mut current, &mut pieces, part.range.clone())
+            }
+            _ => flush(&mut current, &mut pieces),
+        }
+    }
+    flush(&mut current, &mut pieces);
+    pieces
+}
+
+/// A secret query parameter's value in a link inside one shell word of runnable text, read with
+/// the shell tokenizer: from `=` to the next literal `&` or `#` in the word, through quotes and
+/// substitutions, so a quoted `;` belongs to the value (`"https://a.org/?token=abc123;def456&…"`)
+/// and a literal after a substitution is the value's (`?token=$(cat key)xyz456`). The masks are
+/// its literal pieces (`value_pieces`).
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: the link reader cut a quoted link at `;` and at a substitution, so `?token=abc123;def456&force=true` and `?token=$(cat key)xyz456` in a quoted `curl` link showed their second piece (thirteenth review).
+fn shell_link_values(bytes: &[u8], shell: &Shell, spans: &mut Vec<MaskSpan>) {
+    enum Item {
+        Byte(Range<usize>, u8),
+        Var(Range<usize>),
+        Cut,
+    }
+    for word in &shell.words {
+        if shell.levels[word.level].data
+            || !bytes[word.range.clone()].windows(3).any(|w| w == b"://")
+            || shell.handed(word)
+        {
+            continue;
+        }
+        let mut items: Vec<Item> = Vec::new();
+        for part in shell.parts_of(word) {
+            match part.kind {
+                ShellKind::Plain | ShellKind::Single | ShellKind::Double => {
+                    // One item per character, so a piece never ends inside one.
+                    let mut at = part.range.start;
+                    while at < part.range.end {
+                        let mut end = at + 1;
+                        while end < part.range.end && (bytes[end] & 0xC0) == 0x80 {
+                            end += 1;
+                        }
+                        items.push(Item::Byte(at..end, bytes[at]));
+                        at = end;
+                    }
+                }
+                ShellKind::Escape => {
+                    let char = escaped(bytes, &part.range);
+                    items.push(Item::Byte(part.range.clone(), bytes[char.start]));
+                }
+                ShellKind::Param
+                    if !bytes[part.range.clone()]
+                        .iter()
+                        .any(|b| b.is_ascii_whitespace() || *b == b'\\') =>
+                {
+                    items.push(Item::Var(part.range.clone()))
+                }
+                ShellKind::Param => items.push(Item::Cut),
+                ShellKind::Mark => {}
+                ShellKind::Sub(_) | ShellKind::Continuation => items.push(Item::Cut),
+            }
+        }
+        let byte = |at: usize| match items.get(at) {
+            Some(Item::Byte(_, b)) => Some(*b),
+            _ => None,
+        };
+        let Some(scheme) = (0..items.len()).find(|&at| {
+            byte(at) == Some(b':') && byte(at + 1) == Some(b'/') && byte(at + 2) == Some(b'/')
+        }) else {
+            continue;
+        };
+        let Some(query) = (scheme..items.len()).find(|&at| matches!(byte(at), Some(b'?' | b'#')))
+        else {
+            continue;
+        };
+        let mut at = query + 1;
+        while at < items.len() {
+            let name_start = at;
+            while byte(at)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            {
+                at += 1;
+            }
+            let name: Vec<u8> = (name_start..at).filter_map(byte).collect();
+            if at > name_start && byte(at) == Some(b'=') {
+                at += 1;
+                let value_start = at;
+                let secret = secret_parameter(&String::from_utf8_lossy(&name));
+                // A link holds no blank, also inside quotes: it ends there.
+                let stops: &[u8] = if secret {
+                    b"&# \t\n\r<>"
+                } else {
+                    b"?&# \t\n\r<>"
+                };
+                while at < items.len() && !byte(at).is_some_and(|b| stops.contains(&b)) {
+                    at += 1;
+                }
+                // Past a blank, `<` or `>` the link has ended: no pair after it is its own.
+                let ended =
+                    byte(at).is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'<' | b'>'));
+                if secret {
+                    let value = &items[value_start..at];
+                    let text_at = value.iter().position(|item| matches!(item, Item::Byte(..)));
+                    let path = text_at.is_some_and(|text_at| {
+                        text_at > 0 && matches!(value[text_at], Item::Byte(_, b'/'))
+                    });
+                    if text_at.is_some() && !path {
+                        let mut parts = Vec::new();
+                        for item in value {
+                            match item {
+                                Item::Byte(range, _) | Item::Var(range) => parts.push(Part {
+                                    range: range.clone(),
+                                    kind: ShellKind::Plain,
+                                }),
+                                Item::Cut => parts.push(Part {
+                                    range: 0..0,
+                                    kind: ShellKind::Continuation,
+                                }),
+                            }
+                        }
+                        // Always cut: a piece per run of literal text.
+                        parts.push(Part {
+                            range: 0..0,
+                            kind: ShellKind::Continuation,
+                        });
+                        for piece in value_pieces(bytes, &parts) {
+                            spans.push(MaskSpan::new(piece.start, piece.end, 0, MaskKind::Value));
+                        }
+                    }
+                }
+                if ended {
+                    break;
+                }
+            } else {
+                while at < items.len() && !byte(at).is_some_and(|b| b"?&#".contains(&b)) {
+                    at += 1;
+                }
+            }
+            at += 1;
         }
     }
 }
@@ -1158,7 +1567,7 @@ struct Word {
 /// you are signed in.`) or that joins two options (`Use --token with --user.`). `after` is the
 /// text after the value.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is an upper-case name holding a word of its flag's name, a secret word or a generic one (`TOKEN`, `ACCESS_TOKEN`, `PASSWD`; `--password SUNSHINE` is a value) or, in lower case, a generic word (`[--password arg]`), and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins or conditions a clause or a preposition (`and`, `with`, `without`, `for`, `over`, `instead`, `unless`, `if`, `when` …), whatever follows (`Use --token with SSO.`, `Use --token unless API_KEY is set.`, `Do not pass --token over HTTP.`; eleventh and twelfth reviews). Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
+/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is an upper-case name holding a word of its flag's name, a secret word or a generic one (`TOKEN`, `ACCESS_TOKEN`, `PASSWD`; `--password SUNSHINE` is a value) or, in lower case, a generic word (`[--password arg]`), and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins or conditions a clause or a preposition (`and`, `with`, `without`, `for`, `over`, `instead`, `unless`, `if`, `when` …), whatever follows (`Use --token with SSO.`, `Use --token unless API_KEY is set.`, `Do not pass --token over HTTP.`; eleventh and twelfth reviews). An all-caps argument in help's brackets (`[--token JWT]`), or in prose before more of the sentence (`Use --token ONLY over HTTPS.`), is readable too (thirteenth review). Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value (`docker login --password SUNSHINE`). In code every word after a flag is its value, unless a metavariable in brackets.
 fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool {
     let bare = value.trim_matches(['[', ']', '<', '>', '(', ')']);
     let words: Vec<String> = name_parts(bare);
@@ -1214,6 +1623,36 @@ fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool
             )
         });
     if metavariable || placeholder {
+        return true;
+    }
+    // A word the sentence goes on after: the next word is plain lower-case prose.
+    let goes_on = || {
+        let line = after
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(after, |end| &after[..end]);
+        let rest = line.trim_ascii_start();
+        let next = rest
+            .split(|b| b.is_ascii_whitespace())
+            .next()
+            .unwrap_or_default();
+        let next = next
+            .iter()
+            .rposition(|b| !matches!(b, b'.' | b',' | b';' | b':' | b'!' | b'?'))
+            .map_or(&next[..0], |last| &next[..=last]);
+        rest.first().is_some_and(u8::is_ascii_lowercase)
+            && !next.is_empty()
+            && next.iter().all(u8::is_ascii_lowercase)
+    };
+    // An upper-case word in help's brackets (`[--token JWT]`), or in prose before more of the
+    // sentence (`Use --token ONLY over HTTPS.`). At a sentence's end it is the value
+    // (`docker login --password SUNSHINE`).
+    let capitals = bare.bytes().any(|b| b.is_ascii_uppercase())
+        && bare
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'));
+    let bracketed = bare.len() != value.len() || matches!(after.first(), Some(b']' | b'>'));
+    if capitals && (bracketed || (prose && goes_on())) {
         return true;
     }
     if !prose || value.is_empty() || !value.bytes().all(|b| b.is_ascii_lowercase()) {
@@ -1276,23 +1715,7 @@ fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool
     ) {
         return true;
     }
-    let line = after
-        .iter()
-        .position(|b| *b == b'\n')
-        .map_or(after, |end| &after[..end]);
-    let rest = line.trim_ascii_start();
-    let next = rest
-        .split(|b| b.is_ascii_whitespace())
-        .next()
-        .unwrap_or_default();
-    let next = next
-        .iter()
-        .rposition(|b| !matches!(b, b'.' | b',' | b';' | b':' | b'!' | b'?'))
-        .map_or(&next[..0], |last| &next[..=last]);
-    // A word the sentence goes on after: the next word is plain prose too.
-    rest.first().is_some_and(u8::is_ascii_lowercase)
-        && !next.is_empty()
-        && next.iter().all(u8::is_ascii_lowercase)
+    goes_on()
 }
 
 /// A value read as one shell word from `at`: the bytes to mask and where the word ends.
