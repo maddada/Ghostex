@@ -371,7 +371,9 @@ pub(crate) async fn restart_agent_for_send(
         wake_fingerprint(state, &session).await
     };
     claim_automatic_restart(target, fingerprint)?;
-    cycle_session(state, &target.project_id, &target.session_id).await?;
+    cycle_session(state, &target.project_id, &target.session_id)
+        .await
+        .inspect_err(|_| release_automatic_restart(target))?;
     record(
         state,
         target,
@@ -405,6 +407,19 @@ fn claim_automatic_restart(
     }
     restarts.insert(key, Instant::now());
     Ok(())
+}
+
+/// Gives back a restart [`claim_automatic_restart`] took when its sleep or wake failed, so the
+/// next refusal never reads "already restarted" about a restart that did not happen.
+///
+/// CDXC:SessionChat 2026-12-17 WHY:
+/// GitHub #1754: a send's card can say Ghostex already restarted the agent (session_chat_send_failure.rs). The claim stood for the whole cooldown even when the sleep or wake it was taken for failed, so that card could name a restart that never ran; the cooldown now counts only restarts that ran.
+fn release_automatic_restart(target: &crate::session_chat_send::SessionChatSendTarget) {
+    if let Some(restarts) = SEND_HEAL_RESTARTS.get() {
+        if let Ok(mut restarts) = restarts.lock() {
+            restarts.remove(&format!("{}:{}", target.project_id, target.session_id));
+        }
+    }
 }
 
 /// CDXC:SessionChat 2026-11-08 DECISION:
@@ -459,6 +474,7 @@ pub(crate) async fn reload_idle_agent_for_input_box(
     // A sleep or wake that failed is not retried on its own: the stuck words and bell take over.
     cycle_session(state, &target.project_id, &target.session_id)
         .await
+        .inspect_err(|_| release_automatic_restart(target))
         .map_err(|reason| ReloadRefusal {
             reason: reason.to_string(),
             lasting: true,
@@ -644,7 +660,9 @@ async fn restart_without_missing_resume(
         restarts.insert(key.clone(), Instant::now());
     }
     forget_repeated_restarts(&target.project_id, &target.session_id);
-    cycle_session(state, &target.project_id, &target.session_id).await?;
+    cycle_session(state, &target.project_id, &target.session_id)
+        .await
+        .inspect_err(|_| release_automatic_restart(target))?;
     record(
         state,
         target,
