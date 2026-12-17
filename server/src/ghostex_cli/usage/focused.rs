@@ -1184,3 +1184,42 @@ The row shows the title, the session's project, and the body, and counts as unre
 the session is opened or the row is marked read."#
         .to_string()
 }
+
+pub fn image_usage() -> String {
+    r#"Usage:
+  ghostex image peek <path> [options]
+
+Create a cached, token-budgeted copy of a local screenshot or image so a coordinator or agent
+can see and route a screenshot without loading full-Retina pixels into long-lived context.
+Never modifies the original file; always pass the original path to worker threads.
+
+Options:
+  --size <auto|small|medium|large|native>
+      Long-edge cap preset (aligned to Claude's 28x28 patch grid; never upscales):
+        auto (default): 1904 px for wide high-DPI desktops (>= 2800 px), 1568 px for
+          windows/panels/phones/crops, 1120 px for sparse non-text photos
+        small:  1120 px (~900 Claude tokens)
+        medium: 1568 px (~1,500-2,350 Claude tokens)
+        large:  2044 px (~3,300 Claude tokens)
+        native: 2576 px (Claude high-res ceiling)
+  --max-edge <px>       Exact long-edge cap in pixels (128..=4096; overrides --size)
+  --region <name>       Zoom a region from the full original before resizing:
+                        top-left, top-right, bottom-left, bottom-right,
+                        top, bottom, left, right, center, sidebar
+  --crop <x,y,w,h>      Crop exact box from original (pixels, or 0..1 fractions)
+  --no-trim             Keep uniform outer borders instead of trimming them
+  --text-only           Print OCR words, source, and token estimate without writing a copy
+  --no-ocr              Skip local tesseract OCR
+  --format <auto|webp|jpeg|png>
+                        Output format (auto: WebP for Claude/Gemini/Antigravity with JPEG
+                        fallback above 1.5 MiB; JPEG for Codex and unknown agents)
+  --agent <name>        Override caller agent detection (claude, codex, gemini, antigravity)
+  --json                Output structured JSON
+
+Examples:
+  ghostex image peek ~/.local/share/ghostex/i/1797268387381.png
+  ghostex image peek shot.png --text-only
+  ghostex image peek shot.png --region bottom-left
+  ghostex image peek shot.png --size large --json"#
+        .to_string()
+}

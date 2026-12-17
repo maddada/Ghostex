@@ -237,6 +237,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "89002c37dcac966f",
         changes: "- **Worker secret cards forward to your main chat:** when a worker thread runs `ghostex secret request` for a password, API key, or token, Ghostex now forwards the private secret card directly above the user's chat box here in your chat (desktop, web, and phone) and accepts the user's answer here without opening the worker thread. Never tell the user to open a worker thread from the sidebar to type a password or answer a forwarded card; wait silently (your passive digest notes it) while the worker receives the secret and continues.",
     },
+    CoordinatorRelease {
+        version: "2.34",
+        instructions: "ce2f46d90d8cae7c",
+        changes: "- **Peeking at screenshots (`ghostex image peek`):** you still never call `Read` on raw screenshot files, and still pass original paths into worker briefs. When a user message with a screenshot is ambiguous without seeing it, you may run `ghostex image peek <path>` once to route: route from its OCR words alone when clear (or use `--text-only`), otherwise `Read` only the returned cached peek copy (smartly sized at 1904 px for wide high-DPI desktops and 1568 px for windows/panels/phones; zoom a detail with `--region` or `--crop`).",
+    },
 ];
 
 /// A `major.minor` coordinator version.
