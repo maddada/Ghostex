@@ -1,0 +1,4 @@
+# The helper starts on a Windows PC without Microsoft's Visual C++ runtime, like every other Ghostex
+# program (tooling/build-screen-helper.ps1 checks it).
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
