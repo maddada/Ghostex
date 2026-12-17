@@ -54,6 +54,19 @@ impl RemoteScreenPermissions {
             (true, false) => Some("Accessibility"),
         }
     }
+
+    /// The line another computer shows beside Open screen while something is off.
+    pub fn hint(self, name: &str) -> Option<String> {
+        let missing = self.missing_words()?;
+        let effect = if self.screen_recording {
+            "you can see it but not control it"
+        } else {
+            "you can't see its screen"
+        };
+        Some(format!(
+            "{name} still needs {missing} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then {effect}."
+        ))
+    }
 }
 
 /// One computer's Remote screen status. Every field is optional on the wire, so an older or newer

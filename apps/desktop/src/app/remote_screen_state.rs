@@ -85,16 +85,7 @@ pub(crate) fn remote_screen_permission_hint(machine_id: &str, name: &str) -> Opt
     if !status.enabled {
         return None;
     }
-    let permissions = status.permissions?;
-    let missing = permissions.missing_words()?;
-    let effect = if permissions.screen_recording {
-        "you can see it but not control it"
-    } else {
-        "you can't see its screen"
-    };
-    Some(format!(
-        "{name} still needs {missing} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then {effect}."
-    ))
+    status.permissions?.hint(name)
 }
 
 impl GhostexGpuiApp {

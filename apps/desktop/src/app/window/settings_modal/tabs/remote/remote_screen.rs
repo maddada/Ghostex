@@ -587,6 +587,7 @@ pub(super) fn open_screen_panel(
     tab: &RemoteTab,
     t: &RemoteTokens,
     machine_id: &str,
+    name: &str,
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
     if tab.connect_states.get(machine_id).map(String::as_str) != Some("connected") {
@@ -610,11 +611,10 @@ pub(super) fn open_screen_panel(
             .child(titled(
                 t,
                 "Remote screen",
-                crate::app::remote_screen_state::remote_screen_permission_hint(
-                    machine_id,
-                    "This computer",
-                )
-                .unwrap_or_else(|| "Opens this computer's screen in its own window.".to_string()),
+                crate::app::remote_screen_state::remote_screen_permission_hint(machine_id, name)
+                    .unwrap_or_else(|| {
+                        "Opens this computer's screen in its own window.".to_string()
+                    }),
             ))
             .child(compact_button(
                 &t.p,
