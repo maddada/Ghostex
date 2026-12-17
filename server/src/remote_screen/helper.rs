@@ -166,27 +166,21 @@ pub(crate) fn sync_sound(paths: &GxserverPaths) {
     }
 }
 
-/// Whether a viewer of the running helper has its sound on now; a helper that does not answer
-/// within `STATS_TIMEOUT` counts as no.
-pub(crate) async fn viewer_listening() -> bool {
-    let Some(target) = active_target() else {
-        return false;
-    };
+/// Whether a viewer of the running helper has its sound on now; `None` when the helper does not
+/// answer within `STATS_TIMEOUT`.
+pub(crate) async fn viewer_listening() -> Option<bool> {
+    let target = active_target()?;
     let stats = request_helper(&target, axum::http::Method::GET, "/stats", None);
     let Ok(Ok((200, _, body))) = tokio::time::timeout(STATS_TIMEOUT, stats).await else {
-        return false;
+        return None;
     };
-    serde_json::from_slice::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|stats| {
-            Some(stats.get("clients")?.as_array()?.iter().any(|client| {
-                client
-                    .get("audio")
-                    .and_then(serde_json::Value::as_u64)
-                    .is_some_and(|mode| mode != 0)
-            }))
-        })
-        .unwrap_or(false)
+    let stats: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    Some(stats.get("clients")?.as_array()?.iter().any(|client| {
+        client
+            .get("audio")
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|mode| mode != 0)
+    }))
 }
 
 /// Sends an authenticated HTTP request to the running loopback helper.

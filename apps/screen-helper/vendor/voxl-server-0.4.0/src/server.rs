@@ -671,6 +671,8 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
                 "2" => crate::audio_out::PCM,
                 _ => crate::audio_out::OFF,
             };
+            // Under the client lock, as `allow_audio` clears every viewer's choice.
+            let _clients = s.hub.clients.lock();
             let on = s.audio && crate::audio_out::allowed();
             c.audio.store(
                 if on { want } else { crate::audio_out::OFF },

@@ -97,8 +97,12 @@ pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
             };
             let was_locked = LAST_LOCKED.swap(locked, Ordering::Relaxed);
             let listening = match session {
-                Some(session) if super::helper::viewer_listening().await => Some(session.ticket),
-                _ => None,
+                // No answer: what this session last said still stands.
+                Some(session) => super::helper::viewer_listening()
+                    .await
+                    .unwrap_or_else(|| listening(&session.ticket))
+                    .then_some(session.ticket),
+                None => None,
             };
             let was_listening = std::mem::replace(
                 &mut *LAST_LISTENING.lock().unwrap_or_else(|e| e.into_inner()),
