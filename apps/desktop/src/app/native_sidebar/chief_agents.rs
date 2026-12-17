@@ -25,6 +25,9 @@ const READ_WAITS: [Duration; 3] = [
     Duration::from_secs(3),
 ];
 
+/// How long one read may take, so one that never answers still reaches the next try.
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// The key a menu's Change Agent row names its computer with, so an open menu can be filled in.
 const AGENTS_OF: &str = "chiefAgentsOf";
 
@@ -64,7 +67,7 @@ impl ChiefAgents {
                 .collect();
         }
         match self.answered {
-            Some(true) => {
+            Some(true) if !self.reading => {
                 vec![json!({ "label": "No agent can run Ghostex AI yet", "disabled": true })]
             }
             Some(false) if !self.reading => vec![
@@ -79,6 +82,18 @@ impl ChiefAgents {
             _ => vec![json!({ "label": "Loading agents…", "icon": "loader2", "disabled": true })],
         }
     }
+}
+
+async fn read_chief_status(
+    target: Option<crate::GpuiRemoteGxserverRequestTarget>,
+) -> Result<Value, crate::app::gx_store::GxRpcError> {
+    crate::app::gx_store::gx_rpc_with_timeout(
+        target,
+        "/api/chief",
+        json!({ "op": "status" }),
+        READ_TIMEOUT,
+    )
+    .await
 }
 
 impl GhostexGpuiApp {
@@ -197,9 +212,7 @@ impl GhostexGpuiApp {
                 let Ok(target) = target else {
                     continue;
                 };
-                let status =
-                    crate::app::gx_store::gx_rpc(target, "/api/chief", json!({ "op": "status" }))
-                        .await;
+                let status = read_chief_status(target).await;
                 if let Ok(status) = status {
                     answer = Some(status);
                     break;
@@ -274,6 +287,7 @@ impl GhostexGpuiApp {
             return;
         };
         let (model, effort) = (text("model"), text("effort"));
+        let (project_id, chat_id) = (session.project_id.clone(), session.session_id.clone());
         let machine = session
             .machine
             .remote_id()
@@ -283,8 +297,7 @@ impl GhostexGpuiApp {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let status =
-                crate::app::gx_store::gx_rpc(target, "/api/chief", json!({ "op": "status" })).await;
+            let status = read_chief_status(target).await;
             let _ = this.update(cx, |app, cx| {
                 let status = match status {
                     Ok(status) => status,
@@ -299,6 +312,19 @@ impl GhostexGpuiApp {
                     }
                 };
                 app.remember_native_sidebar_chief_status(&machine, &status);
+                // An open chat can still say it is Ghostex AI after another client replaced it.
+                let chief = &status["chief"];
+                if chief["projectId"].as_str() != Some(project_id.as_str())
+                    || chief["sessionId"].as_str() != Some(chat_id.as_str())
+                {
+                    app.dispatch_gpui_app_modal_toast(
+                        "warning",
+                        "This is an earlier chat",
+                        "Ghostex AI has moved to a newer chat. Open it from the sidebar to change its agent.",
+                        cx,
+                    );
+                    return;
+                }
                 let agent = app
                     .native_sidebar
                     .chief_agents

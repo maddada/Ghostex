@@ -173,6 +173,14 @@ fn move_off_missing_agent(
     Ok(read_record(db).unwrap_or(record))
 }
 
+/// The model and effort the user chose with the agent; an effort alone goes with the model that
+/// agent would start on.
+#[derive(Default)]
+pub(super) struct PickedModel {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+}
+
 /// New Chat (`agent_id` `None`) and Change Agent: a new session that takes over the old one's
 /// coordinator data; the old one is put to sleep and kept as an earlier chat. `picked` is the model
 /// and effort the user chose with the agent (the chat's model picker), kept like a hand pick made
@@ -180,7 +188,7 @@ fn move_off_missing_agent(
 pub(super) fn replace_chief(
     state: &AppState,
     agent_id: Option<&str>,
-    picked: Option<(String, Option<String>)>,
+    picked: PickedModel,
 ) -> Result<Value, DomainStateError> {
     replace_pinned(state, agent_id, None, picked)
 }
@@ -189,7 +197,7 @@ fn replace_pinned(
     state: &AppState,
     agent_id: Option<&str>,
     expected: Option<&SessionKey>,
-    picked: Option<(String, Option<String>)>,
+    picked: PickedModel,
 ) -> Result<Value, DomainStateError> {
     let db = database(state)?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
@@ -219,18 +227,25 @@ fn replace_pinned(
         });
     }
     earlier.extend(live_earlier(&repository, old.earlier.clone()));
-    let hand_pick = match picked {
-        Some((model, effort)) => chief_agent_rows(&repository.list_projects()?)
+    let hand_pick = if picked.model.is_none() && picked.effort.is_none() {
+        old.model.clone()
+    } else {
+        let rows = chief_agent_rows(&repository.list_projects()?);
+        let family = rows
             .iter()
             .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
-            .and_then(coordinator_launcher_family)
-            .map(|family| super::model::ChiefModel {
-                family: family.to_string(),
-                model,
-                effort,
-                by_hand: true,
-            }),
-        None => old.model.clone(),
+            .and_then(coordinator_launcher_family);
+        let kept = family.and_then(|family| super::model::for_new_chat(family, old.model.as_ref()));
+        let model = picked
+            .model
+            .or_else(|| kept.map(|kept| kept.model))
+            .ok_or_else(|| DomainStateError::bad_request("Name the model with the effort."))?;
+        family.map(|family| super::model::ChiefModel {
+            family: family.to_string(),
+            model,
+            effort: picked.effort,
+            by_hand: true,
+        })
     };
     let record = create_chief_session(
         state,
@@ -739,7 +754,7 @@ pub(super) fn handoff_chief(
             "compactionPolicy": compaction,
         }));
     }
-    let replaced = replace_pinned(state, agent_id, Some(&old_key), None)?;
+    let replaced = replace_pinned(state, agent_id, Some(&old_key), Default::default())?;
     let new_project = replaced
         .pointer("/chief/projectId")
         .and_then(Value::as_str)

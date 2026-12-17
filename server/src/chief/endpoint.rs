@@ -163,7 +163,7 @@ fn run(state: &AppState, op: &str, params: &Map<String, Value>) -> Result<Value,
         "themeArtist" => Ok(super::theme_design::artist_value(
             super::theme_design::theme_artist(state),
         )),
-        "newChat" => replace_chief(state, None, None),
+        "newChat" => replace_chief(state, None, Default::default()),
         "setAgent" => {
             if agent_id.is_none_or(|id| id.trim().is_empty()) {
                 return Err(DomainStateError::bad_request(
@@ -178,7 +178,10 @@ fn run(state: &AppState, op: &str, params: &Map<String, Value>) -> Result<Value,
                     .filter(|value| !value.is_empty())
                     .map(str::to_string)
             };
-            let picked = text("agentModel").map(|model| (model, text("agentEffort")));
+            let picked = super::session::PickedModel {
+                model: text("agentModel"),
+                effort: text("agentEffort"),
+            };
             replace_chief(state, agent_id, picked)
         }
         "handoff" => {
