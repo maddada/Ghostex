@@ -413,6 +413,15 @@ pub(crate) fn start_session_provider_with_observed_state(
             &lifecycle.session_id,
             &launch_env,
         );
+        if crate::session_chat_composer::session_chat_composer_agent_id(&probed_session).as_deref()
+            == Some("codex")
+        {
+            launch_env.extend(crate::codex_workers::launch_environment(
+                &probed_session,
+                &startup_text,
+                &launch_env,
+            ));
+        }
         launched_acp = crate::acp::acp_family_from_launch_command(&startup_text).map(|family| {
             (
                 family,

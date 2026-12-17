@@ -107,6 +107,8 @@ pub(crate) fn session_identity_environment_keys() -> Vec<&'static str> {
         crate::coordinators::COORDINATOR_ROLE_ENV,
         crate::coordinators::COORDINATOR_SESSION_ENV,
         crate::coordinators::COORDINATOR_GENERATION_ENV,
+        // Which Codex history a session's chats belong to (codex_workers/launch.rs).
+        ghostex_paths::codex_workers::HISTORY_ENV,
         "GHOSTEX_GLOBAL_SESSION_REF",
         "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE",
         "GHOSTEX_GXSERVER_BASE_URL",
