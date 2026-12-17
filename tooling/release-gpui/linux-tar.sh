@@ -78,6 +78,7 @@ trap 'rm -f "$FILE_LIST"' EXIT
 
 MEMBERS="$(zstd -dc "$TARBALL" | tar -tf -)"
 for required in ./opt/ghostex/Ghostex ./opt/ghostex/ghostex-gpui-runtime ./usr/bin/ghostex ./usr/bin/gx \
+	./opt/ghostex/gxserver/bin/ghostex-screen \
 	./opt/ghostex/gxserver/skills/ghostex/SKILL.md \
 	./usr/share/applications/ghostex.desktop ./usr/share/icons/hicolor/256x256/apps/ghostex.png; do
 	grep -qxF "$required" <<<"$MEMBERS" || {

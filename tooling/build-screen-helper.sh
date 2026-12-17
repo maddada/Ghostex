@@ -8,6 +8,7 @@ HELPER_DIR="$REPO_ROOT/apps/screen-helper"
 TARGET_TRIPLE=""
 DEST_BIN_DIR=""
 PROFILE="release"
+STATIC_LIBS=0
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -23,18 +24,28 @@ while [[ $# -gt 0 ]]; do
 		PROFILE="debug"
 		shift
 		;;
+	--static-libs)
+		STATIC_LIBS=1
+		shift
+		;;
 	-h | --help)
 		cat <<'EOF'
-Usage: tooling/build-screen-helper.sh [--target <triple>] [--dest <dir>] [--debug]
+Usage: tooling/build-screen-helper.sh [--target <triple>] [--dest <dir>] [--debug] [--static-libs]
 
 Builds apps/screen-helper (`ghostex-screen`), the standalone GPL-2.0-or-later
 remote screen helper, and copies it (plus LICENSE.ghostex-screen and
-LICENSE.voxl, and LICENSE.opus on macOS) into --dest when provided.
+LICENSE.voxl, and LICENSE.opus when Opus is linked statically) into --dest when
+provided.
 
 On macOS x264 and Opus come from pkg-config (Homebrew: `brew install x264 opus
 pkg-config`) and are linked statically, so the helper runs on a computer
 without Homebrew; the build fails if it would load any library outside the
 system's own.
+
+On Linux x264 and Opus come from pkg-config as shared libraries, which suits a
+local build. --static-libs (release packages) links their static archives
+instead (Debian and Ubuntu: libx264-dev libopus-dev) and fails if the helper
+would load anything but the C library.
 EOF
 		exit 0
 		;;
@@ -80,6 +91,34 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 	fi
 fi
 
+# CDXC:RemoteScreen 2026-12-17 WHY: no Linux release shipped the helper, and one that loads the
+# build runner's libx264.so.163 starts on almost no other distribution (the number changes with
+# every x264 release), so release packages link x264 and Opus statically. The pkg-config crate
+# never links a library in /usr statically, so it is given copies of the archives in a folder of
+# their own.
+if [[ "$STATIC_LIBS" == "1" && "$(uname -s)" == "Linux" ]]; then
+	STATIC_DIR="$(mktemp -d)"
+	trap 'rm -rf "$STATIC_DIR"' EXIT
+	for library in x264 opus; do
+		archive="$(pkg-config --variable=libdir "$library" || true)/lib$library.a"
+		if [[ ! -f "$archive" ]]; then
+			echo "The static $library library is missing; a release helper needs it (Debian and Ubuntu: libx264-dev libopus-dev)." >&2
+			exit 1
+		fi
+		cp "$archive" "$STATIC_DIR/"
+		cat >"$STATIC_DIR/$library.pc" <<-EOF
+			Name: $library
+			Description: static $library for ghostex-screen
+			Version: $(pkg-config --modversion "$library")
+			Libs: -L$STATIC_DIR -l$library
+			Libs.private: -lpthread -lm -ldl
+			Cflags: $(pkg-config --cflags "$library")
+		EOF
+	done
+	export X264_STATIC=1 OPUS_STATIC=1
+	export PKG_CONFIG_PATH="$STATIC_DIR${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+
 # From inside the crate, so its rust-toolchain.toml picks the compiler.
 (cd "$HELPER_DIR" && "${CARGO:-cargo}" "${CARGO_ARGS[@]}")
 
@@ -117,6 +156,17 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 	fi
 fi
 
+if [[ "$STATIC_LIBS" == "1" && "$(uname -s)" == "Linux" ]]; then
+	dynamic_section="$(readelf -d "$BUILT_BIN")"
+	foreign_libraries="$(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' <<<"$dynamic_section" |
+		grep -v -E '^(libc|libm|libdl|libpthread|librt|libgcc_s|ld-linux[^/]*)\.so\.[0-9]+$' || true)"
+	if [[ -n "$foreign_libraries" ]]; then
+		echo "ghostex-screen would load libraries a customer's Linux may not have:" >&2
+		echo "$foreign_libraries" >&2
+		exit 1
+	fi
+fi
+
 if [[ -n "$DEST_BIN_DIR" ]]; then
 	mkdir -p "$DEST_BIN_DIR"
 	install -p -m 755 "$BUILT_BIN" "$DEST_BIN_DIR/ghostex-screen"
@@ -125,6 +175,8 @@ if [[ -n "$DEST_BIN_DIR" ]]; then
 	if [[ "$(uname -s)" == "Darwin" ]]; then
 		# Opus (BSD) is linked into the macOS helper, so its notice ships with it.
 		install -p -m 644 "$(pkg-config --variable=prefix opus)/COPYING" "$DEST_BIN_DIR/LICENSE.opus"
+	elif [[ "$STATIC_LIBS" == "1" ]]; then
+		install -p -m 644 /usr/share/doc/libopus-dev/copyright "$DEST_BIN_DIR/LICENSE.opus"
 	fi
 	echo "Staged ghostex-screen at $DEST_BIN_DIR/ghostex-screen"
 else
