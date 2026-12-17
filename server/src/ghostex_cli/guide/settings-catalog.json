@@ -14780,6 +14780,17 @@
       "agentWritable": false
     },
     {
+      "key": "backgroundCompaction",
+      "title": "Background compaction",
+      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Experimental, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "allAutomations",
       "title": "All Automations",
       "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.",
@@ -15115,6 +15126,18 @@
       "key": "computerLoadWarningsEnabled",
       "title": "Low memory and disk warnings",
       "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Experimental, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Experimental",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundCompactionEnabled",
+      "title": "Background compaction",
+      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Experimental, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

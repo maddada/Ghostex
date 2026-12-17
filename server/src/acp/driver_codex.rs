@@ -3643,6 +3643,20 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             }
         }
     }
+    if super::driver_claude::background_compaction_enabled() {
+        let codex_home = acp_envs
+            .iter()
+            .find(|(k, _)| k == "CODEX_HOME")
+            .map(|(_, v)| PathBuf::from(v))
+            .or_else(|| {
+                std::env::var_os("CODEX_HOME")
+                    .filter(|home| !home.is_empty())
+                    .map(PathBuf::from)
+            });
+        argv.extend(
+            crate::agents::codex_lean::codex_background_compaction_flags(codex_home.as_deref()),
+        );
+    }
     argv.extend(crate::connectors::native_connector_tool_args("codex"));
 
     let use_cli_default = parsed.approval_level.is_none() && !parsed.read_only;
