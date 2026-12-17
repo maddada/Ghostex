@@ -94,6 +94,21 @@ pub(crate) fn tooltip(
     gpui_component::tooltip::Tooltip::new(text)
 }
 
+/// A command as the screen may show it while Broadcast mode is on: read as code a shell runs
+/// (gx-chat-core `transcript::screen_mask::mask_command_text`), so a mask never hides a `;`,
+/// `&&` or redirection that Run or Copy still execute. Every command the app draws outside the
+/// chat document goes through here, never through [`masked_string`].
+pub(crate) fn masked_command(text: impl Into<String>) -> String {
+    let text = text.into();
+    if !screenshot_mode_on() {
+        return text;
+    }
+    match ghostex_gx_chat_core::transcript::screen_mask::mask_command_text(&text) {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(masked) => masked,
+    }
+}
+
 /// [`mask_for_screen`] into an owned string, for labels built from `String`s.
 pub(crate) fn masked_string(text: impl Into<String>) -> String {
     let text = text.into();

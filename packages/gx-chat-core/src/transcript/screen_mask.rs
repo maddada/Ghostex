@@ -791,7 +791,7 @@ where
     let mut twin = None;
     match &mut value {
         Value::String(text) => {
-            if let Cow::Owned(masked) = mask_chat_text(text) {
+            if let Cow::Owned(masked) = mask_field_text(command_field(None, name), text) {
                 twin = Some(Value::String(std::mem::replace(text, masked)));
             }
         }
@@ -838,7 +838,9 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
             if key.is_some_and(kept_key) {
                 return;
             }
-            if let Cow::Owned(masked) = mask_field_text(key, text) {
+            if let Cow::Owned(masked) =
+                mask_field_text(key.is_some_and(|key| command_field(None, key)), text)
+            {
                 *text = masked;
             }
         }
@@ -849,9 +851,10 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
         }
         Value::Object(entries) => {
             if is_display(entries) {
-                mask_display(entries, key.is_some_and(is_command_key));
+                mask_display(entries, key.is_some_and(|key| command_field(None, key)));
                 return;
             }
+            let command_input = holds_command_input(entries);
             let mut twins: Vec<(String, Value)> = Vec::new();
             for (name, entry) in entries.iter_mut() {
                 if is_action_payload(name, entry) {
@@ -867,7 +870,8 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                 }
                 match entry {
                     Value::String(text) => {
-                        if let Cow::Owned(masked) = mask_field_text(Some(name), text) {
+                        let command = command_field(Some(command_input), name);
+                        if let Cow::Owned(masked) = mask_field_text(command, text) {
                             let real = std::mem::replace(text, masked);
                             twins.push((real_twin_key(name), Value::String(real)));
                         }
@@ -877,7 +881,8 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                         let mut changed = false;
                         for item in items.iter_mut() {
                             if let Value::String(text) = item {
-                                if let Cow::Owned(masked) = mask_field_text(Some(name), text) {
+                                let command = command_field(Some(command_input), name);
+                                if let Cow::Owned(masked) = mask_field_text(command, text) {
                                     *text = masked;
                                     changed = true;
                                 }
@@ -1145,23 +1150,49 @@ pub fn chat_spans(text: &str) -> Vec<MaskSpan> {
     out
 }
 
-/// A card field masked for drawing: a shell command (a `!` shell card's `command`, `fullCommand`
-/// and `commandBody`, a tool's `input.command`) read as a command, anything else as chat.
-fn mask_field_text<'a>(key: Option<&str>, text: &'a str) -> Cow<'a, str> {
-    if key.is_some_and(is_command_key) {
+/// A card field masked for drawing: a command ([`command_field`]) read as code a shell runs,
+/// anything else as chat.
+fn mask_field_text(command: bool, text: &str) -> Cow<'_, str> {
+    if command {
         mask_command_text(text)
     } else {
         mask_chat_text(text)
     }
 }
 
-/// A field that holds a shell command as text.
+/// The flag an open tool row sets when its `input` is a command line
+/// (`transcript_rows::tool_detail`), so the row's input is masked as one.
+pub const COMMAND_INPUT_KEY: &str = "inputIsCommand";
+
+/// Whether an object's `input` is a command line ([`COMMAND_INPUT_KEY`]).
+pub(crate) fn holds_command_input(entries: &serde_json::Map<String, Value>) -> bool {
+    entries.get(COMMAND_INPUT_KEY).and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether field `key` draws a command, the one place every masking path asks: a shell card's
+/// `command`, `fullCommand` and `commandBody`, an approval's `command`, `commandDisplay` and
+/// `commandPreview` (dock approvals, a hook approval's `approvalDisplay.command`), a permission
+/// or relayed approval's `code`, `codeDisplay` and `codePreview`, a Needs you `command`, and an
+/// open tool row's `input` when `command_input` (its object holds [`COMMAND_INPUT_KEY`]).
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: A shell card's command was read as chat prose, where `;`
-/// and quotes do not end a word, so `! curl …?code=val123;./deploy` hid `;./deploy`, which Run and
-/// Copy execute. Commands are read as code a shell runs (`screen_mask::command_spans`).
-pub(crate) fn is_command_key(key: &str) -> bool {
-    matches!(key, "command" | "fullCommand" | "commandBody")
+/// CDXC:ScreenshotMode 2026-12-17 WHY: A command was read as chat prose, where `;` and quotes do
+/// not end a word, so `curl …?code=val123;./deploy` hid `;./deploy` in a shell card, then (tenth
+/// review) in an approval the user was about to accept, a permission card and a Bash tool row,
+/// while Run, Copy and Accept act on the whole command. Fixing each surface in turn kept missing
+/// one, so every surface that draws a command is named here and masked with
+/// `screen_mask::command_spans` (runnable rules).
+pub(crate) fn command_field(command_input: Option<bool>, key: &str) -> bool {
+    matches!(
+        key,
+        "command"
+            | "fullCommand"
+            | "commandBody"
+            | "commandDisplay"
+            | "commandPreview"
+            | "code"
+            | "codeDisplay"
+            | "codePreview"
+    ) || (key == "input" && command_input == Some(true))
 }
 
 /// A shell command masked for drawing ([`command_spans`], fixed-width masks). Borrowed when

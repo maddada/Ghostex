@@ -218,7 +218,7 @@ fn chunks(text: &str) -> impl Iterator<Item = (usize, &str)> {
         out.push((begin, &text[begin..]));
     }
     out.into_iter().filter_map(|(start, chunk)| {
-        let trimmed = chunk.trim_end_matches(['.', ':', '!', '?', '*', '_']);
+        let trimmed = chunk.trim_end_matches(['.', ':', '!', '?', '*', '_', '~']);
         (!trimmed.is_empty()).then_some((start, trimmed))
     })
 }
@@ -228,6 +228,16 @@ fn chunk_spans(start: usize, chunk: &str, spans: &mut Vec<MaskSpan>) {
         url_spans(start, chunk, spans);
         return;
     }
+    // A link given to a name or option (`URL=https://…`, `--url=https://…`) is read as a link from
+    // its scheme: its query is the link's, not a `name=value` of the text around it.
+    if let Some(scheme) = embedded_url_start(chunk) {
+        if secret_like::url_prefix_len(&chunk[scheme..])
+            .is_some_and(|len| len == chunk.len() - scheme)
+        {
+            url_spans(start + scheme, &chunk[scheme..], spans);
+            return;
+        }
+    }
     // Every `@`: `@bot:alice@example.com` holds its address after the first one.
     for (at, _) in chunk.match_indices('@') {
         address_spans(start, chunk, at, spans);
@@ -235,6 +245,18 @@ fn chunk_spans(start: usize, chunk: &str, spans: &mut Vec<MaskSpan>) {
     ip_spans(start, chunk, spans);
     jwt_spans(start, chunk, spans);
     key_spans(start, chunk, spans);
+}
+
+/// Where a link starts after `=` or `:` inside a chunk (`URL=https://…`): its scheme's first
+/// letter, or `None`.
+fn embedded_url_start(chunk: &str) -> Option<usize> {
+    let marker = chunk.find("://")?;
+    let scheme = chunk[..marker]
+        .bytes()
+        .rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')))
+        .map_or(0, |at| at + 1);
+    (scheme > 0 && scheme < marker && matches!(chunk.as_bytes()[scheme - 1], b'=' | b':'))
+        .then_some(scheme)
 }
 
 /// A link: the password of `user:pass@host`, an IP host, and the values of secret parameters.
@@ -286,6 +308,19 @@ fn url_spans(start: usize, url: &str, spans: &mut Vec<MaskSpan>) {
     let mut offset = query + 1;
     for pair in url[query + 1..].split(['&', '#', ';']) {
         if let Some((name, value)) = pair.split_once('=') {
+            // A link inside a parameter (`?redirect=https://b.org/?token=…`) is read as a link.
+            if value.contains("://") && !secret_parameter(name) {
+                let from = offset + name.len() + 1;
+                if let Some(scheme) = value.find("://").and_then(|marker| {
+                    value[..marker]
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+                        .then_some(0)
+                        .filter(|_| marker > 0)
+                }) {
+                    url_spans(start + from + scheme, &value[scheme..], spans);
+                }
+            }
             if !value.is_empty() && secret_parameter(name) {
                 let from = offset + name.len() + 1;
                 spans.push(MaskSpan::new(
@@ -724,14 +759,24 @@ fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<Mas
         }
         // A link's query parameter is read by the link's rules (`url_spans`: each value to its
         // `&` or `#`), so `?token=abc123&force#confirm` keeps `&force#confirm`.
-        if name_start > 0 && matches!(bytes[name_start - 1], b'?' | b'&') {
+        // Only after a query's `?` or `&` (never `&&`, which starts the next command:
+        // `https://a.org/&&API_KEY=abc123`).
+        let query_mark = name_start > 0
+            && (bytes[name_start - 1] == b'?'
+                || (bytes[name_start - 1] == b'&'
+                    && (name_start < 2 || bytes[name_start - 2] != b'&')));
+        if query_mark {
             let word_start = bytes[..name_start]
                 .iter()
                 .rposition(|b| {
                     b.is_ascii_whitespace() || matches!(*b, b'"' | b'\'' | b'<' | b'(' | CODE_OPEN)
                 })
                 .map_or(0, |at| at + 1);
-            if text[word_start..name_start].contains("://") {
+            let word = &text[word_start..name_start];
+            if word
+                .find("://")
+                .is_some_and(|scheme| word[scheme..].contains(['?', '#']))
+            {
                 continue;
             }
         }
@@ -767,8 +812,10 @@ fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<Mas
         if !spaced {
             // In text a shell runs, an empty assignment (`API_KEY= curl …`, `API_KEY=` at a
             // line's end) has no value: the next word is the command it runs. Elsewhere
-            // (`password= secret123` in a config file or a sentence) the value follows.
+            // (`password= secret123` in a config file or a sentence, or quoted data:
+            // `echo 'password= secret123' > .env`) the value follows.
             if runnable_here
+                && context.enclosing().is_none()
                 && bytes[cursor] == b'='
                 && bytes[cursor - 1] != b' '
                 && bytes[cursor - 1] != b'\t'
@@ -900,7 +947,7 @@ impl Context {
                     && !self.single
                     && (at == 0
                         || bytes[at - 1].is_ascii_whitespace()
-                        || bytes[at - 1] == CODE_OPEN) =>
+                        || matches!(bytes[at - 1], CODE_OPEN | b';' | b'|' | b'&')) =>
                 {
                     self.comment = true;
                 }
@@ -917,11 +964,7 @@ impl Context {
                 b'\\' => self.escaped = true,
                 b'"' if !self.single => self.double = !self.double,
                 b'\'' if !self.double => {
-                    let word = |at: Option<usize>| {
-                        at.and_then(|at| bytes.get(at))
-                            .is_some_and(u8::is_ascii_alphanumeric)
-                    };
-                    if !(word(at.checked_sub(1)) && word(Some(at + 1))) {
+                    if self.single || !super::markup::apostrophe(bytes, at, 0) {
                         self.single = !self.single;
                     }
                 }
@@ -959,7 +1002,7 @@ struct Word {
 /// you are signed in.`) or that joins two options (`Use --token with --user.`). `after` is the
 /// text after the value.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is named after its flag, and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins two options or a condition (`and`, `or`, `with`, `instead`, `unless`, `if`, `when` …: `Use --token unless --password is set.`) at a line's end, before another option or before a shell operator. Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
+/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is named after its flag, and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins two options or a condition (`and`, `or`, `with`, `instead`, `unless`, `if`, `when` …: `Use --token unless --password is set.`) at a line's end, before another option or before a shell operator; a condition word (`unless`, `if`, `when` …) also before any word (`Use --token unless API_KEY is set.`). Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
 fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool {
     let bare = value.trim_matches(['[', ']', '<', '>', '(', ')']);
     let words: Vec<String> = name_parts(bare);
@@ -1011,6 +1054,25 @@ fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool
     if rest.first().is_some_and(u8::is_ascii_lowercase)
         && !next.is_empty()
         && next.iter().all(u8::is_ascii_lowercase)
+    {
+        return true;
+    }
+    // A condition opens a clause whatever word follows (`Use --token unless API_KEY is set.`).
+    if !rest.is_empty()
+        && matches!(
+            value,
+            "unless"
+                | "if"
+                | "when"
+                | "whenever"
+                | "where"
+                | "while"
+                | "until"
+                | "once"
+                | "before"
+                | "after"
+                | "because"
+        )
     {
         return true;
     }

@@ -161,7 +161,7 @@ pub fn real_selection(shown: &str, real: &str, selected: &str) -> Option<String>
 /// for it as it is, and any disagreement or doubt copies what is on screen.
 pub fn real_selection_in_scope(scope: &serde_json::Value, selected: &str) -> Option<String> {
     use crate::transcript::screen_mask::{
-        is_command_key, is_display, is_kept_string_key, real_twin_key,
+        command_field, holds_command_input, is_display, is_kept_string_key, real_twin_key,
     };
     use serde_json::Value;
     // Each drawn string with its real text and whether it is masked as a shell command.
@@ -172,11 +172,12 @@ pub fn real_selection_in_scope(scope: &serde_json::Value, selected: &str) -> Opt
             // leaves the answer to that field.
             Value::Object(entries) if is_display(entries) => {}
             Value::Object(entries) => {
+                let command_input = holds_command_input(entries);
                 for (key, entry) in entries {
                     if is_kept_string_key(key) && !entry.is_object() {
                         continue;
                     }
-                    let command = is_command_key(key);
+                    let command = command_field(Some(command_input), key);
                     match (entry, entries.get(&real_twin_key(key))) {
                         (Value::String(shown), Some(Value::String(real))) => {
                             out.push((shown, real, command))
