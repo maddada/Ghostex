@@ -105,7 +105,7 @@ These stay yours, in Settings › Connectors (an agent opens it for you with
 - Adding a server by its address (By app › Add app › Custom MCP server).
 - The Ask / Allow / Never rules for what agents may change (Rules).
 - Removing a connection, disconnecting an app or signing out.
-- Adding a service to a Claude login (Map), and claude.ai's own pages.
+- Adding a service to a Claude login (By app), and claude.ai's own pages.
 - A self-hosted Executor, This computer and installing Executor directly.
 
 ### Local or hosted Executor from chat
