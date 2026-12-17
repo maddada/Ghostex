@@ -8806,8 +8806,10 @@ agents, a connection from either side is enough.
   commands and its tunnel over that signed-in connection and never tries a
   login of its own. After the connection closes, sign in in a terminal again;
   the machine says "No SSH connection to <user>@<host> is open" until you do.
-  A chat whose computer is off or asleep says so in a row of the list above the
-  chat box, for example "Windows PC is offline · last seen 2h ago", with Retry; its
+  A chat whose computer can't be reached (it is off or asleep, or Tailscale or
+  the VPN is down on either computer) says so in a row of the list above the
+  chat box, for example "Can't reach Windows PC · last seen 2h ago", with Retry
+  and, when opened, what to check; its
   sessions' computer badge in the sidebar turns red. A message you send then
   waits on this computer and goes out by itself when that computer is back,
   even if Ghostex was closed in between; it shows "Will send when Windows PC is

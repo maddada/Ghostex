@@ -900,6 +900,41 @@ pub(crate) const GPUI_ASKPASS_WINDOW_ENDED_TEXT: &str =
 /// mounted `noexec` (app/helpers/remote/askpass_broker.rs). Shown as is, below.
 pub(crate) const GPUI_ASKPASS_NO_EXEC_FOLDER_TEXT: &str = "Ghostex could not set up the saved-password sign-in: every folder it can put its sign-in helper in ($XDG_RUNTIME_DIR, its own state folder and the temporary folder) is mounted noexec, so ssh could not run it.";
 
+/// What a failed connection says when the network never reached the other computer: no route,
+/// refused, timed out or unreachable, in the words OpenSSH prints on macOS and Linux and the ones
+/// Windows prints for WSAETIMEDOUT (10060), WSAECONNREFUSED (10061), WSAENETUNREACH (10051) and
+/// WSAEHOSTUNREACH (10065).
+///
+/// CDXC:RemoteMachines 2026-12-17 WHY: a Windows PC whose Tailscale was off showed its Arch computer as offline; this computer can only tell it can't reach the other one, so these failures say that and what to check, never a sign-in or version problem.
+const GPUI_REMOTE_UNREACHABLE_STDERR: &[&str] = &[
+    "connection refused",
+    "connection timed out",
+    "operation timed out",
+    "no route to host",
+    "network is unreachable",
+    "host is unreachable",
+    "host is down",
+    "actively refused it",
+    "did not properly respond",
+    "unreachable host",
+    "unreachable network",
+    "os error 10060",
+    "os error 10061",
+    "os error 10051",
+    "os error 10065",
+];
+
+/// The words a failure gets when the other computer could not be reached over the network.
+pub(crate) const GPUI_REMOTE_UNREACHABLE_MESSAGE: &str = "Can't reach the computer. Check that both computers are on and online, and that Tailscale or your VPN is running on both if you use one.";
+
+/// The network never reached the other computer (`GPUI_REMOTE_UNREACHABLE_STDERR`).
+pub(crate) fn gpui_remote_stderr_is_unreachable(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    GPUI_REMOTE_UNREACHABLE_STDERR
+        .iter()
+        .any(|needle| stderr.contains(needle))
+}
+
 pub(crate) fn gpui_remote_sanitized_process_failure(
     default_message: &str,
     result: &GpuiRemoteProcessResult,
@@ -941,11 +976,10 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
     if stderr.contains("could not resolve hostname") {
         return "SSH could not resolve the remote host.".to_string();
     }
-    if result.exit_code == 124
-        || stderr.contains("operation timed out")
-        || stderr.contains("connection timed out")
-        || stderr.contains("command timed out")
-    {
+    if gpui_remote_stderr_is_unreachable(&stderr) {
+        return GPUI_REMOTE_UNREACHABLE_MESSAGE.to_string();
+    }
+    if result.exit_code == 124 || stderr.contains("command timed out") {
         return "SSH connection to the remote machine timed out.".to_string();
     }
     default_message.to_string()
@@ -967,6 +1001,8 @@ pub(crate) fn gpui_remote_process_stderr_category(
     if result.exit_code == 124
         || stderr.contains("operation timed out")
         || stderr.contains("connection timed out")
+        || stderr.contains("did not properly respond")
+        || stderr.contains("os error 10060")
         || stderr.contains("command timed out")
     {
         return "timedOut";
@@ -974,13 +1010,16 @@ pub(crate) fn gpui_remote_process_stderr_category(
     if stderr.contains("could not resolve hostname") {
         return "hostResolutionFailed";
     }
-    if stderr.contains("connection refused") {
+    if stderr.contains("connection refused")
+        || stderr.contains("actively refused it")
+        || stderr.contains("os error 10061")
+    {
         return "connectionRefused";
     }
     if stderr.contains("host key verification failed") {
         return "hostKeyVerificationFailed";
     }
-    if stderr.contains("no route to host") {
+    if gpui_remote_stderr_is_unreachable(&stderr) {
         return "noRouteToHost";
     }
     if stderr.is_empty() {
@@ -1023,19 +1062,16 @@ pub(crate) fn gpui_remote_process_failure_is_ssh_transport(
         return true;
     }
     let stderr = result.stderr.trim().to_ascii_lowercase();
-    [
-        "saved ssh password",
-        "ssh password helper",
-        "permission denied",
-        "could not resolve hostname",
-        "connection refused",
-        "connection timed out",
-        "host key verification failed",
-        "no route to host",
-        "operation timed out",
-    ]
-    .iter()
-    .any(|needle| stderr.contains(needle))
+    gpui_remote_stderr_is_unreachable(&stderr)
+        || [
+            "saved ssh password",
+            "ssh password helper",
+            "permission denied",
+            "could not resolve hostname",
+            "host key verification failed",
+        ]
+        .iter()
+        .any(|needle| stderr.contains(needle))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
