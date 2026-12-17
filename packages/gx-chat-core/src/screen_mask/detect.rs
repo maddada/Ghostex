@@ -91,10 +91,13 @@ fn query_value_tail(
                 stop
             })
             .unwrap_or(text.len() - end);
-    let link_end = start
-        + text[start..link_end]
-            .trim_end_matches(['.', ',', ':', ';', '!', '?'])
-            .len();
+    // Only what follows the cut is trimmed: when that is all sentence punctuation
+    // (`https://a.org/x.; next`), the separator ended the sentence, not a link, so nothing was cut.
+    let after_cut = text[end..link_end].trim_end_matches(['.', ',', ':', ';', '!', '?']);
+    if after_cut.is_empty() {
+        return None;
+    }
+    let link_end = end + after_cut.len();
     // Every pair from the chunk's last one (or the link's first after the cut) to the link's end.
     let mut offset = match chunk.find(['?', '#']) {
         Some(query) => {
