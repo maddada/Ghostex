@@ -14,7 +14,7 @@
 //!
 //! CDXC:Growth 2026-12-17 DECISION:
 //! User: "let's please add this to be shown 2nd time they open the app please and make it nice
-//! message pls". The star card no longer waits for sent prompts: it shows from the second launch
+//! message pls". On the wording page (Q1830) the user picked "A quick favor?" with their own text. The star card no longer waits for sent prompts: it shows from the second launch
 //! of the app (the first never asks), still once only, ended for good by Star or Dismiss. A state
 //! file written before launches were counted belongs to someone who already opened the app, so
 //! its next launch counts as the second. Supersedes the 2026-11-14 "after a number of sent
@@ -43,11 +43,10 @@ const LAUNCHES_BEFORE_ASKING: u32 = 2;
 /// pointer during a send.
 const QUIET_AFTER_SEND: Duration = Duration::from_secs(20);
 /// The star card's words: warm, short, and one line on why a star helps.
-const STAR_TITLE: &str = "Enjoying Ghostex?";
-const STAR_DETAIL: &str =
-    "Ghostex is a small open source project. A star on GitHub helps others find it.";
+const STAR_TITLE: &str = "A quick favor?";
+const STAR_DETAIL: &str = "Ghostex is made by just 1 developer. If you enjoy using it, please show your support by giving it a quick star.";
 const STAR_LABEL: &str = "Star on GitHub";
-const STAR_DISMISS: &str = "No thanks";
+const STAR_DISMISS: &str = "Dismiss";
 /// What the X compose box starts with. The reader finishes the sentence.
 const POST_TEXT: &str = "I've been using Ghostex, a free, open source workspace for coding agents. What I like about it:";
 
