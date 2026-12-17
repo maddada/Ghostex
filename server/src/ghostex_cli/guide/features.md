@@ -9065,7 +9065,9 @@ its tile in the sidebar while you are on it: its card
 opens with Open screen on top (Turn on Remote screen while it is off there, and
 the tile's tooltip says "screen available" while it is on). Open screen is also
 in the tile's right-click menu, in its dialog in Settings > Devices, and
-"Open screen: <name>" in Quick Access; the screen opens in its own window. The first time a
+"Open screen: <name>" in Quick Access. In a chat that runs on another computer,
+the monitor button above the chat box, right after the project and branch, opens
+that computer's screen too. The screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a
 minute). While the computer you view is locked, its window says so above the

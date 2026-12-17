@@ -884,6 +884,14 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // The pill strip's Remote screen button (native_chat/remote_screen_pill.rs): the rail menu's
+        // own open, whose window says why a screen can't open.
+        if action == "openRemoteScreen" {
+            if let Some(machine_id) = message.get("machineId").and_then(serde_json::Value::as_str) {
+                self.remote_screen_open(machine_id.to_string(), cx);
+            }
+            return;
+        }
         if action == "locateFile" {
             let Some(path) = message.get("path").and_then(serde_json::Value::as_str) else {
                 return;

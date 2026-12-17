@@ -20,7 +20,7 @@
 //!
 //! First of all, at the strip's left end, the where pill of a running session (where_pill.rs),
 //! which alone is enough to show the strip once the chat has rows. It counts in the fit
-//! (`plan_strip_with_where`).
+//! (`plan_strip_with_where`), with the Remote screen button right after it (remote_screen_pill.rs).
 //!
 //! CDXC:SessionChat 2026-10-29 SEE-ALSO:
 //! The user's words (option E) are on packages/gx-chat-core/src/extras/chat_pills.rs. The phone draws the same strip in apps/mobile/app/src/chat/native/cards/PillsStrip.tsx.
@@ -798,11 +798,22 @@ impl NativeChatView {
             chips.extend(self.compact_hint_chip(p));
             self.pills_strip
                 .where_widths
-                .set(self.where_pill_widths(p, cx));
+                .set(self.where_pill_widths(p, cx).map(|widths| {
+                    // The Remote screen button keeps its width at every tier.
+                    widths.map(|width| width + self.remote_screen_pill_room())
+                }));
             let tier = self.pills_strip.plan.borrow().where_tier;
             (
                 draft_pills,
-                self.where_pill_element(tier, p, cx),
+                self.where_pill_element(tier, p, cx).map(|pill| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .gap(px(PILL_GAP * s))
+                        .child(pill)
+                        .children(self.remote_screen_pill(p, cx))
+                }),
                 chips,
                 self.strip_pills(p, cx),
             )
