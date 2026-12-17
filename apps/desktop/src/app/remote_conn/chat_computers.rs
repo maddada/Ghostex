@@ -78,6 +78,21 @@ impl GhostexGpuiApp {
                 .is_some_and(|computer| computer.offline);
             let trying = ghostex_gx_core::machine_state_is_busy(state);
             let offline = check.silent || (!connected && (!trying || was_offline));
+            // A link that failed on sign-in, pairing or install is not a network problem: the
+            // card leaves out "check Tailscale or your VPN" for it.
+            let setup_problem = !check.silent
+                && matches!(
+                    state,
+                    "authFailed"
+                        | "pairingRequired"
+                        | "installApprovalRequired"
+                        | "installFailed"
+                        | "invalid"
+                        | "tokenUnavailable"
+                        | "keychainFailed"
+                        | "unsupported"
+                        | "unsupportedRemotePlatform"
+                );
             let last_seen_ms = if connected && !check.silent {
                 None
             } else {
@@ -90,6 +105,7 @@ impl GhostexGpuiApp {
                         .unwrap_or_else(|| machine_id.clone()),
                     remote: true,
                     offline,
+                    setup_problem,
                     last_seen_ms,
                     server_id:
                         crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(

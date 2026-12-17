@@ -29,8 +29,7 @@ pub const DELIVERY_NOTICE_PREVIEW_MAX_CHARS: usize = 80;
 /// Legacy opener written before 2026-11-24 by `notify_sender_of_undelivered_agent_message`.
 const LEGACY_QUEUE_PREFIX: &str = "Ghostex could not deliver your queued message to \"";
 /// Legacy opener written before 2026-11-24 by `with_next::drop_held_for_closed_sessions`.
-const LEGACY_WITH_NEXT_PREFIX: &str =
-    "Not delivered: the message you sent with --with-next to ";
+const LEGACY_WITH_NEXT_PREFIX: &str = "Not delivered: the message you sent with --with-next to ";
 
 /// A parsed delivery-failure notice, from either the structured tag or a legacy plain-text notice.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,7 +137,7 @@ pub fn short_delivery_reason(raw: &str) -> String {
         || lower.contains("unreachable")
         || lower.contains("computer is away")
     {
-        return "its computer is offline".to_string();
+        return "its computer couldn't be reached".to_string();
     }
     if lower.contains("waited more than") && lower.contains("hours") {
         return "it waited over 24 hours without waking".to_string();
@@ -340,7 +339,10 @@ fn parse_legacy_with_next_notice(text: &str) -> Option<DeliveryNotice> {
                 id_part.trim_end_matches(')').trim().to_string(),
             )
         } else {
-            (inner.trim_end_matches('\u{201d}').trim().to_string(), String::new())
+            (
+                inner.trim_end_matches('\u{201d}').trim().to_string(),
+                String::new(),
+            )
         }
     } else {
         (String::new(), head.to_string())
