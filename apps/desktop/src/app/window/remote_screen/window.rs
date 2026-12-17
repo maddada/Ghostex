@@ -263,7 +263,10 @@ struct RemoteScreenWindowRoot {
     bar: Entity<ScreenBar>,
     files: Option<(Entity<FilesPanel>, Subscription)>,
     link: Option<ScreenLink>,
+    /// For the bar's own close button, where the system does not close the window itself.
+    #[cfg(target_os = "linux")]
     server: ScreenServer,
+    #[cfg(target_os = "linux")]
     ending: Ending,
     /// Full screen: the mouse is at the top edge, so the bar lies over the screen.
     bar_over_screen: bool,
@@ -814,7 +817,9 @@ fn open_window(
                 bar,
                 files: None,
                 link: None,
+                #[cfg(target_os = "linux")]
                 server,
+                #[cfg(target_os = "linux")]
                 ending,
                 bar_over_screen: false,
                 #[cfg(not(target_os = "linux"))]
