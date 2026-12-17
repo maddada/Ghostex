@@ -458,7 +458,7 @@ fn main() {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         app::voice_agent::dictate_hotkey::move_old_default_chord_once();
     });
-    // Windowless web views (Settings > Extensions > Experimental) is read once, before CEF starts;
+    // Windowless web views (Settings > Browser > Pages > Draw web pages in the window) is read once, before CEF starts;
     // a closed app's pending choice and the automatic switch-back apply here (cef/windowless_pages.rs).
     cef::start_windowless_pages(
         shared_settings::shared_sidebar_settings_snapshot()
