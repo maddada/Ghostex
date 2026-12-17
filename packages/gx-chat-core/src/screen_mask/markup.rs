@@ -9,11 +9,54 @@ use std::ops::Range;
 
 use markdown::mdast::{Node, ReferenceKind};
 
-use super::detect::{link_spans, screen_spans, token_spans, CODE_CLOSE, CODE_OPEN};
+use super::detect::{link_spans, reading_spans, token_spans, CODE_CLOSE, CODE_OPEN};
 use super::span::{merge, MaskKind, MaskSpan};
 
 /// The source of a drawn byte that has none (a break or a code span's end the reading adds).
 const NO_SOURCE: Range<usize> = usize::MAX..usize::MAX;
+
+/// A code span's or block's content in the source.
+#[derive(Clone)]
+struct Code {
+    range: Range<usize>,
+    /// A code span (`` `…` ``), not a block.
+    inline: bool,
+    /// Text a shell may run or re-read: a shell, untagged or plain-text fence, and every code
+    /// span (an inline command, a run-command link's label).
+    runnable: bool,
+}
+
+/// What to mask in a shell command drawn on its own (a `!` shell card, a tool's command): read as
+/// text a shell runs, then held to one shell word per mask (`shell_words`).
+pub fn command_spans(text: &str) -> Vec<MaskSpan> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut wrapped = String::with_capacity(text.len() + 2);
+    wrapped.push(char::from(CODE_OPEN));
+    wrapped.push_str(text);
+    wrapped.push(char::from(CODE_CLOSE));
+    let spans = reading_spans(&wrapped, true, &[1..text.len() + 1])
+        .into_iter()
+        .filter_map(|span| {
+            let start = span.start.clamp(1, text.len() + 1) - 1;
+            let end = span.end.clamp(1, text.len() + 1) - 1;
+            (start < end).then_some(MaskSpan { start, end, ..span })
+        })
+        .collect();
+    let code = [Code {
+        range: 0..text.len(),
+        inline: false,
+        runnable: true,
+    }];
+    shell_words(text, &code, spans)
+}
+
+/// What to mask in plain text (a terminal line, text with no Markdown): the detector, then each
+/// mask held to one shell word, read as prose (`shell_words`).
+pub(crate) fn plain_spans(text: &str, spans: Vec<MaskSpan>) -> Vec<MaskSpan> {
+    shell_words(text, &[], spans)
+}
 
 /// What to mask in `text` read as Markdown.
 pub fn markdown_spans(text: &str) -> Vec<MaskSpan> {
@@ -25,13 +68,13 @@ pub fn markdown_spans(text: &str) -> Vec<MaskSpan> {
     )
 }
 
-/// What a Markdown reading found: its masks, merged, each code span's or block's content with
-/// whether it is a code span, and the reference labels by identifier.
+/// What a Markdown reading found: its masks, not yet merged, each code span's or block's content,
+/// and the reference labels by identifier.
 struct Read {
     spans: Vec<MaskSpan>,
     /// Where code and links start and end in the source, in order.
     boundaries: Vec<usize>,
-    code: Vec<(Range<usize>, bool)>,
+    code: Vec<Code>,
     labels: Vec<(String, Range<usize>)>,
 }
 
@@ -46,23 +89,23 @@ fn read_markdown(text: &str) -> Read {
         return read;
     }
     let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm()) else {
-        read.spans = screen_spans(text);
+        read.spans = reading_spans(text, true, &[]);
         return read;
     };
     let mut drawn = Drawn::new(text);
     drawn.walk(&root);
     let boundaries = drawn.boundaries();
-    let (values, values_at) = drawn.reading(Reading::Values);
+    let (values, values_at, runnable) = drawn.reading(Reading::Values);
     let mut spans = Vec::new();
     if values.as_bytes() == text.as_bytes() {
-        spans = screen_spans(text);
+        spans = reading_spans(text, true, &[]);
     } else {
-        for span in screen_spans(&values) {
+        for span in reading_spans(&values, true, &runnable) {
             lay_over(&values, &values_at, span, &mut spans, &boundaries);
         }
         if drawn.inline_structure {
             for reading in [Reading::Joined, Reading::Apart] {
-                let (tokens, tokens_at) = drawn.reading(reading);
+                let (tokens, tokens_at, _) = drawn.reading(reading);
                 for span in token_spans(&tokens) {
                     lay_over(&tokens, &tokens_at, span, &mut spans, &boundaries);
                 }
@@ -87,11 +130,15 @@ fn read_markdown(text: &str) -> Read {
             .map_or(text.len(), |len| at + len);
         let run = &text[at..end];
         if !run.trim().is_empty() {
-            spans.extend(screen_spans(run).into_iter().map(|inner| MaskSpan {
-                start: inner.start + at,
-                end: inner.end + at,
-                ..inner
-            }));
+            spans.extend(
+                reading_spans(run, true, &[])
+                    .into_iter()
+                    .map(|inner| MaskSpan {
+                        start: inner.start + at,
+                        end: inner.end + at,
+                        ..inner
+                    }),
+            );
         }
         at = end;
     }
@@ -107,7 +154,7 @@ fn read_markdown(text: &str) -> Read {
                 }),
         );
     }
-    read.spans = merge(spans);
+    read.spans = spans;
     read.boundaries = boundaries;
     read.code = drawn.code;
     read.labels = drawn.labels;
@@ -116,8 +163,9 @@ fn read_markdown(text: &str) -> Read {
 
 /// Every mask clipped to one shell word, after every detector and reading has run.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran past its value hid commands Run still executed (`sh -c "…"↵echo "OK"` lost its last line, `"abc123"&&pwd`, `?code=val123;pwd`, `` `--password` `echo ok` ``) and swallowed the fields after a value (`"cmd":"… abc123","API_KEY":…`); fixing each reader in turn kept opening new cases (desktop reviews). So one invariant holds for every mask, whatever found it: it covers characters of a single shell word only, and every quote inside it has its partner inside it; an unclosed quote, a command substitution (a backtick outside single quotes, `$(`) and a code span's or block's boundary are never covered. In code (what Run, Copy and Paste act on) a word ends at any unquoted whitespace, line end, `;`, `|`, `&` or line continuation, and quotes cross lines. In prose a word ends at whitespace, at `;`, `|` and `&` before whitespace or doubled (`&&`, `||`), so a link's `?token=abc;d123&code=…` stays one value, and quotes (also curly ones) close on their line. A mask that breaks it is clipped, never extended, until it holds: inside the quote around its start, before a quote it opens (or inside it, when it opens at its start), before what it may not cover, then to the word holding its start. Exceptions: a mask over a code span's whole content (the span is the value, `` Password: `correct horse` ``), a reference's label (`Reference`), and a private key block or a saved value, which match exact text and never run on.
-fn shell_words(text: &str, code: &[(Range<usize>, bool)], spans: Vec<MaskSpan>) -> Vec<MaskSpan> {
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran past its value hid commands Run still executed (`sh -c "…"↵echo "OK"` lost its last line, `"abc123"&&pwd`, `?code=val123;pwd`, `` `--password` `echo ok` ``) and swallowed the fields after a value (`"cmd":"… abc123","API_KEY":…`); fixing each reader in turn kept opening new cases (desktop reviews). So one invariant holds for every mask, whatever found it: it covers characters of a single shell word only, and every quote inside it has its partner inside it; an unclosed quote, a command substitution (a backtick outside single quotes, `$(`) and a code span's or block's boundary are never covered. In code (what Run, Copy and Paste act on) a word ends at any unquoted whitespace, line end, `;`, `|`, `&` or line continuation, and quotes cross lines. In prose a word ends at whitespace, at `;`, `|` and `&` before whitespace or doubled (`&&`, `||`), so a link's `?token=abc;d123&code=…` stays one value, and quotes (also curly ones) close on their line. In runnable code (a shell, untagged or plain-text fence, a code span, a `!` shell card's command, a tool's command, `command_spans`) `;`, `&`, `|`, `<`, `>` and a line end are never covered even inside quotes, because an inner shell (`sh -c '…'`) reads the text again, and every `'` quotes; a `#` starting a word starts a comment to its line's end, where quotes open nothing. A mask that breaks it is clipped, never extended, until it holds: inside the quote around its start, before a quote it opens (or inside it, when it opens at its start), before what it may not cover, then to the word holding its start. What a clip cuts off is read again on its own (twice at most), so a value it held is still found (`?code=val123;API_KEY=secret456`). Plain text read without Markdown (`screen_spans`: terminals, labels, the server's pages) is clipped as prose the same way, so every masking path holds it. Exceptions: a mask over a code span's whole content with no shell operator in it (the span is the value, `` Password: `correct horse` ``), a reference's label (`Reference`), and a private key block or a saved value, which match exact text and never run on.
+/// Known cost (2026-12-17, desktop review 8): in runnable code a value quoted across lines (`export API_KEY='abc123↵xyz456'`) shows its later lines, since the line end is a hard boundary there.
+fn shell_words(text: &str, code: &[Code], spans: Vec<MaskSpan>) -> Vec<MaskSpan> {
     if spans.is_empty() {
         return spans;
     }
@@ -125,22 +173,12 @@ fn shell_words(text: &str, code: &[(Range<usize>, bool)], spans: Vec<MaskSpan>) 
     let mut out = Vec::with_capacity(spans.len());
     let mut words: Vec<Option<Words>> = (0..code.len()).map(|_| None).collect();
     let mut prose: Option<Words> = None;
-    let mut first = 0;
-    let push = |out: &mut Vec<MaskSpan>, span: &MaskSpan, piece: Option<Range<usize>>| {
-        if let Some(piece) = piece {
-            out.push(MaskSpan {
-                start: piece.start,
-                end: piece.end,
-                keep: if piece.start == span.start {
-                    span.keep.min(piece.end - piece.start)
-                } else {
-                    0
-                },
-                kind: span.kind,
-            });
+    // Each mask with how many times it was found again in what a clip cut off.
+    let mut work: Vec<(MaskSpan, u8)> = spans.into_iter().map(|span| (span, 0)).collect();
+    while let Some((span, depth)) = work.pop() {
+        if span.end <= span.start || span.end > text.len() {
+            continue;
         }
-    };
-    for span in spans {
         if matches!(
             span.kind,
             MaskKind::PrivateKey | MaskKind::Known | MaskKind::Reference(_)
@@ -148,38 +186,121 @@ fn shell_words(text: &str, code: &[(Range<usize>, bool)], spans: Vec<MaskSpan>) 
             out.push(span);
             continue;
         }
-        while code
-            .get(first)
-            .is_some_and(|(range, _)| range.end <= span.start)
-        {
-            first += 1;
-        }
+        let first = code.partition_point(|code| code.range.end <= span.start);
         let mut start = span.start;
-        for index in first..code.len() {
-            let (range, inline) = &code[index];
-            if range.start >= span.end {
+        let mut pieces: Vec<(Range<usize>, Option<usize>)> = Vec::new();
+        for (index, code) in code.iter().enumerate().skip(first) {
+            if code.range.start >= span.end {
                 break;
             }
-            if start < range.start {
-                let words = prose.get_or_insert_with(|| Words::prose(bytes, code));
-                push(&mut out, &span, words.clip(start..range.start));
+            if start < code.range.start {
+                pieces.push((start..code.range.start, None));
             }
-            let piece = start.max(range.start)..span.end.min(range.end);
+            let piece = start.max(code.range.start)..span.end.min(code.range.end);
             start = piece.end;
-            let content = trim_range(bytes, range.clone());
-            if *inline && piece.start <= content.start && piece.end >= content.end {
-                push(&mut out, &span, Some(piece));
-                continue;
-            }
-            let words = words[index].get_or_insert_with(|| Words::code(bytes, range.clone()));
-            push(&mut out, &span, words.clip(piece));
+            pieces.push((piece, Some(index)));
         }
         if start < span.end {
-            let words = prose.get_or_insert_with(|| Words::prose(bytes, code));
-            push(&mut out, &span, words.clip(start..span.end));
+            pieces.push((start..span.end, None));
+        }
+        for (piece, index) in pieces {
+            let clipped = match index {
+                None => prose
+                    .get_or_insert_with(|| Words::prose(bytes, code))
+                    .clip(piece.clone()),
+                Some(index) => {
+                    let block = &code[index];
+                    let content = trim_range(bytes, block.range.clone());
+                    // A code span that is the whole value (`` Password: `correct horse` ``), with
+                    // no shell operator a mask over it would hide.
+                    if block.inline
+                        && piece.start <= content.start
+                        && piece.end >= content.end
+                        && !bytes[piece.clone()]
+                            .iter()
+                            .any(|b| matches!(b, b';' | b'&' | b'|' | b'<' | b'>'))
+                    {
+                        Some(piece.clone())
+                    } else {
+                        words[index]
+                            .get_or_insert_with(|| {
+                                Words::code(bytes, block.range.clone(), block.runnable)
+                            })
+                            .clip(piece.clone())
+                    }
+                }
+            };
+            if let Some(kept) = &clipped {
+                out.push(MaskSpan {
+                    start: kept.start,
+                    end: kept.end,
+                    keep: if kept.start == span.start {
+                        span.keep.min(kept.end - kept.start)
+                    } else {
+                        0
+                    },
+                    kind: span.kind,
+                });
+            }
+            // What the clip cut off is read again on its own, so a value it held (the
+            // `API_KEY=secret456` after `?code=val123;`) is still found.
+            if depth < 2 {
+                let cut = match &clipped {
+                    Some(kept) => vec![piece.start..kept.start, kept.end..piece.end],
+                    None => vec![piece.clone()],
+                };
+                for fragment in cut {
+                    if bytes[fragment.clone()]
+                        .iter()
+                        .any(u8::is_ascii_alphanumeric)
+                    {
+                        let block = index.map(|index| &code[index]);
+                        for found in fragment_spans(text, fragment, block) {
+                            work.push((found, depth + 1));
+                        }
+                    }
+                }
+            }
         }
     }
     merge(out)
+}
+
+/// What the detector finds in `fragment` of `text` on its own, read as the code `block` it sits in
+/// (marked as code, and as runnable when the block is) or as prose.
+fn fragment_spans(text: &str, fragment: Range<usize>, block: Option<&Code>) -> Vec<MaskSpan> {
+    let Some(piece) = text.get(fragment.clone()) else {
+        return Vec::new();
+    };
+    match block {
+        None => reading_spans(piece, true, &[])
+            .into_iter()
+            .map(|span| MaskSpan {
+                start: span.start + fragment.start,
+                end: span.end + fragment.start,
+                ..span
+            })
+            .collect(),
+        Some(block) => {
+            let mut wrapped = String::with_capacity(piece.len() + 2);
+            wrapped.push(char::from(CODE_OPEN));
+            wrapped.push_str(piece);
+            wrapped.push(char::from(CODE_CLOSE));
+            let runnable = if block.runnable {
+                vec![1..piece.len() + 1]
+            } else {
+                Vec::new()
+            };
+            reading_spans(&wrapped, true, &runnable)
+                .into_iter()
+                .filter_map(|span| {
+                    let start = span.start.clamp(1, piece.len() + 1) - 1 + fragment.start;
+                    let end = span.end.clamp(1, piece.len() + 1) - 1 + fragment.start;
+                    (start < end).then_some(MaskSpan { start, end, ..span })
+                })
+                .collect()
+        }
+    }
 }
 
 /// `range` of `bytes` without its leading and trailing ASCII whitespace.
@@ -208,6 +329,12 @@ struct Words {
     stops: Vec<Range<usize>>,
 }
 
+/// A byte that is a hard mask boundary in runnable code, quoted or escaped: `;`, `&`, `|`, `<`,
+/// `>` and a line end.
+fn is_operator(byte: u8) -> bool {
+    matches!(byte, b';' | b'&' | b'|' | b'<' | b'>' | b'\n' | b'\r')
+}
+
 /// An apostrophe inside a word (`don't`, in a comment or a sentence) opens no quote.
 fn apostrophe(bytes: &[u8], at: usize, from: usize) -> bool {
     bytes[at] == b'\''
@@ -224,15 +351,42 @@ impl Words {
     }
 
     /// The words of a code span's or block's content: they end at unquoted whitespace, `;`, `|`,
-    /// `&`, a line continuation and a backtick (a command substitution). `'` quotes to the next
-    /// `'`; `"` to the next unescaped one, across lines.
-    fn code(bytes: &[u8], range: Range<usize>) -> Self {
+    /// `&`, a line continuation and a backtick (a command substitution), and in `runnable` text
+    /// also at `<` and `>`. `'` quotes to the next `'`; `"` to the next unescaped one, across
+    /// lines. In runnable text `;`, `&`, `|`, `<`, `>` and a line end inside quotes are never
+    /// covered either, since an inner shell (`sh -c '…'`) reads them again; there an apostrophe
+    /// always quotes, as in a shell, while elsewhere one inside a word (`don't`) does not. A `#`
+    /// starting a word starts a comment to its line's end, where quotes open nothing.
+    fn code(bytes: &[u8], range: Range<usize>, runnable: bool) -> Self {
         let end = range.end;
         let mut words = Self::default();
         let mut word: Option<usize> = None;
         let mut at = range.start;
+        let mut comment = false;
         while at < end {
-            match bytes[at] {
+            let byte = bytes[at];
+            if comment {
+                if matches!(byte, b'\n' | b'\r') {
+                    comment = false;
+                } else if !byte.is_ascii_whitespace()
+                    && !matches!(byte, b';' | b'|' | b'&')
+                    && !(runnable && matches!(byte, b'<' | b'>'))
+                {
+                    word.get_or_insert(at);
+                    at += 1;
+                    continue;
+                }
+            }
+            match byte {
+                b'#' if word.is_none() => {
+                    comment = true;
+                    word.get_or_insert(at);
+                    at += 1;
+                }
+                b'<' | b'>' if runnable => {
+                    words.close(&mut word, at);
+                    at += 1;
+                }
                 b' ' | b'\t' | b'\n' | b'\r' | b';' | b'|' | b'&' => {
                     words.close(&mut word, at);
                     at += 1;
@@ -248,6 +402,10 @@ impl Words {
                 }
                 b'\\' => {
                     word.get_or_insert(at);
+                    // Escaped, an operator is still one to a shell that reads the word again.
+                    if runnable && at + 1 < end && is_operator(bytes[at + 1]) {
+                        words.stops.push(at + 1..at + 2);
+                    }
                     at = (at + 2).min(end);
                 }
                 b'$' if bytes.get(at + 1) == Some(&b'(') => {
@@ -255,7 +413,7 @@ impl Words {
                     words.stops.push(at..at + 2);
                     at += 1;
                 }
-                quote @ (b'\'' | b'"') if !apostrophe(bytes, at, range.start) => {
+                quote @ (b'\'' | b'"') if runnable || !apostrophe(bytes, at, range.start) => {
                     word.get_or_insert(at);
                     let mut cursor = at + 1;
                     let mut closed = None;
@@ -273,7 +431,17 @@ impl Words {
                                 .stops
                                 .push(cursor..cursor + 1 + usize::from(byte == b'$'));
                         }
-                        cursor += if quote == b'"' && byte == b'\\' { 2 } else { 1 };
+                        if runnable && is_operator(byte) {
+                            words.stops.push(cursor..cursor + 1);
+                        }
+                        if quote == b'"' && byte == b'\\' {
+                            if runnable && cursor + 1 < end && is_operator(bytes[cursor + 1]) {
+                                words.stops.push(cursor + 1..cursor + 2);
+                            }
+                            cursor += 2;
+                        } else {
+                            cursor += 1;
+                        }
                     }
                     match closed {
                         Some(closing) => {
@@ -300,7 +468,7 @@ impl Words {
     /// The words of the text outside code: they end at whitespace and at `;`, `|` or `&` before
     /// whitespace or doubled. Quotes (`"`, `'`, curly ones) close on their line, and may hold code
     /// spans, which are read as part of a word.
-    fn prose(bytes: &[u8], code: &[(Range<usize>, bool)]) -> Self {
+    fn prose(bytes: &[u8], code: &[Code]) -> Self {
         let mut words = Self::default();
         let mut word: Option<usize> = None;
         let mut at = 0;
@@ -309,13 +477,13 @@ impl Words {
         let skip_code = |at: usize, next_code: &mut usize| -> Option<usize> {
             while code
                 .get(*next_code)
-                .is_some_and(|(range, _)| range.end <= at && range.start < at)
+                .is_some_and(|code| code.range.end <= at && code.range.start < at)
             {
                 *next_code += 1;
             }
             code.get(*next_code)
-                .filter(|(range, _)| range.start == at && range.end > at)
-                .map(|(range, _)| range.end)
+                .filter(|code| code.range.start == at && code.range.end > at)
+                .map(|code| code.range.end)
         };
         while at < bytes.len() {
             if let Some(end) = skip_code(at, &mut next_code) {
@@ -622,8 +790,8 @@ struct Drawn<'a> {
     labels: Vec<(String, Range<usize>)>,
     /// Each explicit link's address (`<https://…>`), inside its brackets.
     autolinks: Vec<Range<usize>>,
-    /// Each code span's or block's content in the source, and whether it is a code span.
-    code: Vec<(Range<usize>, bool)>,
+    /// Each code span's or block's content in the source.
+    code: Vec<Code>,
     /// Each link's source.
     links: Vec<Range<usize>>,
 }
@@ -660,7 +828,7 @@ impl<'a> Drawn<'a> {
                     .iter()
                     .take_while(|b| **b == b'`')
                     .count();
-                self.code(&code.value, range, run, run, true);
+                self.code(&code.value, range, run, run, true, true);
             }
             Node::Code(code) => {
                 self.block = true;
@@ -684,7 +852,11 @@ impl<'a> Drawn<'a> {
                 } else {
                     0
                 };
-                self.code(&code.value, range, opening, 0, false);
+                // A shell, untagged or plain-text fence is text a shell may run.
+                let language = code.lang.as_deref().unwrap_or("").to_ascii_lowercase();
+                let runnable = crate::transcript::run_command::is_shell_language(&language)
+                    || matches!(language.as_str(), "" | "text" | "txt" | "plain");
+                self.code(&code.value, range, opening, 0, false, runnable);
                 self.block = true;
             }
             Node::Break(_) => {
@@ -763,7 +935,7 @@ impl<'a> Drawn<'a> {
         let mut at: Vec<usize> = self
             .code
             .iter()
-            .map(|(range, _)| range)
+            .map(|code| &code.range)
             .chain(&self.links)
             .flat_map(|range| [range.start, range.end])
             .collect();
@@ -815,13 +987,18 @@ impl<'a> Drawn<'a> {
         opening: usize,
         closing: usize,
         inline: bool,
+        runnable: bool,
     ) {
         self.gap_to(range.start);
         self.items.push(Item::Gap(Gap::CodeOpen));
         self.inline_structure = true;
         let content_start = (range.start + opening).min(range.end);
         let content = content_start..range.end.saturating_sub(closing).max(content_start);
-        self.code.push((content.clone(), inline));
+        self.code.push(Code {
+            range: content.clone(),
+            inline,
+            runnable,
+        });
         let (bytes, at) = align(self.source.as_bytes(), content, value, false);
         self.push_text(&bytes, &at);
         self.items.push(Item::Gap(Gap::CodeClose));
@@ -835,11 +1012,27 @@ impl<'a> Drawn<'a> {
         self.items.push(Item::Text(from..self.bytes.len()));
     }
 
-    /// The drawn text read one way, with the source of each byte.
-    fn reading(&self, reading: Reading) -> (String, Vec<Range<usize>>) {
+    /// The drawn text read one way, with the source of each byte and, read with code marked,
+    /// where runnable code sits in it (between its markers).
+    fn reading(&self, reading: Reading) -> (String, Vec<Range<usize>>, Vec<Range<usize>>) {
         let mut text = Vec::with_capacity(self.bytes.len());
         let mut at = Vec::with_capacity(self.bytes.len());
+        let mut runnable = Vec::new();
+        let mut code = 0;
+        let mut opened = 0;
         for item in &self.items {
+            if matches!(reading, Reading::Values) {
+                match item {
+                    Item::Gap(Gap::CodeOpen) => opened = text.len() + 1,
+                    Item::Gap(Gap::CodeClose) => {
+                        if self.code.get(code).is_some_and(|code| code.runnable) {
+                            runnable.push(opened..text.len());
+                        }
+                        code += 1;
+                    }
+                    _ => {}
+                }
+            }
             let gap = match (item, reading) {
                 (Item::Text(range), _) => {
                     text.extend_from_slice(&self.bytes[range.clone()]);
@@ -856,7 +1049,7 @@ impl<'a> Drawn<'a> {
             at.push(NO_SOURCE);
         }
         // Whole characters were copied and only ASCII bytes added.
-        (String::from_utf8(text).unwrap_or_default(), at)
+        (String::from_utf8(text).unwrap_or_default(), at, runnable)
     }
 }
 
@@ -991,6 +1184,18 @@ fn entity_len(rest: &[u8]) -> Option<usize> {
     (len > 0 && digits.get(len) == Some(&b';')).then_some(1 + skip + len + 1)
 }
 
+/// Whether `start..end` of `drawn` is the whole content of a quote (`"…"`, `'…'`, `“…”`).
+fn quoted(drawn: &[u8], start: usize, end: usize) -> bool {
+    if start == 0 || end <= start {
+        return false;
+    }
+    let before = &drawn[..start];
+    let after = &drawn[end..];
+    (before.ends_with(b"\"") && after.starts_with(b"\""))
+        || (before.ends_with(b"'") && after.starts_with(b"'"))
+        || (before.ends_with("\u{201c}".as_bytes()) && after.starts_with("\u{201d}".as_bytes()))
+}
+
 /// A mask found on a reading, laid over the source bytes its drawn bytes come from.
 fn lay_over(
     drawn: &str,
@@ -1015,7 +1220,9 @@ fn lay_over(
     // and links joined, a link's query value ran on past a code span's or link's end
     // (`` `https://a.org/?token=abc123`;next ``, `<https://a.org/?token=abc123>;next`). Tokens
     // split by markup (`` 10.20.`30`.40 ``) are masked whole.
-    if span.kind == MaskKind::Value {
+    // A value that is a whole quote's content ends at that quote, so markup inside it
+    // (`` Password: "correct `horse` battery staple" ``, a link in it) cuts nothing.
+    if span.kind == MaskKind::Value && !quoted(drawn.as_bytes(), span.start, span.end) {
         let crosses = |from: usize, to: usize| {
             let first = boundaries.partition_point(|at| *at < from);
             boundaries.get(first).is_some_and(|at| *at <= to)

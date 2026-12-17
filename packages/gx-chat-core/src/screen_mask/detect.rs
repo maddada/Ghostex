@@ -4,6 +4,8 @@
 //! One detector, two levels. The Send warning (`composer/secret_like.rs`) stays careful: only keys hold Send, and links, emails and IPs never do. The screen mask reuses its key rules and adds emails, IPv4 and IPv6, JWTs, `NAME=value` secrets, secret link parameters (only the value, never the link), `Bearer` tokens and the values Ghostex knows. A wrong hit on screen costs a few dots, a missed one leaks on stream, so this level leans broad. It is a hand-written scanner with no regular-expression engine, because terminals run it on every changed line.
 //! SEE-ALSO: composer/secret_like.rs (the Send level and the shared key rules), apps/desktop/src/terminal_element.rs (terminal lines), transcript/presentation.rs (chat).
 
+use std::ops::Range;
+
 use super::known::{with_known_values, KnownKind, KnownValue};
 use super::span::{merge, MaskKind, MaskSpan};
 use crate::composer::secret_like;
@@ -19,12 +21,26 @@ pub fn screen_spans(text: &str) -> Vec<MaskSpan> {
     if text.is_empty() {
         return Vec::new();
     }
-    with_known_values(|known| screen_spans_with(text, known))
+    // The clip reads cut-off text again under the same lock, so it runs after this read ends.
+    let spans = with_known_values(|known| spans_with(text, known, true, &[]));
+    super::markup::plain_spans(text, spans)
 }
 
-/// What to mask in `text`, with `known` as the private values.
+/// What to mask in `text`, with `known` as the private values, each mask held to one word as
+/// prose reads it (`markup.rs` `shell_words`), as every other masking path is.
 pub fn screen_spans_with(text: &str, known: &[KnownValue]) -> Vec<MaskSpan> {
-    spans_with(text, known, true)
+    super::markup::plain_spans(text, spans_with(text, known, true, &[]))
+}
+
+/// What to mask in a reading of Markdown, unmerged, so each mask is clipped on its own before
+/// they are joined (`markup.rs` `shell_words`): with `values`, `name=value` secrets too, and
+/// `runnable` (ranges of `text`, in order) holding text a shell runs (shell fences, inline code, a
+/// shell card's command), where shell-only rules apply (`API_KEY= curl …` assigns nothing).
+pub(crate) fn reading_spans(text: &str, values: bool, runnable: &[Range<usize>]) -> Vec<MaskSpan> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    with_known_values(|known| spans_with(text, known, values, runnable))
 }
 
 /// What to mask in `url`, read whole as one link's address (an explicit `<https://…>` link,
@@ -44,16 +60,21 @@ pub(crate) fn token_spans(text: &str) -> Vec<MaskSpan> {
     if text.is_empty() {
         return Vec::new();
     }
-    with_known_values(|known| spans_with(text, known, false))
+    with_known_values(|known| merge(spans_with(text, known, false, &[])))
 }
 
-fn spans_with(text: &str, known: &[KnownValue], values: bool) -> Vec<MaskSpan> {
+fn spans_with(
+    text: &str,
+    known: &[KnownValue],
+    values: bool,
+    runnable: &[Range<usize>],
+) -> Vec<MaskSpan> {
     let mut spans = Vec::new();
     private_key_blocks(text, &mut spans);
     known_values(text, known, &mut spans);
     if values {
         bearer_tokens(text, &mut spans);
-        secret_assignments(text, &mut spans);
+        secret_assignments(text, runnable, &mut spans);
     }
     let mut covered = 0;
     for (start, chunk) in chunks(text) {
@@ -62,7 +83,7 @@ fn spans_with(text: &str, known: &[KnownValue], values: bool) -> Vec<MaskSpan> {
             covered = query_value_tail(text, start, chunk, &mut spans).unwrap_or(covered);
         }
     }
-    merge(spans)
+    spans
 }
 
 /// A link that a chunk separator (`;`, `,`, `(`) cut: every secret query parameter from the
@@ -528,6 +549,15 @@ fn private_key_blocks(text: &str, spans: &mut Vec<MaskSpan>) {
     let mut search = 0;
     while let Some(offset) = text[search..].find("PRIVATE KEY-----") {
         let header_end = search + offset + "PRIVATE KEY-----".len();
+        // A block's own `-----END … PRIVATE KEY-----` line starts nothing: read as a header, it
+        // hid all the text after the block.
+        let marker = text[..search + offset]
+            .rfind("-----")
+            .map_or(0, |at| at + 5);
+        if text[marker..search + offset].starts_with("END") {
+            search = header_end;
+            continue;
+        }
         let end = text[header_end..]
             .find("-----END")
             .map(|index| header_end + index)
@@ -653,7 +683,7 @@ fn bearer_tokens(text: &str, spans: &mut Vec<MaskSpan>) {
 /// The value of `NAME=value`, `NAME: value`, `"name": "value"` and `--name value` when the name
 /// sounds like a secret (`API_KEY`, `password`, `clientSecret`, `GITHUB_TOKEN`). Placeholders,
 /// variables, types and code (`$TOKEN`, `<key>`, `string`, `getToken()`) stay readable.
-fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
+fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<MaskSpan>) {
     let bytes = text.as_bytes();
     let ident = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
     // CDXC:ScreenshotMode 2026-12-17 WHY: a name had to start after a byte that is not part of a name, and `-` is one, so the `--name` branches below never ran and `--password=abc123`, `--password abc123` and `--token value` stayed readable (phone review). A name may also start right after a `--` that itself starts a word, as the phone's `screenSpans.ts` rule does.
@@ -692,6 +722,22 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
         if name.len() > 64 || !secret {
             continue;
         }
+        // A link's query parameter is read by the link's rules (`url_spans`: each value to its
+        // `&` or `#`), so `?token=abc123&force#confirm` keeps `&force#confirm`.
+        if name_start > 0 && matches!(bytes[name_start - 1], b'?' | b'&') {
+            let word_start = bytes[..name_start]
+                .iter()
+                .rposition(|b| {
+                    b.is_ascii_whitespace() || matches!(*b, b'"' | b'\'' | b'<' | b'(' | CODE_OPEN)
+                })
+                .map_or(0, |at| at + 1);
+            if text[word_start..name_start].contains("://") {
+                continue;
+            }
+        }
+        let runnable_here = runnable
+            .get(runnable.partition_point(|range| range.end <= name_start))
+            .is_some_and(|range| range.start <= name_start);
         let mut cursor = index;
         let after_spaces = |mut at: usize| {
             while matches!(bytes.get(at), Some(b' ' | b'\t')) {
@@ -719,9 +765,11 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
             _ => continue,
         };
         if !spaced {
-            // An empty assignment (`API_KEY= curl …`, `API_KEY=` at a line's end) has no value:
-            // the next word is the command it runs.
-            if bytes[cursor] == b'='
+            // In text a shell runs, an empty assignment (`API_KEY= curl …`, `API_KEY=` at a
+            // line's end) has no value: the next word is the command it runs. Elsewhere
+            // (`password= secret123` in a config file or a sentence) the value follows.
+            if runnable_here
+                && bytes[cursor] == b'='
                 && bytes[cursor - 1] != b' '
                 && bytes[cursor - 1] != b'\t'
                 && bytes.get(cursor + 1).is_none_or(u8::is_ascii_whitespace)
@@ -781,7 +829,17 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
         // (`` API_KEY=` && pwd` ``): no value, and nothing after it is masked.
         if let (Some(&first), Some(&second)) = (bytes.get(cursor), bytes.get(cursor + 1)) {
             let quote = matches!(first, b'"' | b'\'');
-            if (quote && (second == first || matches!(second, b',' | b';' | b'}' | b')' | b']')))
+            // A quoted part with no letter or digit in it before such punctuation closes
+            // something earlier (`","`); `';abc123'` is a value.
+            let closes_earlier = quote
+                && matches!(second, b',' | b';' | b'}' | b')' | b']')
+                && quote_end(bytes, cursor + 1, first, in_code).is_none_or(|close| {
+                    !bytes[cursor + 1..close]
+                        .iter()
+                        .any(u8::is_ascii_alphanumeric)
+                });
+            if (quote && second == first)
+                || closes_earlier
                 || (first == CODE_OPEN
                     && (second.is_ascii_whitespace()
                         || matches!(second, b';' | b'|' | b'&' | b',' | b')' | b']' | b'}')))
@@ -814,6 +872,8 @@ struct Context {
     double: bool,
     single: bool,
     escaped: bool,
+    /// In a `#` comment in code, to its line's end: quotes there open nothing.
+    comment: bool,
 }
 
 impl Context {
@@ -827,7 +887,23 @@ impl Context {
                 self.escaped = false;
                 continue;
             }
+            if self.comment {
+                if matches!(byte, b'\n' | CODE_CLOSE) {
+                    self.comment = false;
+                } else {
+                    continue;
+                }
+            }
             match byte {
+                b'#' if self.in_code
+                    && !self.double
+                    && !self.single
+                    && (at == 0
+                        || bytes[at - 1].is_ascii_whitespace()
+                        || bytes[at - 1] == CODE_OPEN) =>
+                {
+                    self.comment = true;
+                }
                 b'\n' if self.in_code => {}
                 CODE_OPEN | CODE_CLOSE | b'\n' => {
                     self.in_code = match byte {
@@ -883,7 +959,7 @@ struct Word {
 /// you are signed in.`) or that joins two options (`Use --token with --user.`). `after` is the
 /// text after the value.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is named after its flag, and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins two options (`and`, `or`, `with`, `instead` …) at a line's end, before another option or before a shell operator. Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
+/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is named after its flag, and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins two options or a condition (`and`, `or`, `with`, `instead`, `unless`, `if`, `when` …: `Use --token unless --password is set.`) at a line's end, before another option or before a shell operator. Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
 fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool {
     let bare = value.trim_matches(['[', ']', '<', '>', '(', ')']);
     let words: Vec<String> = name_parts(bare);
@@ -961,6 +1037,18 @@ fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool
                 | "instead"
                 | "too"
                 | "also"
+                | "unless"
+                | "if"
+                | "when"
+                | "whenever"
+                | "where"
+                | "while"
+                | "until"
+                | "once"
+                | "before"
+                | "after"
+                | "because"
+                | "so"
         )
 }
 
@@ -999,7 +1087,7 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
                 matches!(byte, b'&' | b'<' | b'>' | b'(' | b')' | b']')
                     || (!shell && matches!(byte, b'"' | b'\'' | b'`'))
             } else if shell {
-                matches!(byte, b',' | b'}' | b')' | b']' | b'&')
+                matches!(byte, b',' | b'}' | b')' | b']' | b'&' | b'<')
             } else {
                 matches!(byte, b',' | b'}' | b')' | b']' | b'"' | b'\'' | b'`')
             }

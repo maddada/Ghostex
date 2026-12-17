@@ -12,7 +12,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::screen_mask::{
-    apply_spans, known_values_generation, markdown_spans, mask_piece, MaskSpan, MaskStyle,
+    apply_spans, command_spans, known_values_generation, markdown_spans, mask_piece, MaskSpan,
+    MaskStyle,
 };
 use crate::state::ChatState;
 use crate::transcript::native_markdown::NATIVE_MARK;
@@ -837,7 +838,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
             if key.is_some_and(kept_key) {
                 return;
             }
-            if let Cow::Owned(masked) = mask_chat_text(text) {
+            if let Cow::Owned(masked) = mask_field_text(key, text) {
                 *text = masked;
             }
         }
@@ -848,7 +849,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
         }
         Value::Object(entries) => {
             if is_display(entries) {
-                mask_display(entries);
+                mask_display(entries, key.is_some_and(is_command_key));
                 return;
             }
             let mut twins: Vec<(String, Value)> = Vec::new();
@@ -866,7 +867,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                 }
                 match entry {
                     Value::String(text) => {
-                        if let Cow::Owned(masked) = mask_chat_text(text) {
+                        if let Cow::Owned(masked) = mask_field_text(Some(name), text) {
                             let real = std::mem::replace(text, masked);
                             twins.push((real_twin_key(name), Value::String(real)));
                         }
@@ -876,7 +877,7 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                         let mut changed = false;
                         for item in items.iter_mut() {
                             if let Value::String(text) = item {
-                                if let Cow::Owned(masked) = mask_chat_text(text) {
+                                if let Cow::Owned(masked) = mask_field_text(Some(name), text) {
                                     *text = masked;
                                     changed = true;
                                 }
@@ -931,13 +932,17 @@ pub fn is_display(entries: &serde_json::Map<String, Value>) -> bool {
 /// run of `full` takes its part of them; the shortened `short` and `compact` take the start's part
 /// from the front of the text and the end's from its back ([`mask_shortened`]); the flattened
 /// `previewText` is built again from the masked runs.
-fn mask_display(entries: &mut serde_json::Map<String, Value>) {
+fn mask_display(entries: &mut serde_json::Map<String, Value>, command: bool) {
     let full_text = entries
         .get("fullText")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let spans = chat_spans(&full_text);
+    let spans = if command {
+        command_spans(&full_text)
+    } else {
+        chat_spans(&full_text)
+    };
     if spans.is_empty() {
         return;
     }
@@ -1138,6 +1143,36 @@ pub fn chat_spans(text: &str) -> Vec<MaskSpan> {
         }
     }
     out
+}
+
+/// A card field masked for drawing: a shell command (a `!` shell card's `command`, `fullCommand`
+/// and `commandBody`, a tool's `input.command`) read as a command, anything else as chat.
+fn mask_field_text<'a>(key: Option<&str>, text: &'a str) -> Cow<'a, str> {
+    if key.is_some_and(is_command_key) {
+        mask_command_text(text)
+    } else {
+        mask_chat_text(text)
+    }
+}
+
+/// A field that holds a shell command as text.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: A shell card's command was read as chat prose, where `;`
+/// and quotes do not end a word, so `! curl …?code=val123;./deploy` hid `;./deploy`, which Run and
+/// Copy execute. Commands are read as code a shell runs (`screen_mask::command_spans`).
+pub(crate) fn is_command_key(key: &str) -> bool {
+    matches!(key, "command" | "fullCommand" | "commandBody")
+}
+
+/// A shell command masked for drawing ([`command_spans`], fixed-width masks). Borrowed when
+/// nothing is masked.
+pub fn mask_command_text(text: &str) -> Cow<'_, str> {
+    let spans = command_spans(text);
+    if spans.is_empty() {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(apply_spans(text, &spans, MaskStyle::Fixed))
+    }
 }
 
 /// A chat string masked for drawing ([`chat_spans`], fixed-width masks). Borrowed when nothing is

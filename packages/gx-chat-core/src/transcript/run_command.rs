@@ -37,6 +37,11 @@ const SHELL_LANGUAGES: [&str; 8] = [
     "terminal",
 ];
 
+/// Whether a fence's language is one a shell runs (`bash`, `sh`, `zsh`, `console`, …).
+pub(crate) fn is_shell_language(language: &str) -> bool {
+    SHELL_LANGUAGES.contains(&language.trim().to_ascii_lowercase().as_str())
+}
+
 /// First words that make a span a command once it has an argument: the shell builtins agents ask
 /// users to type and the CLIs their instructions name.
 const COMMAND_WORDS: &[&str] = &[

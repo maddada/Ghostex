@@ -13,7 +13,7 @@
 
 use std::ops::Range;
 
-use crate::screen_mask::{apply_spans, MaskSpan, MaskStyle};
+use crate::screen_mask::{apply_spans, command_spans, MaskSpan, MaskStyle};
 use crate::transcript::screen_mask::chat_spans;
 
 /// One mask: where it sits in the drawn text and where its secret sits in the real one.
@@ -31,7 +31,11 @@ struct Mask {
 /// once its `#123` was turned into a GitHub address holding a known value in both texts (tenth
 /// review); every other byte must still match exactly.
 fn masks_of(shown: &str, real: &str) -> Option<Vec<Mask>> {
-    let spans = chat_spans(real);
+    masks_with(shown, real, chat_spans(real))
+}
+
+/// [`masks_of`] with `spans` as the masks found on `real` (a shell command's, `command_spans`).
+fn masks_with(shown: &str, real: &str, spans: Vec<MaskSpan>) -> Option<Vec<Mask>> {
     let mut masks = Vec::with_capacity(spans.len());
     let mut at = 0;
     let mut cursor = 0;
@@ -95,13 +99,23 @@ pub enum FieldSelection {
 /// How `selected`, a run the reader selected in `shown` (one masked field, `real` its real twin),
 /// reads in that field ([`FieldSelection`]).
 pub fn field_selection(shown: &str, real: &str, selected: &str) -> FieldSelection {
+    selection_in_field(shown, real, selected, false)
+}
+
+/// [`field_selection`] in a field masked as chat or, with `command`, as a shell command.
+fn selection_in_field(shown: &str, real: &str, selected: &str, command: bool) -> FieldSelection {
     if selected.is_empty() || !shown.contains(selected) {
         return FieldSelection::Absent;
     }
     if shown == real {
         return FieldSelection::Mapped(selected.to_string());
     }
-    let Some(masks) = masks_of(shown, real) else {
+    let spans = if command {
+        command_spans(real)
+    } else {
+        chat_spans(real)
+    };
+    let Some(masks) = masks_with(shown, real, spans) else {
         return FieldSelection::Unsure;
     };
     let mut found: Option<&str> = None;
@@ -146,9 +160,12 @@ pub fn real_selection(shown: &str, real: &str, selected: &str) -> Option<String>
 /// message's thinking and copied `/home/…`. A field that draws the selection unmasked now votes
 /// for it as it is, and any disagreement or doubt copies what is on screen.
 pub fn real_selection_in_scope(scope: &serde_json::Value, selected: &str) -> Option<String> {
-    use crate::transcript::screen_mask::{is_display, is_kept_string_key, real_twin_key};
+    use crate::transcript::screen_mask::{
+        is_command_key, is_display, is_kept_string_key, real_twin_key,
+    };
     use serde_json::Value;
-    fn walk<'a>(value: &'a Value, out: &mut Vec<(&'a str, &'a str)>) {
+    // Each drawn string with its real text and whether it is masked as a shell command.
+    fn walk<'a>(value: &'a Value, out: &mut Vec<(&'a str, &'a str, bool)>) {
         match value {
             // A text drawn with its hidden characters shown (an approval's command box): a
             // rendition of a field beside it, masked as a whole with no twin of its own, so it
@@ -159,25 +176,26 @@ pub fn real_selection_in_scope(scope: &serde_json::Value, selected: &str) -> Opt
                     if is_kept_string_key(key) && !entry.is_object() {
                         continue;
                     }
+                    let command = is_command_key(key);
                     match (entry, entries.get(&real_twin_key(key))) {
                         (Value::String(shown), Some(Value::String(real))) => {
-                            out.push((shown, real))
+                            out.push((shown, real, command))
                         }
                         (Value::Array(shown), Some(Value::Array(real)))
                             if shown.len() == real.len()
                                 && shown.iter().chain(real).all(Value::is_string) =>
                         {
                             out.extend(shown.iter().zip(real).filter_map(|(shown, real)| {
-                                Some((shown.as_str()?, real.as_str()?))
+                                Some((shown.as_str()?, real.as_str()?, command))
                             }));
                         }
-                        (Value::String(shown), _) => out.push((shown, shown)),
+                        (Value::String(shown), _) => out.push((shown, shown, command)),
                         _ => walk(entry, out),
                     }
                 }
             }
             Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
-            Value::String(text) => out.push((text, text)),
+            Value::String(text) => out.push((text, text, false)),
             _ => {}
         }
     }
@@ -187,8 +205,8 @@ pub fn real_selection_in_scope(scope: &serde_json::Value, selected: &str) -> Opt
     let mut fields = Vec::new();
     walk(scope, &mut fields);
     let mut found: Option<String> = None;
-    for (shown, real) in fields {
-        match field_selection(shown, real, selected) {
+    for (shown, real, command) in fields {
+        match selection_in_field(shown, real, selected, command) {
             FieldSelection::Absent => {}
             FieldSelection::Unsure => return None,
             FieldSelection::Mapped(piece) => {
