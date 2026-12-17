@@ -548,6 +548,10 @@ impl Render for GhostexGpuiApp {
                         },
                     );
                 }
+                // A menu drawn in the window has the keyboard (titlebar/in_window_popup.rs).
+                if this.in_window_menu_has_keyboard(window, cx) {
+                    return;
+                }
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;
                 };
@@ -813,6 +817,9 @@ impl Render for GhostexGpuiApp {
             .child(self.extension_web_blocks_frame_end(cx))
             // The app's toasts where they are drawn in the window (Linux; window/toast.rs
             // `app_toasts_draw_in_window`), bottom centre above everything.
+            // A menu dropdown drawn in the window with Windowless web views on
+            // (titlebar/in_window_popup.rs).
+            .children(self.render_in_window_titlebar_popup(cx))
             .children(self.render_in_window_app_toasts())
             // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
             .children(self.render_freefall_panel(window, cx))

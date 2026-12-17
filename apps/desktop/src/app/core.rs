@@ -1048,6 +1048,10 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
+    /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
+    /// (titlebar/in_window_popup.rs).
+    pub(crate) titlebar_popup_in_window:
+        Option<crate::app::titlebar::in_window_popup::InWindowTitlebarPopup>,
     /// The top bar's update button, which anchors the Updates list (titlebar/updates_menu.rs).
     pub(crate) titlebar_update_button_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// A header dropdown asked to open before its trigger button had painted (a hotkey, a menu row
