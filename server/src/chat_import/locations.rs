@@ -88,7 +88,7 @@ impl Locations {
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute() || layout == OsLayout::Windows)
         };
-        let claude_desktop_sessions = match layout {
+        let mut claude_desktop_sessions = match layout {
             OsLayout::MacOs => vec![home
                 .join("Library")
                 .join("Application Support")
@@ -120,6 +120,10 @@ impl Locations {
             t3_state_dirs.push(t3_home.join("userdata"));
         }
         t3_state_dirs.push(home.join(".t3").join("userdata"));
+        // Claude Code's and Codex's folders are checked where they are scanned (`scan_roots`).
+        for folders in [&mut claude_desktop_sessions, &mut t3_state_dirs] {
+            folders.retain(|folder| !crate::accounts::test_server_home::outside_test_copy(folder));
+        }
         Self {
             layout,
             home: home.to_path_buf(),
