@@ -336,6 +336,28 @@ impl RealLinks {
     }
 }
 
+/// A bare address ends at the wide punctuation the chat view ends it at (`…`, `，`;
+/// `transcript::markdown_links::ends_bare_link`), so `https://a.org/?token=abc123…` opens without
+/// its ellipsis, as it is drawn.
+fn bare_link_end(markdown: &str, range: Range<usize>, url: String) -> (Range<usize>, String) {
+    let Some(source) = markdown.get(range.clone()) else {
+        return (range, url);
+    };
+    if source.starts_with(['[', '<']) {
+        return (range, url);
+    }
+    match source.find(crate::transcript::markdown_links::ends_bare_link) {
+        Some(cut) if cut > 0 => {
+            let removed = &source[cut..];
+            let url = url
+                .strip_suffix(removed)
+                .map_or(url.clone(), str::to_string);
+            (range.start..range.start + cut, url)
+        }
+        _ => (range, url),
+    }
+}
+
 /// Every link of `markdown` with where its source sits and its address, in order: a reference
 /// link (`[label][ref]`) takes the address of the first definition of its identifier, as the text
 /// view resolves it, and one without a definition is left out.
@@ -380,7 +402,7 @@ fn link_spans(markdown: &str) -> Vec<(Range<usize>, String)> {
     links
         .into_iter()
         .filter_map(|(range, url)| match url {
-            Ok(url) => Some((range, url)),
+            Ok(url) => Some(bare_link_end(markdown, range, url)),
             Err(identifier) => definitions.get(&identifier).map(|url| (range, url.clone())),
         })
         .collect()

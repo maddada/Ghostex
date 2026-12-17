@@ -82,9 +82,18 @@ pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
     if mask_key().is_none() {
         return parse_draft_references(draft, None);
     }
-    // Read as the Markdown it is sent as: a pill is a link, and its label joins the text around it
-    // (`API_KEY=[abc123](…)`, `[alice](…)@example.com`).
-    let spans = ghostex_gx_chat_core::screen_mask::markdown_spans(draft);
+    // Read as the Markdown it is sent as and as it is drawn: a pill's label joins the text around
+    // it (`API_KEY=[abc123](…)`, `[alice](…)@example.com`), also when its address is no link.
+    let mut pills: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> =
+        parse_draft_references(draft, None)
+            .into_iter()
+            .map(|reference| {
+                let label = written_label(draft, &reference.range);
+                (reference.range, label)
+            })
+            .collect();
+    pills.sort_by_key(|(pill, _)| pill.start);
+    let spans = ghostex_gx_chat_core::screen_mask::draft_spans(draft, &pills);
     let mut references = parse_draft_references(draft, Some(&spans));
     broadcast_masks(draft, &spans, &mut references);
     references
@@ -164,6 +173,14 @@ fn broadcast_masks(
     references.sort_by_key(|reference| reference.range.start);
 }
 
+/// Where a pill's label is written in the draft (`[label](…)`), or the whole pill.
+fn written_label(draft: &str, pill: &std::ops::Range<usize>) -> std::ops::Range<usize> {
+    match draft[pill.clone()].find("](") {
+        Some(close) if draft[pill.start..].starts_with('[') => pill.start + 1..pill.start + close,
+        _ => pill.clone(),
+    }
+}
+
 /// The draft's references; with Broadcast mode's `spans` over the draft, a pill whose label holds
 /// a key, email, IP or private value is drawn from the masked label, and a pill inside a masked
 /// value (`API_KEY="[abc123](https://a.org)"`) is drawn as a mask.
@@ -188,12 +205,9 @@ fn parse_draft_references(
             let pill = match spans {
                 None => reference.pill,
                 Some(spans) => {
-                    // Where the pill's label is written (`[label](…)`); a mask inside its address
-                    // (a link's secret parameter) leaves the label as it is.
-                    let written = match draft[start..end].find("](") {
-                        Some(close) if draft[start..].starts_with('[') => start + 1..start + close,
-                        _ => start..end,
-                    };
+                    // A mask inside the pill's address (a link's secret parameter) leaves the
+                    // label as it is.
+                    let written = written_label(draft, &(start..end));
                     // The spans are in order: the first one ending after the label starts.
                     let first = spans.partition_point(|span| span.end <= written.start);
                     let covered = spans

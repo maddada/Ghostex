@@ -196,8 +196,11 @@ fn url_end(rest: &str) -> usize {
         if c.is_whitespace()
             || matches!(
                 c,
-                '\u{feff}' | '\u{85}' | '"' | '\'' | '`' | '<' | '>' | '{' | '}'
+                '\u{feff}' | '\u{85}' | '"' | '\'' | '`' | '<' | '>' | '{' | '}' | '\u{2}' | '\u{3}'
             )
+            // The chat ends a bare address at wide punctuation (`…`, `，`), so a link's secret ends
+            // there too (`?token=abc123…`).
+            || crate::transcript::markdown_links::ends_bare_link(c)
         {
             return idx;
         }

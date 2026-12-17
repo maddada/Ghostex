@@ -2,7 +2,7 @@
 //! detector on the text as drawn, each mask mapped back to the source bytes it was drawn from.
 //!
 //! CDXC:ScreenshotMode 2026-12-17 WHY:
-//! The chat is masked on its Markdown source and drawn with its markup removed, so markup split values for a detector reading the source (`**Password:** abc123`, `10.20.**30**.40`, `[alice](https://a.org)@example.com`), and a value reader on the source ran over Markdown's own structure: through a code span's end, into a link's `](ghostex-run:…)` (breaking the command's link), from a flag in one code span into the next word (phone and desktop reviews). A hand-written Markdown reader then took drawn text for markup (`[bash]`, `[INFO][alice@example.com]`, `[2001:db8::1]:54321` and `_alice` lost their brackets or underscore and were not found), so the structure comes from the parser the chat view draws with (markdown-rs, GitHub-flavoured), and only the text that parser leaves is read: a reference link only where its definition exists, emphasis only where CommonMark sees it, escapes and entities resolved. The text is read three ways. With each code span or block marked at its ends (`CODE_OPEN`, `CODE_CLOSE`, so a value never leaves a code span or the plain run it starts in) and links and emphasis joined, for everything. With code joined too, for tokens only (keys, emails, IPs, links' secrets), never `name=value`, so `` 10.20.`30`.40 `` is found. With every inline structure apart, for tokens only, so `prod-db[1](…)` and `10.20.30.40[1](…)` are found before their link's label. A link's address, a full reference's identifier, a definition, an image and a footnote reference are read on their own source. Each mask covers only the source bytes of the characters it spans, never markup; a value cut by markup is drawn as plain masks, without a trailing piece of only sentence punctuation.
+//! The chat is masked on its Markdown source and drawn with its markup removed, so markup split values for a detector reading the source (`**Password:** abc123`, `10.20.**30**.40`, `[alice](https://a.org)@example.com`), and a value reader on the source ran over Markdown's own structure: through a code span's end, into a link's `](ghostex-run:…)` (breaking the command's link), from a flag in one code span into the next word (phone and desktop reviews). A hand-written Markdown reader then took drawn text for markup (`[bash]`, `[INFO][alice@example.com]`, `[2001:db8::1]:54321` and `_alice` lost their brackets or underscore and were not found), so the structure comes from the parser the chat view draws with (markdown-rs, GitHub-flavoured), and only the text that parser leaves is read: a reference link only where its definition exists, emphasis only where CommonMark sees it, escapes and entities resolved. The text is read three ways. With each code span or block marked at its ends (`CODE_OPEN`, `CODE_CLOSE`, so a value never leaves a code span or the plain run it starts in) and links and emphasis joined, for everything. With code joined too, for tokens only (keys, emails, IPs, links' secrets), never `name=value`, so `` 10.20.`30`.40 `` is found. With every inline structure apart, for tokens only, so `prod-db[1](…)` and `10.20.30.40[1](…)` are found before their link's label. Every drawn character keeps the source bytes it came from: an escape its two bytes, an entity its whole reference (also one that draws two characters, `&fjlig;`), a line ending its `\r\n` or `\r`, a fenced block's content starts after its opening line and an indented block (`    ```sh`) has no fence. Every source byte no drawn character comes from (a fence's info line, a link's address, a reference's identifier, a definition, an image, a footnote's label) is read on its own, so nothing the parser leaves out is lost to the detector; a definition's label also takes the masks of its references' labels, so they still match. Each mask covers only the source bytes of the characters it spans, never markup; a value cut by markup is drawn as plain masks, without a trailing piece of only sentence punctuation.
 //! SEE-ALSO: transcript/screen_mask.rs (`chat_spans`, the chat's masker), transcript/real_selection.rs (maps a selection and a link back through the same masks), apps/desktop/src/app/native_chat/composer_references.rs (the chat box reads its draft the same way), .dependencies/gpui-component/crates/base/src/text/format/markdown.rs (the chat view's parse).
 
 use std::ops::Range;
@@ -42,16 +42,101 @@ pub fn markdown_spans(text: &str) -> Vec<MaskSpan> {
             }
         }
     }
-    for own in &drawn.read_alone {
-        spans.extend(
-            screen_spans(&text[own.clone()])
-                .into_iter()
-                .map(|inner| MaskSpan {
-                    start: inner.start + own.start,
-                    end: inner.end + own.start,
-                    ..inner
-                }),
-        );
+    // Every source byte no drawn character comes from, read on its own: a fence's info line, a
+    // link's address, a reference's identifier, a definition, an image, a footnote's label.
+    let mut covered = vec![false; text.len()];
+    for at in drawn.at.iter().filter(|at| at.start != usize::MAX) {
+        covered[at.clone()].fill(true);
+    }
+    let mut at = 0;
+    while at < text.len() {
+        if covered[at] {
+            at += 1;
+            continue;
+        }
+        let end = covered[at..]
+            .iter()
+            .position(|covered| *covered)
+            .map_or(text.len(), |len| at + len);
+        let run = &text[at..end];
+        if !run.trim().is_empty() {
+            spans.extend(screen_spans(run).into_iter().map(|inner| MaskSpan {
+                start: inner.start + at,
+                end: inner.end + at,
+                ..inner
+            }));
+        }
+        at = end;
+    }
+    let mut spans = merge(spans);
+    // A definition's label masked as its references' labels are, so they still match.
+    if !drawn.references.is_empty() && !drawn.definitions.is_empty() {
+        let mut copied = Vec::new();
+        for reference in &drawn.references {
+            let label = &text[reference.clone()];
+            let first = spans.partition_point(|span| span.end <= reference.start);
+            let inside: Vec<&MaskSpan> = spans[first..]
+                .iter()
+                .take_while(|span| span.start < reference.end)
+                .filter(|span| span.start >= reference.start && span.end <= reference.end)
+                .collect();
+            if inside.is_empty() {
+                continue;
+            }
+            for definition in &drawn.definitions {
+                if &text[definition.clone()] == label {
+                    copied.extend(inside.iter().map(|span| MaskSpan {
+                        start: span.start - reference.start + definition.start,
+                        end: span.end - reference.start + definition.start,
+                        ..**span
+                    }));
+                }
+            }
+        }
+        if !copied.is_empty() {
+            spans.extend(copied);
+            spans = merge(spans);
+        }
+    }
+    spans
+}
+
+/// What to mask in a chat box draft: read as Markdown, and read as the chat box draws it, each
+/// pill as its label joined to the text around it, for tokens (keys, emails, IPs). `pills` holds each pill's source range and its
+/// written label's range, in order and apart.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a pill whose address is no Markdown link (a path with spaces, `[alice](/Users/me/My Project/main.rs)@example.com`) still draws its label next to the text after it, so the Markdown reading alone left the address readable (desktop review).
+pub fn draft_spans(text: &str, pills: &[(Range<usize>, Range<usize>)]) -> Vec<MaskSpan> {
+    let mut spans = markdown_spans(text);
+    if pills.is_empty() {
+        return spans;
+    }
+    let mut drawn = Vec::new();
+    let mut at = Vec::new();
+    let mut from = 0;
+    let pieces = pills
+        .iter()
+        .flat_map(|(pill, label)| {
+            let before = from.min(pill.start)..pill.start;
+            from = from.max(pill.end);
+            [before, label.clone()]
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .chain(std::iter::once(from..text.len()));
+    for piece in pieces {
+        let Some(bytes) = text.as_bytes().get(piece.clone()) else {
+            continue;
+        };
+        drawn.extend_from_slice(bytes);
+        at.extend(piece.map(|at| at..at + 1));
+    }
+    // Tokens only: this reading leaves the rest of the draft's Markdown in place, which the
+    // value reader must never read across.
+    if let Ok(drawn) = String::from_utf8(drawn) {
+        for span in token_spans(&drawn) {
+            lay_over(&drawn, &at, span, &mut spans);
+        }
     }
     merge(spans)
 }
@@ -97,8 +182,10 @@ struct Drawn<'a> {
     block: bool,
     /// Whether code or inline markup sits between drawn pieces.
     inline_structure: bool,
-    /// Source the chat does not draw as text but may still show or hold a secret.
-    read_alone: Vec<Range<usize>>,
+    /// The labels of shortcut and collapsed references (`[abc123]`, `[abc123][]`) and of
+    /// definitions (`[abc123]: …`), each inside its brackets.
+    references: Vec<Range<usize>>,
+    definitions: Vec<Range<usize>>,
 }
 
 impl<'a> Drawn<'a> {
@@ -111,7 +198,8 @@ impl<'a> Drawn<'a> {
             last_end: 0,
             block: false,
             inline_structure: false,
-            read_alone: Vec::new(),
+            references: Vec::new(),
+            definitions: Vec::new(),
         }
     }
 
@@ -134,12 +222,23 @@ impl<'a> Drawn<'a> {
             }
             Node::Code(code) => {
                 self.block = true;
-                // A fenced block's content starts after its opening line.
-                let body = self.source[range.clone()].trim_start_matches(' ');
-                let opening = if body.starts_with("```") || body.starts_with("~~~") {
-                    self.source[range.clone()]
-                        .find('\n')
-                        .map_or(range.len(), |at| at + 1)
+                // A fenced block's content starts after its opening line (which ends in `\n`,
+                // `\r\n` or `\r`). An indented block (`    ```sh`) has no fence: its content
+                // starts with what looks like one.
+                let source = &self.source[range.clone()];
+                let indent = source.len() - source.trim_start_matches(' ').len();
+                let body = &source[indent..];
+                let line = body.find(['\n', '\r']).map_or(body, |at| &body[..at]);
+                let fenced = indent <= 3
+                    && (body.starts_with("```") || body.starts_with("~~~"))
+                    && !code.value.starts_with(line);
+                let opening = if fenced {
+                    let at = indent + line.len();
+                    at + if source[at..].starts_with("\r\n") {
+                        2
+                    } else {
+                        usize::from(at < source.len())
+                    }
                 } else {
                     0
                 };
@@ -151,28 +250,30 @@ impl<'a> Drawn<'a> {
                 self.push_text(b"\n", &[range.clone()]);
                 self.last_end = range.end;
             }
-            Node::Link(link) => {
-                self.children(node);
-                if self.source.as_bytes()[range.start] == b'[' {
-                    let label_end = label_end(&link.children, range.start);
-                    self.tail(label_end, range.end, b'(');
-                }
-            }
             Node::LinkReference(reference) => {
                 self.children(node);
-                if reference.reference_kind == ReferenceKind::Full {
-                    let label_end = label_end(&reference.children, range.start);
-                    self.tail(label_end, range.end, b'[');
+                if reference.reference_kind != ReferenceKind::Full {
+                    let end = label_end(&reference.children, range.start);
+                    self.references
+                        .push(range.start + 1..end.max(range.start + 1));
                 }
             }
             Node::Definition(_) => {
                 self.block = true;
-                self.read_alone.push(range);
+                // The label: from the first `[` to the `]:` that ends it.
+                let source = &self.source[range.clone()];
+                if let (Some(open), Some(close)) = (source.find('['), source.find("]:")) {
+                    if open < close {
+                        self.definitions
+                            .push(range.start + open + 1..range.start + close);
+                    }
+                }
             }
-            Node::Image(_) | Node::ImageReference(_) | Node::FootnoteReference(_) => {
-                self.read_alone.push(range);
+            // Not drawn as text: read on their own source (`markdown_spans`).
+            Node::Image(_) | Node::ImageReference(_) | Node::FootnoteReference(_) => {}
+            Node::Link(_) | Node::Emphasis(_) | Node::Strong(_) | Node::Delete(_) => {
+                self.children(node)
             }
-            Node::Emphasis(_) | Node::Strong(_) | Node::Delete(_) => self.children(node),
             _ => {
                 self.block = true;
                 self.children(node);
@@ -184,21 +285,6 @@ impl<'a> Drawn<'a> {
     fn children(&mut self, node: &Node) {
         for child in node.children().into_iter().flatten() {
             self.walk(child);
-        }
-    }
-
-    /// A link's `](address)` or a reference's `][identifier]` after its label, read alone.
-    fn tail(&mut self, label_end: usize, end: usize, open: u8) {
-        let bytes = self.source.as_bytes();
-        let Some(close) = bytes[label_end.min(end)..end]
-            .iter()
-            .position(|b| *b == b']')
-            .map(|at| label_end + at)
-        else {
-            return;
-        };
-        if bytes.get(close + 1) == Some(&open) && close + 2 < end {
-            self.read_alone.push(close + 2..end - 1);
         }
     }
 
@@ -300,7 +386,13 @@ fn align(
     let end = range.end.min(source.len());
     let mut cursor = range.start;
     let mut buffer = [0u8; 4];
+    // Bytes of `value` already drawn by an entity that decoded to more than one character.
+    let mut skip = 0;
     for (index, c) in value.char_indices() {
+        if skip > 0 {
+            skip -= c.len_utf8();
+            continue;
+        }
         let encoded = c.encode_utf8(&mut buffer).as_bytes();
         loop {
             if cursor >= end {
@@ -309,16 +401,33 @@ fn align(
                 break;
             }
             let rest = &source[cursor..end];
+            // An entity draws what it decodes to, one character or two (`&fjlig;` draws `fj`);
             // `&amp;` draws `&`, which also starts the reference itself.
             let entity = if escapes && rest[0] == b'&' {
-                entity_len(rest).filter(|len| !value.as_bytes()[index..].starts_with(&rest[..*len]))
+                entity_len(rest)
+                    .filter(|len| !value.as_bytes()[index..].starts_with(&rest[..*len]))
+                    .and_then(|len| {
+                        let decoded = decode_entity(std::str::from_utf8(&rest[..len]).ok()?)?;
+                        value[index..]
+                            .starts_with(decoded.as_str())
+                            .then_some((len, decoded.len()))
+                    })
             } else {
                 None
             };
-            if let Some(len) = entity {
-                bytes.extend_from_slice(encoded);
+            if let Some((len, drawn)) = entity {
+                bytes.extend_from_slice(&value.as_bytes()[index..index + drawn]);
                 at.push(cursor..cursor + len);
-                at.extend(encoded[1..].iter().map(|_| cursor + len..cursor + len));
+                at.extend((1..drawn).map(|_| cursor + len..cursor + len));
+                cursor += len;
+                skip = drawn - encoded.len();
+                break;
+            }
+            // A line ending is drawn as `\n` whatever the source wrote (`\r\n`, `\r`).
+            if c == '\n' && rest[0] == b'\r' {
+                let len = if rest.starts_with(b"\r\n") { 2 } else { 1 };
+                bytes.push(b'\n');
+                at.push(cursor..cursor + len);
                 cursor += len;
                 break;
             }
@@ -353,6 +462,19 @@ fn align(
         }
     }
     (bytes, at)
+}
+
+/// What the character reference `reference` (`&amp;`, `&fjlig;`) draws, read by the same parser:
+/// `None` when it is not one it decodes.
+fn decode_entity(reference: &str) -> Option<String> {
+    let root = markdown::to_mdast(reference, &markdown::ParseOptions::default()).ok()?;
+    let Some(Node::Paragraph(paragraph)) = root.children()?.first() else {
+        return None;
+    };
+    match paragraph.children.as_slice() {
+        [Node::Text(text)] if text.value != reference => Some(text.value.clone()),
+        _ => None,
+    }
 }
 
 /// The length of the character reference `rest` starts with (`&amp;`, `&#38;`, `&#x26;`).
