@@ -1,18 +1,25 @@
-/// Rust global allocator: mimalloc on Linux (glibc) and macOS, system allocator elsewhere.
+/// Rust global allocator: mimalloc on Linux (glibc), system allocator elsewhere.
 ///
 /// CDXC:Memory 2026-12-16 WHY: Even with `M_ARENA_MAX = 4` (2026-12-08), glibc's ptmalloc2 lets
 /// each non-main arena grow multiple 64 MiB sub-heaps under burst load and never returns freed
 /// interior pages to the OS (`MADV_DONTNEED`), leaving a long-lived 32-core Linux gxserver at
 /// ~1 GiB RSS across 10+ 64 MiB anonymous mappings. Using `mimalloc` (without `override`, with
-/// `no_thp` on Linux) for Rust allocations lets unused pages purge back to the OS while C
-/// libraries (bundled `libsqlite3`, `rquickjs`) stay on the system allocator, capped separately by
-/// `cap_malloc_arenas()`. On macOS this matches `apps/desktop` and avoids reclaimable system
-/// `Malloc Small` retention. Linux musl (static remote builds) and Windows stay on `System`.
-#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
+/// `no_thp`) for Rust allocations on Linux GNU lets unused pages purge back to the OS while C
+/// libraries (bundled `libsqlite3`, `rquickjs`) stay on glibc malloc, capped separately by
+/// `cap_malloc_arenas()`.
+///
+/// CDXC:Memory 2026-12-17 WHY: macOS stays on system `libmalloc`: live Mac16 (`aarch64-apple-darwin`)
+/// `vmmap` + `footprint` on rebuild-787 (`202c5e0dac`) proved mimalloc v3 regressed `phys_footprint`
+/// from 320 MB to 805-817 MB (+485 MB / +152%) and RSS from 739 MB to 1,145-1,158 MB (+406 MB /
+/// +55%), because mimalloc's coarse 64 KiB / 512 KiB per-thread `mi_theap_t` pages pin 685-701 MB
+/// dirty across 47 active `block_in_place` Tokio threads without Apple Silicon 16 KiB sub-page
+/// reclamation (vs. 220 MB dirty / 325 MB reclaimable on system `libmalloc`). macOS, Linux musl
+/// (static remote builds), and Windows all stay on `System`.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod allocator_tuning {
     use std::cell::Cell;
     use std::ffi::{c_int, c_long};
@@ -45,7 +52,7 @@ mod allocator_tuning {
     /// per-thread pages and cross-thread freed blocks. Matching mimalloc v2's 10 ms purge delay,
     /// disabling empty-page hoarding per thread, and enabling cross-thread page reclaim on free —
     /// paired with throttled `mi_collect(true)` when Tokio workers park — lets freed memory return
-    /// to the OS (`MADV_DONTNEED` on Linux, `MADV_FREE` on macOS) while improving tail latency.
+    /// to the OS (`MADV_DONTNEED` on Linux) while improving tail latency.
     pub(super) fn configure_mimalloc() {
         // SAFETY: `mi_version` and `mi_option_set_default` are thread-safe C entry points called
         // once at process startup before worker threads exist.
@@ -58,7 +65,6 @@ mod allocator_tuning {
         }
     }
 
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     fn maybe_trim_glibc_heap(now: Instant) {
         use std::sync::atomic::{AtomicU64, Ordering};
         use std::sync::OnceLock;
@@ -84,9 +90,6 @@ mod allocator_tuning {
         }
     }
 
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    fn maybe_trim_glibc_heap(_now: Instant) {}
-
     /// Reclaims cross-thread freed blocks and purges unused mimalloc pages when a Tokio worker
     /// thread parks, throttled per thread so burst throughput stays uncontended.
     pub(super) fn collect_on_thread_park() {
@@ -109,7 +112,7 @@ mod allocator_tuning {
     }
 }
 
-#[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 mod allocator_tuning {
     pub(super) fn configure_mimalloc() {}
     pub(super) fn collect_on_thread_park() {}
