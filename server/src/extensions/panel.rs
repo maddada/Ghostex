@@ -442,13 +442,12 @@ impl PanelStore {
         let mut cache = self.lock()?;
         let key = (manifest.name.clone(), surface.clone());
         let mut record = cache.get(&key).cloned().unwrap_or(current);
-        // Revision 0 is the manifest's own document, not something an earlier run wrote.
-        if record.revision == 0 || record.document.badge.take().is_none() {
+        if record.document.badge.take().is_none() {
             return Ok(());
         }
-        self.save(&manifest.name, &surface, &record)?;
-        cache.insert(key, record);
-        Ok(())
+        // The cache first: a failed save must not leave the old badge for the new run to show.
+        cache.insert(key, record.clone());
+        self.save(&manifest.name, &surface, &record)
     }
 
     /// Forgets every panel of an uninstalled extension.
@@ -826,6 +825,11 @@ pub(crate) fn read_panel_file(
             "Extension {field} ({relative}) is not JSON: {error}"
         ))
     })?;
+    if value.get("badge").is_some_and(|badge| !badge.is_null()) {
+        return Err(bad(format!(
+            "{relative}: badge is set by the running extension (PUT or PATCH /api/ext/v1/panel), not in the manifest's panel file."
+        )));
+    }
     validate_panel_document(&value, |permission| {
         manifest.permissions.contains(&permission)
     })
