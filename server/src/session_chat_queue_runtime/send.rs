@@ -1578,6 +1578,9 @@ async fn send_session_chat_message_locked(
     if source == SessionChatMessageSource::AutomaticQueue {
         if let Some(notice) = detection.notice.as_ref().filter(|notice| {
             notice.blocks_queued_delivery()
+                // The send restarts an exited agent below, or holds the message for its Restart.
+                && (notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_EXITED
+                    || notice.start_failed())
                 && !escape_closes_claude_panel(&detection.composer, notice)
         }) {
             return Err(DomainStateError {
@@ -1876,6 +1879,7 @@ async fn send_session_chat_message_locked(
         }
     }
     let mut agent_restarting = false;
+    let mut agent_exited = false;
     let mut tools_missing = false;
     let mut heal_gave_up: Option<String> = None;
     if let (Err(error), Some(heal_steps)) = (&sent, heal_steps) {
@@ -1894,17 +1898,27 @@ async fn send_session_chat_message_locked(
             {
                 super::send_heal::SendHeal::Delivered => sent = Ok(()),
                 super::send_heal::SendHeal::Restarting => agent_restarting = true,
+                super::send_heal::SendHeal::Exited => agent_exited = true,
                 super::send_heal::SendHeal::ToolsMissing => tools_missing = true,
                 super::send_heal::SendHeal::GaveUp(reason) => heal_gave_up = reason,
             }
         }
     }
-    if agent_restarting {
+    if agent_restarting || agent_exited {
         if let Some(id) = durable_id.as_deref() {
             crate::session_chat_app_command::discard_local_command(
                 &target.project_id,
                 &target.session_id,
                 id,
+            );
+        }
+        if agent_exited {
+            return super::send_heal::hold_for_exited_agent(
+                state,
+                &target,
+                source,
+                drafted_text,
+                image_paths,
             );
         }
         return hold_for_restarted_agent(state, &target, source, drafted_text, image_paths);
@@ -2063,7 +2077,7 @@ async fn send_session_chat_message_locked(
                     "session-chat-watchdog",
                 );
             }),
-            exited_agent_healer(state, &target, drafted_text),
+            exited_agent_healer(state, &target, drafted_text, image_paths),
         );
     }
     /*
