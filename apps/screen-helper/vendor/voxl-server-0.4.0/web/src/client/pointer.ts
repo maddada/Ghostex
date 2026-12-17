@@ -10,9 +10,13 @@ const BUTTONS = [1, 2, 3, 8, 9];
 /** Trackpad mode keeps the cursor this far (CSS px) inside the window in a zoomed-in view. */
 const EDGE = 32;
 
-/** How far (dx) to move the view so that `at` is EDGE inside [0, size]. */
-const inside = (at: number, size: number) =>
-	at < EDGE ? EDGE - at : at > size - EDGE ? size - EDGE - at : 0;
+/** Actual size: how near the window's edge the mouse moves the view, and its fastest step. */
+const ACTUAL_EDGE = 56;
+const ACTUAL_STEP = 24;
+
+/** How far (dx) to move the view so that `at` is `edge` inside [0, size]. */
+const inside = (at: number, size: number, edge = EDGE) =>
+	at < edge ? edge - at : at > size - edge ? size - edge - at : 0;
 
 /** A desktop coordinate as a CSS percentage of the surface; the middle if unknown. */
 const percent = (v: number | undefined, size: number) =>
@@ -106,9 +110,32 @@ export function setupPointer(app: App, zoom: Zoom, onInteract: () => void) {
 		zoom,
 	});
 
+	// Actual size: while the mouse is near the window's edge, the view moves that way.
+	let mouse: { clientX: number; clientY: number } | null = null;
+	let sliding = false;
+	const edge = (at: number, size: number) =>
+		Math.max(-1, Math.min(1, inside(at, size, ACTUAL_EDGE) / ACTUAL_EDGE));
+	function slide() {
+		sliding = false;
+		if (!mouse || !zoom.actual) return;
+		const dx = edge(mouse.clientX, window.innerWidth) * ACTUAL_STEP,
+			dy = edge(mouse.clientY, window.innerHeight) * ACTUAL_STEP;
+		if (!dx && !dy) return;
+		const [leftX, leftY] = zoom.pan(dx, dy);
+		if (leftX === dx && leftY === dy) return;
+		move(mouse);
+		sliding = true;
+		requestAnimationFrame(slide);
+	}
+	document.addEventListener('pointerleave', () => (mouse = null));
+
 	surface.addEventListener('pointermove', (e) => {
 		if (e.pointerType === 'touch') touch.move(e);
-		else move(e);
+		else {
+			move(e);
+			mouse = { clientX: e.clientX, clientY: e.clientY };
+			if (zoom.actual && !sliding) slide();
+		}
 	});
 	surface.addEventListener('pointerdown', (e) => {
 		e.preventDefault();
@@ -151,8 +178,13 @@ export function setupPointer(app: App, zoom: Zoom, onInteract: () => void) {
 		(e) => {
 			e.preventDefault();
 			move(e);
-			const k =
-				(e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1) * deskPerPx();
+			const px = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+			// Only watching: the wheel moves the view, since it reaches nothing over there.
+			if (app.viewOnly && zoom.actual) {
+				zoom.pan(-e.deltaX * px, -e.deltaY * px);
+				return;
+			}
+			const k = px * deskPerPx();
 			queueScroll(e.deltaX * k, e.deltaY * k);
 		},
 		{ passive: false }

@@ -9132,8 +9132,22 @@ Ghostex window says "Your screen is shared with" the device, with Stop
 sharing, which ends it for every viewer at once. Turning Remote screen off also
 stops sharing.
 
-You can hear the computer you view. Sound starts off: move the mouse to the top
-right of the screen and click the speaker, and set the volume beside it (on the
+The window's top bar has the computer's name, how long it takes to answer (a
+green dot, amber when it is slow, red when it is not connected) and, from left
+to right: copy a screenshot of its whole screen at full size, ready to paste
+into a chat; View only, so your mouse and keyboard stop reaching it; Send keys,
+for the ones your own computer catches first (Alt+Tab, the Super or Windows
+key, Cmd+Space, locking a Mac or Linux computer; Windows takes neither that nor
+Ctrl+Alt+Del from another computer); Actual size, which shows the screen at full size instead of fitting the window (move
+the mouse to an edge to see more of it); Displays, when it has more than one;
+Files; the speaker and its volume; and Full screen. In full screen the bar
+hides, and comes back while the mouse is at the top edge. Files opens that
+computer's shared folder beside the screen: click a file to save it to your
+Downloads, and use Send files, or drop files there, to send yours. An older
+Ghostex on that computer shows fewer of these.
+
+You can hear the computer you view. Sound starts off: click the speaker in the
+window's top bar, and set the volume beside it (on the
 phone, tap the speaker at the bottom right and use the volume keys). Your
 choice is remembered on that device. The other computer also keeps playing
 through its own speakers, and nothing is captured while nobody listens. While

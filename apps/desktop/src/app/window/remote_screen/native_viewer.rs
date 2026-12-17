@@ -2,8 +2,8 @@
 //! connects directly to gxserver's proxied voxl WebSocket (`/api/remoteScreen/<ticket>/ws`),
 //! decodes H.264 video stripes with OpenH264 (BSD-2-Clause, compiled from source, zero external
 //! runtime libs), composites into a GPUI `RenderImage`, and forwards pointer, wheel, keyboard,
-//! and clipboard events back using voxl's wire protocol. Its sound is native_sound.rs and the
-//! speaker button native_sound_control.rs.
+//! and clipboard events back using voxl's wire protocol. Its sound is native_sound.rs; the
+//! window's top bar (top_bar.rs) controls it through `run` and hears from it in [`ViewerEvent`].
 
 use std::collections::VecDeque;
 use std::io::ErrorKind;
@@ -13,10 +13,11 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Bounds, ClipboardItem, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollWheelEvent, Styled as _, StyledImage as _, Window, canvas, div, img, rgb,
+    Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta,
+    ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
+    canvas, div, img, px, rgb,
 };
 use image::RgbaImage;
 use openh264::decoder::Decoder;
@@ -24,14 +25,26 @@ use openh264::formats::YUVSource as _;
 use serde_json::Value;
 use tungstenite::Message;
 
-use super::native_sound::SoundPlayer;
-use super::native_sound_control::{SoundControl, SoundSwitch};
+use super::native_sound::{SoundPlayer, SoundSwitch};
+use super::top_bar::{ScreenCommand, ScreenInfo};
+
+/// How near the window's edge the mouse moves a screen shown at its actual size, and the fastest
+/// step of that. The page viewer's numbers (the vendored page's web/src/client/pointer.ts).
+const ACTUAL_EDGE: f32 = 56.0;
+const ACTUAL_STEP: f32 = 24.0;
+
+pub(super) enum ViewerEvent {
+    /// The screen connected, closed, or changed what it offers.
+    Info(ScreenInfo),
+    SoundFailed,
+}
 
 /// Latest decoded frame and connection status shared between the WebSocket/decoder thread and GPUI.
 struct ViewerShared {
     latest_frame: Option<(u32, u32, Arc<RenderImage>)>,
     remote_size: (u32, u32),
-    read_only: bool,
+    /// The last hello, without its sound.
+    info: ScreenInfo,
     status: ViewerStatus,
     incoming_clipboard: VecDeque<String>,
 }
@@ -51,10 +64,19 @@ pub(crate) struct NativeRemoteScreenViewer {
     current_image: Option<Arc<RenderImage>>,
     remote_size: (u32, u32),
     last_viewport: Bounds<Pixels>,
-    pub(super) sound: SoundControl,
-    /// Mouse buttons held down on the remote screen; the sound control waits for their release.
-    sound_offered: bool,
-    buttons_down: u8,
+    sound: Arc<SoundSwitch>,
+    /// What the bar was last told.
+    info: ScreenInfo,
+    /// The person chose to only watch: nothing they do reaches the computer.
+    view_only: bool,
+    /// One pixel of the screen on one of this window's, instead of fitting it.
+    actual_size: bool,
+    /// Where the top left of a screen larger than the window is, in logical pixels from the
+    /// window's; never above zero.
+    pan: Point<f32>,
+    scale_factor: f32,
+    /// The mouse, while it is over the screen.
+    mouse: Option<Point<Pixels>>,
     _poller: gpui::Task<()>,
 }
 
@@ -73,15 +95,15 @@ impl NativeRemoteScreenViewer {
         let shared = Arc::new(Mutex::new(ViewerShared {
             latest_frame: None,
             remote_size: (0, 0),
-            read_only: false,
+            info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
             incoming_clipboard: VecDeque::new(),
         }));
         let (cmd_tx, cmd_rx) = mpsc::channel::<String>();
         let stop = Arc::new(AtomicBool::new(false));
 
-        let sound = SoundControl::new(cx);
-        let sound_bg = (!own_screen).then(|| sound.switch.clone());
+        let sound = Arc::new(SoundSwitch::remembered());
+        let sound_bg = (!own_screen).then(|| sound.clone());
         let ws_url = viewer_http_to_ws_url(&url);
         let shared_bg = shared.clone();
         let stop_bg = stop.clone();
@@ -91,13 +113,13 @@ impl NativeRemoteScreenViewer {
             .ok();
 
         // Poll at ~60 Hz while the window is open to adopt newly decoded frames and clipboard text.
-        let poller = cx.spawn(async move |this, cx| {
+        let poller = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(16))
                     .await;
                 let keep_going = this
-                    .update(cx, |view, cx| {
+                    .update_in(cx, |view, window, cx| {
                         let mut sh = view.shared.lock().unwrap_or_else(|e| e.into_inner());
                         let mut changed = false;
                         while let Some(text) = sh.incoming_clipboard.pop_front() {
@@ -110,18 +132,22 @@ impl NativeRemoteScreenViewer {
                             }
                             changed = true;
                         }
-                        if matches!(sh.status, ViewerStatus::Closed(_)) {
-                            changed = true;
-                        }
+                        let mut info = sh.info.clone();
                         drop(sh);
-                        let offered = view.sound.switch.offered.load(Ordering::Relaxed);
-                        if offered != view.sound_offered {
-                            view.sound_offered = offered;
-                            if offered {
-                                view.sound.opened(cx);
-                            }
+                        if view.sound.failed.swap(false, Ordering::Relaxed) {
+                            cx.emit(ViewerEvent::SoundFailed);
+                        }
+                        info.sound = view.sound.offered.load(Ordering::Relaxed);
+                        if view.info.sound || info.sound {
+                            info.sound_on = view.sound.on.load(Ordering::Relaxed);
+                            info.volume = view.sound.volume.load(Ordering::Relaxed);
+                        }
+                        if info != view.info {
+                            view.info = info.clone();
+                            cx.emit(ViewerEvent::Info(info));
                             changed = true;
                         }
+                        changed |= view.slide(window.is_window_hovered());
                         if changed {
                             cx.notify();
                         }
@@ -142,33 +168,141 @@ impl NativeRemoteScreenViewer {
             remote_size: (0, 0),
             last_viewport: Bounds::default(),
             sound,
-            sound_offered: false,
-            buttons_down: 0,
+            info: ScreenInfo::default(),
+            view_only: false,
+            actual_size: false,
+            pan: Point::default(),
+            scale_factor: window.scale_factor(),
+            mouse: None,
             _poller: poller,
         }
     }
 
+    /// Something the person did, unless they only watch.
     fn send(&self, cmd: String) {
-        let _ = self.cmd_tx.send(cmd);
+        if !self.view_only && !self.info.read_only {
+            let _ = self.cmd_tx.send(cmd);
+        }
     }
 
-    /// Maps window coordinates onto remote desktop pixel coordinates, respecting aspect-fit
-    /// letterboxing inside the viewport.
-    fn map_point(&self, pos: Point<Pixels>) -> Option<(i32, i32)> {
+    /// Carries out the top bar's command.
+    pub(super) fn run(&mut self, command: ScreenCommand, cx: &mut Context<Self>) {
+        match command {
+            ScreenCommand::Sound {
+                on,
+                volume,
+                settled,
+            } => {
+                self.sound.volume.store(volume, Ordering::Relaxed);
+                self.sound.on.store(on, Ordering::Relaxed);
+                if settled {
+                    let sound = self.sound.clone();
+                    cx.background_executor()
+                        .spawn(async move { sound.save() })
+                        .detach();
+                }
+            }
+            ScreenCommand::ViewOnly(on) => {
+                // Whatever is held down is let go before nothing more gets through.
+                self.send("r".into());
+                self.view_only = on;
+            }
+            ScreenCommand::ActualSize(on) => {
+                self.actual_size = on;
+                self.pan = Point::default();
+            }
+            ScreenCommand::Display(id) => {
+                self.send("r".into());
+                // Watching only does not stop the person from choosing what they watch.
+                let _ = self.cmd_tx.send(format!("ds,{id}"));
+            }
+            ScreenCommand::Keys(keys) => {
+                for key in keys {
+                    self.send(format!("k,{key},1"));
+                }
+                for key in keys.iter().rev() {
+                    self.send(format!("k,{key},0"));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Where the screen is drawn in the window, and how large one of its pixels is there.
+    fn picture(&self) -> Option<(Bounds<f32>, f32)> {
         let (rw, rh) = self.remote_size;
         if rw == 0 || rh == 0 {
             return None;
         }
-        let vw = self.last_viewport.size.width.as_f32().max(1.0);
-        let vh = self.last_viewport.size.height.as_f32().max(1.0);
-        let scale = (vw / rw as f32).min(vh / rh as f32);
-        let draw_w = rw as f32 * scale;
-        let draw_h = rh as f32 * scale;
-        let ox = (vw - draw_w) * 0.5;
-        let oy = (vh - draw_h) * 0.5;
+        let (rw, rh) = (rw as f32, rh as f32);
+        let view = self.last_viewport;
+        let vw = view.size.width.as_f32().max(1.0);
+        let vh = view.size.height.as_f32().max(1.0);
+        let scale = if self.actual_size {
+            1.0 / self.scale_factor.max(0.1)
+        } else {
+            (vw / rw).min(vh / rh)
+        };
+        let place = |pan: f32, long: f32, view: f32| {
+            if long <= view {
+                (view - long) * 0.5
+            } else {
+                pan.clamp(view - long, 0.0)
+            }
+        };
+        let (width, height) = (rw * scale, rh * scale);
+        let origin = gpui::point(place(self.pan.x, width, vw), place(self.pan.y, height, vh));
+        Some((Bounds::new(origin, gpui::size(width, height)), scale))
+    }
+
+    /// Moves a screen larger than the window, and says whether it went anywhere.
+    fn pan_by(&mut self, dx: f32, dy: f32) -> bool {
+        let Some((before, _)) = self.picture() else {
+            return false;
+        };
+        self.pan = gpui::point(before.origin.x + dx, before.origin.y + dy);
+        self.picture()
+            .is_some_and(|(after, _)| after.origin != before.origin)
+    }
+
+    /// Actual size: while the mouse is near the window's edge, the screen moves that way.
+    fn slide(&mut self, window_hovered: bool) -> bool {
+        if !self.actual_size {
+            return false;
+        }
+        let Some(mouse) = self.mouse.filter(|_| window_hovered) else {
+            return false;
+        };
+        let view = self.last_viewport;
+        let toward = |at: f32, long: f32| {
+            let into = if at < ACTUAL_EDGE {
+                ACTUAL_EDGE - at
+            } else if at > long - ACTUAL_EDGE {
+                long - ACTUAL_EDGE - at
+            } else {
+                0.0
+            };
+            (into / ACTUAL_EDGE).clamp(-1.0, 1.0) * ACTUAL_STEP
+        };
+        let at = mouse - view.origin;
+        let dx = toward(at.x.as_f32(), view.size.width.as_f32());
+        let dy = toward(at.y.as_f32(), view.size.height.as_f32());
+        if (dx == 0.0 && dy == 0.0) || !self.pan_by(dx, dy) {
+            return false;
+        }
+        if let Some((x, y)) = self.map_point(mouse) {
+            self.send(format!("m,{x},{y}"));
+        }
+        true
+    }
+
+    /// Maps window coordinates onto the remote desktop's pixels.
+    fn map_point(&self, pos: Point<Pixels>) -> Option<(i32, i32)> {
+        let (picture, scale) = self.picture()?;
+        let (rw, rh) = self.remote_size;
         let pos = pos - self.last_viewport.origin;
-        let rx = ((pos.x.as_f32() - ox) / scale).round() as i32;
-        let ry = ((pos.y.as_f32() - oy) / scale).round() as i32;
+        let rx = ((pos.x.as_f32() - picture.origin.x) / scale).round() as i32;
+        let ry = ((pos.y.as_f32() - picture.origin.y) / scale).round() as i32;
         Some((rx.clamp(0, rw as i32 - 1), ry.clamp(0, rh as i32 - 1)))
     }
 
@@ -176,11 +310,9 @@ impl NativeRemoteScreenViewer {
         &mut self,
         event: &MouseMoveEvent,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) {
-        if self.sound.mouse_moved(event.position, self.last_viewport) {
-            cx.notify();
-        }
+        self.mouse = Some(event.position);
         if let Some((x, y)) = self.map_point(event.position) {
             self.send(format!("m,{x},{y}"));
         }
@@ -198,8 +330,6 @@ impl NativeRemoteScreenViewer {
         }
         if let Some(btn) = mouse_button_code(event.button) {
             self.send(format!("b,{btn},1"));
-            self.buttons_down = self.buttons_down.saturating_add(1);
-            cx.notify();
         }
     }
 
@@ -207,15 +337,13 @@ impl NativeRemoteScreenViewer {
         &mut self,
         event: &MouseUpEvent,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) {
         if let Some((x, y)) = self.map_point(event.position) {
             self.send(format!("m,{x},{y}"));
         }
         if let Some(btn) = mouse_button_code(event.button) {
             self.send(format!("b,{btn},0"));
-            self.buttons_down = self.buttons_down.saturating_sub(1);
-            cx.notify();
         }
     }
 
@@ -223,12 +351,19 @@ impl NativeRemoteScreenViewer {
         &mut self,
         event: &ScrollWheelEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let (dx, dy) = match event.delta {
             ScrollDelta::Pixels(p) => (-p.x.as_f32() as f64, -p.y.as_f32() as f64),
             ScrollDelta::Lines(l) => (-l.x as f64 * 48.0, -l.y as f64 * 48.0),
         };
+        // Only watching: the wheel moves the view, since it reaches nothing over there.
+        if self.actual_size && (self.view_only || self.info.read_only) {
+            if self.pan_by(-dx as f32, -dy as f32) {
+                cx.notify();
+            }
+            return;
+        }
         if dx.abs() > 0.01 || dy.abs() > 0.01 {
             self.send(format!("sp,{dx:.1},{dy:.1}"));
         }
@@ -275,6 +410,8 @@ impl Drop for NativeRemoteScreenViewer {
     }
 }
 
+impl EventEmitter<ViewerEvent> for NativeRemoteScreenViewer {}
+
 impl Focusable for NativeRemoteScreenViewer {
     fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
         self.focus_handle.clone()
@@ -282,7 +419,7 @@ impl Focusable for NativeRemoteScreenViewer {
 }
 
 impl Render for NativeRemoteScreenViewer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self
             .shared
             .lock()
@@ -291,9 +428,44 @@ impl Render for NativeRemoteScreenViewer {
             .clone();
 
         let base = div()
+            .id("remote-screen-viewer")
             .size_full()
+            .relative()
+            .overflow_hidden()
             .bg(rgb(0x000000))
+            // Where the screen is drawn: the bar and the strips push it down.
+            .child(
+                canvas(
+                    {
+                        let viewer = cx.entity();
+                        move |bounds, window, cx| {
+                            let scale_factor = window.scale_factor();
+                            let moved = viewer.update(cx, |viewer, _| {
+                                let moved = viewer.last_viewport != bounds
+                                    || viewer.scale_factor != scale_factor;
+                                viewer.last_viewport = bounds;
+                                viewer.scale_factor = scale_factor;
+                                moved && viewer.actual_size
+                            });
+                            if moved {
+                                let viewer = viewer.clone();
+                                window.on_next_frame(move |_, cx| {
+                                    viewer.update(cx, |_, cx| cx.notify())
+                                });
+                            }
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .track_focus(&self.focus_handle)
+            .on_hover(cx.listener(|viewer, over: &bool, _, _| {
+                if !over {
+                    viewer.mouse = None;
+                }
+            }))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::handle_mouse_down))
@@ -306,31 +478,17 @@ impl Render for NativeRemoteScreenViewer {
             .on_key_up(cx.listener(Self::handle_key_up));
 
         if let Some(frame) = self.current_image.clone() {
-            base.flex()
-                .items_center()
-                .justify_center()
-                .relative()
-                // Where the screen is drawn: the locked and problem strips push it down.
-                .child(
-                    canvas(
-                        {
-                            let viewer = cx.entity();
-                            move |bounds, _, cx| {
-                                viewer.update(cx, |viewer, _| viewer.last_viewport = bounds)
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
+            let actual = self.picture().filter(|_| self.actual_size);
+            base.child(match actual {
+                Some((picture, _)) => img(frame)
                     .absolute()
-                    .size_full(),
-                )
-                .child(img(frame).size_full().object_fit(ObjectFit::Contain))
-                // Never appears under a press that began on the remote screen: its release would
-                // go to the control and leave the button held there.
-                .children(
-                    (self.buttons_down == 0 && self.sound.visible(window))
-                        .then(|| self.sound.render(cx)),
-                )
+                    .left(px(picture.origin.x))
+                    .top(px(picture.origin.y))
+                    .w(px(picture.size.width))
+                    .h(px(picture.size.height))
+                    .object_fit(ObjectFit::Fill),
+                None => img(frame).size_full().object_fit(ObjectFit::Contain),
+            })
         } else {
             let label = match status {
                 ViewerStatus::Connecting => "Connecting to remote screen…".to_string(),
@@ -529,6 +687,7 @@ fn run_viewer_loop(
                 let asked = u8::from(player.is_some());
                 if wanted && asked == 0 {
                     sound.on.store(false, Ordering::Relaxed);
+                    sound.failed.store(true, Ordering::Relaxed);
                 }
                 let _ = socket.send(Message::Text(format!("au,{asked}").into()));
             }
@@ -541,10 +700,6 @@ fn run_viewer_loop(
                         Some("hello") => {
                             let w = val.get("w").and_then(Value::as_u64).unwrap_or(0) as u32;
                             let h = val.get("h").and_then(Value::as_u64).unwrap_or(0) as u32;
-                            let read_only = val
-                                .get("readOnly")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false);
                             let parsed_stripes: Vec<(u32, u32)> = val
                                 .get("stripes")
                                 .and_then(Value::as_array)
@@ -577,7 +732,11 @@ fn run_viewer_loop(
                                 canvas_bgra = vec![0u8; (w as usize) * (h as usize) * 4];
                                 let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
                                 sh.remote_size = (w, h);
-                                sh.read_only = read_only;
+                                sh.info = ScreenInfo {
+                                    connected: true,
+                                    ..ScreenInfo::default()
+                                }
+                                .with_shared(&val);
                             }
                             let _ = socket.send(Message::Text("v,1".into()));
                             offer_sound(val.get("audio").and_then(Value::as_bool) == Some(true));
@@ -674,6 +833,7 @@ fn run_viewer_loop(
 fn set_closed(shared: &Arc<Mutex<ViewerShared>>, reason: String) {
     let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
     sh.status = ViewerStatus::Closed(reason);
+    sh.info.connected = false;
 }
 
 /// Converts OpenH264 BT.601 YUV420 planes directly into GPUI's BGRA layout (`[B, G, R, 255]`).

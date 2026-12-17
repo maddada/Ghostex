@@ -460,6 +460,44 @@
 				color: var(--negative);
 			}
 
+			/* The window around the page draws the controls in its own bar (host.ts). */
+			.host-bar #tools {
+				display: none;
+			}
+			#host-menu {
+				position: fixed;
+				z-index: 4;
+				min-width: 160px;
+				box-sizing: border-box;
+				padding: 4px;
+				display: flex;
+				flex-direction: column;
+				gap: 2px;
+				background: var(--surface-secondary);
+				border: 1px solid var(--border-default);
+				border-radius: 12px;
+				box-shadow: 0 16px 40px 0 rgba(0, 0, 0, 0.3);
+			}
+			#host-menu[hidden] {
+				display: none;
+			}
+			#host-menu .option {
+				justify-content: space-between;
+				gap: 24px;
+				padding-right: 10px;
+			}
+			#host-menu .option[aria-selected='true'] {
+				padding-right: 32px;
+			}
+			#host-menu .option:hover {
+				background: var(--state-hover);
+				color: var(--text-strong);
+			}
+			#host-menu small {
+				color: var(--text-weak);
+				font: 440 12px/16px var(--font);
+			}
+
 			#status {
 				position: fixed;
 				inset: 0;
@@ -833,6 +871,7 @@
 			spellcheck="false"
 			tabindex="-1"
 			aria-hidden="true"></textarea>
+		<div id="host-menu" role="menu" hidden></div>
 		<div id="tools">
 			<div id="display-picker" hidden>
 				<button

@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::os::raw::c_int;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -16,6 +16,8 @@ use cpal::{
     BufferSize, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     SupportedBufferSize,
 };
+
+use crate::app::gx_store::{read_preference_value, write_client_document_value};
 
 const RATE: u32 = 48_000;
 /// 50 ms: what arrives is queued up to this before it plays, so a late packet is not a gap.
@@ -27,6 +29,54 @@ const DEVICE_FRAMES: u32 = 480;
 /// The longest Opus packet (120 ms).
 const MAX_PACKET_FRAMES: usize = 5760;
 const REOPEN_AFTER: Duration = Duration::from_secs(1);
+
+/// `on:volume` ("1:80"), as the page viewer's cookie holds it.
+const STORED_KEY: &str = "ghostex.remoteScreen.sound";
+const DEFAULT_VOLUME: u32 = 80;
+
+/// What the viewer's thread reads: whether to ask for sound and how loud to play it, and what it
+/// answers: whether the computer being viewed offers any, and whether playing it failed here.
+pub(super) struct SoundSwitch {
+    pub(super) on: AtomicBool,
+    pub(super) volume: Arc<AtomicU32>,
+    pub(super) offered: AtomicBool,
+    pub(super) failed: AtomicBool,
+}
+
+impl SoundSwitch {
+    /// The choice as it was left last time.
+    pub(super) fn remembered() -> Self {
+        let stored = read_preference_value(STORED_KEY).ok().flatten();
+        let (on, volume) = stored
+            .as_deref()
+            .and_then(|raw| raw.split_once(':'))
+            .unwrap_or_default();
+        let volume = volume
+            .parse()
+            .ok()
+            .filter(|volume| (1..=100).contains(volume))
+            .unwrap_or(DEFAULT_VOLUME);
+        Self {
+            on: AtomicBool::new(on == "1"),
+            volume: Arc::new(AtomicU32::new(volume)),
+            offered: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+        }
+    }
+
+    /// Keeps the choice for the next screen; writes a file, so off the main thread.
+    pub(super) fn save(&self) {
+        // One at a time, each with the choice as it is by then, so the last one wins.
+        static SAVING: Mutex<()> = Mutex::new(());
+        let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let raw = format!(
+            "{}:{}",
+            u8::from(self.on.load(Ordering::Relaxed)),
+            self.volume.load(Ordering::Relaxed)
+        );
+        let _ = write_client_document_value(STORED_KEY, Some(&raw));
+    }
+}
 
 struct Queue {
     frames: VecDeque<[f32; 2]>,
