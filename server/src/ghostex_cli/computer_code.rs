@@ -641,7 +641,9 @@ fn waiting_devices(answer: &Value) -> Vec<WaitingDevice> {
                     .unwrap_or("A new device")
                     .to_string(),
                 platform: text("platform").unwrap_or_default().to_lowercase(),
-                pin: text("pin").filter(|pin| !pin.is_empty()).map(str::to_string),
+                pin: text("pin")
+                    .filter(|pin| !pin.is_empty())
+                    .map(str::to_string),
                 words: device
                     .get("words")?
                     .as_array()?

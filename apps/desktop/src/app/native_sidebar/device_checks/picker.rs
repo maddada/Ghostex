@@ -45,7 +45,10 @@ impl GhostexGpuiApp {
                 } else {
                     3
                 };
-                if best.as_ref().is_none_or(|(best_rank, _, _)| rank < *best_rank) {
+                if best
+                    .as_ref()
+                    .is_none_or(|(best_rank, _, _)| rank < *best_rank)
+                {
                     best = Some((rank, a.id.clone(), b.id.clone()));
                 }
             }
@@ -84,58 +87,59 @@ impl GhostexGpuiApp {
             .filter(|id| from.is_none_or(|f| f.id != *id))
             .and_then(|id| pc.iter().find(|m| m.id == id));
 
-        let picker_btn = |slot: u8, name: String, active: bool, focus: Option<&gpui::FocusHandle>| {
-            h_flex()
-                .id(("picker-slot", slot as usize))
-                .role(gpui::Role::Button)
-                .aria_label(if slot == 0 {
-                    format!("First computer: {name}")
-                } else {
-                    format!("Second computer: {name}")
-                })
-                .aria_expanded(active)
-                .focusable()
-                .tab_stop(true)
-                .when_some(focus, |v, f| v.track_focus(f))
-                .cursor_pointer()
-                .items_center()
-                .gap(px(6.))
-                .px(px(11.))
-                .py(px(6.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(if active { ink } else { border })
-                .bg(card_fill())
-                .hover(move |s| s.border_color(ink))
-                .focus_visible(move |s| s.border_color(ink))
-                .on_key_down(|event: &gpui::KeyDownEvent, _window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                        && !event.keystroke.modifiers.modified()
-                    {
-                        cx.stop_propagation();
-                    }
-                })
-                .child(titlebar_svg_icon("titlebar/device-desktop.svg", 14., ink))
-                .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                .child(titlebar_svg_icon(
-                    if active {
-                        "titlebar/chevron-up.svg"
+        let picker_btn =
+            |slot: u8, name: String, active: bool, focus: Option<&gpui::FocusHandle>| {
+                h_flex()
+                    .id(("picker-slot", slot as usize))
+                    .role(gpui::Role::Button)
+                    .aria_label(if slot == 0 {
+                        format!("First computer: {name}")
                     } else {
-                        "titlebar/chevron-down.svg"
-                    },
-                    13.,
-                    ink.opacity(0.7),
-                ))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    let c = &mut app.native_sidebar.checks;
-                    c.picker_menu = if c.picker_menu == Some(slot) {
-                        None
-                    } else {
-                        Some(slot)
-                    };
-                    cx.notify();
-                }))
-        };
+                        format!("Second computer: {name}")
+                    })
+                    .aria_expanded(active)
+                    .focusable()
+                    .tab_stop(true)
+                    .when_some(focus, |v, f| v.track_focus(f))
+                    .cursor_pointer()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(11.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(if active { ink } else { border })
+                    .bg(card_fill())
+                    .hover(move |s| s.border_color(ink))
+                    .focus_visible(move |s| s.border_color(ink))
+                    .on_key_down(|event: &gpui::KeyDownEvent, _window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                            && !event.keystroke.modifiers.modified()
+                        {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(titlebar_svg_icon("titlebar/device-desktop.svg", 14., ink))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                    .child(titlebar_svg_icon(
+                        if active {
+                            "titlebar/chevron-up.svg"
+                        } else {
+                            "titlebar/chevron-down.svg"
+                        },
+                        13.,
+                        ink.opacity(0.7),
+                    ))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        let c = &mut app.native_sidebar.checks;
+                        c.picker_menu = if c.picker_menu == Some(slot) {
+                            None
+                        } else {
+                            Some(slot)
+                        };
+                        cx.notify();
+                    }))
+            };
 
         let (badge_text, badge_color, action_el, footer_note): (
             &'static str,
@@ -279,9 +283,9 @@ impl GhostexGpuiApp {
                     .map(|m| m.name.as_str())
                     .collect();
                 let line = match offline.as_slice() {
-                    [one] => format!(
-                        "Reconnect {one} first to link it with another computer from here."
-                    ),
+                    [one] => {
+                        format!("Reconnect {one} first to link it with another computer from here.")
+                    }
                     _ => format!(
                         "Reconnect {} and {} first to link them from here.",
                         from.name, to.name

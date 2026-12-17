@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
-#[cfg(not(target_os = "windows"))]
 use uuid::Uuid;
 
 use crate::domain::DomainStateError;
