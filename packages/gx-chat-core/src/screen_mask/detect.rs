@@ -141,10 +141,10 @@ fn query_value_tail(
     }
     let link_end = end + after_cut.len();
     // Every pair from the chunk's last one (or the link's first after the cut) to the link's end.
+    // The chunk's last pair: after its last `?`, `&` or `#`, also a query nested in a parameter
+    // (`?redirect=/login?token=abc123;def456`).
     let mut offset = match chunk.find(['?', '#']) {
-        Some(query) => {
-            start + query + 1 + chunk[query + 1..].rfind(['&', '#']).map_or(0, |at| at + 1)
-        }
+        Some(_) => start + chunk.rfind(['?', '&', '#']).map_or(0, |at| at + 1),
         None => match text[end..link_end].find(['?', '#']) {
             Some(query) => end + query + 1,
             None => return Some(link_end),
@@ -263,27 +263,10 @@ fn embedded_url_start(chunk: &str) -> Option<usize> {
 /// A link: the password of `user:pass@host`, an IP host, and the values of secret parameters.
 /// The rest of the link stays readable (CDXC:Secrets 2026-12-07: links are never keys).
 fn url_spans(start: usize, url: &str, spans: &mut Vec<MaskSpan>) {
-    let after_scheme = url.find("://").map(|index| index + 3).unwrap_or(0);
-    let authority_end = url[after_scheme..]
-        .find(['/', '?', '#'])
-        .map(|index| after_scheme + index)
-        .unwrap_or(url.len());
-    let authority = &url[after_scheme..authority_end];
-    let host_start = match authority.rfind('@') {
-        // `user:password@`: both are a sign-in.
-        Some(at) => {
-            spans.push(MaskSpan::new(
-                start + after_scheme,
-                start + after_scheme + at,
-                0,
-                MaskKind::Value,
-            ));
-            after_scheme + at + 1
-        }
-        None => after_scheme,
-    };
-    // An email, a JWT or a key with a known prefix in the path (`/users/alice@example.com`). Other
-    // ids in a path stay, so the link still reads as the link it is.
+    let authority_end = authority_spans(start, url, spans);
+    // An email, a JWT or a key with a known prefix in the path (`/users/alice@example.com`), also
+    // in a link inside a parameter. Other ids in a path stay, so the link still reads as the link
+    // it is.
     let path = &url[authority_end..];
     for (at, _) in path.match_indices('@') {
         address_spans(start + authority_end, path, at, spans);
@@ -302,32 +285,67 @@ fn url_spans(start: usize, url: &str, spans: &mut Vec<MaskSpan>) {
         }
         piece_start += piece.len() + 1;
     }
-    ip_spans(start + host_start, &url[host_start..authority_end], spans);
     let Some(query) = url.find(['?', '#']) else {
         return;
     };
     // An address in the query (`&ip=10.20.30.40`).
     ip_spans(start + query + 1, &url[query + 1..], spans);
-    let mut offset = query + 1;
-    for pair in url[query + 1..].split(['&', '#', ';']) {
-        if let Some((name, value)) = pair.split_once('=') {
-            // A link or path with its own query inside a parameter
-            // (`?redirect=https://b.org/?token=…`, `?redirect=/login?token=…`) is read as a link.
-            if (value.contains("://") || value.contains(['?', '#'])) && !secret_parameter(name) {
-                url_spans(start + offset + name.len() + 1, value, spans);
+    // The query's pairs, in one pass: `?`, `&`, `#` and `;` each start one, so a query nested in
+    // a parameter is read too (`?redirect=/login?token=…`, `?redirect=https://b.org/?token=…`),
+    // and a link inside a parameter gives its sign-in and host. A secret value runs to its `&`,
+    // `#` or `;`.
+    //
+    // CDXC:ScreenshotMode 2026-12-17 WHY: reading a nested link again for each parameter that held one overflowed the stack on `?a=` ten thousand times over and took seconds on long chains (twelfth review), so nothing here recurses or rereads: every byte of the query is read once.
+    let mut at = query + 1;
+    while at < url.len() {
+        let pair_end = url[at..]
+            .find(['?', '&', '#', ';'])
+            .map_or(url.len(), |len| at + len);
+        let Some((name, value)) = url[at..pair_end].split_once('=') else {
+            at = pair_end + 1;
+            continue;
+        };
+        let from = at + name.len() + 1;
+        if secret_parameter(name) {
+            let to = url[from..]
+                .find(['&', '#', ';'])
+                .map_or(url.len(), |len| from + len);
+            if to > from {
+                spans.push(MaskSpan::new(start + from, start + to, 0, MaskKind::Value));
             }
-            if !value.is_empty() && secret_parameter(name) {
-                let from = offset + name.len() + 1;
-                spans.push(MaskSpan::new(
-                    start + from,
-                    start + from + value.len(),
-                    0,
-                    MaskKind::Value,
-                ));
-            }
+            at = to + 1;
+            continue;
         }
-        offset += pair.len() + 1;
+        if value.contains("://") {
+            authority_spans(start + from, value, spans);
+        }
+        at = pair_end + 1;
     }
+}
+
+/// A link's sign-in (`user:password@`, both masked) and IP host. Returns where its authority
+/// ends.
+fn authority_spans(start: usize, url: &str, spans: &mut Vec<MaskSpan>) -> usize {
+    let after_scheme = url.find("://").map(|index| index + 3).unwrap_or(0);
+    let authority_end = url[after_scheme..]
+        .find(['/', '?', '#'])
+        .map(|index| after_scheme + index)
+        .unwrap_or(url.len());
+    let authority = &url[after_scheme..authority_end];
+    let host_start = match authority.rfind('@') {
+        Some(at) => {
+            spans.push(MaskSpan::new(
+                start + after_scheme,
+                start + after_scheme + at,
+                0,
+                MaskKind::Value,
+            ));
+            after_scheme + at + 1
+        }
+        None => after_scheme,
+    };
+    ip_spans(start + host_start, &url[host_start..authority_end], spans);
+    authority_end
 }
 
 /// Link parameters whose value is a credential.
@@ -821,6 +839,14 @@ fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<Mas
             }
             cursor += 1;
         }
+        // In code a line continuation right after `=` joins the next line's word to the value
+        // (`export API_KEY=\↵abc123`); with a space after it, the assignment is empty.
+        if !spaced && context.in_code && bytes[cursor..].starts_with(b"\\\n") {
+            match bytes.get(cursor + 2) {
+                Some(next) if !next.is_ascii_whitespace() => cursor += 2,
+                _ => continue,
+            }
+        }
         // The value after a code span that holds the name: right after it (`` `API_KEY=`abc123 ``)
         // or, after a label's `:`, past a space (`` `Password:` abc123 ``). An assignment's
         // code span followed by a space ends it (`` `export API_KEY=` to clear the key ``).
@@ -903,7 +929,12 @@ fn secret_assignments(text: &str, runnable: &[Range<usize>], spans: &mut Vec<Mas
             && secret_value(value, flag || quote.is_some(), quote)
         {
             spans.push(MaskSpan::new(value_start, value_end, 0, MaskKind::Value));
-            index = end;
+            // CDXC:ScreenshotMode 2026-12-17 WHY: rule 0 cuts every substitution out of a mask, so names inside one are read on their own; skipping past the value hid nothing of `export TOKEN="$(API_KEY="abc123" ./deploy)"` (random run).
+            index = if in_code && (value.contains("$(") || value.contains('`')) {
+                value_start
+            } else {
+                end
+            };
         }
     }
 }
@@ -921,9 +952,74 @@ struct Context {
     body: bool,
     /// The inner shell's quote open inside such a body (`sh -c 'bash -c "…"'`).
     inner: Option<u8>,
+    /// The open single quote is a word holding a space, which another program may run
+    /// (`ssh host '…'`, as `markup::Words` reads it): its substitutions run, though its own text
+    /// is data.
+    may_run: bool,
+    /// Inside a command substitution: the parentheses open in it, whether a backtick opened it,
+    /// where its `$(` was, and the quote state around it, restored when it ends.
+    parens: u16,
+    tick: bool,
+    opener: usize,
+    depth: usize,
+    levels: [Level; SUBSTITUTION_LEVELS],
+}
+
+/// How deep the quote state follows command substitutions inside each other.
+const SUBSTITUTION_LEVELS: usize = 8;
+
+/// The quote state around a command substitution.
+#[derive(Clone, Copy, Default)]
+struct Level {
+    double: bool,
+    single: bool,
+    body: bool,
+    may_run: bool,
+    inner: Option<u8>,
+    parens: u16,
+    tick: bool,
 }
 
 impl Context {
+    /// A command substitution starts: its command has quotes of its own, and an empty assignment
+    /// in it runs the next word (`echo "$(API_KEY= ./deploy)"`, ``echo "`API_KEY= ./deploy`"``).
+    fn open_substitution(&mut self, tick: bool) {
+        if self.depth == SUBSTITUTION_LEVELS {
+            return;
+        }
+        self.levels[self.depth] = Level {
+            double: self.double,
+            single: self.single,
+            body: self.body,
+            may_run: self.may_run,
+            inner: self.inner,
+            parens: self.parens,
+            tick: self.tick,
+        };
+        self.depth += 1;
+        self.double = false;
+        self.single = false;
+        self.inner = None;
+        self.body = true;
+        self.may_run = false;
+        self.parens = 0;
+        self.tick = tick;
+    }
+
+    /// A command substitution ends: the quote state around it comes back
+    /// (`echo "$(date) password= secret123"`).
+    fn close_substitution(&mut self) {
+        self.depth -= 1;
+        let level = self.levels[self.depth];
+        self.double = level.double;
+        self.single = level.single;
+        self.body = level.body;
+        self.may_run = level.may_run;
+        self.inner = level.inner;
+        self.parens = level.parens;
+        self.tick = level.tick;
+    }
+
     /// Steps over `bytes[from..to]`. A code span's end, or a line end outside code, closes every
     /// quote (in code a shell quote crosses lines); an apostrophe inside a word (`don't`) is no
     /// quote.
@@ -961,12 +1057,40 @@ impl Context {
                     self.double = false;
                     self.single = false;
                     self.inner = None;
+                    self.body = false;
+                    self.may_run = false;
+                    self.parens = 0;
+                    self.tick = false;
+                    self.depth = 0;
                 }
                 b'\\' => self.escaped = true,
-                // A command substitution in double quotes runs its own command
-                // (`echo "$(API_KEY= ./deploy)"`).
-                b'$' if self.in_code && self.double && bytes.get(at + 1) == Some(&b'(') => {
-                    self.body = true;
+                // A command substitution, unquoted, in double quotes or in a shell body. Also in
+                // prose, to its line's end: a command quoted in a sentence keeps its quotes
+                // (`Run echo "$(API_KEY="abc123" ./deploy)" now.`).
+                b'$' if (!self.single || (self.in_code && (self.body || self.may_run)))
+                    && bytes.get(at + 1) == Some(&b'(') =>
+                {
+                    self.open_substitution(false);
+                    self.opener = at + 1;
+                }
+                b'(' if self.depth > 0 && !self.double && !self.single => {
+                    if at != self.opener {
+                        self.parens += 1;
+                    }
+                }
+                b')' if self.depth > 0 && !self.double && !self.single => {
+                    if self.parens > 0 {
+                        self.parens -= 1;
+                    } else if !self.tick {
+                        self.close_substitution();
+                    }
+                }
+                b'`' if self.in_code && (!self.single || self.body || self.may_run) => {
+                    if self.depth > 0 && self.tick && !self.double && !self.single {
+                        self.close_substitution();
+                    } else {
+                        self.open_substitution(true);
+                    }
                 }
                 b'"' if !self.single => {
                     self.double = !self.double;
@@ -979,6 +1103,15 @@ impl Context {
                         self.inner = None;
                         self.body =
                             self.single && self.in_code && super::markup::shell_body(bytes, at);
+                        self.may_run = self.single
+                            && self.in_code
+                            && (at == 0
+                                || bytes[at - 1].is_ascii_whitespace()
+                                || matches!(bytes[at - 1], CODE_OPEN | b';' | b'|' | b'&' | b'('))
+                            && bytes[at + 1..]
+                                .iter()
+                                .take_while(|b| **b != b'\'')
+                                .any(u8::is_ascii_whitespace);
                     }
                 }
                 // Inside a shell body the other quote is the inner shell's.
@@ -1025,7 +1158,7 @@ struct Word {
 /// you are signed in.`) or that joins two options (`Use --token with --user.`). `after` is the
 /// text after the value.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is named after its flag (or, in lower case, is a generic word: `[--password arg]`), and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins or conditions a clause (`and`, `with`, `without`, `for`, `instead`, `unless`, `if`, `when` …), whatever follows (`Use --token with SSO.`, `Use --token unless API_KEY is set.`; eleventh review). Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
+/// CDXC:ScreenshotMode 2026-12-17 WHY: reading every flag's next word as its secret hid `instead` in `Pass --token instead of --password.`, the `TOKEN` of `--token TOKEN  The access token` and `usage: tool [--token TOKEN] [--password PASSWORD]`; a long word list of prose let `unless` through, keeping every word readable showed `--password swordfish`, and treating a word before another option as a value hid `with` in `Use --token with --user.` while one before a host showed `--password swordfish registry.example.com` (desktop reviews). So a metavariable is an upper-case name holding a word of its flag's name, a secret word or a generic one (`TOKEN`, `ACCESS_TOKEN`, `PASSWD`; `--password SUNSHINE` is a value) or, in lower case, a generic word (`[--password arg]`), and in prose a plain word is read as prose only when the next word is a plain lower-case word too (the sentence goes on), or when it is a word that joins or conditions a clause or a preposition (`and`, `with`, `without`, `for`, `over`, `instead`, `unless`, `if`, `when` …), whatever follows (`Use --token with SSO.`, `Use --token unless API_KEY is set.`, `Do not pass --token over HTTP.`; eleventh and twelfth reviews). Before an argument (`registry.example.com`, a quote, a path) or at the end it is the value. In code every word after a flag is its value.
 fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool {
     let bare = value.trim_matches(['[', ']', '<', '>', '(', ')']);
     let words: Vec<String> = name_parts(bare);
@@ -1034,8 +1167,10 @@ fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool
         && bare
             .bytes()
             .all(|b| b.is_ascii_uppercase() || matches!(b, b'_' | b'-'))
-        && words.iter().all(|word| {
+        && words.iter().any(|word| {
             flag_words.contains(word)
+                || secret_part(word)
+                || word == "passwd"
                 || matches!(
                     word.as_str(),
                     "value"
@@ -1105,6 +1240,27 @@ fn readable_argument(name: &str, value: &str, prose: bool, after: &[u8]) -> bool
             | "for"
             | "from"
             | "via"
+            | "over"
+            | "through"
+            | "across"
+            | "into"
+            | "onto"
+            | "than"
+            | "per"
+            | "under"
+            | "inside"
+            | "outside"
+            | "within"
+            | "about"
+            | "against"
+            | "between"
+            | "during"
+            | "except"
+            | "like"
+            | "since"
+            | "toward"
+            | "towards"
+            | "upon"
             | "the"
             | "unless"
             | "if"
@@ -1245,6 +1401,17 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
                     break;
                 }
             }
+            // In code a command substitution is part of the word (`abc123$(date)xyz456`); rule 0
+            // cuts the mask around it.
+            b'$' if shell
+                && multiline
+                && bytes.get(cursor + 1) == Some(&b'(')
+                && super::markup::substitution_end(bytes, cursor, bytes.len()).is_some() =>
+            {
+                just_closed = false;
+                cursor = super::markup::substitution_end(bytes, cursor, bytes.len())
+                    .unwrap_or(cursor + 2);
+            }
             // In code a line continuation inside a word joins the next line's text to it, as a
             // shell does (`API_KEY=abc123\↵xyz456`).
             b'\\'
@@ -1258,6 +1425,15 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
             {
                 just_closed = false;
                 cursor += 2;
+            }
+            // Inside a double quote an escaped `"` is the inner shell's quote, which ends the word
+            // (`sh -c "echo \"--token=abc123\""`).
+            b'\\'
+                if enclosing == Some(b'"')
+                    && bytes.get(cursor + 1) == Some(&b'"')
+                    && bytes[at..cursor].iter().any(u8::is_ascii_alphanumeric) =>
+            {
+                break;
             }
             // A code span's end is never escaped (`` `abc\` ``).
             b'\\'
@@ -1500,13 +1676,37 @@ fn secret_value(value: &str, whole: bool, quote: Option<u8>) -> bool {
     // `$` starts a variable only as one (`$TOKEN`, `${TOKEN}`, `$(cat t)`, `$HOME/t`):
     // `$ecret!23` is a value.
     let inner = value.trim_start_matches(['[', '(']);
+    // `$(…)` and `${…}` are a variable only when nothing literal follows them (`$(cat t)/x` is a
+    // path, `$(date)xyz456` a value whose literal part is masked around the substitution).
     let variable = inner.strip_prefix('$').is_some_and(|rest| {
-        let name = rest
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-            .count();
-        rest.starts_with(['{', '('])
-            || (name > 0 && matches!(rest.as_bytes().get(name), None | Some(b'/' | b']' | b')')))
+        let bytes = rest.as_bytes();
+        let name = match bytes.first() {
+            Some(open @ (b'(' | b'{')) => {
+                let close = if *open == b'(' { b')' } else { b'}' };
+                let mut depth = 0usize;
+                bytes
+                    .iter()
+                    .position(|b| {
+                        if b == open {
+                            depth += 1;
+                        } else if *b == close {
+                            depth = depth.saturating_sub(1);
+                            return depth == 0;
+                        }
+                        false
+                    })
+                    .map_or(bytes.len(), |close| close + 1)
+            }
+            _ => bytes
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count(),
+        };
+        name > 0
+            && matches!(
+                bytes.get(name),
+                None | Some(b'/' | b']' | b')' | b'"' | b'\'' | b'`' | b':' | b'.' | b',')
+            )
     });
     let placeholder = (variable && quote != Some(b'\''))
         || inner.starts_with(['<', '{', '•'])
