@@ -173,6 +173,15 @@ pub(crate) fn start(state: Arc<AppState>) {
 /// What one reading changes: a new row (with a push when no earlier low of this episode is still
 /// showing), or the unread row taken away once nothing is low.
 fn pass(state: &AppState) {
+    if !super::warnings_on(&state.paths) {
+        let row_up = LATCH
+            .lock()
+            .is_ok_and(|mut latch| std::mem::take(&mut latch.row));
+        if row_up {
+            clear_row(state);
+        }
+        return;
+    }
     let load = ComputerLoad::read();
     // CDXC:Resources 2026-12-16 WHY: Storage's "Warn when low on space" switch (storageLowSpaceWarning) turns the disk notice off; the sidebar row still shows.
     let disk = load.low_disk() && crate::storage_extension::low_space_warning_on(state);

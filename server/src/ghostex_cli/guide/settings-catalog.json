@@ -14791,6 +14791,17 @@
       "agentWritable": false
     },
     {
+      "key": "computerLoadWarnings",
+      "title": "Low memory and disk warnings",
+      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Experimental, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "terminalShaders",
       "title": "Terminal shaders",
       "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Experimental, off by default.",
@@ -15092,6 +15103,18 @@
       "key": "allAutomationsEnabled",
       "title": "All Automations",
       "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Experimental",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "computerLoadWarningsEnabled",
+      "title": "Low memory and disk warnings",
+      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Experimental, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

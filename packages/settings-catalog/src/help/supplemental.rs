@@ -669,6 +669,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "computerLoadWarningsEnabled",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Experimental",
+        title: "Low memory and disk warnings",
+        subtitle: "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Experimental, off by default.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "chatToolCallLines",
         tab: EXTENSIONS,
         group: None,

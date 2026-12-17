@@ -8068,7 +8068,10 @@ agents, a connection from either side is enough.
   computer) first. It works from this computer to a remote one, back, and
   between two remote ones. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
-  computer's own sessions. When a computer is low on memory (memory
+  computer's own sessions. Low memory and disk warnings are off by default:
+  turn them on per computer under Settings > Extensions > Experimental > Low
+  memory and disk warnings (`computerLoadWarningsEnabled`); the Resources
+  popup works either way. With them on, when a computer is low on memory (memory
   pressure at the system's warning level) or has under 20 GB of disk free, a
   notice at the bottom of the sidebar says so and names that computer ("Disk
   almost full on M7-Desktop", "Memory low on …"), one per computer; it goes by

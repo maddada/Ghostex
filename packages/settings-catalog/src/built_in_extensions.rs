@@ -37,6 +37,9 @@ pub const READ_ALOUD: &str = "readAloud";
 /// calls while it is off, and the phone learns it from `builtInFeaturesOff`. Dictate is not part
 /// of it.
 pub const VOICE_AGENT: &str = "voiceAgent";
+/// Low memory and disk warnings (the sidebar notice, its bell rows and phone pushes); off by
+/// default. gxserver reports nothing low while it is off (server/src/computer_load.rs).
+pub const COMPUTER_LOAD_WARNINGS: &str = "computerLoadWarnings";
 /// Freefall (a voice and screen agent Ghostex installs and runs: the rail's Freefall button, its
 /// panel, Settings > Freefall). macOS, Linux (Hyprland and sway) and Windows, off by default; gxserver refuses to install or start it
 /// while it is off (server/src/freefall/feature.rs).
