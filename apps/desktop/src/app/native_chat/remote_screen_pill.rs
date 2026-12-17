@@ -6,7 +6,7 @@
 //! User: "i want to see a button on the pills bar that looks like a screen that i can click to
 //! access the screen of the machine that i'm in the session with. it has to be on the left side
 //! though to the right of the machine and branch and just be showing an icon not showing any text.
-//! but we need tooltip for it". It stays while that computer has Remote screen off or can't share:
+//! but we need tooltip for it", and of the tooltip's words: "Control <machine> screen". It stays while that computer has Remote screen off or can't share:
 //! the window it opens says why and what to do. A session on the computer you are at, in a Cloud Box
 //! or in a box has no other screen to open, so it has no button, and neither does the web page, which
 //! opens no remote screen. A pane too narrow for it beside the pills that never fold leaves it out
@@ -55,7 +55,7 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let computer = self.remote_screen_computer()?;
         let s = p.scale;
-        let label = format!("View and control {computer}'s screen");
+        let label = format!("Control {computer} screen");
         let tooltip = label.clone();
         Some(
             div()
