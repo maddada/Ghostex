@@ -337,7 +337,7 @@ settings open` when helpful and explain what to click; never try to approve them
 - Collab (turning it on, sharing a chat, Send mode, the relay): Settings > Shared Chats.
 - Pairing a phone or approving a device: Settings > Devices / the Show QR sheet.
 - Easy Connect and its ports, allow-list and relay: Settings > Devices.
-- Connecting computers and their agent access: Settings > Computers.
+- Connecting computers and their agent access: Settings > Devices.
 - Turning Autopilot on, what it covers, answering approvals or its hard limits:
   Settings > Autopilot.
 - Approval settings, approver keys and the activity log: Settings > Permissions.
