@@ -2,7 +2,7 @@
 //! so `crate::session_git_status::*` paths are unchanged.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::Read,
     process::{Command, Stdio},
     sync::{
@@ -45,6 +45,7 @@ Rules this module holds itself to:
 
 mod commands;
 mod git_plumbing;
+pub(crate) mod git_stamp;
 mod model;
 mod pull_request_batch;
 mod refresh;
@@ -53,6 +54,9 @@ mod tests;
 
 pub use commands::*;
 pub use git_plumbing::*;
+pub(crate) use git_stamp::{
+    invalidate_git_caches_for_path, note_turn_ended_for_path, set_working_worktrees,
+};
 pub use model::*;
 pub(crate) use pull_request_batch::probe_pull_requests_batched;
 pub use refresh::*;

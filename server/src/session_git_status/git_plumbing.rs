@@ -145,6 +145,275 @@ pub fn parse_git_numstat(output: &str) -> (i64, i64) {
     (additions, deletions)
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ParsedNumstat {
+    pub(crate) additions: i64,
+    pub(crate) deletions: i64,
+    pub(crate) file_count: i64,
+    pub(crate) paths: Vec<String>,
+    /// `true` only when every path in the diff was preserved verbatim (no truncation at
+    /// `MAX_TRACKED_DIRTY_PATHS`, no lossy UTF-8 replacement characters).
+    pub(crate) paths_complete: bool,
+}
+
+/// Parses `git diff --numstat -z` output, preserving exact filenames (including leading/trailing
+/// spaces, UTF-8, and rename pairs) without Git C-quoting.
+pub(crate) fn parse_git_numstat_z(output: &str) -> ParsedNumstat {
+    let mut additions = 0_i64;
+    let mut deletions = 0_i64;
+    let mut file_count = 0_i64;
+    let mut paths = Vec::new();
+    let mut paths_complete = true;
+    let mut parts = output.split('\0');
+    while let Some(record) = parts.next() {
+        if record.is_empty() {
+            continue;
+        }
+        let mut columns = record.splitn(3, '\t');
+        let Some(added) = columns.next() else {
+            continue;
+        };
+        let Some(removed) = columns.next() else {
+            continue;
+        };
+        let Some(path_col) = columns.next() else {
+            continue;
+        };
+        additions += added.trim().parse::<i64>().unwrap_or(0);
+        deletions += removed.trim().parse::<i64>().unwrap_or(0);
+        file_count += 1;
+
+        let mut push_path = |raw: &str| {
+            if raw.is_empty() || raw.contains('\u{FFFD}') {
+                paths_complete = false;
+                return;
+            }
+            if paths.len() < git_stamp::MAX_TRACKED_DIRTY_PATHS {
+                paths.push(raw.to_string());
+            } else {
+                paths_complete = false;
+            }
+        };
+
+        if path_col.is_empty() {
+            // Rename/copy under `-z`: `<add>\t<del>\t\0<old_path>\0<new_path>\0`.
+            let old_path = parts.next().unwrap_or("");
+            let new_path = parts.next().unwrap_or("");
+            push_path(old_path);
+            push_path(new_path);
+        } else {
+            push_path(path_col);
+        }
+    }
+    ParsedNumstat {
+        additions,
+        deletions,
+        file_count,
+        paths,
+        paths_complete,
+    }
+}
+
+pub(crate) struct FastGitProbeOutcome {
+    pub(crate) probe: SessionGitProbe,
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    pub(crate) dirty_paths: Vec<String>,
+}
+
+/// Fast path for `probe_git_status_with`: reads `HEAD` and the default branch directly from
+/// `.git` (loose refs + `packed-refs`, 0 subprocesses), memoizes immutable commit-pair queries
+/// (`merge-base(default_oid, head_oid)` and commit-to-commit `diff base_oid head_oid`), and
+/// reuses complete-coverage `WorktreeTrackedFact` entries when running at the worktree root.
+/// Falls back to `probe_git_status_with` on reftable repos or unreadable `HEAD`, and preserves
+/// Git admission (`safe.directory`) and command failures without fabricating clean counts.
+pub(crate) fn probe_git_status_fast_with(
+    layout: &git_stamp::RepoLayout,
+    invalidation_gen: u64,
+    fact_max_age: Duration,
+    is_worktree_root: bool,
+    run: &dyn Fn(&[&str]) -> Option<String>,
+) -> Option<FastGitProbeOutcome> {
+    let Some(head) = git_stamp::read_head_info(layout) else {
+        return probe_git_status_with(run).map(|probe| FastGitProbeOutcome {
+            probe,
+            dirty_paths: Vec::new(),
+        });
+    };
+    let default_branch = match git_stamp::read_default_branch_fast(layout) {
+        git_stamp::FastDefaultBranch::Resolved(resolved) => resolved,
+        git_stamp::FastDefaultBranch::FallbackToGit => {
+            return probe_git_status_with(run).map(|probe| FastGitProbeOutcome {
+                probe,
+                dirty_paths: Vec::new(),
+            });
+        }
+    };
+    let Some(head_oid) = head.oid.as_deref() else {
+        // Unborn branch: still verify Git admits this worktree (e.g. `safe.directory`).
+        let admitted = run(&["rev-parse", "--is-inside-work-tree"])
+            .is_some_and(|value| value.trim() == "true");
+        if !admitted {
+            return None;
+        }
+        return Some(FastGitProbeOutcome {
+            probe: SessionGitProbe {
+                branch: head.branch,
+                additions: 0,
+                deletions: 0,
+            },
+            dirty_paths: Vec::new(),
+        });
+    };
+
+    let mut merge_base_unavailable = false;
+    let (base_arg, base_oid_opt) = match &default_branch {
+        Some((default, default_oid)) if head.branch.as_deref() != Some(default.name.as_str()) => {
+            if default_oid.as_deref() == Some(head_oid) {
+                ("HEAD".to_string(), Some(head_oid.to_string()))
+            } else if let Some(def_oid) = default_oid.as_deref() {
+                let merge_base =
+                    match git_stamp::cached_merge_base(&layout.common_dir, def_oid, head_oid) {
+                        Some(cached) => Some(cached),
+                        None => {
+                            // Query Git with the exact immutable OIDs used as cache keys so a
+                            // concurrent ref move cannot bind a result to a different pair, and
+                            // never memoize failed queries.
+                            let computed = run(&["merge-base", def_oid, head_oid])
+                                .map(|value| value.trim().to_string())
+                                .filter(|base| !base.is_empty());
+                            if let Some(mb) = &computed {
+                                git_stamp::remember_merge_base(
+                                    &layout.common_dir,
+                                    def_oid,
+                                    head_oid,
+                                    mb.clone(),
+                                );
+                            }
+                            computed
+                        }
+                    };
+                match merge_base {
+                    Some(mb) => (mb.clone(), Some(mb)),
+                    None => {
+                        merge_base_unavailable = true;
+                        ("HEAD".to_string(), Some(head_oid.to_string()))
+                    }
+                }
+            } else {
+                match run(&["merge-base", default.git_ref.as_str(), head_oid])
+                    .map(|value| value.trim().to_string())
+                    .filter(|base| !base.is_empty())
+                {
+                    Some(mb) => (mb.clone(), Some(mb)),
+                    None => {
+                        merge_base_unavailable = true;
+                        ("HEAD".to_string(), Some(head_oid.to_string()))
+                    }
+                }
+            }
+        }
+        _ => ("HEAD".to_string(), Some(head_oid.to_string())),
+    };
+
+    let diff_against_head = base_arg == "HEAD" || base_oid_opt.as_deref() == Some(head_oid);
+    let known_fact = (is_worktree_root && !merge_base_unavailable)
+        .then(|| git_stamp::lookup_worktree_tracked_fact(layout, invalidation_gen, fact_max_age))
+        .flatten();
+    if let Some(fact) = &known_fact {
+        if fact.head_oid.as_deref() == Some(head_oid) {
+            if diff_against_head {
+                if let Some((additions, deletions, _)) = fact.head_diff_numstat {
+                    return Some(FastGitProbeOutcome {
+                        probe: SessionGitProbe {
+                            branch: head.branch,
+                            additions,
+                            deletions,
+                        },
+                        dirty_paths: fact.dirty_paths.clone(),
+                    });
+                }
+            } else if fact.tracked_clean && fact.walked_all {
+                if let Some(base_oid) = base_oid_opt.as_deref() {
+                    if let Some((additions, deletions)) =
+                        git_stamp::cached_committed_diff(&layout.common_dir, base_oid, head_oid)
+                    {
+                        return Some(FastGitProbeOutcome {
+                            probe: SessionGitProbe {
+                                branch: head.branch,
+                                additions,
+                                deletions,
+                            },
+                            dirty_paths: fact.dirty_paths.clone(),
+                        });
+                    }
+                    // Populate the commit-pair cache strictly from a commit-to-commit diff
+                    // between `base_oid` and `head_oid`, never from a live worktree diff.
+                    let numstat = run(&[
+                        "diff",
+                        "--numstat",
+                        "-z",
+                        "--ignore-submodules=dirty",
+                        base_oid,
+                        head_oid,
+                        "--",
+                    ])?;
+                    let parsed = parse_git_numstat_z(&numstat);
+                    git_stamp::remember_committed_diff(
+                        &layout.common_dir,
+                        base_oid,
+                        head_oid,
+                        (parsed.additions, parsed.deletions),
+                    );
+                    return Some(FastGitProbeOutcome {
+                        probe: SessionGitProbe {
+                            branch: head.branch,
+                            additions: parsed.additions,
+                            deletions: parsed.deletions,
+                        },
+                        dirty_paths: fact.dirty_paths.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    let pre = is_worktree_root.then(|| git_stamp::capture_pre_read_stamp(layout));
+    let numstat = run(&[
+        "diff",
+        "--numstat",
+        "-z",
+        "--ignore-submodules=dirty",
+        base_arg.as_str(),
+        "--",
+    ])?;
+    let parsed = parse_git_numstat_z(&numstat);
+
+    if diff_against_head && is_worktree_root {
+        if let Some(pre) = &pre {
+            if known_fact.is_none() {
+                git_stamp::record_worktree_tracked_fact(
+                    layout,
+                    pre,
+                    Some(head_oid.to_string()),
+                    parsed.file_count == 0,
+                    parsed.paths_complete,
+                    Some((parsed.additions, parsed.deletions, parsed.file_count)),
+                    parsed.paths.clone(),
+                );
+            }
+        }
+    }
+
+    Some(FastGitProbeOutcome {
+        probe: SessionGitProbe {
+            branch: head.branch,
+            additions: parsed.additions,
+            deletions: parsed.deletions,
+        },
+        dirty_paths: parsed.paths,
+    })
+}
+
 /*
 `gh pr view --json number,state,url,isDraft`. gh's `state` is OPEN/CLOSED/MERGED
 and draft-ness is a separate flag, so a draft is an OPEN PR with `isDraft: true`
