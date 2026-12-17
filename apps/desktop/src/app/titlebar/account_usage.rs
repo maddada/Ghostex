@@ -1430,8 +1430,12 @@ impl GhostexGpuiApp {
         let previous_focus = window.focused(cx);
         self.set_gpui_titlebar_popup_open(kind, opening, Some(trigger_bounds), window, cx);
         if opening {
-            self.titlebar_dropdown_previous_focus_handle = previous_focus;
-            self.titlebar_dropdown_focus_handle.focus(window, cx);
+            // Drawn inside the window the panel keeps the focus it took (titlebar/in_window_popup.rs);
+            // the root's handle only forwards keys to a popup in a window of its own.
+            if self.titlebar_popup_in_window.is_none() {
+                self.titlebar_dropdown_previous_focus_handle = previous_focus;
+                self.titlebar_dropdown_focus_handle.focus(window, cx);
+            }
             #[cfg(target_os = "macos")]
             {
                 self.begin_programmatic_focus();

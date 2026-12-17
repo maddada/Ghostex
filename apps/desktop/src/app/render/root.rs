@@ -475,6 +475,11 @@ impl Render for GhostexGpuiApp {
                 {
                     return;
                 }
+                // A dropdown drawn in the window has the keyboard (titlebar/in_window_popup.rs):
+                // its keys neither wake a sleeping terminal under it nor type into one.
+                if this.in_window_popup_has_keyboard(window, cx) {
+                    return;
+                }
                 if this
                     .wake_focused_sleeping_command_placeholder_from_keystroke(&event.keystroke, cx)
                 {
@@ -553,10 +558,6 @@ impl Render for GhostexGpuiApp {
                             "otherFocus"
                         },
                     );
-                }
-                // A dropdown drawn in the window has the keyboard (titlebar/in_window_popup.rs).
-                if this.in_window_popup_has_keyboard(window, cx) {
-                    return;
                 }
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;

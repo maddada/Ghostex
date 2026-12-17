@@ -125,7 +125,10 @@ impl GhostexGpuiApp {
             bounds: Bounds::new(popup_bounds.origin - origin, popup_bounds.size),
             focus,
             previous_focus,
-            revealed: !kind.fits_itself_before_showing(),
+            // The Links list fits itself too, from its first draw (`fit_session_links_popup`); in
+            // its own window it shows at once and moves, here it shows once placed.
+            revealed: !kind.fits_itself_before_showing()
+                && kind != GpuiTitlebarPopupKind::SessionLinks,
         });
         true
     }
@@ -353,6 +356,8 @@ impl GhostexGpuiApp {
             .w(bounds.size.width)
             .h(bounds.size.height)
             .occlude()
+            // A held panel draws nothing until it has measured itself.
+            .when(!popup.revealed, |piece| piece.opacity(0.0))
             .rounded(radius)
             .when(
                 popup.revealed && backdrop.as_ref().is_some_and(Option::is_none),

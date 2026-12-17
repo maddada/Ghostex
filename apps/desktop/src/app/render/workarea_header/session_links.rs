@@ -91,6 +91,7 @@ impl GhostexGpuiApp {
         };
         // Drawn inside the main window, it takes that frame there (titlebar/in_window_popup.rs).
         if self.place_titlebar_popup_in_window(kind, frame, cx) {
+            self.reveal_titlebar_popup_in_window(kind, cx);
             return true;
         }
         let Some(popup) = self.titlebar_popup_window else {
