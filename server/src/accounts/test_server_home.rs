@@ -24,6 +24,27 @@ pub(crate) fn test_server_home_refusal(session: &Value) -> Option<String> {
     home_refusal(session, &ghostex_paths::user_home_dir())
 }
 
+/*
+CDXC:ChatImport 2026-12-17 WHY:
+A test copy (the 13.6.0 Windows smoke) offered the user's real Codex chats to import. Its launcher moved HOME, USERPROFILE, CODEX_HOME and GHOSTEX_HOME, but the scan also reads folders found through other variables: Codex Swap's accounts and the Claude desktop app under `%LOCALAPPDATA%` and `%APPDATA%`, which stayed real (on macOS and Linux, an inherited `XDG_DATA_HOME`, `XDG_CONFIG_HOME` or `T3CODE_HOME` does the same). So a test copy checks every folder it is about to read against its own homes instead of trusting each launcher to move every variable. A test server given the real HOME on purpose (`cargo xtask test-server start --real-home`) still reads the real chats.
+*/
+/// Whether a scan for outside chats must skip `folder`: this gxserver is a test copy, and the
+/// folder is in neither its HOME nor its `GHOSTEX_HOME`. Always false for a real install.
+pub(crate) fn outside_test_copy(folder: &Path) -> bool {
+    if !ghostex_owner_keys::opted_in_to_file_store() {
+        return false;
+    }
+    let folder = resolved(folder);
+    let own_homes = [
+        Some(ghostex_paths::user_home_dir()),
+        std::env::var_os("GHOSTEX_HOME").map(PathBuf::from),
+    ];
+    !own_homes
+        .into_iter()
+        .flatten()
+        .any(|home| folder.starts_with(resolved(&home)))
+}
+
 fn home_refusal(session: &Value, home: &Path) -> Option<String> {
     let provider = match session.get("agentId").and_then(Value::as_str)? {
         "claude" => Provider::Claude,

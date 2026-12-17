@@ -404,7 +404,9 @@ fn scan_roots(
         let Ok(root) = fs::canonicalize(root) else {
             continue;
         };
-        if !visited.insert((agent, root.clone())) {
+        if !visited.insert((agent, root.clone()))
+            || crate::accounts::test_server_home::outside_test_copy(&root)
+        {
             continue;
         }
         let mut files = Vec::new();

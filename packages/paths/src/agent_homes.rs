@@ -12,8 +12,23 @@ pub fn codex_default_home(home_dir: &Path) -> PathBuf {
     codex_default_home_from(
         home_dir,
         &crate::user_home_dir(),
-        cfg!(windows).then(windows_profile_dir).flatten(),
+        cfg!(windows).then(codex_profile_dir).flatten(),
     )
+}
+
+/*
+CDXC:ChatImport 2026-12-17 WHY:
+Windows' known Profile folder ignores USERPROFILE, so a test copy whose launcher moved every home still got the user's real `.codex` here, beside its own CODEX_HOME, for its scans and its folder trust. A test copy takes the USERPROFILE it was given. Only a test copy: Codex itself reads the known folder, which a normal install or a customer's portable copy must match.
+SEE-ALSO: packages/owner-keys/src/lib.rs (`opted_in_to_file_store`, the full test for a test copy; this crate does not depend on it).
+*/
+fn codex_profile_dir() -> Option<PathBuf> {
+    let test_copy = std::env::var_os("GHOSTEX_OWNER_KEYS_STORE").is_some_and(|it| it == "file")
+        && crate::nonempty_env_path("GHOSTEX_HOME").is_some();
+    if test_copy {
+        crate::nonempty_env_path("USERPROFILE")
+    } else {
+        windows_profile_dir()
+    }
 }
 
 /// `codex_default_home` with the user's home and Windows' Profile folder given, so the rule is
