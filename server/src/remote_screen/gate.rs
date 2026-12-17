@@ -81,10 +81,18 @@ pub(crate) fn platform_label() -> &'static str {
     }
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
-            let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        // What the helper sees: gxserver's own display, else the desktop session's.
+        let overrides = crate::platform::linux_desktop_env::desktop_display_overrides();
+        let var = |key: &str| {
+            overrides
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+                .or_else(|| std::env::var(key).ok())
                 .unwrap_or_default()
-                .to_ascii_lowercase();
+        };
+        if !var("WAYLAND_DISPLAY").is_empty() {
+            let desktop = var("XDG_CURRENT_DESKTOP").to_ascii_lowercase();
             if desktop.contains("hyprland") || desktop.contains("sway") {
                 "linux-wayland-wlroots"
             } else {

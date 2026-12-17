@@ -259,6 +259,7 @@ pub(crate) async fn start(
     }
     #[cfg(target_os = "linux")]
     {
+        command.envs(crate::platform::linux_desktop_env::desktop_display_overrides());
         let token_path = super::gate::portal_token_path(paths);
         command.arg(format!("--portal-token-file={}", token_path.display()));
     }
