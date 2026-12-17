@@ -283,7 +283,7 @@ pub(crate) fn provider_hook_paths(agent_id: &str, hook_paths: &HookPaths) -> Vec
             .join("config.json")]
         }
         "droid" => vec![hook_paths.home_dir.join(".factory").join("settings.json")],
-        "rovodev" => vec![hook_paths.home_dir.join(".rovodev").join("config.yml")],
+        "rovodev" => vec![hook_paths.home_dir.join(".rovo").join("config.yml")],
         /*
         CDXC:AgentHooks 2026-09-27 WHY:
         A `hermes -p <name>` session reads only `profiles/<name>/config.yaml`, so hooks in the root config never fire for a bot and its chat stays blank.

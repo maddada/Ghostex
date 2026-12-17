@@ -63,7 +63,7 @@ pub const AGENT_HOOK_SUPPORTED_DEFAULT_AGENTS: J = J::Arr(&[
     ]),
     J::Obj(&[
         ("agentId", J::Str("rovodev")),
-        ("command", J::Str("acli rovodev run")),
+        ("command", J::Str("rovo run")),
         ("hiddenByDefault", J::Bool(true)),
         ("icon", J::Str("rovo-dev")),
         ("name", J::Str("Rovo Dev")),
@@ -217,7 +217,7 @@ pub const DEFAULT_SIDEBAR_AGENTS: J = J::Arr(&[
     ]),
     J::Obj(&[
         ("agentId", J::Str("rovodev")),
-        ("command", J::Str("acli rovodev run")),
+        ("command", J::Str("rovo run")),
         ("hiddenByDefault", J::Bool(true)),
         ("icon", J::Str("rovo-dev")),
         ("name", J::Str("Rovo Dev")),

@@ -198,7 +198,7 @@ pub(crate) fn agent_of_executable(executable: &str) -> Option<&'static str> {
         "opencode" => "opencode",
         "omp" => "omp",
         "muse" => "muse",
-        "rovodev" => "rovodev",
+        "rovo" | "rovodev" => "rovodev",
         "qodercli" => "qoder",
         "empryo" | "em" => "empryo",
         "commandcode" => "command-code",

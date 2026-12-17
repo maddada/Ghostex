@@ -871,6 +871,16 @@ fn uninstall_agent_hooks_removes_notify_and_flat_json_without_autoupgrade() {
 }
 
 #[test]
+fn rovo_dev_hooks_go_into_the_rovo_cli_config() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let hook_paths = HookPaths::new(temp.path().to_path_buf());
+    assert_eq!(
+        provider_hook_paths("rovodev", &hook_paths),
+        vec![temp.path().join(".rovo").join("config.yml")]
+    );
+}
+
+#[test]
 fn uninstall_marked_yaml_matches_typescript_missing_end_marker_behavior() {
     let temp = tempfile::tempdir().expect("tempdir");
     let rovodev = HookDefinition {

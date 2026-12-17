@@ -91,7 +91,7 @@ pub(crate) const HOOK_DEFINITIONS: &[HookDefinition] = &[
     },
     HookDefinition {
         agent_id: "rovodev",
-        cli_command: "acli",
+        cli_command: "rovo",
     },
     HookDefinition {
         agent_id: "hermes-agent",
