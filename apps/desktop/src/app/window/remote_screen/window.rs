@@ -573,7 +573,9 @@ impl RemoteScreenWindowRoot {
                     if self.own_screen { "&sound=off" } else { "" }
                 );
                 #[cfg(not(target_os = "linux"))]
-                match RemoteScreenWebView::new(window, &url, self.hear_page(window, cx)) {
+                let heard = self.hear_page(window, cx);
+                #[cfg(not(target_os = "linux"))]
+                match RemoteScreenWebView::new(window, &url, heard) {
                     Ok(web_view) => self.web_view = Some(web_view),
                     Err(error) => {
                         self.error = Some(ScreenProblem::plain(format!(
@@ -686,7 +688,7 @@ impl RemoteScreenWindowRoot {
 
     /// Where the viewer page's messages go (the vendored page's web/src/client/host.ts).
     #[cfg(not(target_os = "linux"))]
-    fn hear_page(&self, window: &mut Window, cx: &mut Context<Self>) -> impl Fn(String) + 'static {
+    fn hear_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn Fn(String)> {
         use futures::StreamExt as _;
         let (said, mut heard) = futures::channel::mpsc::unbounded::<String>();
         cx.spawn_in(window, async move |root, cx| {
@@ -703,9 +705,9 @@ impl RemoteScreenWindowRoot {
             }
         })
         .detach();
-        move |message| {
+        Box::new(move |message| {
             let _ = said.unbounded_send(message);
-        }
+        })
     }
 
     #[cfg(not(target_os = "linux"))]

@@ -26,10 +26,10 @@ impl RemoteScreenWebView {
     pub(crate) fn new(
         window: &Window,
         url: &str,
-        heard: impl Fn(String) + 'static,
+        heard: Box<dyn Fn(String)>,
     ) -> Result<Self, String> {
         Ok(Self {
-            backend: backend::Backend::new(window, url, Box::new(heard))?,
+            backend: backend::Backend::new(window, url, heard)?,
             frame: Cell::new(None),
         })
     }
