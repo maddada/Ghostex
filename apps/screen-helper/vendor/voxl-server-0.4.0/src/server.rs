@@ -472,10 +472,11 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
         s.hub.add_client(tx)
     };
     log::info!("client {} connected", client.id);
-    client.send(Out::Text(s.hub.hello()));
+    s.hub.send_hello(&client);
     if let Some(c) = s.hub.cursor.lock().clone() {
         client.send(Out::Bin(c));
     }
+    let listener = client.clone();
     let writer = tokio::spawn(async move {
         let dbg = std::env::var("VOXL_DEBUG_MARKER").is_ok();
         while let Some(m) = rx.recv().await {
@@ -483,6 +484,16 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
             let big = matches!(&m, Out::Bin(b) if b.len() > 2000);
             let msg = match m {
                 Out::Bin(b) => Message::Binary(b),
+                Out::Audio(b) => {
+                    listener.audio_queued.fetch_sub(1, Ordering::Relaxed);
+                    // Turned off since it was queued.
+                    if !crate::audio_out::allowed()
+                        || listener.audio.load(Ordering::Relaxed) == crate::audio_out::OFF
+                    {
+                        continue;
+                    }
+                    Message::Binary(b)
+                }
                 Out::Text(t) => Message::Text(t.into()),
             };
             if sink.send(msg).await.is_err() {
@@ -596,7 +607,7 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
                             log::warn!("display switch: {e}");
                         }
                         c.needs_keyframe.store(true, Ordering::Relaxed);
-                        c.send(Out::Text(s.hub.hello()));
+                        s.hub.send_hello(c);
                         s.hub.wake();
                     }
                 }

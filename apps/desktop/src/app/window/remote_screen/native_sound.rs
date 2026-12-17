@@ -12,14 +12,17 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
-use cpal::{BufferSize, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
+use cpal::{
+    BufferSize, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
+    SupportedBufferSize,
+};
 
 const RATE: u32 = 48_000;
 /// 50 ms: what arrives is queued up to this before it plays, so a late packet is not a gap.
 const TARGET_FRAMES: usize = 2400;
 /// 150 ms: above it the oldest is dropped, so the sound never drifts behind the picture.
 const MAX_FRAMES: usize = TARGET_FRAMES * 3;
-/// 10 ms: the output's own buffer, in front of the queue above.
+/// 10 ms: the output's own buffer, in front of the queue above, where the device allows it.
 const DEVICE_FRAMES: u32 = 480;
 /// The longest Opus packet (120 ms).
 const MAX_PACKET_FRAMES: usize = 5760;
@@ -183,10 +186,14 @@ fn open_output(
         })
         .ok_or("the speaker does not take 48 kHz sound")?;
     let format = supported.sample_format();
+    let frames = match *supported.buffer_size() {
+        SupportedBufferSize::Range { min, max } => DEVICE_FRAMES.max(min).min(max),
+        SupportedBufferSize::Unknown => DEVICE_FRAMES,
+    };
     let config = StreamConfig {
         channels: supported.channels(),
         sample_rate: RATE,
-        buffer_size: BufferSize::Fixed(DEVICE_FRAMES),
+        buffer_size: BufferSize::Fixed(frames),
     };
     let stream = match format {
         SampleFormat::F32 => build::<f32>(&device, config, queue, volume, failed),

@@ -22,6 +22,7 @@ const HELPER_STEM: &str = "ghostex-screen";
 const HELPER_PATH_VARIABLE: &str = "GHOSTEX_SCREEN_HELPER";
 /// How long a starting helper has to answer its health check.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+const STATS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What a viewer needs to reach the running helper through gxserver.
 #[derive(Clone, Debug)]
@@ -65,7 +66,7 @@ pub(crate) enum StartError {
 pub(crate) struct StartOptions {
     pub(crate) view_only: bool,
     pub(crate) file_transfers: bool,
-    /// Viewers may hear this computer; changed while the helper runs with [`set_sound`].
+    /// Viewers may hear this computer; changed while the helper runs with [`sync_sound`].
     pub(crate) sound: bool,
     pub(crate) display: Option<String>,
     /// Stream a smaller copy of a display with more pixels than this (a phone asks for about
@@ -152,23 +153,27 @@ pub(crate) fn active_target() -> Option<HelperTarget> {
 /// viewer reaches those through the ticket proxy (proxy.rs), and whoever is watching must not be
 /// able to turn the sound back on.
 /// SEE-ALSO: apps/screen-helper/src/main.rs (`SOUND_FLAG`).
-pub(crate) fn set_sound(on: bool) {
+pub(crate) fn sync_sound(paths: &GxserverPaths) {
     if let Some(stdin) = running()
         .as_mut()
         .and_then(|helper| helper.child.stdin.as_mut())
     {
+        // Read under the same lock as the write: two callers at once must not leave the helper with
+        // the older choice.
+        let on = super::gate::remote_screen_sound_enabled(paths);
         let line: &[u8] = if on { b"sound on\n" } else { b"sound off\n" };
         let _ = stdin.write_all(line).and_then(|()| stdin.flush());
     }
 }
 
-/// Whether a viewer of the running helper has its sound on now.
+/// Whether a viewer of the running helper has its sound on now; a helper that does not answer
+/// within `STATS_TIMEOUT` counts as no.
 pub(crate) async fn viewer_listening() -> bool {
     let Some(target) = active_target() else {
         return false;
     };
-    let Ok((200, _, body)) = request_helper(&target, axum::http::Method::GET, "/stats", None).await
-    else {
+    let stats = request_helper(&target, axum::http::Method::GET, "/stats", None);
+    let Ok(Ok((200, _, body))) = tokio::time::timeout(STATS_TIMEOUT, stats).await else {
         return false;
     };
     serde_json::from_slice::<serde_json::Value>(&body)
@@ -372,7 +377,7 @@ pub(crate) async fn start(
         info: info.clone(),
     });
     // The switch may have moved while the helper started.
-    set_sound(super::gate::remote_screen_sound_enabled(paths));
+    sync_sound(paths);
     Ok(info)
 }
 

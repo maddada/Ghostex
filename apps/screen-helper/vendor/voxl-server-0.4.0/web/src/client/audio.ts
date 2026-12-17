@@ -72,13 +72,14 @@ export function createAudio(app: App, withStats: boolean) {
 		const hear =
 			available &&
 			on &&
+			player &&
 			ac?.state === 'running' &&
 			// A phone put away stops the sound too, as it stops the video.
 			!(document.hidden && tools.classList.contains('touch'));
 		const want = hear ? mode : 0;
 		if (want === asked) return;
 		asked = want;
-		if (!want) player?.port.postMessage({ flush: true });
+		player?.port.postMessage({ play: want !== 0 });
 		app.post({ t: 'audio', mode: want });
 	}
 
@@ -114,6 +115,9 @@ export function createAudio(app: App, withStats: boolean) {
 			if (ac.state !== 'running') ac.resume().catch(() => {});
 		} catch (err) {
 			console.warn('[voxl] sound unavailable', err);
+			// The next click starts over.
+			void ac?.close();
+			ac = gain = player = null;
 		}
 		starting = false;
 		sync();
@@ -146,7 +150,8 @@ export function createAudio(app: App, withStats: boolean) {
 		const v = Number(slider.value);
 		choose(v > 0, v > 0 ? v : volume);
 	});
-	slider.addEventListener('change', toDesktop);
+	// Not on 'change': arrow keys fire it too, and the next one belongs to the slider.
+	slider.addEventListener('pointerup', toDesktop);
 	document.addEventListener('visibilitychange', sync);
 	show();
 

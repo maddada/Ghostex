@@ -318,7 +318,12 @@ impl GhostexGpuiApp {
         status: &RemoteScreenStatus,
         cx: &mut gpui::Context<Self>,
     ) {
-        let shown: Vec<String> = status_of("")
+        let old = status_of("");
+        // The notice says whether the sound is asked for too, so it follows the Sound switch.
+        let same_words = old
+            .as_ref()
+            .is_some_and(|old| old.sound_enabled == status.sound_enabled);
+        let shown: Vec<String> = old
             .map(|old| {
                 old.pending_approvals
                     .into_iter()
@@ -336,7 +341,7 @@ impl GhostexGpuiApp {
             }
         }
         for pending in &status.pending_approvals {
-            if shown.contains(&pending.approval_id) {
+            if same_words && shown.contains(&pending.approval_id) {
                 continue;
             }
             let device = if pending.device_name.trim().is_empty() {

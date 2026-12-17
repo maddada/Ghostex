@@ -34,6 +34,8 @@ click and has no control for it. Here nothing is captured until a viewer turns s
   web views without WebCodecs audio. `/stats` says which each viewer has on.
 - `src/audio_out.rs`: what the three systems' captures share (encoding, silence, who wants what);
   `src/{audio,mac/audio,win/audio}.rs` only capture.
+- At most 200 ms of sound waits for one viewer (`Client::send_audio`), so a slow connection drops sound
+  instead of delaying the picture and the messages behind it.
 - `src/audio.rs`: Linux opens `libpulse-simple.so.0` when it needs it, so the helper starts on a
   computer without it, and captures `@DEFAULT_MONITOR@`.
 - `allow_audio()` in `src/lib.rs`: the embedding program can refuse sound while viewers watch; they

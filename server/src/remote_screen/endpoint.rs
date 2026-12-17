@@ -741,8 +741,9 @@ pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
         "fileTransferEnabled": gate::remote_screen_file_transfer_enabled(&state.paths),
         // Viewers may hear this computer, and one of them has its sound on now.
         "soundEnabled": gate::remote_screen_sound_enabled(&state.paths),
-        "listening": session.is_some()
-            && super::watch::LAST_LISTENING.load(std::sync::atomic::Ordering::Relaxed),
+        "listening": session
+            .as_ref()
+            .is_some_and(|info| super::watch::listening(&info.ticket)),
         "agentAccessEnabled": gate::remote_screen_agent_access_enabled(&state.paths),
         "approvedDevices": approvals::list_approved(&state.paths),
         "pendingApprovals": approvals::list_pending(),

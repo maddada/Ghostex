@@ -10,6 +10,7 @@ class PcmPlayer extends AudioWorkletProcessor {
 	private fill = 0;
 	private target = 2400; // 50 ms
 	private priming = true;
+	private playing = false;
 	private stats = false;
 	private gaps = 0;
 	private drops = 0;
@@ -23,11 +24,13 @@ class PcmPlayer extends AudioWorkletProcessor {
 				e: MessageEvent<{
 					port?: MessagePort;
 					stats?: boolean;
-					flush?: boolean;
+					play?: boolean;
 				}>
 			) => {
-				// Sound turned off: what is left must not play when it comes back on.
-				if (e.data.flush) {
+				// Sound turned off or on: what is left from before must not play, nor what still
+				// arrives while it is off.
+				if (e.data.play !== undefined) {
+					this.playing = e.data.play;
 					this.rd = this.wr;
 					this.fill = 0;
 					this.priming = true;
@@ -46,6 +49,7 @@ class PcmPlayer extends AudioWorkletProcessor {
 	}
 
 	private push({ l, r }: PcmChunk) {
+		if (!this.playing) return;
 		for (let i = 0; i < l.length; i++) {
 			this.l[this.wr] = l[i];
 			this.r[this.wr] = r ? r[i] : l[i];

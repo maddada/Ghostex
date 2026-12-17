@@ -9084,7 +9084,7 @@ someone listens, the bar on the computer being viewed says "Your screen and
 sound are shared with" the device. To never share sound, turn off Sound on that
 computer in Settings > Devices > Remote screen; it stops at once for whoever is
 watching. No speaker shows when that computer's Ghostex is too old for sound,
-its Sound is off, or on Linux it has no PulseAudio or PipeWire sound.
+its Sound is off, or it is Linux without PulseAudio or PipeWire installed.
 
 On the phone, tap the computer you are on in the computer strip for its card
 with Open screen, or open a computer's page and tap Open screen.

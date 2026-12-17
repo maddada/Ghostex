@@ -102,20 +102,22 @@ static HUB: std::sync::OnceLock<std::sync::Arc<hub::Hub>> = std::sync::OnceLock:
 /// while they watch: off ends the capture and every viewer's sound at once, and the viewers'
 /// page hides or shows its sound control. Viewers have no way to change it.
 pub fn allow_audio(on: bool) {
-    if !audio_out::set_allowed(on) {
+    let Some(hub) = HUB.get() else {
+        audio_out::set_allowed(on);
         return;
+    };
+    // Changed and told under the client lock, see `Hub::send_hello`.
+    let clients = hub.clients.lock();
+    if !audio_out::set_allowed(on) || hub.hello_extra.lock().get("audio") != Some(&true.into()) {
+        return; // No change, or no sound to offer on this computer.
     }
-    let Some(hub) = HUB.get() else { return };
-    if hub.hello_extra.lock().get("audio") != Some(&true.into()) {
-        return; // No sound to offer on this computer.
-    }
-    if !on {
-        for c in hub.clients.lock().iter() {
+    for c in clients.iter() {
+        if !on {
             c.audio
                 .store(audio_out::OFF, std::sync::atomic::Ordering::Relaxed);
         }
+        c.send(hub::Out::Text(format!("{{\"t\":\"audio\",\"on\":{on}}}")));
     }
-    hub.broadcast(|| hub::Out::Text(format!("{{\"t\":\"audio\",\"on\":{on}}}")));
 }
 
 /// Runs the server with these command-line flags (without the program name) until it's

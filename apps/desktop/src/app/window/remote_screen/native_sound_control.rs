@@ -7,8 +7,8 @@
 //! the screen we're accessing". Sound starts off and the choice is remembered on this computer;
 //! the computer being viewed captures no sound until a viewer turns it on.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -95,13 +95,17 @@ impl SoundControl {
     }
 
     fn save(&self, cx: &gpui::App) {
-        let raw = format!(
-            "{}:{}",
-            u8::from(self.switch.on.load(Ordering::Relaxed)),
-            self.switch.volume.load(Ordering::Relaxed)
-        );
+        let switch = self.switch.clone();
         cx.background_executor()
             .spawn(async move {
+                // One at a time, each with the choice as it is by then, so the last one wins.
+                static SAVING: Mutex<()> = Mutex::new(());
+                let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+                let raw = format!(
+                    "{}:{}",
+                    u8::from(switch.on.load(Ordering::Relaxed)),
+                    switch.volume.load(Ordering::Relaxed)
+                );
                 let _ = write_client_document_value(STORED_KEY, Some(&raw));
             })
             .detach();
@@ -163,6 +167,12 @@ impl SoundControl {
             .id("remote-screen-sound")
             // The mouse is the control's while it is over it, not the remote computer's.
             .occlude()
+            .on_hover(cx.listener(|viewer, hovered: &bool, _, _| {
+                // The viewer's own mouse handler does not see the mouse here; it notices it leave.
+                if *hovered {
+                    viewer.sound.near = true;
+                }
+            }))
             .absolute()
             .top(px(12.0))
             .right(px(12.0))

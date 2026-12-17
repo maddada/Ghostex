@@ -2,7 +2,7 @@
 //! frames, as Opus or (for a browser that cannot decode Opus) as PCM, only while a viewer
 //! asked for sound and the host allows it.
 
-use crate::hub::{Hub, Out};
+use crate::hub::Hub;
 use bytes::Bytes;
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +42,9 @@ const MSG_PCM: u8 = 0x05;
 /// Digital silence is still sent for this many frames (300 ms), so a short gap in music or
 /// speech keeps its length on the viewer; after that nothing is sent until sound returns.
 const SILENT_FRAMES: u32 = 30;
+
+/// Frames that may wait for one viewer's socket (200 ms); past that they are dropped.
+pub const MAX_QUEUED: u32 = 20;
 
 /// Whether the host lets viewers hear it (`voxl::allow_audio`).
 static ALLOWED: AtomicBool = AtomicBool::new(true);
@@ -134,7 +137,7 @@ impl AudioOut {
                 _ => continue,
             };
             if let Some(b) = msg {
-                c.send(Out::Bin(b.clone()));
+                c.send_audio(b.clone());
             }
         }
     }
