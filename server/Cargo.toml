@@ -103,15 +103,20 @@ jiff = "1.0.3"
 # Script extensions (server/src/extensions/script/) run their JavaScript in QuickJS inside gxserver, never in the desktop app (CDXC:Extensions 2026-12-09 DECISION in packages/gx-protocol/src/chat_extension.rs). rquickjs compiles QuickJS's C sources with the cc crate, so every gxserver build (macOS, Windows, the remote Linux builds) needs a working C compiler for its target. Default features only: no std/os modules, so scripts get no files, network or processes.
 rquickjs = "0.12.2"
 
-# CDXC:Memory 2026-12-16 WHY: Rust global allocator for gxserver on Linux (glibc) and macOS
+# CDXC:Memory 2026-12-16 WHY: Rust global allocator for gxserver on Linux (glibc) only
 # (server/src/main.rs). glibc's ptmalloc2 retains fragmented 64 MiB sub-heaps and never returns
-# interior freed pages to the OS even with M_ARENA_MAX capped, and macOS's system malloc retains
-# reclaimable Malloc Small pages; mimalloc returns freed pages to the OS automatically.
-# Without `override`, C libraries (bundled libsqlite3, rquickjs) keep the system allocator
-# (capped with mallopt on Linux GNU), matching apps/desktop/Cargo.toml. `no_thp` avoids 2 MiB
-# transparent huge page RSS inflation on Linux hosts with THP=always (no-op on macOS).
-# Linux musl (static remote builds via Zig cc) and Windows MSVC (+crt-static) stay on System.
-[target.'cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))'.dependencies]
+# interior freed pages to the OS even with M_ARENA_MAX capped; mimalloc returns freed pages to
+# the OS automatically. Without `override`, C libraries (bundled libsqlite3, rquickjs) keep glibc
+# malloc (capped with mallopt on Linux GNU), matching apps/desktop/Cargo.toml. `no_thp` avoids
+# 2 MiB transparent huge page RSS inflation on Linux hosts with THP=always.
+# CDXC:Memory 2026-12-17 WHY: macOS stays on system `libmalloc`: live Mac16 (`aarch64-apple-darwin`)
+# `vmmap` + `footprint` on rebuild-787 (`202c5e0dac`) proved mimalloc v3 regressed `phys_footprint`
+# from 320 MB to 805-817 MB (+485 MB) and RSS from 739 MB to 1,145-1,158 MB (+406 MB) because its
+# coarse 64 KiB / 512 KiB per-thread `mi_theap_t` pages pin 685-701 MB dirty across 47 active
+# `block_in_place` Tokio threads without Apple Silicon 16 KiB sub-page reclamation (vs. 220 MB dirty
+# on `libmalloc`). macOS, Linux musl (static remote builds via Zig cc), and Windows MSVC
+# (+crt-static) stay on System.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
