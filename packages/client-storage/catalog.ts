@@ -583,6 +583,13 @@ export const storageCatalog = Object.freeze({
     objectCodec,
     { ...protectedDisk, maxEntryBytes: 4 * MiB, maxBytes: 32 * MiB, maxEntries: 200, maxAgeMs: 30 * day }
   ),
+  remoteScreenSound: define(
+    'remoteScreenSound',
+    'Remote screen sound (on or off, and volume)',
+    desktop + 'src/app/window/remote_screen/native_sound_control.rs',
+    'ghostex.remoteScreen.sound',
+    textCodec
+  ),
   commitAgent: define(
     'commitAgent',
     'Commit prompt agent',

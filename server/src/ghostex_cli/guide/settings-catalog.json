@@ -16104,6 +16104,18 @@
       "agentWritable": false
     },
     {
+      "key": "remoteScreenSound",
+      "title": "Sound",
+      "subtitle": "Let viewers hear what this computer plays. Each viewer starts muted, and nothing is captured until one turns sound on.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": false
+    },
+    {
       "key": "remoteScreenFileTransfer",
       "title": "File transfers",
       "subtitle": "Allow viewers to send and download files while connected.",

@@ -94,10 +94,10 @@ function main() {
 		zoom.fit();
 	});
 	const clipboard = createClipboard(app);
-	const audio = createAudio(app);
+	const audio = createAudio(app, params.has('stats'));
 	// Browsers only allow audio and clipboard writes after a user gesture.
 	const onInteract = () => {
-		audio.start();
+		audio.interact();
 		clipboard.flush();
 	};
 	const pointer = setupPointer(app, zoom, onInteract);
@@ -149,6 +149,7 @@ function main() {
 				video.layout();
 				files.setup(m.files);
 				mic.setup(!!m.mic && !app.readOnly);
+				audio.setup(m.audio);
 				updateDisplays(m.displays);
 				resize.setup(m.resize);
 				statusEl.style.display = 'none';
@@ -171,6 +172,9 @@ function main() {
 			case 'clipImage':
 				clipboard.onRemoteImage(m.buf);
 				break;
+			case 'audio':
+				audio.setup(m.on);
+				break;
 			case 'mic':
 				if (!m.on) mic.stop();
 				break;
@@ -181,7 +185,10 @@ function main() {
 					statsEl.style.display = 'block';
 					statsEl.textContent =
 						`${m.fps.toFixed(1)} fps  ${(m.kbps / 1000).toFixed(2)} Mbps\n` +
-						`decode ${m.decodeMs.toFixed(1)} ms  server ${m.pipeMs.toFixed(1)} ms\n${m.codec || ''} q=${m.queue}`;
+						`decode ${m.decodeMs.toFixed(1)} ms  server ${m.pipeMs.toFixed(1)} ms\n${m.codec || ''} q=${m.queue}` +
+						(window.voxlSound
+							? `\nsound ${window.voxlSound.bufferMs.toFixed(0)} ms  gaps ${window.voxlSound.gaps}  drops ${window.voxlSound.drops}`
+							: '');
 				}
 				break;
 			case 'log':
@@ -189,9 +196,6 @@ function main() {
 				break;
 		}
 	});
-
-	// Autoplay may be allowed (iframe allow="autoplay"); try right away.
-	audio.start();
 }
 
 main();

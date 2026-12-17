@@ -23,10 +23,12 @@ pub(crate) struct SharedBarColors {
     pub(crate) wash: Hsla,
 }
 
-/// "Your screen is shared with <viewer>" and Stop sharing. `leading` keeps the text clear of the
+/// "Your screen is shared with <viewer>" ("Your screen and sound are shared" while a viewer has its
+/// sound on) and Stop sharing. `leading` keeps the text clear of the
 /// Mac's traffic lights.
 pub(crate) fn shared_screen_bar(
     viewer: &str,
+    listening: bool,
     colors: SharedBarColors,
     leading: f32,
     on_stop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -58,7 +60,11 @@ pub(crate) fn shared_screen_bar(
                         .flex_none()
                         .text_color(text)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Your screen is shared"),
+                        .child(if listening {
+                            "Your screen and sound are shared"
+                        } else {
+                            "Your screen is shared"
+                        }),
                 )
                 .child(
                     div()

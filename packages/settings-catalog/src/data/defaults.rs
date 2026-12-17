@@ -1273,6 +1273,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteTailscaleEnabled", J::Bool(true)),
     // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
     ("remoteScreenEnabled", J::Bool(false)),
+    ("remoteScreenSound", J::Bool(true)),
     ("remoteScreenFileTransfer", J::Bool(true)),
     ("remoteScreenAgentAccess", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),

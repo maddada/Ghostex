@@ -45,12 +45,13 @@ pub struct RemoteScreenPermissions {
 }
 
 impl RemoteScreenPermissions {
-    /// What is still off, in words for a person ("Screen Recording and Accessibility").
+    /// What is still off, in words for a person, as System Settings names it since macOS 15 (one
+    /// switch covers the screen and its sound).
     pub fn missing_words(self) -> Option<&'static str> {
         match (self.screen_recording, self.accessibility) {
             (true, true) => None,
-            (false, false) => Some("Screen Recording and Accessibility"),
-            (false, true) => Some("Screen Recording"),
+            (false, false) => Some("Screen & System Audio Recording and Accessibility"),
+            (false, true) => Some("Screen & System Audio Recording"),
             (true, false) => Some("Accessibility"),
         }
     }
@@ -61,7 +62,7 @@ impl RemoteScreenPermissions {
         let effect = if self.screen_recording {
             "you can see it but not control it"
         } else {
-            "you can't see its screen"
+            "you can't see or hear its screen"
         };
         Some(format!(
             "{name} still needs {missing} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then {effect}."
@@ -96,6 +97,12 @@ pub struct RemoteScreenStatus {
     pub permissions: Option<RemoteScreenPermissions>,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub file_transfer_enabled: bool,
+    /// Viewers may hear this computer (absent from a gxserver without sound).
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub sound_enabled: bool,
+    /// A viewer has its sound on right now.
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub listening: bool,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub agent_access_enabled: bool,
     #[serde(deserialize_with = "crate::de::null_as_default")]

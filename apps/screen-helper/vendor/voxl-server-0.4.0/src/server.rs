@@ -200,7 +200,8 @@ async fn switch_display_http(
     #[cfg(target_os = "linux")]
     let res = crate::linux::request_display(&s.hub, id, u64::MAX);
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let res: Result<bool, String> = Err("display switching is not available on this platform yet".into());
+    let res: Result<bool, String> =
+        Err("display switching is not available on this platform yet".into());
     match res {
         Ok(switched) => (
             [(header::CONTENT_TYPE, "application/json")],
@@ -234,10 +235,7 @@ async fn post_input(
         )
             .into_response();
     };
-    let action = payload
-        .get("action")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
     match action {
         "move" => {
             let Some(x) = payload.get("x").and_then(|v| v.as_i64()).map(|v| v as i32) else {
@@ -255,7 +253,11 @@ async fn post_input(
             let Some(y) = payload.get("y").and_then(|v| v.as_i64()).map(|v| v as i32) else {
                 return (axum::http::StatusCode::BAD_REQUEST, "missing y").into_response();
             };
-            let button = match payload.get("button").and_then(|v| v.as_str()).unwrap_or("left") {
+            let button = match payload
+                .get("button")
+                .and_then(|v| v.as_str())
+                .unwrap_or("left")
+            {
                 "middle" => 2u8,
                 "right" => 3u8,
                 _ => 1u8,
@@ -301,7 +303,11 @@ async fn post_input(
             let Some(key) = payload.get("key").and_then(|v| v.as_str()) else {
                 return (axum::http::StatusCode::BAD_REQUEST, "missing key").into_response();
             };
-            let parts: Vec<&str> = key.split('+').map(str::trim).filter(|s| !s.is_empty()).collect();
+            let parts: Vec<&str> = key
+                .split('+')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
             let mut mods = Vec::new();
             let mut main_ks = None;
             for (i, part) in parts.iter().enumerate() {
@@ -418,7 +424,7 @@ async fn stats(State(s): State<AppState>) -> Response {
         .iter()
         .map(|c| {
             let (n, age) = c.backlog();
-            serde_json::json!({"id": c.id, "video": c.video.load(Ordering::Relaxed), "inflight": n, "oldest_ms": age,
+            serde_json::json!({"id": c.id, "video": c.video.load(Ordering::Relaxed), "audio": c.audio.load(Ordering::Relaxed), "inflight": n, "oldest_ms": age,
                 "min_rtt_ms": c.min_rtt_ms.load(Ordering::Relaxed), "queue_ms": c.delay.lock().queue_ms as u64, "delivered_kbps": (c.delivered.lock().rate_bps / 1000.0) as u64})
         })
         .collect();
@@ -647,7 +653,19 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
             }
             s.hub.wake();
         }
-        "au" => c.audio.store(rest == "1" && s.audio, Ordering::Relaxed),
+        // au,1: Opus; au,2: PCM, for a browser without an Opus decoder; au,0: no sound.
+        "au" => {
+            let want = match rest {
+                "1" => crate::audio_out::OPUS,
+                "2" => crate::audio_out::PCM,
+                _ => crate::audio_out::OFF,
+            };
+            let on = s.audio && crate::audio_out::allowed();
+            c.audio.store(
+                if on { want } else { crate::audio_out::OFF },
+                Ordering::Relaxed,
+            );
+        }
         "mi" => {
             if let Some(tx) = &s.mic {
                 let _ = tx.send(if rest == "1" {

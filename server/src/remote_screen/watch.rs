@@ -19,8 +19,11 @@ const SHARED_CHECK: Duration = Duration::from_secs(3);
 pub(super) static LAST_RUNNING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 static LAST_LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The four switches at the last settings read (`None` before the first one).
-static LAST_SWITCHES: std::sync::Mutex<Option<[bool; 4]>> = std::sync::Mutex::new(None);
+/// A viewer has its sound on, as of the last check.
+pub(super) static LAST_LISTENING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// The five switches at the last settings read (`None` before the first one).
+static LAST_SWITCHES: std::sync::Mutex<Option<[bool; 5]>> = std::sync::Mutex::new(None);
 /// The server, for the permission check that runs off the async threads when the switch turns on.
 static STATE: std::sync::OnceLock<Arc<AppState>> = std::sync::OnceLock::new();
 
@@ -34,6 +37,7 @@ pub(crate) fn note_settings_changed(state: &AppState) {
         super::gate::remote_screen_ask_once(paths),
         super::gate::remote_screen_file_transfer_enabled(paths),
         super::gate::remote_screen_agent_access_enabled(paths),
+        super::gate::remote_screen_sound_enabled(paths),
     ];
     let (moved, turned_on) = {
         let mut last = LAST_SWITCHES.lock().unwrap_or_else(|e| e.into_inner());
@@ -48,6 +52,9 @@ pub(crate) fn note_settings_changed(state: &AppState) {
         if let Some(state) = STATE.get().cloned() {
             tokio::task::spawn_blocking(move || super::permissions::note_turned_on(&state));
         }
+    }
+    if moved {
+        super::helper::set_sound(switches[4]);
     }
     if !enabled && super::helper::stop() {
         LAST_RUNNING.store(false, Ordering::Relaxed);
@@ -79,7 +86,9 @@ pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
                 false
             };
             let was_locked = LAST_LOCKED.swap(locked, Ordering::Relaxed);
-            if running != was_running || locked != was_locked {
+            let listening = running && super::helper::viewer_listening().await;
+            let was_listening = LAST_LISTENING.swap(listening, Ordering::Relaxed);
+            if running != was_running || locked != was_locked || listening != was_listening {
                 super::endpoint::broadcast_state_changed(&state);
             }
         }

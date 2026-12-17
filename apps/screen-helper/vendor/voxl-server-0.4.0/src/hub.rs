@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -23,7 +23,8 @@ pub struct Client {
     pub id: u64,
     pub tx: mpsc::UnboundedSender<Out>,
     pub video: AtomicBool,
-    pub audio: AtomicBool,
+    /// What sound this viewer asked for (`audio_out::OFF`, `OPUS` or `PCM`).
+    pub audio: AtomicU8,
     pub inflight: Mutex<VecDeque<Inflight>>,
     /// Smoothed min RTT (ms), from pings.
     pub min_rtt_ms: AtomicU32,
@@ -311,7 +312,7 @@ impl Hub {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             tx,
             video: AtomicBool::new(false),
-            audio: AtomicBool::new(false),
+            audio: AtomicU8::new(crate::audio_out::OFF),
             inflight: Mutex::new(VecDeque::new()),
             min_rtt_ms: AtomicU32::new(0),
             delivered: Mutex::new(RateEst {
@@ -349,6 +350,9 @@ impl Hub {
     pub fn hello(&self) -> String {
         let mut m = self.hello_extra.lock().clone();
         m.insert("t".into(), "hello".into());
+        if !crate::audio_out::allowed() {
+            m.insert("audio".into(), false.into());
+        }
         m.insert("w".into(), self.width.load(Ordering::Relaxed).into());
         m.insert("h".into(), self.height.load(Ordering::Relaxed).into());
         m.insert("stripes".into(), serde_json::json!(*self.stripes.lock()));

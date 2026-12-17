@@ -65,6 +65,8 @@ pub(crate) enum StartError {
 pub(crate) struct StartOptions {
     pub(crate) view_only: bool,
     pub(crate) file_transfers: bool,
+    /// Viewers may hear this computer; changed while the helper runs with [`set_sound`].
+    pub(crate) sound: bool,
     pub(crate) display: Option<String>,
     /// Stream a smaller copy of a display with more pixels than this (a phone asks for about
     /// 1080p); `None` streams the display's own size.
@@ -142,6 +144,44 @@ pub(crate) fn active_target() -> Option<HelperTarget> {
         return None;
     }
     Some(helper.target.clone())
+}
+
+/// Lets the running helper's viewers hear this computer, or stops their sound at once.
+///
+/// CDXC:RemoteScreen 2026-12-17 WHY: a line on the helper's stdin, not one of its HTTP routes: the
+/// viewer reaches those through the ticket proxy (proxy.rs), and whoever is watching must not be
+/// able to turn the sound back on.
+/// SEE-ALSO: apps/screen-helper/src/main.rs (`SOUND_FLAG`).
+pub(crate) fn set_sound(on: bool) {
+    if let Some(stdin) = running()
+        .as_mut()
+        .and_then(|helper| helper.child.stdin.as_mut())
+    {
+        let line: &[u8] = if on { b"sound on\n" } else { b"sound off\n" };
+        let _ = stdin.write_all(line).and_then(|()| stdin.flush());
+    }
+}
+
+/// Whether a viewer of the running helper has its sound on now.
+pub(crate) async fn viewer_listening() -> bool {
+    let Some(target) = active_target() else {
+        return false;
+    };
+    let Ok((200, _, body)) = request_helper(&target, axum::http::Method::GET, "/stats", None).await
+    else {
+        return false;
+    };
+    serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|stats| {
+            Some(stats.get("clients")?.as_array()?.iter().any(|client| {
+                client
+                    .get("audio")
+                    .and_then(serde_json::Value::as_u64)
+                    .is_some_and(|mode| mode != 0)
+            }))
+        })
+        .unwrap_or(false)
 }
 
 /// Sends an authenticated HTTP request to the running loopback helper.
@@ -252,6 +292,7 @@ pub(crate) async fn start(
         .arg("--enable-resize=false")
         .arg(format!("--file-transfers={file_transfers_arg}"))
         .arg(format!("--read-only={}", options.view_only))
+        .arg(format!("--ghostex-sound={}", options.sound))
         .env("VOXL_PASSWORD", &password)
         .env("GHOSTEX_SCREEN_EXIT_ON_STDIN_EOF", "1")
         .stdin(Stdio::piped())
@@ -330,6 +371,8 @@ pub(crate) async fn start(
         target: HelperTarget { port, password },
         info: info.clone(),
     });
+    // The switch may have moved while the helper started.
+    set_sound(super::gate::remote_screen_sound_enabled(paths));
     Ok(info)
 }
 

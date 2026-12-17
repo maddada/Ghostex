@@ -180,6 +180,10 @@
 				opacity: 1;
 				pointer-events: auto;
 			}
+			#tools:hover {
+				opacity: 1;
+				pointer-events: auto;
+			}
 			#tools.touch {
 				top: auto;
 				bottom: 12px;
@@ -324,6 +328,55 @@
 			}
 			.option[aria-selected='true']:focus::after {
 				background: var(--icon-strong);
+			}
+			/* Sound: the speaker, with the volume beside it for a mouse (a phone has its own keys). */
+			#snd {
+				display: none;
+				align-items: center;
+			}
+			#tools.sound #snd {
+				display: flex;
+			}
+			#snd-btn .on,
+			#snd-btn.on .off {
+				display: none;
+			}
+			#snd-btn.on .on {
+				display: block;
+			}
+			#snd-vol {
+				-webkit-appearance: none;
+				appearance: none;
+				width: 72px;
+				height: 20px;
+				margin: 0 8px 0 4px;
+				background: transparent;
+				cursor: pointer;
+			}
+			#tools.touch #snd-vol {
+				display: none;
+			}
+			#snd-vol::-webkit-slider-runnable-track {
+				height: 4px;
+				border-radius: 999px;
+				background: linear-gradient(
+					to right,
+					var(--icon-strong) var(--level),
+					var(--fill-tertiary-pressed) var(--level)
+				);
+			}
+			#snd-vol::-webkit-slider-thumb {
+				-webkit-appearance: none;
+				width: 12px;
+				height: 12px;
+				margin-top: -4px;
+				border-radius: 50%;
+				background: var(--icon-title);
+			}
+			#snd-vol:focus-visible {
+				outline: none;
+				border-radius: 8px;
+				box-shadow: var(--focus-ring);
 			}
 			.ib {
 				width: 28px;
@@ -818,6 +871,39 @@
 					aria-label="Displays"
 					tabindex="-1"
 					hidden></div>
+			</div>
+			<div id="snd">
+				<button
+					id="snd-btn"
+					class="ib"
+					type="button"
+					title="Turn sound on"
+					aria-label="Sound"
+					aria-pressed="false">
+					<svg class="i on" viewBox="0 0 24 24" fill="none">
+						<path
+							d="M11 5L6.5 9H4C3.44772 9 3 9.44772 3 10V14C3 14.5523 3.44772 15 4 15H6.5L11 19V5ZM15 9.5C16.3333 10.8333 16.3333 13.1667 15 14.5M18 6.5C21 9.5 21 14.5 18 17.5"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round" /></svg
+					><svg class="i off" viewBox="0 0 24 24" fill="none">
+						<path
+							d="M11 5L6.5 9H4C3.44772 9 3 9.44772 3 10V14C3 14.5523 3.44772 15 4 15H6.5L11 19V5ZM15.5 9.5L20.5 14.5M20.5 9.5L15.5 14.5"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round" />
+					</svg>
+				</button>
+				<input
+					id="snd-vol"
+					type="range"
+					min="0"
+					max="100"
+					step="1"
+					title="Volume"
+					aria-label="Volume" />
 			</div>
 			<button
 				id="kb-btn"

@@ -2,7 +2,8 @@
 //! connects directly to gxserver's proxied voxl WebSocket (`/api/remoteScreen/<ticket>/ws`),
 //! decodes H.264 video stripes with OpenH264 (BSD-2-Clause, compiled from source, zero external
 //! runtime libs), composites into a GPUI `RenderImage`, and forwards pointer, wheel, keyboard,
-//! and clipboard events back using voxl's wire protocol.
+//! and clipboard events back using voxl's wire protocol. Its sound is native_sound.rs and the
+//! speaker button native_sound_control.rs.
 
 use std::collections::VecDeque;
 use std::io::ErrorKind;
@@ -15,13 +16,16 @@ use gpui::{
     Bounds, ClipboardItem, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollWheelEvent, Styled as _, StyledImage as _, Window, div, img, px, rgb,
+    ScrollWheelEvent, Styled as _, StyledImage as _, Window, canvas, div, img, rgb,
 };
 use image::RgbaImage;
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource as _;
 use serde_json::Value;
 use tungstenite::Message;
+
+use super::native_sound::SoundPlayer;
+use super::native_sound_control::{SoundControl, SoundSwitch};
 
 /// Latest decoded frame and connection status shared between the WebSocket/decoder thread and GPUI.
 struct ViewerShared {
@@ -47,11 +51,22 @@ pub(crate) struct NativeRemoteScreenViewer {
     current_image: Option<Arc<RenderImage>>,
     remote_size: (u32, u32),
     last_viewport: Bounds<Pixels>,
+    pub(super) sound: SoundControl,
+    /// Mouse buttons held down on the remote screen; the sound control waits for their release.
+    sound_offered: bool,
+    buttons_down: u8,
     _poller: gpui::Task<()>,
 }
 
 impl NativeRemoteScreenViewer {
-    pub(crate) fn new(url: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `own_screen`: this computer views itself, where playing the sound would feed it back into
+    /// what is captured, so it is not offered.
+    pub(crate) fn new(
+        url: String,
+        own_screen: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
 
@@ -65,12 +80,14 @@ impl NativeRemoteScreenViewer {
         let (cmd_tx, cmd_rx) = mpsc::channel::<String>();
         let stop = Arc::new(AtomicBool::new(false));
 
+        let sound = SoundControl::new(cx);
+        let sound_bg = (!own_screen).then(|| sound.switch.clone());
         let ws_url = viewer_http_to_ws_url(&url);
         let shared_bg = shared.clone();
         let stop_bg = stop.clone();
         std::thread::Builder::new()
             .name("remote-screen-viewer".into())
-            .spawn(move || run_viewer_loop(ws_url, shared_bg, cmd_rx, stop_bg))
+            .spawn(move || run_viewer_loop(ws_url, shared_bg, cmd_rx, stop_bg, sound_bg))
             .ok();
 
         // Poll at ~60 Hz while the window is open to adopt newly decoded frames and clipboard text.
@@ -97,6 +114,14 @@ impl NativeRemoteScreenViewer {
                             changed = true;
                         }
                         drop(sh);
+                        let offered = view.sound.switch.offered.load(Ordering::Relaxed);
+                        if offered != view.sound_offered {
+                            view.sound_offered = offered;
+                            if offered {
+                                view.sound.opened(cx);
+                            }
+                            changed = true;
+                        }
                         if changed {
                             cx.notify();
                         }
@@ -116,6 +141,9 @@ impl NativeRemoteScreenViewer {
             current_image: None,
             remote_size: (0, 0),
             last_viewport: Bounds::default(),
+            sound,
+            sound_offered: false,
+            buttons_down: 0,
             _poller: poller,
         }
     }
@@ -138,6 +166,7 @@ impl NativeRemoteScreenViewer {
         let draw_h = rh as f32 * scale;
         let ox = (vw - draw_w) * 0.5;
         let oy = (vh - draw_h) * 0.5;
+        let pos = pos - self.last_viewport.origin;
         let rx = ((pos.x.as_f32() - ox) / scale).round() as i32;
         let ry = ((pos.y.as_f32() - oy) / scale).round() as i32;
         Some((rx.clamp(0, rw as i32 - 1), ry.clamp(0, rh as i32 - 1)))
@@ -147,8 +176,11 @@ impl NativeRemoteScreenViewer {
         &mut self,
         event: &MouseMoveEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        if self.sound.mouse_moved(event.position, self.last_viewport) {
+            cx.notify();
+        }
         if let Some((x, y)) = self.map_point(event.position) {
             self.send(format!("m,{x},{y}"));
         }
@@ -166,6 +198,8 @@ impl NativeRemoteScreenViewer {
         }
         if let Some(btn) = mouse_button_code(event.button) {
             self.send(format!("b,{btn},1"));
+            self.buttons_down = self.buttons_down.saturating_add(1);
+            cx.notify();
         }
     }
 
@@ -173,13 +207,15 @@ impl NativeRemoteScreenViewer {
         &mut self,
         event: &MouseUpEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         if let Some((x, y)) = self.map_point(event.position) {
             self.send(format!("m,{x},{y}"));
         }
         if let Some(btn) = mouse_button_code(event.button) {
             self.send(format!("b,{btn},0"));
+            self.buttons_down = self.buttons_down.saturating_sub(1);
+            cx.notify();
         }
     }
 
@@ -247,10 +283,6 @@ impl Focusable for NativeRemoteScreenViewer {
 
 impl Render for NativeRemoteScreenViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.last_viewport = Bounds {
-            origin: gpui::point(px(0.0), px(0.0)),
-            size: window.viewport_size(),
-        };
         let status = self
             .shared
             .lock()
@@ -277,7 +309,28 @@ impl Render for NativeRemoteScreenViewer {
             base.flex()
                 .items_center()
                 .justify_center()
+                .relative()
+                // Where the screen is drawn: the locked and problem strips push it down.
+                .child(
+                    canvas(
+                        {
+                            let viewer = cx.entity();
+                            move |bounds, _, cx| {
+                                viewer.update(cx, |viewer, _| viewer.last_viewport = bounds)
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 .child(img(frame).size_full().object_fit(ObjectFit::Contain))
+                // Never appears under a press that began on the remote screen: its release would
+                // go to the control and leave the button held there.
+                .children(
+                    (self.buttons_down == 0 && self.sound.visible(window))
+                        .then(|| self.sound.render(cx)),
+                )
         } else {
             let label = match status {
                 ViewerStatus::Connecting => "Connecting to remote screen…".to_string(),
@@ -407,6 +460,7 @@ fn run_viewer_loop(
     shared: Arc<Mutex<ViewerShared>>,
     cmd_rx: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
+    sound: Option<Arc<SoundSwitch>>,
 ) {
     let parsed = match url::Url::parse(&ws_url) {
         Ok(u) => u,
@@ -449,6 +503,12 @@ fn run_viewer_loop(
     let mut canvas_bgra: Vec<u8> = Vec::new();
     let mut last_present = Instant::now() - Duration::from_secs(1);
     let mut dirty_canvas = false;
+    let mut player: Option<SoundPlayer> = None;
+    let offer_sound = |offered: bool| {
+        if let Some(sound) = &sound {
+            sound.offered.store(offered, Ordering::Relaxed);
+        }
+    };
 
     while !stop.load(Ordering::Relaxed) {
         // Flush outgoing input commands first.
@@ -456,6 +516,21 @@ fn run_viewer_loop(
             if socket.send(Message::Text(cmd.into())).is_err() {
                 set_closed(&shared, "Connection closed.".into());
                 return;
+            }
+        }
+
+        // Asked for only while it plays here: the computer captures nothing otherwise.
+        if let Some(sound) = &sound {
+            let wanted = sound.on.load(Ordering::Relaxed) && sound.offered.load(Ordering::Relaxed);
+            if wanted != player.is_some() {
+                player = wanted
+                    .then(|| SoundPlayer::new(sound.volume.clone()))
+                    .flatten();
+                let asked = u8::from(player.is_some());
+                if asked == 0 {
+                    sound.on.store(false, Ordering::Relaxed);
+                }
+                let _ = socket.send(Message::Text(format!("au,{asked}").into()));
             }
         }
 
@@ -505,6 +580,11 @@ fn run_viewer_loop(
                                 sh.read_only = read_only;
                             }
                             let _ = socket.send(Message::Text("v,1".into()));
+                            offer_sound(val.get("audio").and_then(Value::as_bool) == Some(true));
+                        }
+                        // The computer's Sound switch was turned on or off while it is viewed.
+                        Some("audio") => {
+                            offer_sound(val.get("on").and_then(Value::as_bool) == Some(true));
                         }
                         Some("ping") => {
                             if let Some(s) = val.get("s").and_then(Value::as_u64) {
@@ -526,6 +606,13 @@ fn run_viewer_loop(
                 }
             }
             Ok(Message::Binary(data)) => {
+                // 0x02: an Opus packet.
+                if data.len() > 1
+                    && data[0] == 0x02
+                    && let Some(player) = &mut player
+                {
+                    player.push(&data[1..]);
+                }
                 // 0x01: H.264 stripe packet (16-byte header + Annex-B payload)
                 if data.len() > 16 && data[0] == 0x01 {
                     let frame_id = u32::from_be_bytes([data[2], data[3], data[4], data[5]]);
