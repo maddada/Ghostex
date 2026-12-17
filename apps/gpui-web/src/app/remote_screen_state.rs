@@ -22,3 +22,8 @@ impl GhostexGpuiApp {
         false
     }
 }
+
+/// A page follows no computer's macOS screen permissions (stand-in for desktop `remote_screen_state`).
+pub(crate) fn remote_screen_permission_hint(_machine_id: &str, _name: &str) -> Option<String> {
+    None
+}
