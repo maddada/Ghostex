@@ -22,7 +22,7 @@ on:
       track:
         description: Play track
         required: false
-        default: internal
+        default: production
         type: choice
         options:
           - internal
@@ -30,9 +30,9 @@ on:
           - beta
           - production
       release_status:
-        description: draft (roll out by hand in Play Console; the only status Play takes before the first live release), completed (whole track), inProgress (staged rollout)
+        description: completed (whole track), inProgress (staged rollout), draft (roll out by hand in Play Console)
         required: false
-        default: draft
+        default: completed
         type: choice
         options:
           - draft
