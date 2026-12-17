@@ -377,7 +377,7 @@ impl GhostexGpuiApp {
     }
 
     /// A menu of the rail's (⋯, a pinned icon's right-click) is open.
-    fn sidebar_rail_menu_open(&self) -> bool {
+    pub(crate) fn sidebar_rail_menu_open(&self) -> bool {
         self.native_sidebar
             .menu
             .as_ref()
