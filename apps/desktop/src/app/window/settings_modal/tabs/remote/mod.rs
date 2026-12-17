@@ -1,10 +1,10 @@
 //! Settings > Devices (packages/core-ui/settings-modal/tabs/remote.tsx (deleted 2026-10-01) and its `remote-*` parts).
 //!
 //! CDXC:RemotePairing 2026-11-10 DECISION:
-//! User, on the pairing design page (Q2188, Settings > Devices as a whole: the suggested screen), knowing it undoes the four tabs (2026-10-24, "i don't like scrolling so much") and the Current machine card on top (2026-11-08), both of which answered a page that was too long; this one fits without scrolling. His wording rule with it: "that can reach this machine", not "this one", and the same on the other side: never "this one", always "this machine". The page reads top to bottom: the card "Phones and computers that can reach this machine" (Easy Connect's switch in its head, one line on what that means, Connect a phone and Connect a computer, which open the Connect a phone window, then every waiting and paired device, a waiting one first with its words and Approve, whether Easy Connect is on or off); the card "Computers this machine connects to" (how many are connected, the saved computers' tiles, Add a computer last); then three rows that open in place: This computer (name, short name, SSH access; SSH off also puts a warning line with Turn on in the top card), Tailscale, and Advanced (the Relay picker, ports, allowed keys, the pairing address, the binary, gxserver, raw status). Gone: the tab strip and its status words, the Recommended and Running pills, the hidden code tile with its steps and fine print on Easy Connect, the phone or computer switcher, the "Only paired devices can connect" box (the card's line says it) and the four-step computer guide. This supersedes the 2026-10-24 tabs decisions that were here and the 2026-11-08 Current machine card (current_machine.rs).
+//! User, on the pairing design page (Q2188, Settings > Devices as a whole: the suggested screen), knowing it undoes the four tabs (2026-10-24, "i don't like scrolling so much") and the Current machine card on top (2026-11-08), both of which answered a page that was too long; this one fits without scrolling. His wording rule with it: "that can reach this machine", not "this one", and the same on the other side: never "this one", always "this machine". The page reads top to bottom: the card "Phones and computers that can reach this machine" (Easy Connect's switch in its head, one line on what that means, Connect a phone and Connect a computer, which open the Connect a phone window, then every waiting and paired device, a waiting one first with its words and Approve, whether Easy Connect is on or off); the card "Computers this machine connects to" (how many are connected, the saved computers' tiles, Add a computer last); then its sections (which opened in place until 2026-12-17, CDXC:Settings on `style::section_header`): This computer (name, short name, SSH access; SSH off also puts a warning line with Turn on in the top card), Tailscale, and Advanced (the Relay picker, ports, allowed keys, the pairing address, the binary, gxserver, raw status). Gone: the tab strip and its status words, the Recommended and Running pills, the hidden code tile with its steps and fine print on Easy Connect, the phone or computer switcher, the "Only paired devices can connect" box (the card's line says it) and the four-step computer guide. This supersedes the 2026-10-24 tabs decisions that were here and the 2026-11-08 Current machine card (current_machine.rs).
 //!
 //! CDXC:RemotePairing 2026-10-16 DECISION:
-//! User: "i want reopening settings to always reopen to the exact same spot i was in before (same scroll pos too and same open modals if possible)", and asked whether the open path card should be remembered too, picked "Remember it too" (supersedes the 2026-09-03 "The open card is plain UI state and is not persisted"). The expanded card (Easy Connect or Tailscale) is saved with the page's open machine dialog (`open_form`, CDXC:Settings 2026-10-16 in settings_modal/restore.rs) and reopens with Settings; an `initialRemoteSection` deep link still picks the card, and a machine dialog that open keeps closed is carried to the next open instead of being forgotten. (Since 2026-11-10 what is remembered is the open row: This computer, Tailscale or Advanced.)
+//! User: "i want reopening settings to always reopen to the exact same spot i was in before (same scroll pos too and same open modals if possible)", and asked whether the open path card should be remembered too, picked "Remember it too" (supersedes the 2026-09-03 "The open card is plain UI state and is not persisted"). The expanded card (Easy Connect or Tailscale) is saved with the page's open machine dialog (`open_form`, CDXC:Settings 2026-10-16 in settings_modal/restore.rs) and reopens with Settings; an `initialRemoteSection` deep link still picks the card, and a machine dialog that open keeps closed is carried to the next open instead of being forgotten. (Since 2026-12-17 every section is always open, so only the machine dialog is remembered.)
 //!
 //! One owner (this page) reads everything the Remote page shows from the daemon, so the top card,
 //! Tailscale and Advanced render the same snapshot: while Remote is the
@@ -117,7 +117,7 @@ impl PathCard {
     }
 }
 
-/// The rows at the bottom of the page that open in place.
+/// The sections under the cards, each with its header and its rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RemoteFold {
     ThisComputer,
@@ -224,8 +224,6 @@ pub(crate) struct RemoteTab {
     clock: Option<Task<()>>,
     pub(super) now: i64,
     // ---- page state -----------------------------------------------------------------------------
-    /// The bottom row that is open (This computer, Tailscale, Remote screen or Advanced), if any.
-    pub(super) open_fold: Option<RemoteFold>,
     /// The Show QR dialog open, and which card's pairing code it shows.
     pub(super) qr_preview: Option<PathCard>,
     pub(super) qr_preview_focus: FocusHandle,
@@ -296,17 +294,12 @@ impl super::HoldsUnsavedInput for RemoteTab {
 }
 
 impl super::open_forms::RemembersOpenForm for RemoteTab {
-    /// The open bottom row and the Add a computer / edit dialog (or the one a deep link kept
-    /// closed on this open).
+    /// The Add a computer / edit dialog (or the one a deep link kept closed on this open).
     fn open_form(&self, _cx: &gpui::App) -> Option<Value> {
         let machine = self
             .open_machine_form()
             .or_else(|| self.kept_machine_form.clone());
-        let card = self.open_fold.map(RemoteFold::anchor);
-        if machine.is_none() && card.is_none() {
-            return None;
-        }
-        Some(json!({ "kind": "remote", "card": card, "machine": machine }))
+        machine.map(|machine| json!({ "kind": "remote", "machine": machine }))
     }
 }
 
@@ -417,7 +410,6 @@ impl RemoteTab {
             polling: None,
             clock: None,
             now: now_ms(),
-            open_fold: None,
             qr_preview: None,
             qr_preview_focus: cx.focus_handle(),
             manual_open: false,
@@ -486,14 +478,6 @@ impl RemoteTab {
         if deep_linked {
             self.kept_machine_form = machine;
             return;
-        }
-        // A tab remembered before 2026-11-10 (Easy Connect, Remote machines) opens no row.
-        if let Some(fold) = form
-            .get("card")
-            .and_then(Value::as_str)
-            .and_then(RemoteFold::from_anchor)
-        {
-            self.open_fold = Some(fold);
         }
         if let Some(machine) = machine {
             self.restore_machine_dialog(&machine, window, cx);
@@ -962,12 +946,6 @@ impl RemoteTab {
         );
     }
 
-    /// Opens a bottom row, or closes it when it is the open one.
-    pub(super) fn toggle_fold(&mut self, fold: RemoteFold, cx: &mut Context<Self>) {
-        self.open_fold = (self.open_fold != Some(fold)).then_some(fold);
-        cx.notify();
-    }
-
     /// `onTailscaleEnabledChange`: `applySettingsPatch({ remoteTailscaleEnabled })`.
     pub(super) fn set_tailscale_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let mut patch = serde_json::Map::new();
@@ -996,10 +974,9 @@ impl RemoteTab {
         cx.notify();
     }
 
-    /// A setup step's "turn it on in This computer": open that row, scroll to it and highlight its
+    /// A setup step's "turn it on in This computer": scroll to that section and highlight its
     /// SSH access row for a moment.
     pub(super) fn show_current_machine_ssh(&mut self, cx: &mut Context<Self>) {
-        self.open_fold = Some(RemoteFold::ThisComputer);
         self.pending_scroll = Some(ScrollTarget::Folds);
         self.ssh_highlight = Some(web_time::Instant::now());
         self.ssh_highlight_task = Some(cx.spawn(async move |this, cx| {
@@ -1158,25 +1135,20 @@ impl RemoteTab {
             }
             self.pending_scroll = Some(ScrollTarget::Machines);
         }
-        if let Some(fold) = section.as_deref().and_then(|s| {
-            RemoteFold::from_anchor(if s == "advancedRemote" {
-                "remoteAdvanced"
-            } else {
-                s
-            })
-        }) && self.targeted_section != section
+        if section
+            .as_deref()
+            .is_some_and(|s| s == "advancedRemote" || RemoteFold::from_anchor(s).is_some())
+            && self.targeted_section != section
         {
-            self.open_fold = Some(fold);
             self.targeted_section = section.clone();
             self.pending_scroll = Some(ScrollTarget::Folds);
         }
-        // `easyConnect` is the top of the page; `tailscale` opens its row.
+        // `easyConnect` is the top of the page.
         if let Some(section) = section
             && self.targeted_section.as_deref() != Some(section.as_str())
             && PathCard::from_section(&section).is_some()
         {
             self.pending_scroll = Some(if section == "tailscale" {
-                self.open_fold = Some(RemoteFold::Tailscale);
                 ScrollTarget::Folds
             } else {
                 ScrollTarget::Top
@@ -1207,34 +1179,25 @@ impl RemoteTab {
     /// The preview binary's page states (dialogs, popovers and disclosures no open message reaches).
     fn apply_preview_state(&mut self, state: &str, window: &mut Window, cx: &mut Context<Self>) {
         match state {
-            "remote-this-computer" | "remote-ssh-off" => {
-                self.open_fold = Some(RemoteFold::ThisComputer);
-            }
-            "remote-tailscale" => self.open_fold = Some(RemoteFold::Tailscale),
             "remote-screen"
             | "remote-screen-off"
             | "remote-screen-mac"
             | "remote-screen-mac-control" => {
-                self.open_fold = Some(RemoteFold::RemoteScreen);
                 self.pending_scroll = Some(ScrollTarget::Folds);
             }
             "remote-tailscale-qr" => {
-                self.open_fold = Some(RemoteFold::Tailscale);
                 self.qr_preview = Some(PathCard::Tailscale);
                 self.qr_preview_focus.focus(window, cx);
             }
             "remote-ssh-popover" => {
-                self.open_fold = Some(RemoteFold::ThisComputer);
                 self.os_popover = Some(("current-machine-ssh".into(), "windows"));
             }
             "remote-tailscale-manual" => {
-                self.open_fold = Some(RemoteFold::Tailscale);
                 self.manual_open = true;
             }
             "remote-ssh-link" => self.show_current_machine_ssh(cx),
             "remote-paired-confirm" => self.confirming_device = Some("dev-1".to_string()),
             "remote-advanced" => {
-                self.open_fold = Some(RemoteFold::Advanced);
                 self.advanced.raw_open = true;
             }
             "remote-add-machine" => self.open_machine_dialog(None, window, cx),
@@ -1368,7 +1331,7 @@ impl Render for RemoteTab {
                 {
                     layout=layout.child(div().p(px(16.)).child("Enable Advanced in Settings → Experience to manage relay, ports and allowed keys."));
                 }
-                let folds: Vec<(RemoteFold, bool)> = RemoteFold::ALL
+                let folds: Vec<RemoteFold> = RemoteFold::ALL
                     .into_iter()
                     .filter(|fold| flags_shown || *fold != RemoteFold::Advanced)
                     .filter_map(|fold| {
@@ -1376,11 +1339,11 @@ impl Render for RemoteTab {
                             return (full
                                 || fold.anchor() == selected
                                 || (selected == "advancedRemote" && fold == RemoteFold::Advanced))
-                                .then_some((fold, self.open_fold == Some(fold)));
+                                .then_some(fold);
                         }
                         let matches =
                             shows(fold.anchor()) || (fold == RemoteFold::Advanced && relay_matches);
-                        matches.then_some((fold, true))
+                        matches.then_some(fold)
                     })
                     .collect();
                 if !folds.is_empty() {
@@ -1447,7 +1410,7 @@ pub(super) enum ScrollTarget {
     Top,
     /// `scrollIntoView({ block: 'center' })` on the saved computers' card.
     Machines,
-    /// The bottom rows, with Tailscale or This computer open.
+    /// The sections under the cards.
     Folds,
 }
 
@@ -1463,18 +1426,18 @@ impl RemoteTab {
         (connected, machines.len())
     }
 
-    /// The bottom rows (This computer, Tailscale, Remote screen, Advanced), each with its line and a
-    /// chevron, the open ones followed by what they hold, under hairlines in one frame.
+    /// The bottom rows (This computer, Tailscale, Remote screen, Advanced), each with its line
+    /// and what it holds, under hairlines in one frame.
     fn folds_frame(
         &mut self,
         t: &RemoteTokens,
         rpc: bool,
-        folds: &[(RemoteFold, bool)],
+        folds: &[RemoteFold],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        for (fold, open) in folds.iter().copied() {
+        for fold in folds.iter().copied() {
             let line = match fold {
                 RemoteFold::ThisComputer => current_machine::this_computer_summary(self, cx),
                 RemoteFold::Tailscale => tailscale::tailscale_summary(self, cx),
@@ -1498,22 +1461,7 @@ impl RemoteTab {
                 RemoteFold::RemoteScreen => machines::tile_icon(t, style::ICON_DEVICE_DESKTOP),
                 RemoteFold::Advanced => machines::tile_icon(t, style::ICON_ADJUSTMENTS),
             });
-            let header = style::fold_row(
-                t,
-                fold.anchor(),
-                title,
-                line,
-                leading,
-                open,
-                move |tab: &mut Self, _window, cx| tab.toggle_fold(fold, cx),
-                cx,
-            );
-            if !open {
-                rows.push(style::fold_group(t, header, Vec::new()));
-                continue;
-            }
-            // What an open fold holds is set in under its header (CDXC:Settings 2026-11-10 on
-            // `style::fold_row`).
+            let header = style::section_header(t, title, line, leading);
             let body = match fold {
                 RemoteFold::ThisComputer => {
                     current_machine::this_computer_rows(self, t, window, cx)
@@ -1538,7 +1486,7 @@ impl RemoteTab {
                         .into_any_element(),
                 ],
             };
-            rows.push(style::fold_group(t, header, body));
+            rows.push(style::section_group(t, header, body));
         }
         paired_devices::rows_frame(t, rows)
     }
