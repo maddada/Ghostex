@@ -79,8 +79,9 @@ pub(super) fn nudge_chats_on_mask_change() {
 /// Parse the draft's references directly from the shared core parser without a JSON round-trip,
 /// with Broadcast mode's masks over what must not show (`broadcast_masks`).
 pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
-    let mut references = parse_draft_references(draft);
-    if mask_key().is_some() {
+    let masked = mask_key().is_some();
+    let mut references = parse_draft_references(draft, masked);
+    if masked {
         broadcast_masks(draft, &mut references);
     }
     references
@@ -150,7 +151,13 @@ fn broadcast_masks(draft: &str, references: &mut Vec<ComposerReference>) {
     references.sort_by_key(|reference| reference.range.start);
 }
 
-fn parse_draft_references(draft: &str) -> Vec<ComposerReference> {
+/// The draft's references; with `masked` (Broadcast mode), a pill whose label holds a key, email,
+/// IP or private value is drawn from the masked label.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a pill draws its label, not the text under it, so the draft's masks never reached it and `[alice@example.com](https://a.org)` drew the email (desktop review). The detector reads the whole label, before the pill shortens it, so a value the shortening would cut is still found.
+fn parse_draft_references(draft: &str, masked: bool) -> Vec<ComposerReference> {
+    use ghostex_gx_chat_core::composer::reference_pills::reference_pill_text;
+    use ghostex_gx_chat_core::screen_mask::mask_text;
     let rows = ghostex_gx_chat_core::composer::queries::composer_references(draft);
     if rows.is_empty() {
         return Vec::new();
@@ -160,12 +167,18 @@ fn parse_draft_references(draft: &str) -> Vec<ComposerReference> {
         .filter_map(|reference| {
             let start = byte_offset(&boundaries, reference.start)?;
             let end = byte_offset(&boundaries, reference.end)?;
+            let pill = match masked.then(|| mask_text(&reference.label)) {
+                Some(std::borrow::Cow::Owned(label)) => {
+                    reference_pill_text(&label, &reference.path, reference.kind)
+                }
+                _ => reference.pill,
+            };
             (start < end).then_some(ComposerReference {
                 range: start..end,
                 kind: reference.kind.as_str().to_owned(),
                 label: reference.label,
                 path: reference.path,
-                pill: reference.pill,
+                pill,
                 revealed: false,
             })
         })
@@ -436,7 +449,10 @@ fn session_replacement(
     let lead = spaces(icon_inset + SESSION_ICON_PX + gap);
     let text = format!(
         "{lead}{}{}",
-        session_title(&reference.label),
+        // Drawn from the label, not the pill: masked the same way (`parse_draft_references`).
+        session_title(&crate::app::screenshot_mode::masked_string(
+            reference.label.as_str()
+        )),
         spaces(padding + margin)
     );
     InlineReplacement::new(reference.range.clone(), text)
