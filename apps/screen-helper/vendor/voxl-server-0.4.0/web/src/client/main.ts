@@ -8,6 +8,7 @@ import { createAudio } from './audio';
 import { createClipboard } from './clipboard';
 import { createCursor } from './cursor';
 import { createFiles } from './files';
+import { createHost } from './host';
 import { setupKeyboard } from './keyboard';
 import { createMic } from './mic';
 import { setupPointer } from './pointer';
@@ -27,7 +28,7 @@ const READ_ONLY_COMMANDS = new Set(['a', 'v', 'au', 'kf', 'po']);
 
 function blocksInput(app: App, command: string): boolean {
 	return (
-		(app.readOnly || !app.desk.w) &&
+		(app.readOnly || app.viewOnly || !app.desk.w) &&
 		!READ_ONLY_COMMANDS.has(command.split(',')[0])
 	);
 }
@@ -67,7 +68,7 @@ function main() {
 		},
 		sendBin: (type, bytes) => {
 			// The server drops every binary message from read-only viewers.
-			if (app.readOnly || !app.desk.w) return;
+			if (app.readOnly || app.viewOnly || !app.desk.w) return;
 			const msg = new Uint8Array(bytes.byteLength + 1);
 			msg[0] = type;
 			msg.set(bytes, 1);
@@ -79,6 +80,8 @@ function main() {
 		isMac: /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent),
 		remoteMac: false,
 		readOnly: false,
+		viewOnly: false,
+		inset: 0,
 		inIframe: window !== window.top,
 		desk: { w: 0, h: 0 },
 		view: { scale: 1 },
@@ -92,7 +95,7 @@ function main() {
 	const video = createVideo(app, canvas, useVideo, () => {
 		cursor.apply();
 		zoom.fit();
-	});
+	}, () => zoom.actual);
 	const clipboard = createClipboard(app);
 	const audio = createAudio(app, params.has('stats'));
 	// Browsers only allow audio and clipboard writes after a user gesture.
@@ -106,6 +109,7 @@ function main() {
 	const files = createFiles(app);
 	const mic = createMic(app);
 	const resize = createResize(app);
+	const host = createHost(app, audio, zoom, video.layout);
 
 	const offscreen = canvas.transferControlToOffscreen();
 	post(
@@ -152,12 +156,14 @@ function main() {
 				audio.setup(m.audio);
 				updateDisplays(m.displays);
 				resize.setup(m.resize);
+				host.hello(m);
 				statusEl.style.display = 'none';
 				break;
 			case 'status':
 				if (m.s === 'closed') {
 					app.desk.w = 0;
 					mic.stop();
+					host.closed();
 					statusEl.style.display = '';
 					statusEl.textContent = 'Reconnecting…';
 				}
@@ -174,6 +180,7 @@ function main() {
 				break;
 			case 'audio':
 				audio.setup(m.on);
+				host.changed(m.on);
 				break;
 			case 'mic':
 				if (!m.on) mic.stop();

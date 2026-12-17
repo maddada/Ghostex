@@ -41,6 +41,8 @@ async function audioMode(): Promise<AudioMode> {
 	}
 }
 
+export type Audio = ReturnType<typeof createAudio>;
+
 export function createAudio(app: App, withStats: boolean) {
 	const { tools, kbd } = app;
 	const btn = el<HTMLButtonElement>('snd-btn');
@@ -165,5 +167,9 @@ export function createAudio(app: App, withStats: boolean) {
 		},
 		/** Any click or key in the page: sound that was remembered as on may start now. */
 		interact: () => void start(),
+		/** The window's own speaker button and volume (host.ts). */
+		choose,
+		choice: () => ({ on, volume }),
+		blocked,
 	};
 }

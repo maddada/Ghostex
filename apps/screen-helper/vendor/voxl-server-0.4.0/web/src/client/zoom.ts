@@ -9,14 +9,17 @@ const MAX_CSS_PX_PER_DESK_PX = 4;
 export type Zoom = ReturnType<typeof createZoom>;
 
 /** An axis' offset (from `at`, the untransformed position) that keeps the zoomed
- * desktop (`size` long) covering the window, or centered in it while it is smaller. */
-function place(t: number, at: number, size: number, view: number) {
-	if (size <= view) return (view - size) / 2 - at;
-	return Math.min(-at, Math.max(view - size - at, t));
+ * desktop (`size` long) covering the window (`view` long from `start`), or centered in it
+ * while it is smaller. */
+function place(t: number, at: number, size: number, view: number, start = 0) {
+	if (size <= view) return (view - size) / 2 - at + start;
+	return Math.min(start - at, Math.max(start + view - size - at, t));
 }
 
 export function createZoom(app: App) {
 	const { surface } = app;
+	/** Actual size: one desktop pixel per screen pixel, however small the window. */
+	let actual = false;
 	let z = 1,
 		tx = 0,
 		ty = 0;
@@ -46,7 +49,13 @@ export function createZoom(app: App) {
 			return;
 		}
 		tx = place(ntx, box.x, box.w * z, window.innerWidth);
-		ty = place(nty, box.y, box.h * z, window.innerHeight);
+		ty = place(
+			nty,
+			box.y,
+			box.h * z,
+			window.innerHeight + app.inset,
+			-app.inset
+		);
 		surface.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
 	}
 
@@ -75,7 +84,19 @@ export function createZoom(app: App) {
 		/** Keep the view inside the window after the desktop is laid out again. */
 		fit() {
 			measure();
+			if (actual) z = Math.max(1, 1 / devicePixelRatio / app.view.scale);
 			set(z, tx, ty);
+		},
+		get actual() {
+			return actual;
+		},
+		/** Show the desktop at its own size (the mouse at the window's edges moves the view), or
+		 * fit it to the window again. The caller lays the desktop out afterwards. */
+		setActual(on: boolean) {
+			actual = on;
+			if (on) return;
+			z = 1;
+			set(1, 0, 0);
 		},
 	};
 }

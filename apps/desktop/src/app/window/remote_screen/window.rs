@@ -1,8 +1,10 @@
-//! The remote screen window: one computer's screen, and nothing else, in a window of its own.
+//! The remote screen window: one computer's screen, in a window of its own, under a top bar that
+//! holds its name and controls (top_bar.rs).
 //!
 //! CDXC:RemoteScreen 2026-11-27 DECISION: the user chose that a remote screen opens in its own
-//! window (Q5111), and for the spike the window holds only the screen with the window's normal
-//! title bar and close: any toolbar, control or menu waits for a Live page the user approves.
+//! window (Q5111). Any new control in it waits for a Live page the user approves; the top bar and
+//! what is in it were approved on 2026-12-17 (top_bar.rs).
+//!
 //! The app starts the stream on the computer's gxserver (`/api/remoteScreenStart`, this computer's
 //! or a connected one's through its tunnel), shows the viewer address it answers in the system web
 //! view (web_view.rs), and closing the window ends the stream (`/api/remoteScreenStop`). It is
@@ -30,18 +32,23 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Render, Styled as _,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, point, px, rgb, size,
+    AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, point, prelude::FluentBuilder as _, px, rgb, size,
 };
 use serde_json::{Value, json};
 
-#[cfg(target_os = "linux")]
-use super::native_viewer::NativeRemoteScreenViewer;
 #[cfg(not(target_os = "linux"))]
+use super::files_panel::FILES_PANEL_WIDTH;
+use super::files_panel::{FilesEvent, FilesPanel};
+#[cfg(target_os = "linux")]
+use super::native_viewer::{NativeRemoteScreenViewer, ViewerEvent};
+use super::screen_link::ScreenLink;
 use super::shared_bar::{LOCKED_STRIP_HEIGHT, PROBLEM_STRIP_HEIGHT};
 use super::shared_bar::{locked_strip, problem_card, problem_strip};
+use super::top_bar::{BarEvent, ScreenBar, ScreenCommand, TOP_BAR_HEIGHT, TRAFFIC_LIGHTS};
 #[cfg(not(target_os = "linux"))]
-use super::web_view::RemoteScreenWebView;
+use super::{top_bar::ScreenInfo, web_view::RemoteScreenWebView};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{
     gpui_local_gxserver_api_port, gpui_remote_gxserver_post_typed_operation,
@@ -54,6 +61,14 @@ const START_TIMEOUT: Duration = Duration::from_secs(80);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_WIDTH: f32 = 1280.0;
 const DEFAULT_HEIGHT: f32 = 760.0;
+/// The top bar's controls, the window's own buttons and a few letters of the computer's name.
+const MIN_WIDTH: f32 = 600.0;
+const MIN_HEIGHT: f32 = 300.0;
+/// In full screen the Mac slides its menu bar and the window's title bar down over the top of the
+/// window while the mouse is there, so the bar's controls start below them.
+const MAC_MENU_ROOM: f32 = 52.0;
+/// Full screen: how far under the bar the mouse goes before it hides again.
+const BAR_LEAVE: f32 = 8.0;
 
 thread_local! {
     /// The open remote screen windows, told to draw again when a computer's status changes.
@@ -245,6 +260,26 @@ fn refusal_words(code: &str) -> Option<&'static str> {
 }
 
 struct RemoteScreenWindowRoot {
+    bar: Entity<ScreenBar>,
+    /// Kept once opened, with the files it is moving, while `files_open` is off.
+    files: Option<(Entity<FilesPanel>, Subscription)>,
+    files_open: bool,
+    link: Option<ScreenLink>,
+    /// For the bar's own close button, where the system does not close the window itself.
+    #[cfg(target_os = "linux")]
+    server: ScreenServer,
+    #[cfg(target_os = "linux")]
+    ending: Ending,
+    /// Full screen: the mouse is at the top edge, so the bar lies over the screen.
+    bar_over_screen: bool,
+    /// Where the mouse was last, which an open menu keeps from hiding the bar.
+    mouse_at_bar: bool,
+    /// How far the page was last told the bar pushed it down.
+    #[cfg(not(target_os = "linux"))]
+    inset: f32,
+    _bar_events: Subscription,
+    #[cfg(target_os = "linux")]
+    _viewer_events: Option<Subscription>,
     /// The computer has not answered the start yet (it may be asking someone there).
     waiting: bool,
     /// Whose status says the computer is locked ([`ScreenServer::status_key`]).
@@ -252,7 +287,7 @@ struct RemoteScreenWindowRoot {
     #[cfg(not(target_os = "linux"))]
     web_view: Option<RemoteScreenWebView>,
     #[cfg(target_os = "linux")]
-    native_viewer: Option<gpui::Entity<NativeRemoteScreenViewer>>,
+    native_viewer: Option<Entity<NativeRemoteScreenViewer>>,
     /// This computer viewing itself: sound played here would be captured and played again, so its
     /// viewer offers none.
     own_screen: bool,
@@ -271,23 +306,40 @@ impl Render for RemoteScreenWindowRoot {
                 .status_key
                 .as_deref()
                 .is_some_and(crate::app::remote_screen_state::remote_screen_locked);
-        #[cfg(target_os = "linux")]
-        let _ = window;
+        let full_screen = window.is_fullscreen();
+        self.bar_over_screen &= full_screen;
+        let partial = self.partial.is_some() && !self.waiting && self.error.is_none();
+        let strips = if locked { LOCKED_STRIP_HEIGHT } else { 0.0 }
+            + if partial { PROBLEM_STRIP_HEIGHT } else { 0.0 };
+        // Full screen: how much of the top the bar covers.
+        let bar_over = if self.bar_over_screen {
+            bar_room() + TOP_BAR_HEIGHT
+        } else {
+            0.0
+        };
         #[cfg(not(target_os = "linux"))]
         if let Some(web_view) = &self.web_view {
-            // The web view sits under the locked and problem strips, never over them.
-            let strip = if locked { LOCKED_STRIP_HEIGHT } else { 0.0 }
-                + if self.partial.is_some() {
-                    PROBLEM_STRIP_HEIGHT
-                } else {
-                    0.0
-                };
+            // The web view covers whatever the app draws under it, so it makes room: for the
+            // strips, the Files panel, and in full screen the bar. The page draws the screen that
+            // much higher, so the screen itself stays where it was.
+            let inset = (bar_over - strips).max(0.0);
+            let row = if full_screen { 0.0 } else { TOP_BAR_HEIGHT };
+            let top = row + strips + inset;
             let viewport = window.viewport_size();
+            let files = if self.files_open {
+                FILES_PANEL_WIDTH
+            } else {
+                0.0
+            };
+            if self.inset != inset {
+                self.inset = inset;
+                web_view.tell(&json!({ "t": "inset", "top": inset }));
+            }
             web_view.place(Bounds {
-                origin: point(px(0.0), px(strip)),
+                origin: point(px(0.0), px(top)),
                 size: size(
-                    viewport.width,
-                    px((f32::from(viewport.height) - strip).max(0.0)),
+                    px((f32::from(viewport.width) - files).max(0.0)),
+                    px((f32::from(viewport.height) - top).max(0.0)),
                 ),
             });
         }
@@ -299,30 +351,19 @@ impl Render for RemoteScreenWindowRoot {
                 cx.notify();
             })
         };
-        let root = div().size_full().bg(rgb(0x000000));
-        let root = if locked || self.partial.is_some() {
-            root.flex().flex_col()
-        } else {
-            root
-        };
-        let root = if locked {
-            root.child(locked_strip())
-        } else {
-            root
-        };
-        let root = match &self.partial {
-            Some(problem) if !self.waiting && self.error.is_none() => root.child(problem_strip(
+        let strip = self.partial.as_ref().filter(|_| partial).map(|problem| {
+            problem_strip(
                 &problem.title,
                 &problem.steps,
                 problem
                     .fix_steps
                     .clone()
                     .map(|fix_steps| (copied, on_copy(fix_steps))),
-            )),
-            _ => root,
-        };
-        if self.waiting {
-            return root
+            )
+        });
+        let screen = div().flex_1().min_w_0().h_full();
+        let screen = if self.waiting {
+            screen
                 .flex()
                 .flex_col()
                 .items_center()
@@ -340,10 +381,9 @@ impl Render for RemoteScreenWindowRoot {
                         .text_size(px(13.0))
                         .text_color(rgb(0x9a9da6))
                         .child("Someone at the computer needs to allow this. The screen shows here once they do."),
-                );
-        }
-        match &self.error {
-            Some(error) => root
+                )
+        } else if let Some(error) = &self.error {
+            screen
                 .flex()
                 .items_center()
                 .justify_center()
@@ -354,15 +394,81 @@ impl Render for RemoteScreenWindowRoot {
                         .fix_steps
                         .clone()
                         .map(|fix_steps| (copied, on_copy(fix_steps))),
-                )),
-            None => {
-                #[cfg(target_os = "linux")]
-                if let Some(viewer) = &self.native_viewer {
-                    return root.child(div().flex_1().min_h_0().w_full().child(viewer.clone()));
+                ))
+        } else {
+            #[cfg(target_os = "linux")]
+            let screen = screen.children(self.native_viewer.clone());
+            screen
+        };
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x000000))
+            .when(!full_screen, |root| root.child(self.bar.clone()))
+            .when(locked, |root| root.child(locked_strip()))
+            .children(strip)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .child(screen)
+                    .children(
+                        self.files
+                            .as_ref()
+                            .filter(|_| self.files_open)
+                            .map(|(files, _)| {
+                                div()
+                                    .flex_none()
+                                    .h_full()
+                                    .pt(px((bar_over - strips).max(0.0)))
+                                    .bg(rgb(0x1c1c1c))
+                                    .child(files.clone())
+                            }),
+                    ),
+            )
+            .when(self.bar_over_screen, |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .pt(px(bar_room()))
+                        .bg(rgb(0x1c1c1c))
+                        .occlude()
+                        .child(self.bar.clone()),
+                )
+            })
+            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape"
+                    && root.bar.update(cx, |bar, cx| bar.close_menu(cx))
+                {
+                    cx.stop_propagation();
                 }
-                root
-            }
-        }
+            }))
+            .when(full_screen, |root| {
+                root.on_mouse_move(cx.listener(|root, event: &gpui::MouseMoveEvent, _, cx| {
+                    let y = event.position.y.as_f32();
+                    if y <= 1.0 {
+                        root.show_bar_over_screen(true, cx);
+                    } else if y > bar_room() + TOP_BAR_HEIGHT + BAR_LEAVE {
+                        root.show_bar_over_screen(false, cx);
+                    }
+                }))
+            })
+    }
+}
+
+/// What the Mac draws over the top of a full-screen window while the mouse is there.
+fn bar_room() -> f32 {
+    if cfg!(target_os = "macos") {
+        MAC_MENU_ROOM
+    } else {
+        0.0
     }
 }
 
@@ -385,29 +491,33 @@ impl GhostexGpuiApp {
                 "The remote screen window is not available on this platform yet.".to_string(),
             );
         }
-        let (server, title) = match (&viewer_url, &machine_id) {
-            (Some(_), _) => (ScreenServer::Given, "Remote screen".to_string()),
+        // The window's title names it in the system's window lists; its bar has only the computer.
+        let (server, title, name) = match (&viewer_url, &machine_id) {
+            (Some(_), _) => (
+                ScreenServer::Given,
+                "Remote screen".to_string(),
+                "Remote screen".to_string(),
+            ),
             (None, Some(machine_id)) => {
                 let target = self
                     .gpui_remote_gxserver_request_target(machine_id)
                     .ok_or_else(|| "Connect to that computer first.".to_string())?;
+                let name = crate::app::remote_conn::app_update::remote_machine_name(machine_id);
                 (
                     ScreenServer::Connected(target),
-                    format!(
-                        "{} screen",
-                        crate::app::remote_conn::app_update::remote_machine_name(machine_id)
-                    ),
+                    format!("{name} screen"),
+                    name,
                 )
             }
             (None, None) => (
                 ScreenServer::ThisComputer,
                 "This computer's screen".to_string(),
+                "This computer".to_string(),
             ),
         };
         let background = cx.background_executor().clone();
-        let closed = std::rc::Rc::new(std::cell::Cell::new(false));
-        let started = std::rc::Rc::new(std::cell::Cell::new(false));
-        let handle = open_window(title, server.clone(), closed.clone(), started.clone(), cx);
+        let ending = Ending::default();
+        let handle = open_window(title, name, server.clone(), ending.clone(), cx);
         let viewer_url_given = viewer_url.clone();
         cx.spawn(async move |_this, cx| {
             let starter = server.clone();
@@ -418,14 +528,16 @@ impl GhostexGpuiApp {
                 }),
                 None => background.spawn(async move { starter.start() }).await,
             };
-            if closed.get() {
+            if ending.closed.get() {
                 // Closed while the computer was asking: the stream it then started has no viewer.
                 if address.is_ok() && viewer_url_given.is_none() {
                     background.spawn(async move { server.stop() }).detach();
                 }
                 return;
             }
-            started.set(address.is_ok() && viewer_url_given.is_none());
+            ending
+                .started
+                .set(address.is_ok() && viewer_url_given.is_none());
             if let Some(handle) = handle {
                 let _ = handle.update(cx, |root, window, cx| root.attach(address, window, cx));
             }
@@ -462,14 +574,21 @@ impl RemoteScreenWindowRoot {
                     );
                 }
                 self.partial = problems.into_iter().next();
+                let link = ScreenLink::new(&url);
+                self.link = Some(link.clone());
+                self.bar.update(cx, |bar, cx| bar.screen_opened(link, cx));
+                // The page leaves its own toolbar out and takes the bar's commands instead. An
+                // older computer's page knows nothing of this and keeps its toolbar.
                 #[cfg(not(target_os = "linux"))]
-                let url = if self.own_screen {
-                    format!("{url}?sound=off")
-                } else {
-                    url
-                };
+                let url = format!(
+                    "{url}{}bar=1{}",
+                    if url.contains('?') { '&' } else { '?' },
+                    if self.own_screen { "&sound=off" } else { "" }
+                );
                 #[cfg(not(target_os = "linux"))]
-                match RemoteScreenWebView::new(window, &url) {
+                let heard = self.hear_page(window, cx);
+                #[cfg(not(target_os = "linux"))]
+                match RemoteScreenWebView::new(window, &url, heard) {
                     Ok(web_view) => self.web_view = Some(web_view),
                     Err(error) => {
                         self.error = Some(ScreenProblem::plain(format!(
@@ -480,23 +599,193 @@ impl RemoteScreenWindowRoot {
                 #[cfg(target_os = "linux")]
                 {
                     let own_screen = self.own_screen;
-                    self.native_viewer = Some(
-                        cx.new(|cx| NativeRemoteScreenViewer::new(url, own_screen, window, cx)),
-                    );
+                    let viewer =
+                        cx.new(|cx| NativeRemoteScreenViewer::new(url, own_screen, window, cx));
+                    self._viewer_events = Some(cx.subscribe_in(
+                        &viewer,
+                        window,
+                        |root, _, event, window, cx| {
+                            root.bar.update(cx, |bar, cx| match event {
+                                ViewerEvent::Info(info) => bar.set_info(info.clone(), window, cx),
+                                ViewerEvent::SoundFailed => bar.sound_failed(window, cx),
+                            })
+                        },
+                    ));
+                    self.native_viewer = Some(viewer);
                 }
             }
         }
         cx.notify();
     }
+
+    /// The top bar was used.
+    fn bar_event(&mut self, event: &BarEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            BarEvent::Command(command) => self.run(command.clone(), cx),
+            BarEvent::Files(open) => self.show_files(*open, window, cx),
+            BarEvent::FullScreen => {
+                self.bar_over_screen = false;
+                self.mouse_at_bar = false;
+                window.toggle_fullscreen();
+            }
+            #[cfg(target_os = "linux")]
+            BarEvent::Close => {
+                self.ending.window_closed(&self.server, cx);
+                window.remove_window();
+            }
+            #[cfg(not(target_os = "linux"))]
+            BarEvent::Menu(menu) => {
+                let mut menu = menu
+                    .clone()
+                    .unwrap_or_else(|| json!({ "t": "menu", "right": 0, "items": [] }));
+                // The bar measures from the window's right edge, the page from its own.
+                if self.files_open {
+                    let right = menu["right"].as_f64().unwrap_or(0.0);
+                    menu["right"] = json!(right - f64::from(FILES_PANEL_WIDTH));
+                }
+                if let Some(web_view) = &self.web_view {
+                    web_view.tell(&menu);
+                }
+            }
+            BarEvent::Refocus => self.focus_screen(window, cx),
+        }
+        cx.notify();
+    }
+
+    fn run(&mut self, command: ScreenCommand, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if let Some(viewer) = &self.native_viewer {
+            viewer.update(cx, |viewer, cx| viewer.run(command, cx));
+        }
+        #[cfg(not(target_os = "linux"))]
+        if let Some(web_view) = &self.web_view {
+            let _ = cx;
+            web_view.tell(&command.for_page());
+        }
+    }
+
+    /// Keys go to the viewed computer again.
+    fn focus_screen(&self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if let Some(viewer) = &self.native_viewer {
+            let viewer = gpui::Focusable::focus_handle(viewer, cx);
+            window.focus(&viewer, cx);
+        }
+        #[cfg(not(target_os = "linux"))]
+        if let Some(web_view) = &self.web_view {
+            let _ = (window, cx);
+            web_view.focus();
+        }
+    }
+
+    fn show_files(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.files_open = open;
+        if let Some((files, _)) = self.files.as_ref().filter(|_| open) {
+            files.update(cx, |files, cx| files.read_folder(cx));
+            return;
+        }
+        let offered = self.bar.read(cx).info().cloned();
+        if let (true, Some(link), Some(info)) = (open, self.link.clone(), offered) {
+            let panel = cx
+                .new(|cx| FilesPanel::new(link, info.files_folder, info.download, info.upload, cx));
+            let events =
+                cx.subscribe_in(&panel, window, |root, _, event, window, cx| match event {
+                    FilesEvent::Closed => {
+                        root.files_open = false;
+                        root.bar.update(cx, |bar, cx| bar.set_files_open(false, cx));
+                        root.focus_screen(window, cx);
+                        cx.notify();
+                    }
+                    FilesEvent::Refocus => root.focus_screen(window, cx),
+                });
+            self.files = Some((panel, events));
+        }
+    }
+
+    /// Full screen: the mouse reached the top edge, or left the bar. An open menu keeps the bar.
+    fn show_bar_over_screen(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.mouse_at_bar = show;
+        if self.bar_over_screen == show || (!show && self.bar.read(cx).menu_open()) {
+            return;
+        }
+        self.bar_over_screen = show;
+        cx.notify();
+    }
+
+    /// Where the viewer page's messages go (the vendored page's web/src/client/host.ts).
+    #[cfg(not(target_os = "linux"))]
+    fn hear_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn Fn(String)> {
+        use futures::StreamExt as _;
+        let (said, mut heard) = futures::channel::mpsc::unbounded::<String>();
+        cx.spawn_in(window, async move |root, cx| {
+            while let Some(message) = heard.next().await {
+                let Ok(message) = serde_json::from_str::<Value>(&message) else {
+                    continue;
+                };
+                let open = root.update_in(cx, |root, window, cx| {
+                    root.page_said(&message, window, cx);
+                });
+                if open.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Box::new(move |message| {
+            let _ = said.unbounded_send(message);
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn page_said(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        match message["t"].as_str().unwrap_or_default() {
+            "state" => self.bar.update(cx, |bar, cx| {
+                bar.set_info(ScreenInfo::from_page(message), window, cx)
+            }),
+            "pick" => {
+                let row = message["id"].as_u64().unwrap_or(u64::MAX) as usize;
+                self.bar.update(cx, |bar, cx| bar.pick(row, cx));
+                self.show_bar_over_screen(self.mouse_at_bar, cx);
+            }
+            "menuClosed" => {
+                self.bar.update(cx, |bar, cx| bar.close_menu(cx));
+                self.show_bar_over_screen(self.mouse_at_bar, cx);
+            }
+            "edge" if window.is_fullscreen() => {
+                self.show_bar_over_screen(message["top"].as_bool() == Some(true), cx);
+            }
+            _ => {}
+        }
+    }
 }
 
-/// Opens the window with its waiting card. Closing it marks `closed` and, once this window
-/// `started` the stream, stops it there.
+/// How a window ends the stream it started.
+#[derive(Clone, Default)]
+struct Ending {
+    closed: std::rc::Rc<std::cell::Cell<bool>>,
+    /// This window started the stream, so it stops it.
+    started: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl Ending {
+    fn window_closed(&self, server: &ScreenServer, cx: &mut gpui::App) {
+        self.closed.set(true);
+        if self.started.replace(false) {
+            let server = server.clone();
+            cx.background_executor()
+                .spawn(async move { server.stop() })
+                .detach();
+        }
+    }
+}
+
+/// Opens the window with its waiting card. Closing it stops the stream there, once this window
+/// started one. `name` is the computer's, for the top bar.
 fn open_window(
     title: String,
+    name: String,
     server: ScreenServer,
-    closed: std::rc::Rc<std::cell::Cell<bool>>,
-    started: std::rc::Rc<std::cell::Cell<bool>>,
+    ending: Ending,
     cx: &mut gpui::App,
 ) -> Option<gpui::WindowHandle<RemoteScreenWindowRoot>> {
     let options = WindowOptions {
@@ -507,10 +796,19 @@ fn open_window(
         ))),
         titlebar: Some(TitlebarOptions {
             title: Some(title.clone().into()),
-            appears_transparent: false,
-            traffic_light_position: None,
+            // The top bar is the title bar (top_bar.rs): the Mac's traffic lights sit in it,
+            // Windows hides its own caption, and Linux asks for no frame, as the app's other
+            // windows do.
+            appears_transparent: true,
+            traffic_light_position: cfg!(target_os = "macos")
+                .then(|| point(px(TRAFFIC_LIGHTS.0), px(TRAFFIC_LIGHTS.1))),
         }),
-        window_min_size: Some(size(px(480.0), px(300.0))),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        // The bar moves the window itself, so a drag on the volume does not (window_drag_region).
+        #[cfg(target_os = "macos")]
+        app_owns_titlebar_drag: true,
+        window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
         app_id: crate::gpui_platform_window_app_id(),
         icon: crate::gpui_platform_window_icon(),
         focus: true,
@@ -522,27 +820,51 @@ fn open_window(
     let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(&title);
         // The window's own close ends the stream on that computer, off the main thread.
-        window.on_window_should_close(cx, move |_, cx| {
-            closed.set(true);
-            if started.get() {
-                let server = server.clone();
-                cx.background_executor()
-                    .spawn(async move { server.stop() })
-                    .detach();
+        window.on_window_should_close(cx, {
+            let (server, ending) = (server.clone(), ending.clone());
+            move |_, cx| {
+                ending.window_closed(&server, cx);
+                true
             }
-            true
         });
-        cx.new(|_| RemoteScreenWindowRoot {
-            waiting: true,
-            status_key,
-            #[cfg(not(target_os = "linux"))]
-            web_view: None,
+        cx.new(|cx| {
             #[cfg(target_os = "linux")]
-            native_viewer: None,
-            own_screen,
-            error: None,
-            partial: None,
-            copied: false,
+            crate::app::helpers::follow_window_minimize_place(window, cx);
+            let bar = cx.new(|cx| ScreenBar::new(name, cx));
+            let bar_events = cx.subscribe_in(
+                &bar,
+                window,
+                |root: &mut RemoteScreenWindowRoot, _, event, window, cx| {
+                    root.bar_event(event, window, cx)
+                },
+            );
+            RemoteScreenWindowRoot {
+                bar,
+                files: None,
+                files_open: false,
+                link: None,
+                #[cfg(target_os = "linux")]
+                server,
+                #[cfg(target_os = "linux")]
+                ending,
+                bar_over_screen: false,
+                mouse_at_bar: false,
+                #[cfg(not(target_os = "linux"))]
+                inset: 0.0,
+                _bar_events: bar_events,
+                #[cfg(target_os = "linux")]
+                _viewer_events: None,
+                waiting: true,
+                status_key,
+                #[cfg(not(target_os = "linux"))]
+                web_view: None,
+                #[cfg(target_os = "linux")]
+                native_viewer: None,
+                own_screen,
+                error: None,
+                partial: None,
+                copied: false,
+            }
         })
     });
     match opened {

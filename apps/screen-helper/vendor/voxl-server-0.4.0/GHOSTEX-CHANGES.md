@@ -40,3 +40,14 @@ click and has no control for it. Here nothing is captured until a viewer turns s
   computer without it, and captures `@DEFAULT_MONITOR@`.
 - `allow_audio()` in `src/lib.rs`: the embedding program can refuse sound while viewers watch; they
   are told with `{"t":"audio","on":false}`.
+
+## The viewing window's own bar
+
+Ghostex's desktop window draws the controls in its top bar, so nothing covers the desktop:
+
+- `web/src/client/host.ts`: with `?bar=1` and a message channel (`webkit.messageHandlers.voxlHost` or
+  `window.ipc`) the page hides its toolbar, takes commands from `window.voxlHost(command)` (sound, view
+  only, actual size, display, keys, a menu to draw, the room a bar takes over the page) and says what the
+  server offers. Without both, the page is as before.
+- `web/src/client/{zoom,video,pointer}.ts`: actual size, one desktop pixel per screen pixel; the mouse near
+  the window's edge moves the view.
