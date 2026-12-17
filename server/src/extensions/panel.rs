@@ -22,7 +22,7 @@ use std::{
 
 use ghostex_gx_protocol::extension_panel::{
     ChecklistItem, PanelAction, PanelBlockBody, PanelDocument, PanelMenuItem, PanelRow,
-    EXTENSION_PANEL_SCHEMA, WEB_BLOCK_HEIGHT_MAX, WEB_BLOCK_HEIGHT_MIN,
+    EXTENSION_PANEL_SCHEMA, PANEL_BADGE_TONES, WEB_BLOCK_HEIGHT_MAX, WEB_BLOCK_HEIGHT_MIN,
 };
 use serde_json::{json, Map, Value};
 use tokio::sync::broadcast;
@@ -290,6 +290,7 @@ impl PanelStore {
         granted: &[ExtensionPermission],
         writer: PanelWriter,
     ) -> ExtensionResult<PanelRecord> {
+        require_badge_place(manifest, surface, document.get("badge"))?;
         let document =
             validate_panel_document(document, |permission| granted.contains(&permission))?;
         self.commit(
@@ -302,8 +303,8 @@ impl PanelStore {
         )
     }
 
-    /// Upserts blocks by id, removes blocks, and replaces `title` or `tabs`, then checks the whole
-    /// document again.
+    /// Upserts blocks by id, removes blocks, and replaces `title`, `tabs` or `badge`, then checks
+    /// the whole document again.
     pub(crate) fn patch(
         &self,
         manifest: &ExtensionManifest,
@@ -316,13 +317,14 @@ impl PanelStore {
         for key in patch.keys() {
             if !matches!(
                 key.as_str(),
-                "blocks" | "removeBlocks" | "title" | "tabs" | "baseRevision"
+                "blocks" | "removeBlocks" | "title" | "tabs" | "badge" | "baseRevision"
             ) {
                 return Err(ExtensionError::bad_request(format!(
-                    "Unknown panel patch key {key:?}; use blocks, removeBlocks, title, tabs or baseRevision."
+                    "Unknown panel patch key {key:?}; use blocks, removeBlocks, title, tabs, badge or baseRevision."
                 )));
             }
         }
+        require_badge_place(manifest, surface, patch.get("badge"))?;
         self.commit(
             manifest,
             payload_dir,
@@ -426,6 +428,27 @@ impl PanelStore {
                 validate_panel_document(&value, |_| true)
             },
         )
+    }
+
+    /// Drops the sidebar badge an earlier run of the extension's server left, before a new run
+    /// starts. The revision stays: nothing an edit or a tap refers to changed.
+    pub(crate) fn drop_badge(
+        &self,
+        manifest: &ExtensionManifest,
+        payload_dir: &Path,
+    ) -> ExtensionResult<()> {
+        let surface = PanelSurface::Sidebar;
+        let current = self.read(manifest, payload_dir, &surface)?;
+        let mut cache = self.lock()?;
+        let key = (manifest.name.clone(), surface.clone());
+        let mut record = cache.get(&key).cloned().unwrap_or(current);
+        // Revision 0 is the manifest's own document, not something an earlier run wrote.
+        if record.revision == 0 || record.document.badge.take().is_none() {
+            return Ok(());
+        }
+        self.save(&manifest.name, &surface, &record)?;
+        cache.insert(key, record);
+        Ok(())
     }
 
     /// Forgets every panel of an uninstalled extension.
@@ -719,6 +742,7 @@ fn empty_document() -> PanelDocument {
         schema: EXTENSION_PANEL_SCHEMA,
         title: None,
         tabs: None,
+        badge: None,
         blocks: Vec::new(),
     }
 }
@@ -727,7 +751,7 @@ fn apply_patch(document: &mut Value, patch: &Map<String, Value>) -> ExtensionRes
     let object = document
         .as_object_mut()
         .ok_or_else(|| ExtensionError::internal("The panel is not an object."))?;
-    for key in ["title", "tabs"] {
+    for key in ["title", "tabs", "badge"] {
         if let Some(value) = patch.get(key) {
             if value.is_null() {
                 object.remove(key);
@@ -832,6 +856,7 @@ pub(crate) fn validate_panel_document(
         object.remove("$schema");
     }
     let value = &value;
+    check_badge(value.get("badge"))?;
     let document: PanelDocument = serde_json::from_value(value.clone()).map_err(|error| {
         ExtensionError::bad_request(format!(
             "The panel does not match the panel schema: {error}"
@@ -855,6 +880,72 @@ pub(crate) fn validate_panel_document(
     let mut check = Checker { allowed: &allowed };
     check.document(&document)?;
     Ok(document)
+}
+
+/// A badge marks the extension's mode button, so it goes only on the sidebar panel of an extension
+/// that has one.
+fn require_badge_place(
+    manifest: &ExtensionManifest,
+    surface: &PanelSurface,
+    badge: Option<&Value>,
+) -> ExtensionResult<()> {
+    if badge.is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    if *surface != PanelSurface::Sidebar {
+        return Err(bad(
+            "badge goes on the sidebar panel; a side panel has no mode button to show it on.",
+        ));
+    }
+    let has_mode = manifest
+        .sidebar
+        .as_ref()
+        .is_some_and(|sidebar| sidebar.mode.is_some());
+    if !has_mode {
+        return Err(bad(
+            "badge is shown on the extension's mode button, and this manifest has no sidebar.mode.",
+        ));
+    }
+    Ok(())
+}
+
+/// Checked on the raw JSON: typed parsing drops a badge it cannot read (for clients).
+fn check_badge(badge: Option<&Value>) -> ExtensionResult<()> {
+    let Some(badge) = badge.filter(|badge| !badge.is_null()) else {
+        return Ok(());
+    };
+    let Some(badge) = badge.as_object() else {
+        return Err(bad(
+            "badge is an object such as {\"count\": 3, \"tone\": \"attention\"}, {} for a dot, or null for none.",
+        ));
+    };
+    for (key, value) in badge {
+        match key.as_str() {
+            _ if value.is_null() => {}
+            "count" if value.as_u64().is_none() => {
+                return Err(bad(format!(
+                    "badge.count is a whole number, 0 or more, not {value}; leave it out for a dot."
+                )))
+            }
+            "tone"
+                if !value
+                    .as_str()
+                    .is_some_and(|tone| PANEL_BADGE_TONES.contains(&tone)) =>
+            {
+                return Err(bad(format!(
+                    "badge.tone is {}, not {value}.",
+                    PANEL_BADGE_TONES.join(" or ")
+                )))
+            }
+            "count" | "tone" => {}
+            _ => {
+                return Err(bad(format!(
+                    "badge has an unknown key {key:?}; it takes count and tone."
+                )))
+            }
+        }
+    }
+    Ok(())
 }
 
 fn first_unknown_key(input: &Value, normalized: &Value, path: &str) -> Option<String> {
