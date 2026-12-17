@@ -70,7 +70,8 @@ pub(crate) fn sample_processes() -> Vec<SampledProcess> {
         if pid > 4 {
             let ppid = entry.th32ParentProcessID;
             let fallback_name = wide_nul_to_string(&entry.szExeFile);
-            if let Some((start, cpu_hns, private_bytes, full_path)) = inspect_windows_process(pid) {
+            if let Some((start, cpu_hns, resident_bytes, full_path)) = inspect_windows_process(pid)
+            {
                 let command = full_path.unwrap_or_else(|| fallback_name.clone());
                 let exe_name = Path::new(&command)
                     .file_name()
@@ -78,28 +79,27 @@ pub(crate) fn sample_processes() -> Vec<SampledProcess> {
                     .filter(|n| !n.is_empty())
                     .unwrap_or(&fallback_name)
                     .to_string();
-                raw_rows.push((pid, ppid, start, cpu_hns, private_bytes, command, exe_name));
+                raw_rows.push((pid, ppid, start, cpu_hns, resident_bytes, command, exe_name));
             }
         }
         ok = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
     }
     unsafe { CloseHandle(snapshot) };
+    // Read after every process's CPU time, so a lifetime average can only come out a touch low.
+    let now_filetime = current_filetime();
 
     let mut prev = PREV_CPU.lock().unwrap_or_else(|e| e.into_inner());
     let mut next_prev = HashMap::with_capacity(raw_rows.len());
     let mut result = Vec::with_capacity(raw_rows.len());
     for (pid, ppid, start, hns, memory_bytes, command, exe_name) in raw_rows {
         let key = (pid, start);
-        let cpu = if let Some(old) = prev.get(&key) {
-            let dt = now.duration_since(old.at).as_secs_f64();
-            if dt >= 0.05 && hns >= old.hns {
+        let cpu = match prev.get(&key) {
+            Some(old) if now.duration_since(old.at).as_secs_f64() >= 0.05 && hns >= old.hns => {
+                let dt = now.duration_since(old.at).as_secs_f64();
                 let d_sec = (hns - old.hns) as f64 / 10_000_000.0;
                 ((d_sec / dt) * 100.0).clamp(0.0, 6400.0)
-            } else {
-                0.0
             }
-        } else {
-            0.0
+            _ => lifetime_cpu_percent(hns, start, now_filetime),
         };
         next_prev.insert(key, CpuSample { hns, at: now });
         result.push(SampledProcess {
@@ -124,6 +124,29 @@ pub(crate) fn inspect_tmpfs(_processes: &[SampledProcess]) -> Option<TmpfsInfo> 
 
 pub(crate) fn clean_safe_tmpfs(_processes: &[SampledProcess]) -> Result<CleanTmpResult, String> {
     Err("/tmp is not a RAM filesystem on Windows.".to_string())
+}
+
+/// CDXC:Resources 2026-12-18 WHY: a process the sampler has not seen before (every process on the first snapshot after gxserver starts) has no previous CPU time to diff against, so it read 0% and the first `ghostex resources` on Windows showed 0% on every row. Linux and macOS seed that first reading from `ps`'s lifetime average; Windows computes the same average from the process's creation time and its total kernel and user time.
+fn lifetime_cpu_percent(cpu_hns: u64, creation_filetime: u64, now_filetime: u64) -> f64 {
+    if creation_filetime == 0 || now_filetime <= creation_filetime {
+        return 0.0;
+    }
+    let elapsed_hns = (now_filetime - creation_filetime) as f64;
+    // Under half a second of life gives a noisy average; the next sample diffs it properly.
+    if elapsed_hns < 5_000_000.0 {
+        return 0.0;
+    }
+    ((cpu_hns as f64 / elapsed_hns) * 100.0).clamp(0.0, 6400.0)
+}
+
+/// Now as a FILETIME value (100 ns ticks since 1601-01-01), the clock `GetProcessTimes` reports
+/// creation times in.
+fn current_filetime() -> u64 {
+    const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
+    let since_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    UNIX_EPOCH_AS_FILETIME.saturating_add((since_unix.as_nanos() / 100) as u64)
 }
 
 fn filetime_u64(ft: FILETIME) -> u64 {
