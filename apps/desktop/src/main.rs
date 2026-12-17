@@ -755,7 +755,17 @@ fn linux_wayland_socket_reachable(wayland_display: &str) -> bool {
         };
         PathBuf::from(runtime_dir).join(wayland_display)
     };
-    std::os::unix::net::UnixStream::connect(&socket_path).is_ok()
+    // A hung compositor with a full listen queue blocks the connect. Every caller is about to exit
+    // the process, so a connect left waiting on the thread ends with it.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        sender
+            .send(std::os::unix::net::UnixStream::connect(&socket_path).is_ok())
+            .ok();
+    });
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap_or(false)
 }
 
 #[cfg(target_os = "linux")]
@@ -842,16 +852,10 @@ fn force_gpui_x11_backend_for_windowed_cef() {
         exit_without_linux_display("missingDisplay", None, inherited_wayland, None);
     };
 
-    let (connection, screen_index) = match x11rb::connect(None) {
+    let (connection, screen_index) = match connect_x11_display_with_timeout(&display) {
         Ok(connection) => connection,
-        Err(error) => {
-            let error = error.to_string();
-            exit_without_linux_display(
-                "x11ConnectFailed",
-                Some(&display),
-                inherited_wayland,
-                Some(&error),
-            );
+        Err((reason, error)) => {
+            exit_without_linux_display(reason, Some(&display), inherited_wayland, Some(&error));
         }
     };
 
@@ -860,6 +864,40 @@ fn force_gpui_x11_backend_for_windowed_cef() {
     unsafe { env::remove_var("WAYLAND_DISPLAY") };
 
     linux_x11_scale::pin_gpui_x11_scale_factor(&connection, screen_index);
+}
+
+/// CDXC:PlatformSupport 2026-12-17 WHY:
+/// When XWayland crashes under Hyprland, Hyprland keeps listening on the X socket (`/tmp/.X11-unix/X0`) and never accepts or restarts the server, so `x11rb::connect` sat forever waiting for the setup reply and a relaunched Ghostex showed no window and no error (m7-arch, 2026-12-17). The connect runs on a short-lived thread with a deadline; on timeout main() exits through `exit_without_linux_display` before it touches the environment, so the thread still blocked in the connect never races `remove_var`.
+#[cfg(target_os = "linux")]
+fn connect_x11_display_with_timeout(
+    display: &str,
+) -> Result<(x11rb::rust_connection::RustConnection, usize), (&'static str, String)> {
+    // Long enough for a compositor that starts XWayland on the first connection (GNOME, KDE).
+    const X11_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let display_name = display.to_string();
+    let probe = std::thread::Builder::new()
+        .name("x11-display-probe".into())
+        .spawn(move || {
+            // The receiver is gone only after main() gave up and is exiting.
+            sender.send(x11rb::connect(Some(&display_name))).ok();
+        })
+        .map_err(|error| ("x11ConnectFailed", error.to_string()))?;
+    match receiver.recv_timeout(X11_CONNECT_TIMEOUT) {
+        Ok(result) => {
+            // The probe has sent its result and is finishing; join it so no thread is left when
+            // main() edits the environment.
+            probe.join().ok();
+            result.map_err(|error| ("x11ConnectFailed", error.to_string()))
+        }
+        Err(_) => Err((
+            "x11ConnectTimedOut",
+            format!(
+                "the X server did not answer within {} seconds; XWayland may have crashed, and logging out and back in restarts it",
+                X11_CONNECT_TIMEOUT.as_secs()
+            ),
+        )),
+    }
 }
 
 /// The X11 class (`WM_CLASS`) of every Ghostex window on Linux. Every window passes it as
