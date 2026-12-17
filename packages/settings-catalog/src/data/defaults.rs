@@ -260,6 +260,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("osIntegrationHidden", J::Bool(true)),
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user sees it in Settings > Power & Sleep and the sidebar menu; `keepAwakeEnabled` is retired and ignored.
     ("allAutomationsEnabled", J::Bool(false)),
+    ("computerLoadWarningsEnabled", J::Bool(false)),
     ("debuggingHidden", J::Bool(false)),
     // CDXC:VoiceMode 2026-10-25 DECISION: the voice agent is a built-in extension, on by default (official_extensions.rs).
     ("voiceAgentHidden", J::Bool(false)),

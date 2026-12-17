@@ -13,6 +13,24 @@ use serde_json::{json, Value};
 
 use crate::memory_guard::PressureLevel;
 
+/// Whether Low memory and disk warnings is on in this computer's settings (Settings >
+/// Extensions > Experimental, off by default; CDXC:Resources 2026-12-17 in
+/// packages/settings-catalog/src/data/official_extensions.rs). Off, nothing reads as low: no
+/// sidebar notice on any client, no bell row and no phone push. Read fresh, so the switch acts
+/// within a minute without a restart.
+pub(crate) fn warnings_on(paths: &crate::paths::GxserverPaths) -> bool {
+    let settings = crate::session_lifecycle::read_sidebar_settings(paths);
+    ghostex_settings_catalog::built_in_extensions::on_with(
+        ghostex_settings_catalog::built_in_extensions::COMPUTER_LOAD_WARNINGS,
+        |key| {
+            settings
+                .as_ref()
+                .and_then(|settings| settings.get(key))
+                .and_then(Value::as_bool)
+        },
+    )
+}
+
 /// Free disk under this is low.
 pub(crate) const LOW_DISK_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 
@@ -83,18 +101,28 @@ impl ComputerLoad {
 /// while nothing is low; `fixSession` (`{projectId, sessionId}`) is the session such a click
 /// already started this episode, which a second click opens instead of starting another.
 pub(crate) fn read_endpoint_value(state: &crate::server::AppState) -> Value {
-    let load = ComputerLoad::read();
+    let raw = ComputerLoad::read();
     let name = crate::connected_computers::this_computer_name();
     let (disk_dismissed, memory_dismissed) = notice::dismissed();
+    // Warnings off: nothing reads as low, so every client (older phones too) hides the notice;
+    // the raw figures stay for whoever shows them.
+    let load = if warnings_on(&state.paths) {
+        raw
+    } else {
+        ComputerLoad {
+            pressure: None,
+            free_disk: None,
+        }
+    };
     let draft = fix_draft(&name, load);
     let fix_session = draft
         .as_ref()
         .and_then(|_| existing_fix_session(state, &name, load));
     json!({
         "computerName": name,
-        "memoryPressure": load.pressure.map(|level| level.as_str()),
+        "memoryPressure": raw.pressure.map(|level| level.as_str()),
         "lowMemory": load.low_memory() && !memory_dismissed,
-        "freeDiskBytes": load.free_disk,
+        "freeDiskBytes": raw.free_disk,
         "lowDisk": load.low_disk() && !disk_dismissed,
         "lowDiskBytes": LOW_DISK_BYTES,
         "fixDraft": draft,

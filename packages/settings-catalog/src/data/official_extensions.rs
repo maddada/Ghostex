@@ -614,6 +614,17 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("All Automations")),
     ]),
+    // CDXC:Resources 2026-12-17 DECISION: User: "let's please disable the low memory/low storage etc notifications and notice top of the sidebar for now unless people enable in experimental this". Off by default, per computer (its settings file); off, gxserver reports nothing low (`server/src/computer_load.rs`), so no sidebar notice on the desktop, web or phone, and no bell row or phone push. The Resources popup stays.
+    J::Obj(&[
+        ("description", J::Str("Warn in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way.")),
+        ("category", J::Str("experimental")),
+        ("id", J::Str("computerLoadWarnings")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("computerLoadWarningsEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Low memory and disk warnings")),
+    ]),
     J::Obj(&[
         ("description", J::Str("Apply the shaders from Ghostex's terminal config in order. Metal only; tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions.")),
         ("category", J::Str("experimental")),

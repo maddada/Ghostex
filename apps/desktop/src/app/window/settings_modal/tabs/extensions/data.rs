@@ -210,6 +210,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "catchMeUp" => "titlebar/history.svg",
         "ghostexApps" => "titlebar/device-desktop.svg",
         "allAutomations" => "modals/settings/bolt.svg",
+        "computerLoadWarnings" => "modals/settings/alert-triangle.svg",
         "terminalShaders" => "modals/settings/sparkles.svg",
         "toolCallLines" => "titlebar/list-details.svg",
         _ => "modals/settings/world.svg",
