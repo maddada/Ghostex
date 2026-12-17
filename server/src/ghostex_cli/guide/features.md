@@ -3727,6 +3727,9 @@ hasn't come back after about four minutes, Ghostex reloads the agent on its own 
 Full Reload does, and the message goes in once the new input box is ready. It does not reload an
 agent that is in the middle of a turn, is waiting for an answer, shows background tasks, or was
 already restarted automatically in the last ten minutes.
+If the agent itself has exited, your next message starts it again on the same conversation. When it
+exits again within ten minutes, the chat says so and shows Restart; messages you send wait and go
+out after the restart (or on their own once the ten minutes are over).
 When a chat message cannot be sent, it stays in the thread with a small card right
 under it saying Not sent and why, with the main actions as buttons and the rest in
 its ⋯ menu. Retry sends it again, Fix it restarts the agent on its conversation and

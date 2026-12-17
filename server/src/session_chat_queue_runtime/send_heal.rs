@@ -34,6 +34,23 @@ pub(crate) const RESTART_SAME_RESUME_FAILED: &str =
 pub(crate) const RESTART_REPEATED_WITHOUT_AGENT: &str =
     "restarting the agent the same way did not bring it back after 3 tries";
 
+/// The refusal of a second automatic restart inside [`SEND_HEAL_RESTART_COOLDOWN`]. For an agent
+/// that is gone it passes: the message waits for the card's Restart, or for the window to end.
+pub(crate) const RESTART_TOO_SOON: &str =
+    "the agent was already restarted automatically a few minutes ago";
+
+/// Whether the session's one automatic restart per [`SEND_HEAL_RESTART_COOLDOWN`] is used up.
+pub(crate) fn automatic_restart_spent(project_id: &str, session_id: &str) -> bool {
+    SEND_HEAL_RESTARTS
+        .get()
+        .and_then(|restarts| restarts.lock().ok())
+        .is_some_and(|restarts| {
+            restarts
+                .get(&format!("{project_id}:{session_id}"))
+                .is_some_and(|at| at.elapsed() < SEND_HEAL_RESTART_COOLDOWN)
+        })
+}
+
 /// The refusal of a restart for an agent with no conversation to come back on.
 pub(crate) const RESTART_NOTHING_TO_RESUME: &str = "the agent has no conversation to resume";
 
@@ -57,6 +74,9 @@ pub(crate) enum SendHeal {
     Delivered,
     /// The agent is restarting on its own conversation; the message waits for its input box.
     Restarting,
+    /// The agent is gone and its automatic restart is spent; the message waits for the Restart on
+    /// its card (`agent_exited_again` in session_chat_start_failure.rs).
+    Exited,
     /// gxserver cannot reach its own session tools (zmx); the message waits until they are back.
     ToolsMissing,
     /// Nothing safe was left to try. The words say why (they also go to the send-failure log), and
@@ -176,6 +196,7 @@ pub(super) async fn heal_refused_send(
     }
     match restart_agent_for_send(state, target, running).await {
         Ok(()) => SendHeal::Restarting,
+        Err(RESTART_TOO_SOON) if !running => SendHeal::Exited,
         Err(reason) => {
             record(state, target, "sessionChatSendHealGaveUp", reason);
             SendHeal::GaveUp(Some(reason.to_string()))
@@ -249,10 +270,9 @@ pub(super) async fn restart_exited_agent_before_send(
     // CDXC:SessionChat 2026-10-31 WHY: an agent's own exit words are not always known: Antigravity CLI's `/exit` prints a resume hint and the shell prompt, which read as no notice, and a chat message was then typed at the shell ("zsh: command not found: Reply", reproduced 2026-10-31). A screen ending in a shell prompt is no agent's input box, whichever agent it was; the process tree below still has the last word.
     let exit_on_screen = detection.notice.as_ref().is_some_and(|notice| {
         notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_EXITED
-    })
-        || crate::session_chat_notice::session_chat_screen_ends_with_shell_prompt(
-            &detection.composer.screen_tail.join("\n"),
-        );
+    }) || crate::session_chat_notice::session_chat_screen_ends_at_shell(
+        &detection.composer.screen_tail.join("\n"),
+    );
     // Claude and Codex are the agents whose process the snapshot is known to name on every
     // platform; any other agent needs its own exit screen before its absence is believed.
     let input_box_missing = detection.captured
@@ -278,6 +298,15 @@ pub(super) async fn restart_exited_agent_before_send(
     // The agent is gone and cannot be brought back, so the ordinary gates could only hold the
     // message behind an input box that will never come, with its spinner turning for good.
     if let Err(reason) = restart_agent_for_send(state, target, false).await {
+        if reason == RESTART_TOO_SOON {
+            return Some(hold_for_exited_agent(
+                state,
+                target,
+                source,
+                text,
+                image_paths,
+            ));
+        }
         record(state, target, "sessionChatSendHealGaveUp", reason);
         return Some(Err(DomainStateError {
             code: "dependencyUnavailable",
@@ -400,7 +429,7 @@ fn claim_automatic_restart(
     };
     restarts.retain(|_, at| at.elapsed() < SEND_HEAL_RESTART_COOLDOWN);
     if restarts.contains_key(&key) {
-        return Err("the agent was already restarted automatically a few minutes ago");
+        return Err(RESTART_TOO_SOON);
     }
     if !count_same_restart(&key, fingerprint) {
         return Err(RESTART_REPEATED_WITHOUT_AGENT);
@@ -1071,6 +1100,32 @@ pub(super) fn hold_for_restarted_agent(
     )
 }
 
+/// [`hold_as_startup_send`] for an agent that exited again while its automatic restart is spent.
+/// The message goes out after the card's Restart, or after the restart the queue's wake check runs
+/// once the ten minutes are over (`heal_failed_start` in session_chat_agent_restart.rs).
+pub(super) fn hold_for_exited_agent(
+    state: &AppState,
+    target: &crate::session_chat_send::SessionChatSendTarget,
+    source: SessionChatMessageSource,
+    text: &str,
+    image_paths: &[String],
+) -> std::result::Result<usize, DomainStateError> {
+    record(
+        state,
+        target,
+        "sessionChatSendHeldForExitedAgent",
+        "The agent exited again within ten minutes of an automatic restart; the message waits for Restart.",
+    );
+    hold_as_startup_send(
+        state,
+        target,
+        source,
+        text,
+        image_paths,
+        "The agent exited; the message will be sent once it is restarted.",
+    )
+}
+
 /// CDXC:Zmx 2026-11-05 DECISION:
 /// User: "a send that fails because gxserver can't reach its own tools (zmx missing and similar)
 /// stays queued and retries by itself instead of offering an agent restart". On 2026-11-05 a
@@ -1239,7 +1294,11 @@ pub(super) fn exited_agent_healer(
         };
         let text = text.clone();
         Box::pin(async move {
-            if let Err(reason) = restart_agent_for_send(&state, &target, false).await {
+            let restarted = restart_agent_for_send(&state, &target, false).await;
+            if let Err(reason) = restarted.or_else(|reason| match reason {
+                RESTART_TOO_SOON => Ok(()),
+                reason => Err(reason),
+            }) {
                 record(&state, &target, "sessionChatSendHealGaveUp", reason);
                 let reason = crate::session_chat_send_failure::send_failure_reason(
                     "The agent in this session stopped before it took the message.",

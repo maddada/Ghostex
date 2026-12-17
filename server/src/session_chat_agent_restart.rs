@@ -187,7 +187,13 @@ pub(crate) async fn restart(
                     &target.session_id,
                     &screen.text,
                 )
-                .is_some();
+                .is_some()
+                || crate::session_chat_start_failure::agent_exited_to_shell(
+                    &target.project_id,
+                    &target.session_id,
+                    &target.session,
+                    &screen.text,
+                );
         if !exited {
             return Err(invalid(
                 "The agent is running in this terminal again, so it was not restarted.",
@@ -532,7 +538,12 @@ pub(crate) async fn heal_failed_start(
     );
     let exited = match notice.as_ref() {
         Some(notice) => notice.kind == SESSION_CHAT_NOTICE_AGENT_EXITED,
-        None => session_chat_screen_ends_with_shell_prompt(&composer.screen_tail.join("\n")),
+        None => {
+            crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id)
+                || crate::session_chat_notice::session_chat_screen_ends_at_shell(
+                    &composer.screen_tail.join("\n"),
+                )
+        }
     };
     if !exited
         || crate::session_chat_send::session_agent_process_running(

@@ -307,6 +307,11 @@ impl Plan {
 }
 /// A disabled account counts: another account recovers it (disabled.rs), although retrying on the same one never does.
 pub(crate) fn retryable(notice: &SessionChatTerminalNotice) -> bool {
+    // An agent whose automatic restart is spent waits for the user's Restart, not for one more
+    // automatic restart (CDXC:SessionChat 2026-12-17 in session_chat_start_failure.rs).
+    if notice.exited_again() {
+        return false;
+    }
     matches!(
         notice.kind.as_str(),
         "usageLimit" | "streamError" | "agentExited" | "agentError"
@@ -984,7 +989,9 @@ pub(crate) fn plan_session(
         .then(|| super::api_errors::claude_open_failure(&session))
         .flatten();
     let notice =
-        match crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid) {
+        match crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
+            .filter(|notice| !notice.exited_again())
+        {
             Some(notice) if retryable(&notice) || notice.blocks_input() => Some(notice),
             other => transcript_failure
                 .as_ref()

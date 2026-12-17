@@ -323,6 +323,18 @@ impl NoticeScreen {
                 ))
     }
 
+    /// [`Self::ends_with_any_shell_prompt`], or a prompt with text typed after it.
+    ///
+    /// CDXC:AgentScreenDetection 2026-12-17 WHY:
+    /// GitHub #1794: Claude had exited and a slash command sat at the PowerShell prompt, so the last line was `PS C:\…> /…`, which read as no shell at all, and nothing saw that the agent was gone. An agent can print such a line too, so only readers that also ask the process tree may use this one.
+    pub(super) fn ends_at_shell(&self) -> bool {
+        self.ends_with_any_shell_prompt()
+            || self
+                .folded
+                .last()
+                .is_some_and(|line| is_shell_prompt_with_text(line.trim()))
+    }
+
     /// A bare shell prompt as the bottom line is what distinguishes "the agent
     /// exited" from "the agent printed something that looks like an exit".
     pub(super) fn ends_with_shell_prompt(&self) -> bool {
@@ -335,29 +347,71 @@ impl NoticeScreen {
         }
         // PowerShell's default prompt ends in `>`, which is also common in
         // agent prose. Require the PowerShell prefix and a filesystem path.
-        if let Some(path) = line
+        if line
             .strip_prefix("PS ")
             .and_then(|line| line.strip_suffix('>'))
+            .is_some_and(is_powershell_location)
         {
-            let path = path.trim();
-            let provider = r"Microsoft.PowerShell.Core\FileSystem::";
-            let path = path
-                .get(..provider.len())
-                .filter(|prefix| prefix.eq_ignore_ascii_case(provider))
-                .map_or(path, |_| &path[provider.len()..]);
-            if path.starts_with("\\\\")
-                || (path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                    && path.as_bytes().get(1) == Some(&b':')
-                    && matches!(path.as_bytes().get(2), Some(b'\\' | b'/')))
-            {
-                return true;
-            }
+            return true;
         }
         matches!(
             line.chars().last(),
             Some('$') | Some('%') | Some('#') | Some('\u{276f}') | Some('\u{279c}')
         )
     }
+}
+
+/// The location PowerShell's default prompt shows between `PS ` and `>`: a drive or a network path.
+fn is_powershell_location(path: &str) -> bool {
+    let path = path.trim();
+    let provider = r"Microsoft.PowerShell.Core\FileSystem::";
+    let path = path
+        .get(..provider.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(provider))
+        .map_or(path, |_| &path[provider.len()..]);
+    path.starts_with("\\\\")
+        || (path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && path.as_bytes().get(1) == Some(&b':')
+            && matches!(path.as_bytes().get(2), Some(b'\\' | b'/')))
+}
+
+/// Longest prompt, up to its marker, read as one with text after it.
+const SHELL_PROMPT_MAX_CHARS: usize = 200;
+
+/// A shell prompt with a command typed after it: PowerShell's `PS C:\dev> /exit`, or a prompt that
+/// names a folder or a `user@host` and ends in `$`, `%` or `#`. `❯` and `›` are left out, since
+/// agents draw them in front of their own input.
+fn is_shell_prompt_with_text(line: &str) -> bool {
+    // conda and Python environments put their name in front: `(base) PS C:\dev>`.
+    let line = line
+        .strip_prefix('(')
+        .and_then(|rest| rest.split_once(") "))
+        .map_or(line, |(_, rest)| rest)
+        .trim();
+    if let Some((path, typed)) = line
+        .strip_prefix("PS ")
+        .and_then(|rest| rest.split_once('>'))
+    {
+        return !typed.trim().is_empty() && is_powershell_location(path);
+    }
+    let Some((at, marker)) = line.char_indices().find(|(at, ch)| {
+        matches!(ch, '$' | '%' | '#') && line[at + ch.len_utf8()..].starts_with(' ')
+    }) else {
+        return false;
+    };
+    let before = &line[..at];
+    if before.chars().count() > SHELL_PROMPT_MAX_CHARS
+        || line[at + marker.len_utf8()..].trim().is_empty()
+        // `45% used` is a number, not zsh's `user@host dir % `.
+        || (marker == '%' && !before.ends_with(' '))
+    {
+        return false;
+    }
+    let first = before.split_whitespace().next().unwrap_or_default();
+    first.starts_with(['~', '/'])
+        || first
+            .split_once('@')
+            .is_some_and(|(user, host)| !user.is_empty() && !host.is_empty())
 }
 
 fn is_codex_composer_line(line: &str) -> bool {

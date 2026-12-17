@@ -1858,6 +1858,14 @@ pub fn detect_session_chat_terminal_state(
         ),
         None => crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id),
     };
+    if notice.is_none() && agent_gone {
+        notice = crate::session_chat_start_failure::agent_exited_again(
+            repository,
+            project_id,
+            session_id,
+            screen.map(|capture| capture.text.as_str()),
+        );
+    }
     let attempted = capture.is_none()
         || options.is_some()
         || notice.is_some()

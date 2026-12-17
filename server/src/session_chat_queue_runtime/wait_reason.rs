@@ -67,6 +67,9 @@ pub(super) enum WaitReason {
     AccountRecovery,
     MissingLogin,
     StartFailed,
+    /// The agent exited again and Ghostex may not restart it on its own yet: its card offers
+    /// Restart (`agent_exited_again` in session_chat_start_failure.rs).
+    AgentExited,
     /// A Native agent refused to start because it is updating itself; its host starts it again
     /// once the update is done (acp/agent_updating.rs). Only Hermes says so today.
     AgentUpdating,
@@ -97,6 +100,7 @@ impl WaitReason {
             // (session_chat_agent_sign_in.rs).
             Self::MissingLogin => "Sends once you're signed in.",
             Self::StartFailed => "Waiting: the agent couldn't start. Start it again to send this.",
+            Self::AgentExited => "Waiting: the agent exited. Restart it to send this.",
             Self::AgentUpdating => {
                 "Waiting for Hermes to finish updating. This sends on its own once the update is done."
             }
@@ -134,6 +138,7 @@ impl WaitReason {
             Self::AccountRecovery => "Account not ready",
             Self::MissingLogin => "Not signed in",
             Self::StartFailed => "Didn't start",
+            Self::AgentExited => "Agent exited",
             Self::AgentUpdating => "Hermes updating",
             Self::Starting => "Starting",
             Self::Compacting => "Compacting",
@@ -157,6 +162,7 @@ impl WaitReason {
             Self::AccountRecovery => "accountRecovery",
             Self::MissingLogin => "missingLogin",
             Self::StartFailed => "startFailed",
+            Self::AgentExited => "agentExited",
             Self::AgentUpdating => "agentUpdating",
             Self::Starting => "starting",
             Self::Compacting => "compacting",
@@ -172,11 +178,12 @@ impl WaitReason {
     /// user's long message waited two days with nothing on screen saying so. A wait on a sign-in or
     /// on the account is never a turn ending normally, so the row says so as soon as it waits,
     /// instead of after [`WAIT_REASON_SHOWN_AFTER_MS`]. Neither is an agent updating itself
-    /// (GitHub #1648), a wait of several minutes the user would otherwise read as a stuck send.
+    /// (GitHub #1648), a wait of several minutes the user would otherwise read as a stuck send,
+    /// nor an agent that exited and waits for its card's Restart (GitHub #1794).
     pub(super) fn shown_at_once(&self) -> bool {
         matches!(
             self,
-            Self::MissingLogin | Self::AccountRecovery | Self::AgentUpdating
+            Self::MissingLogin | Self::AccountRecovery | Self::AgentUpdating | Self::AgentExited
         )
     }
 
