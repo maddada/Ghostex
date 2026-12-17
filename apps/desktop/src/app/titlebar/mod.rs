@@ -18,6 +18,7 @@ pub(crate) mod dropdown_panels;
 pub(crate) mod extension_buttons;
 pub(crate) mod help_menu;
 pub(crate) mod icon_button_and_browser_toolbar;
+pub(crate) mod in_window_popup;
 pub(crate) mod menu_panels;
 pub(crate) mod menu_triggers;
 pub(crate) mod open_targets_and_window_controls;

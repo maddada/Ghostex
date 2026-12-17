@@ -104,8 +104,12 @@ pub(crate) enum GpuiTitlebarPopupContent {
 
 pub(crate) struct GpuiTitlebarPopupWindow {
     main_app: gpui::WeakEntity<GhostexGpuiApp>,
-    /// The dropdown's own window, which its close removes (never a window a callback was handed).
+    /// The dropdown's own window, which its close removes (never a window a callback was handed);
+    /// the main window for a dropdown drawn inside it (`in_window`), which its close keeps.
     popup_window: gpui::AnyWindowHandle,
+    /// Drawn inside the main window rather than in a window of its own
+    /// (titlebar/in_window_popup.rs).
+    in_window: bool,
     kind: GpuiTitlebarPopupKind,
     content: GpuiTitlebarPopupContent,
     _dismiss_subscription: Option<gpui::Subscription>,
@@ -120,28 +124,33 @@ impl GpuiTitlebarPopupWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
+        // Drawn inside the main window (titlebar/in_window_popup.rs), which it must not retitle,
+        // resize or give its tooltip host.
+        let in_window = gpui::Window::window_handle(window) == owner_window;
         // CDXC:Titlebar 2026-09-23 WHY:
         // Borderless Windows popups still need a native title so accessibility tools can identify their own window without activating the main window behind them.
         #[cfg(target_os = "windows")]
-        window.set_window_title(match kind {
-            GpuiTitlebarPopupKind::AccountUsage(_) => "Ghostex Account Usage",
-            GpuiTitlebarPopupKind::Actions => "Ghostex Start",
-            GpuiTitlebarPopupKind::BrowserActions(_) => "Ghostex Browser Actions",
-            GpuiTitlebarPopupKind::BrowserDeviceView(_) => "Ghostex Browser Page Size",
-            GpuiTitlebarPopupKind::CollabShare => "Ghostex Collab",
-            GpuiTitlebarPopupKind::HeaderMore => "Ghostex More",
-            GpuiTitlebarPopupKind::Jobs => "Ghostex Jobs",
-            GpuiTitlebarPopupKind::ContextMenu => "Ghostex Menu",
-            GpuiTitlebarPopupKind::Extensions => "Ghostex Extensions",
-            GpuiTitlebarPopupKind::Git => "Ghostex Commit",
-            GpuiTitlebarPopupKind::Help => "Ghostex Help",
-            GpuiTitlebarPopupKind::Notifications => "Ghostex Notifications",
-            GpuiTitlebarPopupKind::OpenTargets => "Ghostex Open",
-            GpuiTitlebarPopupKind::Resources => "Ghostex Resources",
-            GpuiTitlebarPopupKind::RemoteSites => "Ghostex Remote Sites",
-            GpuiTitlebarPopupKind::SessionLinks => "Ghostex Session Links",
-            GpuiTitlebarPopupKind::Updates => "Ghostex Updates",
-        });
+        if !in_window {
+            window.set_window_title(match kind {
+                GpuiTitlebarPopupKind::AccountUsage(_) => "Ghostex Account Usage",
+                GpuiTitlebarPopupKind::Actions => "Ghostex Start",
+                GpuiTitlebarPopupKind::BrowserActions(_) => "Ghostex Browser Actions",
+                GpuiTitlebarPopupKind::BrowserDeviceView(_) => "Ghostex Browser Page Size",
+                GpuiTitlebarPopupKind::CollabShare => "Ghostex Collab",
+                GpuiTitlebarPopupKind::HeaderMore => "Ghostex More",
+                GpuiTitlebarPopupKind::Jobs => "Ghostex Jobs",
+                GpuiTitlebarPopupKind::ContextMenu => "Ghostex Menu",
+                GpuiTitlebarPopupKind::Extensions => "Ghostex Extensions",
+                GpuiTitlebarPopupKind::Git => "Ghostex Commit",
+                GpuiTitlebarPopupKind::Help => "Ghostex Help",
+                GpuiTitlebarPopupKind::Notifications => "Ghostex Notifications",
+                GpuiTitlebarPopupKind::OpenTargets => "Ghostex Open",
+                GpuiTitlebarPopupKind::Resources => "Ghostex Resources",
+                GpuiTitlebarPopupKind::RemoteSites => "Ghostex Remote Sites",
+                GpuiTitlebarPopupKind::SessionLinks => "Ghostex Session Links",
+                GpuiTitlebarPopupKind::Updates => "Ghostex Updates",
+            });
+        }
         /*
         PopupMenu dispatches a clicked row's typed action through the focused
         element in its own window. This dropdown lives in a non-activating
@@ -154,7 +163,7 @@ impl GpuiTitlebarPopupWindow {
         }
         // A failed update's reason is often taller than the Updates list's rows, so its tooltip
         // draws in the tooltip host window rather than cut off inside the list (frosted_host.rs).
-        if kind == GpuiTitlebarPopupKind::Updates {
+        if kind == GpuiTitlebarPopupKind::Updates && !in_window {
             crate::app::window::frosted_host::host_window_tooltips_always(window, cx);
         }
         if let GpuiTitlebarPopupContent::AccountUsage(panel) = &content {
@@ -200,6 +209,7 @@ impl GpuiTitlebarPopupWindow {
             Self {
                 main_app,
                 popup_window,
+                in_window,
                 kind,
                 content,
                 _dismiss_subscription: dismiss_subscription,
@@ -225,6 +235,19 @@ impl GpuiTitlebarPopupWindow {
     /// Issue #1561: the app crashed (Windows, "cannot update GpuiTitlebarPopupWindow while it is already being updated"). A dropdown's row, Escape or dismiss called the app from inside the dropdown's own update, and the app updates the dropdown back (closing it, refreshing its rows or feed), re-entering it. `update_in` also found the app's window from whichever window last drew the app, so the call could land in the dropdown's window or another one. The dropdown now reaches the app only once its own update has ended, in the app's own window, and closes through its own window handle.
     fn close_from_popup_window(&mut self, cx: &mut gpui::Context<Self>) {
         close_titlebar_popup_window(&self.main_app, self.popup_window, self.kind, cx);
+    }
+
+    /// An action the main window's root handles (render/root_actions.rs): drawn inside the main
+    /// window the dropdown lets it go on there; from its own window it sends it there. Sent from
+    /// inside the main window it would start at the focused menu and come back here.
+    fn forward_to_main_window(&self, action: Box<dyn gpui::Action>, cx: &mut gpui::Context<Self>) {
+        if self.in_window {
+            cx.propagate();
+            return;
+        }
+        self.update_main_window(cx, move |_, window, cx| {
+            window.dispatch_action(action, cx);
+        });
     }
 
     fn update_main_window(
@@ -310,10 +333,23 @@ pub(crate) fn close_titlebar_popup_window(
 ) {
     let main_app = main_app.clone();
     cx.defer(move |cx| {
-        run_in_main_app(&main_app, cx, |app, _main_window, cx| {
+        let main_window = main_app
+            .upgrade()
+            .and_then(|app| app.read(cx).main_window_handle);
+        run_in_main_app(&main_app, cx, |app, main_window, cx| {
+            if app
+                .titlebar_popup_menu
+                .as_ref()
+                .is_some_and(|state| state.kind == kind)
+            {
+                app.close_titlebar_popup_in_window(main_window, cx);
+            }
             app.clear_gpui_titlebar_popup_from_window(kind, cx);
         });
-        let _ = popup_window.update(cx, |_, window, _| window.remove_window());
+        // A dropdown drawn inside the main window has no window of its own to remove.
+        if Some(popup_window) != main_window {
+            let _ = popup_window.update(cx, |_, window, _| window.remove_window());
+        }
     });
 }
 
@@ -335,44 +371,32 @@ impl Render for GpuiTitlebarPopupWindow {
             .on_action(
                 cx.listener(|this, action: &ToggleBrowserDevTools, _window, cx| {
                     let action = *action;
-                    this.update_main_window(cx, move |_, window, cx| {
-                        window.dispatch_action(Box::new(action), cx);
-                    });
+                    this.forward_to_main_window(Box::new(action), cx);
                 }),
             )
             .on_action(cx.listener(|this, _: &UseOlderPageDrawing, _window, cx| {
-                this.update_main_window(cx, |_, window, cx| {
-                    window.dispatch_action(Box::new(UseOlderPageDrawing), cx);
-                });
+                this.forward_to_main_window(Box::new(UseOlderPageDrawing), cx);
             }))
             .on_action(cx.listener(|this, action: &OpenBrowserPaneHistory, _window, cx| {
                 let action = *action;
-                this.update_main_window(cx, move |_, window, cx| {
-                    window.dispatch_action(Box::new(action), cx);
-                });
+                this.forward_to_main_window(Box::new(action), cx);
             }))
             .on_action(
                 cx.listener(|this, action: &ShowBrowserPageSizeMenu, _window, cx| {
                     let action = *action;
-                    this.update_main_window(cx, move |_, window, cx| {
-                        window.dispatch_action(Box::new(action), cx);
-                    });
+                    this.forward_to_main_window(Box::new(action), cx);
                 }),
             )
             .on_action(
                 cx.listener(|this, action: &SetBrowserDeviceView, _window, cx| {
                     let action = *action;
-                    this.update_main_window(cx, move |_, window, cx| {
-                        window.dispatch_action(Box::new(action), cx);
-                    });
+                    this.forward_to_main_window(Box::new(action), cx);
                 }),
             )
             .on_action(
                 cx.listener(|this, action: &SetBrowserPageAppearance, _window, cx| {
                     let action = *action;
-                    this.update_main_window(cx, move |_, window, cx| {
-                        window.dispatch_action(Box::new(action), cx);
-                    });
+                    this.forward_to_main_window(Box::new(action), cx);
                 }),
             )
             .on_action(
@@ -596,6 +620,9 @@ impl Render for GpuiTitlebarPopupWindow {
             )
             .child(match &self.content {
                 GpuiTitlebarPopupContent::AccountUsage(panel) => panel.clone().into_any_element(),
+                GpuiTitlebarPopupContent::Menu(menu) if self.in_window => {
+                    menu.clone().into_any_element()
+                }
                 GpuiTitlebarPopupContent::Menu(menu) => {
                     fit_popup_window_to_menu(menu.clone().into_any_element())
                 }
