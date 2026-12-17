@@ -5751,6 +5751,17 @@ version of the Projects features in Cursor and Claude Code.
   carries a one-line reminder naming the slip, at most once every few turns.
   After its conversation is compacted, it is told to read its playbook again
   (`ghostex coordinator guide`).
+- **Peeking at screenshots (`ghostex image peek`)**: a coordinator never opens
+  full-size screenshots directly into its long-lived chat context, and always
+  passes the original path to worker threads. When it needs to see what a
+  screenshot is pointing at in order to route your request, it runs
+  `ghostex image peek <path>` (local, cached by file content in Ghostex's cache
+  folder), which trims uniform margins, sizes smartly for readability (1904 px
+  for wide high-DPI desktop captures, 1568 px for windows, panels, phones and
+  crops, 1120 px for sparse photos), picks a safe format per agent (WebP for
+  Claude and Gemini, JPEG for Codex), and prints token estimates plus optional
+  local `tesseract` OCR text (`--text-only` skips the picture, `--region` or
+  `--crop` zooms a piece of the original at full detail).
 - **Turn a session into a coordinator**: right-click an agent session in the
   sidebar, open **More** and choose **Make
   Coordinator** (optionally with a goal); on the phone it is in the session's

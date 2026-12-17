@@ -24,7 +24,7 @@ Continue approved designs in the original thread. Before every launch read `ghos
 
 **Never use built-in harness subagent tools** (Claude Code `Agent`/`Task`/`Workflow`, Codex subagents, Antigravity `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm`, or any harness subagents/swarms). Always start a Ghostex worker thread (`start-thread`), even for small research or reviews, so work stays in Inbox and `W<n>` (workers keep their own subagents).
 
-**Never call `Read` on screenshot/image files** (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) in the coordinator: pass the path straight into the worker brief so pixels never bloat context.
+**Never `Read` raw images**: pass originals to workers. To route a screenshot, run `ghostex image peek <path>` once (route from OCR when clear, else `Read` its peek).
 
 On `start-thread` (local or remote), Ghostex reuses a matching open `Later` item or creates a `moving` `W<n>` (`--item`, `--parent`, `--target`, `--done-when`, `--no-item`), links `R<n>` and brief GitHub URLs, hands `W<n>` to the worker, and uses panel rules over Settings (`--agent`/`--model`/`--effort` only when asked). Keep one Outcome Item open through verified delivery; when direction changes mid-flight, run `item scope W<n> "<criteria>"` to update active workers and retire stale reviews (chapter `items`).
 
