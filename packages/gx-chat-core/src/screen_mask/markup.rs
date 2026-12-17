@@ -17,27 +17,54 @@ const NO_SOURCE: Range<usize> = usize::MAX..usize::MAX;
 
 /// What to mask in `text` read as Markdown.
 pub fn markdown_spans(text: &str) -> Vec<MaskSpan> {
+    let read = read_markdown(text);
+    reference_groups(
+        text,
+        &read.labels,
+        shell_words(text, &read.code, read.spans),
+    )
+}
+
+/// What a Markdown reading found: its masks, merged, each code span's or block's content with
+/// whether it is a code span, and the reference labels by identifier.
+struct Read {
+    spans: Vec<MaskSpan>,
+    /// Where code and links start and end in the source, in order.
+    boundaries: Vec<usize>,
+    code: Vec<(Range<usize>, bool)>,
+    labels: Vec<(String, Range<usize>)>,
+}
+
+fn read_markdown(text: &str) -> Read {
+    let mut read = Read {
+        spans: Vec::new(),
+        boundaries: Vec::new(),
+        code: Vec::new(),
+        labels: Vec::new(),
+    };
     if text.is_empty() {
-        return Vec::new();
+        return read;
     }
     let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm()) else {
-        return screen_spans(text);
+        read.spans = screen_spans(text);
+        return read;
     };
     let mut drawn = Drawn::new(text);
     drawn.walk(&root);
+    let boundaries = drawn.boundaries();
     let (values, values_at) = drawn.reading(Reading::Values);
     let mut spans = Vec::new();
     if values.as_bytes() == text.as_bytes() {
         spans = screen_spans(text);
     } else {
         for span in screen_spans(&values) {
-            lay_over(&values, &values_at, span, &mut spans);
+            lay_over(&values, &values_at, span, &mut spans, &boundaries);
         }
         if drawn.inline_structure {
             for reading in [Reading::Joined, Reading::Apart] {
                 let (tokens, tokens_at) = drawn.reading(reading);
                 for span in token_spans(&tokens) {
-                    lay_over(&tokens, &tokens_at, span, &mut spans);
+                    lay_over(&tokens, &tokens_at, span, &mut spans, &boundaries);
                 }
             }
         }
@@ -80,8 +107,349 @@ pub fn markdown_spans(text: &str) -> Vec<MaskSpan> {
                 }),
         );
     }
-    let spans = merge(spans);
-    reference_groups(text, &drawn.labels, spans)
+    read.spans = merge(spans);
+    read.boundaries = boundaries;
+    read.code = drawn.code;
+    read.labels = drawn.labels;
+    read
+}
+
+/// Every mask clipped to one shell word, after every detector and reading has run.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran past its value hid commands Run still executed (`sh -c "…"↵echo "OK"` lost its last line, `"abc123"&&pwd`, `?code=val123;pwd`, `` `--password` `echo ok` ``) and swallowed the fields after a value (`"cmd":"… abc123","API_KEY":…`); fixing each reader in turn kept opening new cases (desktop reviews). So one invariant holds for every mask, whatever found it: it covers characters of a single shell word only, and every quote inside it has its partner inside it; an unclosed quote, a command substitution (a backtick outside single quotes, `$(`) and a code span's or block's boundary are never covered. In code (what Run, Copy and Paste act on) a word ends at any unquoted whitespace, line end, `;`, `|`, `&` or line continuation, and quotes cross lines. In prose a word ends at whitespace, at `;`, `|` and `&` before whitespace or doubled (`&&`, `||`), so a link's `?token=abc;d123&code=…` stays one value, and quotes (also curly ones) close on their line. A mask that breaks it is clipped, never extended, until it holds: inside the quote around its start, before a quote it opens (or inside it, when it opens at its start), before what it may not cover, then to the word holding its start. Exceptions: a mask over a code span's whole content (the span is the value, `` Password: `correct horse` ``), a reference's label (`Reference`), and a private key block or a saved value, which match exact text and never run on.
+fn shell_words(text: &str, code: &[(Range<usize>, bool)], spans: Vec<MaskSpan>) -> Vec<MaskSpan> {
+    if spans.is_empty() {
+        return spans;
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(spans.len());
+    let mut words: Vec<Option<Words>> = (0..code.len()).map(|_| None).collect();
+    let mut prose: Option<Words> = None;
+    let mut first = 0;
+    let push = |out: &mut Vec<MaskSpan>, span: &MaskSpan, piece: Option<Range<usize>>| {
+        if let Some(piece) = piece {
+            out.push(MaskSpan {
+                start: piece.start,
+                end: piece.end,
+                keep: if piece.start == span.start {
+                    span.keep.min(piece.end - piece.start)
+                } else {
+                    0
+                },
+                kind: span.kind,
+            });
+        }
+    };
+    for span in spans {
+        if matches!(
+            span.kind,
+            MaskKind::PrivateKey | MaskKind::Known | MaskKind::Reference(_)
+        ) {
+            out.push(span);
+            continue;
+        }
+        while code
+            .get(first)
+            .is_some_and(|(range, _)| range.end <= span.start)
+        {
+            first += 1;
+        }
+        let mut start = span.start;
+        for index in first..code.len() {
+            let (range, inline) = &code[index];
+            if range.start >= span.end {
+                break;
+            }
+            if start < range.start {
+                let words = prose.get_or_insert_with(|| Words::prose(bytes, code));
+                push(&mut out, &span, words.clip(start..range.start));
+            }
+            let piece = start.max(range.start)..span.end.min(range.end);
+            start = piece.end;
+            let content = trim_range(bytes, range.clone());
+            if *inline && piece.start <= content.start && piece.end >= content.end {
+                push(&mut out, &span, Some(piece));
+                continue;
+            }
+            let words = words[index].get_or_insert_with(|| Words::code(bytes, range.clone()));
+            push(&mut out, &span, words.clip(piece));
+        }
+        if start < span.end {
+            let words = prose.get_or_insert_with(|| Words::prose(bytes, code));
+            push(&mut out, &span, words.clip(start..span.end));
+        }
+    }
+    merge(out)
+}
+
+/// `range` of `bytes` without its leading and trailing ASCII whitespace.
+fn trim_range(bytes: &[u8], range: Range<usize>) -> Range<usize> {
+    let slice = &bytes[range.clone()];
+    let start = slice
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(slice.len());
+    let end = slice
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(start, |last| last + 1);
+    range.start + start..range.start + end
+}
+
+/// The shell words of some text, as a shell reads them.
+#[derive(Default)]
+struct Words {
+    /// Each word's source range, in order.
+    words: Vec<Range<usize>>,
+    /// Each quote: its opening byte, where its inside starts and its closing byte, in order
+    /// (quotes never nest or overlap).
+    quotes: Vec<(usize, usize, usize)>,
+    /// What a mask never covers, in order: unclosed quotes, command substitutions.
+    stops: Vec<Range<usize>>,
+}
+
+/// An apostrophe inside a word (`don't`, in a comment or a sentence) opens no quote.
+fn apostrophe(bytes: &[u8], at: usize, from: usize) -> bool {
+    bytes[at] == b'\''
+        && at > from
+        && bytes[at - 1].is_ascii_alphanumeric()
+        && bytes.get(at + 1).is_some_and(u8::is_ascii_alphanumeric)
+}
+
+impl Words {
+    fn close(&mut self, word: &mut Option<usize>, at: usize) {
+        if let Some(start) = word.take() {
+            self.words.push(start..at);
+        }
+    }
+
+    /// The words of a code span's or block's content: they end at unquoted whitespace, `;`, `|`,
+    /// `&`, a line continuation and a backtick (a command substitution). `'` quotes to the next
+    /// `'`; `"` to the next unescaped one, across lines.
+    fn code(bytes: &[u8], range: Range<usize>) -> Self {
+        let end = range.end;
+        let mut words = Self::default();
+        let mut word: Option<usize> = None;
+        let mut at = range.start;
+        while at < end {
+            match bytes[at] {
+                b' ' | b'\t' | b'\n' | b'\r' | b';' | b'|' | b'&' => {
+                    words.close(&mut word, at);
+                    at += 1;
+                }
+                b'`' => {
+                    words.close(&mut word, at);
+                    words.stops.push(at..at + 1);
+                    at += 1;
+                }
+                b'\\' if at + 1 < end && matches!(bytes[at + 1], b'\n' | b'\r') => {
+                    words.close(&mut word, at);
+                    at += 2;
+                }
+                b'\\' => {
+                    word.get_or_insert(at);
+                    at = (at + 2).min(end);
+                }
+                b'$' if bytes.get(at + 1) == Some(&b'(') => {
+                    word.get_or_insert(at);
+                    words.stops.push(at..at + 2);
+                    at += 1;
+                }
+                quote @ (b'\'' | b'"') if !apostrophe(bytes, at, range.start) => {
+                    word.get_or_insert(at);
+                    let mut cursor = at + 1;
+                    let mut closed = None;
+                    while cursor < end {
+                        let byte = bytes[cursor];
+                        if byte == quote {
+                            closed = Some(cursor);
+                            break;
+                        }
+                        if quote == b'"'
+                            && (byte == b'`'
+                                || (byte == b'$' && bytes.get(cursor + 1) == Some(&b'(')))
+                        {
+                            words
+                                .stops
+                                .push(cursor..cursor + 1 + usize::from(byte == b'$'));
+                        }
+                        cursor += if quote == b'"' && byte == b'\\' { 2 } else { 1 };
+                    }
+                    match closed {
+                        Some(closing) => {
+                            words.quotes.push((at, at + 1, closing));
+                            at = closing + 1;
+                        }
+                        None => {
+                            words.stops.push(at..at + 1);
+                            at += 1;
+                        }
+                    }
+                }
+                _ => {
+                    word.get_or_insert(at);
+                    at += 1;
+                }
+            }
+        }
+        words.close(&mut word, end);
+        words.stops.sort_unstable_by_key(|stop| stop.start);
+        words
+    }
+
+    /// The words of the text outside code: they end at whitespace and at `;`, `|` or `&` before
+    /// whitespace or doubled. Quotes (`"`, `'`, curly ones) close on their line, and may hold code
+    /// spans, which are read as part of a word.
+    fn prose(bytes: &[u8], code: &[(Range<usize>, bool)]) -> Self {
+        let mut words = Self::default();
+        let mut word: Option<usize> = None;
+        let mut at = 0;
+        let mut next_code = 0;
+        // Past the code range starting at `at`, if one does.
+        let skip_code = |at: usize, next_code: &mut usize| -> Option<usize> {
+            while code
+                .get(*next_code)
+                .is_some_and(|(range, _)| range.end <= at && range.start < at)
+            {
+                *next_code += 1;
+            }
+            code.get(*next_code)
+                .filter(|(range, _)| range.start == at && range.end > at)
+                .map(|(range, _)| range.end)
+        };
+        while at < bytes.len() {
+            if let Some(end) = skip_code(at, &mut next_code) {
+                word.get_or_insert(at);
+                at = end;
+                continue;
+            }
+            let byte = bytes[at];
+            let next = bytes.get(at + 1).copied();
+            let curly = match bytes.get(at..at + 3) {
+                Some([0xE2, 0x80, 0x9C]) => Some([0xE2, 0x80, 0x9D]),
+                Some([0xE2, 0x80, 0x98]) => Some([0xE2, 0x80, 0x99]),
+                _ => None,
+            };
+            match byte {
+                b' ' | b'\t' | b'\n' | b'\r' => {
+                    words.close(&mut word, at);
+                    at += 1;
+                }
+                b';' | b'|' | b'&'
+                    if next.is_none_or(|next| {
+                        next.is_ascii_whitespace() || (next == byte && byte != b';')
+                    }) =>
+                {
+                    words.close(&mut word, at);
+                    at += if next == Some(byte) { 2 } else { 1 };
+                }
+                // A backslash never escapes a line end in prose.
+                b'\\' => {
+                    word.get_or_insert(at);
+                    at += if matches!(next, Some(b'\n' | b'\r')) {
+                        1
+                    } else {
+                        2
+                    };
+                    at = at.min(bytes.len());
+                }
+                _ if curly.is_some()
+                    || (matches!(byte, b'\'' | b'"') && !apostrophe(bytes, at, 0)) =>
+                {
+                    word.get_or_insert(at);
+                    let (close, inside): (&[u8], usize) = match &curly {
+                        Some(close) => (close, at + 3),
+                        None => (std::slice::from_ref(&bytes[at]), at + 1),
+                    };
+                    let mut cursor = inside;
+                    let mut closed = None;
+                    let mut code_at = next_code;
+                    while cursor < bytes.len() && !matches!(bytes[cursor], b'\n' | b'\r') {
+                        if let Some(end) = skip_code(cursor, &mut code_at) {
+                            cursor = end;
+                            continue;
+                        }
+                        if bytes[cursor..].starts_with(close) {
+                            closed = Some(cursor);
+                            break;
+                        }
+                        let escape = bytes[cursor] == b'\\'
+                            && close != b"'"
+                            && !matches!(bytes.get(cursor + 1), Some(b'\n' | b'\r'));
+                        cursor += if escape { 2 } else { 1 };
+                    }
+                    match closed {
+                        Some(closing) => {
+                            words.quotes.push((at, inside, closing));
+                            at = closing + close.len();
+                        }
+                        None => {
+                            words.stops.push(at..inside);
+                            at = inside;
+                        }
+                    }
+                }
+                _ => {
+                    word.get_or_insert(at);
+                    at += 1;
+                }
+            }
+        }
+        words.close(&mut word, bytes.len());
+        words
+    }
+
+    /// `piece` clipped to the invariant, or `None` when nothing of it is left. Each step only
+    /// shrinks it, and a cut may expose another quote, so the steps repeat until nothing changes.
+    fn clip(&self, piece: Range<usize>) -> Option<Range<usize>> {
+        let (mut start, mut end) = (piece.start, piece.end);
+        loop {
+            let before = (start, end);
+            // The quote around the start closes before the end: the mask ends inside it.
+            let around = self.quotes.partition_point(|(open, _, _)| *open < start);
+            if let Some(&(_, _, closing)) = around.checked_sub(1).and_then(|at| self.quotes.get(at))
+            {
+                if closing >= start && closing < end {
+                    end = closing;
+                }
+            }
+            // A quote opening inside that closes after the end: the mask ends before it, or,
+            // when it opens at the start, starts inside it.
+            let last = self.quotes.partition_point(|(open, _, _)| *open < end);
+            if let Some(&(open, inside, closing)) =
+                last.checked_sub(1).and_then(|at| self.quotes.get(at))
+            {
+                if open >= start && closing >= end {
+                    if open > start {
+                        end = open;
+                    } else {
+                        start = inside;
+                    }
+                }
+            }
+            // What a mask never covers: it starts after one at its start and ends before the next.
+            let mut stop = self.stops.partition_point(|stop| stop.end <= start);
+            while let Some(covered) = self.stops.get(stop).filter(|stop| stop.start <= start) {
+                start = start.max(covered.end);
+                stop += 1;
+            }
+            if let Some(covered) = self.stops.get(stop) {
+                end = end.min(covered.start);
+            }
+            // The word holding the start; a mask starting between words is no word's.
+            let word = self
+                .words
+                .get(self.words.partition_point(|word| word.end <= start))
+                .filter(|word| word.start <= start)?;
+            end = end.min(word.end);
+            if start >= end {
+                return None;
+            }
+            if (start, end) == before {
+                return Some(start..end);
+            }
+        }
+    }
 }
 
 /// The labels of references and definitions, masked by identifier: when a mask touches any label
@@ -145,7 +513,7 @@ fn reference_groups(
     merge(spans)
 }
 
-/// What to mask in a chat box draft: read as Markdown, and read as the chat box draws it, each
+/// What to mask in a chat box draft: read as Markdown (each mask in code clipped to one shell word), and read as the chat box draws it, each
 /// pill as its label joined to the text around it, for tokens (keys, emails, IPs). `pills` holds each pill's source range and its
 /// written label's range, in order and apart.
 ///
@@ -168,9 +536,14 @@ pub fn draft_spans(text: &str, pills: &[(Range<usize>, Range<usize>)]) -> Vec<Ma
             }
         }
     }
-    let mut spans = match String::from_utf8(linked) {
-        Ok(linked) => markdown_spans(&linked),
-        Err(_) => markdown_spans(text),
+    let Read {
+        mut spans,
+        boundaries,
+        code,
+        labels,
+    } = match String::from_utf8(linked) {
+        Ok(linked) => read_markdown(&linked),
+        Err(_) => read_markdown(text),
     };
     let mut drawn = Vec::new();
     let mut at = Vec::new();
@@ -196,10 +569,11 @@ pub fn draft_spans(text: &str, pills: &[(Range<usize>, Range<usize>)]) -> Vec<Ma
     // value reader must never read across.
     if let Ok(drawn) = String::from_utf8(drawn) {
         for span in token_spans(&drawn) {
-            lay_over(&drawn, &at, span, &mut spans);
+            lay_over(&drawn, &at, span, &mut spans, &boundaries);
         }
     }
-    merge(spans)
+    let spans = shell_words(text, &code, merge(spans));
+    reference_groups(text, &labels, spans)
 }
 
 /// How the structure between two pieces of drawn text is read.
@@ -248,6 +622,10 @@ struct Drawn<'a> {
     labels: Vec<(String, Range<usize>)>,
     /// Each explicit link's address (`<https://…>`), inside its brackets.
     autolinks: Vec<Range<usize>>,
+    /// Each code span's or block's content in the source, and whether it is a code span.
+    code: Vec<(Range<usize>, bool)>,
+    /// Each link's source.
+    links: Vec<Range<usize>>,
 }
 
 impl<'a> Drawn<'a> {
@@ -262,6 +640,8 @@ impl<'a> Drawn<'a> {
             inline_structure: false,
             labels: Vec::new(),
             autolinks: Vec::new(),
+            code: Vec::new(),
+            links: Vec::new(),
         }
     }
 
@@ -280,7 +660,7 @@ impl<'a> Drawn<'a> {
                     .iter()
                     .take_while(|b| **b == b'`')
                     .count();
-                self.code(&code.value, range, run, run);
+                self.code(&code.value, range, run, run, true);
             }
             Node::Code(code) => {
                 self.block = true;
@@ -304,7 +684,7 @@ impl<'a> Drawn<'a> {
                 } else {
                     0
                 };
-                self.code(&code.value, range, opening, 0);
+                self.code(&code.value, range, opening, 0, false);
                 self.block = true;
             }
             Node::Break(_) => {
@@ -313,6 +693,7 @@ impl<'a> Drawn<'a> {
                 self.last_end = range.end;
             }
             Node::LinkReference(reference) => {
+                self.links.push(range.clone());
                 self.children(node);
                 let end = label_end(&reference.children, range.start).max(range.start + 1);
                 let label = if reference.reference_kind == ReferenceKind::Full {
@@ -347,8 +728,22 @@ impl<'a> Drawn<'a> {
                 }
             }
             // Not drawn as text: read on their own source (`markdown_spans`).
-            Node::Image(_) | Node::ImageReference(_) | Node::FootnoteReference(_) => {}
+            Node::ImageReference(image) => {
+                // `![alt][identifier]`, `![alt][]`, `![alt]`: the label its definition matches.
+                let label = match image.reference_kind {
+                    ReferenceKind::Full => self.source[range.clone()]
+                        .rfind('[')
+                        .map(|open| range.start + open + 1..range.end - 1),
+                    ReferenceKind::Collapsed => Some(range.start + 2..range.end.saturating_sub(3)),
+                    ReferenceKind::Shortcut => Some(range.start + 2..range.end - 1),
+                };
+                if let Some(label) = label.filter(|label| label.start <= label.end) {
+                    self.labels.push((image.identifier.clone(), label));
+                }
+            }
+            Node::Image(_) | Node::FootnoteReference(_) => {}
             Node::Link(_) => {
+                self.links.push(range.clone());
                 if self.source.as_bytes()[range.start] == b'<' && range.len() >= 2 {
                     self.autolinks.push(range.start + 1..range.end - 1);
                 }
@@ -361,6 +756,20 @@ impl<'a> Drawn<'a> {
                 self.block = true;
             }
         }
+    }
+
+    /// Where code spans and blocks and links start and end, in order.
+    fn boundaries(&self) -> Vec<usize> {
+        let mut at: Vec<usize> = self
+            .code
+            .iter()
+            .map(|(range, _)| range)
+            .chain(&self.links)
+            .flat_map(|range| [range.start, range.end])
+            .collect();
+        at.sort_unstable();
+        at.dedup();
+        at
     }
 
     fn children(&mut self, node: &Node) {
@@ -399,12 +808,20 @@ impl<'a> Drawn<'a> {
 
     /// A code span or block: its text between `CODE_OPEN` and `CODE_CLOSE`, read from its source
     /// without the `opening` bytes (a backtick run, a fence line) and the `closing` ones.
-    fn code(&mut self, value: &str, range: Range<usize>, opening: usize, closing: usize) {
+    fn code(
+        &mut self,
+        value: &str,
+        range: Range<usize>,
+        opening: usize,
+        closing: usize,
+        inline: bool,
+    ) {
         self.gap_to(range.start);
         self.items.push(Item::Gap(Gap::CodeOpen));
         self.inline_structure = true;
         let content_start = (range.start + opening).min(range.end);
         let content = content_start..range.end.saturating_sub(closing).max(content_start);
+        self.code.push((content.clone(), inline));
         let (bytes, at) = align(self.source.as_bytes(), content, value, false);
         self.push_text(&bytes, &at);
         self.items.push(Item::Gap(Gap::CodeClose));
@@ -575,7 +992,13 @@ fn entity_len(rest: &[u8]) -> Option<usize> {
 }
 
 /// A mask found on a reading, laid over the source bytes its drawn bytes come from.
-fn lay_over(drawn: &str, source_at: &[Range<usize>], span: MaskSpan, spans: &mut Vec<MaskSpan>) {
+fn lay_over(
+    drawn: &str,
+    source_at: &[Range<usize>],
+    span: MaskSpan,
+    spans: &mut Vec<MaskSpan>,
+    boundaries: &[usize],
+) {
     // Each piece: its source range and where its drawn bytes start.
     let mut pieces: Vec<(usize, usize, usize)> = Vec::new();
     for index in span.start..span.end {
@@ -586,6 +1009,22 @@ fn lay_over(drawn: &str, source_at: &[Range<usize>], span: MaskSpan, spans: &mut
         match pieces.last_mut() {
             Some((_, end, _)) if *end == at.start => *end = (*end).max(at.end),
             _ => pieces.push((at.start, at.end, index)),
+        }
+    }
+    // A value never crosses the boundary of a code span or block or of a link: read with code
+    // and links joined, a link's query value ran on past a code span's or link's end
+    // (`` `https://a.org/?token=abc123`;next ``, `<https://a.org/?token=abc123>;next`). Tokens
+    // split by markup (`` 10.20.`30`.40 ``) are masked whole.
+    if span.kind == MaskKind::Value {
+        let crosses = |from: usize, to: usize| {
+            let first = boundaries.partition_point(|at| *at < from);
+            boundaries.get(first).is_some_and(|at| *at <= to)
+        };
+        if let Some(cut) = pieces
+            .windows(2)
+            .position(|pair| crosses(pair[0].1, pair[1].0))
+        {
+            pieces.truncate(cut + 1);
         }
     }
     if let [(start, end, _)] = pieces[..] {
@@ -616,12 +1055,18 @@ fn lay_over(drawn: &str, source_at: &[Range<usize>], span: MaskSpan, spans: &mut
             pieces.pop();
         }
     }
+    // A private key or a saved value keeps its kind: it matches exact text, and the word rule
+    // (`shell_words`) does not cut it.
+    let kind = match span.kind {
+        MaskKind::PrivateKey | MaskKind::Known => span.kind,
+        _ => MaskKind::Value,
+    };
     for (start, end, _) in pieces {
         spans.push(MaskSpan {
             start,
             end,
             keep: 0,
-            kind: MaskKind::Value,
+            kind,
         });
     }
 }
