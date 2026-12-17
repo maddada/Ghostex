@@ -30,6 +30,7 @@ mod staff_picks;
 mod view_editor;
 mod view_order;
 mod views_data;
+mod windowless_card;
 
 use super::super::fields::{DropdownState, FieldStates, SettingsPage};
 use super::super::model::SettingsTabId;

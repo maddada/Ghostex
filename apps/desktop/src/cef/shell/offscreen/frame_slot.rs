@@ -195,6 +195,7 @@ impl FrameSlot {
     /// A GPU frame from `gpu_frames/` (any thread). Latest wins: an untaken one is dropped.
     pub fn push_gpu(&self, frame: Arc<dyn GpuPageFrame>) {
         self.pushed.fetch_add(1, Ordering::Relaxed);
+        crate::cef::note_windowless_frame();
         {
             let mut state = self.state();
             state.gpu = Some(frame);
@@ -228,6 +229,7 @@ impl FrameSlot {
         height: u32,
     ) {
         self.pushed.fetch_add(1, Ordering::Relaxed);
+        crate::cef::note_windowless_frame();
         {
             let mut state = self.state();
             if type_ == PaintElementType::VIEW {

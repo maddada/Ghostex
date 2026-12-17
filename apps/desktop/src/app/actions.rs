@@ -386,6 +386,12 @@ pub(crate) struct ToggleBrowserDevTools {
     pub(crate) pane_id: u64,
 }
 
+/// The Browser toolbar ⋯ menu's "Page looks wrong?" row, shown while Windowless web views draws
+/// the pages: asks to turn it off and restart (app/windowless_switch_back.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct UseOlderPageDrawing;
+
 /// The Browser toolbar ⋯ menu's History row (titlebar/browser_menu.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]

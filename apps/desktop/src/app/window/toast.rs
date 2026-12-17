@@ -358,6 +358,13 @@ pub(crate) enum GpuiAppToastAction {
     /// "Trust <project>'s project file?": Not now or Trust this project, answered to the call
     /// waiting on it (app/project_file_trust.rs).
     ProjectFileTrust { ask_id: String },
+    /// Windowless web views' cards (app/windowless_switch_back.rs): saves the switch as `turn_on`
+    /// says (left as it is on `None`), then restarts Ghostex. `close_label` names the other button.
+    WindowlessRestart {
+        label: &'static str,
+        close_label: &'static str,
+        turn_on: Option<bool>,
+    },
     /// Go to terminal on "<Agent> needs your password": the terminal where sudo waits for it, on
     /// this computer (`machine_id` `None`) or another one (app/updates/password.rs).
     OpenPasswordTerminal {
@@ -422,6 +429,7 @@ impl GpuiAppToastAction {
             Self::RemoteScreenApproval { decision, .. } => decision.label(),
             Self::SecurityApproval { deny: false, .. } => "Approve",
             Self::SecurityApproval { deny: true, .. } => "Deny",
+            Self::WindowlessRestart { label, .. } => label,
             Self::NativeProjectPathAction { label, .. }
             | Self::RunInNewTerminal { label, .. }
             | Self::AskToManage { label, .. } => label,

@@ -458,9 +458,9 @@ fn main() {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         app::voice_agent::dictate_hotkey::move_old_default_chord_once();
     });
-    // Windowless web views (Settings > Extensions > Experimental) is read once, before CEF starts
-    // (cef/windowless_pages.rs).
-    cef::set_windowless_pages(
+    // Windowless web views (Settings > Extensions > Experimental) is read once, before CEF starts;
+    // a closed app's pending choice and the automatic switch-back apply here (cef/windowless_pages.rs).
+    cef::start_windowless_pages(
         shared_settings::shared_sidebar_settings_snapshot()
             .object()
             .get(cef::WINDOWLESS_WEB_VIEWS_KEY)
@@ -673,6 +673,8 @@ fn main() {
         // A clean quit tells the next launch this one didn't crash (go_back/mod.rs).
         cx.on_app_quit(|_| {
             go_back::note_clean_quit();
+            // A clean quit is no unfinished Windowless start (cef/windowless_pages.rs).
+            cef::note_finished_start();
             async {}
         })
         .detach();

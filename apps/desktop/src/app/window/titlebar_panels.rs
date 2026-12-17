@@ -340,6 +340,11 @@ impl Render for GpuiTitlebarPopupWindow {
                     });
                 }),
             )
+            .on_action(cx.listener(|this, _: &UseOlderPageDrawing, _window, cx| {
+                this.update_main_window(cx, |_, window, cx| {
+                    window.dispatch_action(Box::new(UseOlderPageDrawing), cx);
+                });
+            }))
             .on_action(cx.listener(|this, action: &OpenBrowserPaneHistory, _window, cx| {
                 let action = *action;
                 this.update_main_window(cx, move |_, window, cx| {

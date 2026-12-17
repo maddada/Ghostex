@@ -675,7 +675,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Experimental",
         title: "Windowless web views",
-        subtitle: "Draw every web page (the Browser, Files, Live pages, extension pages and DevTools) as part of the Ghostex window itself, so menus, tooltips and popups show over pages; a page you clicked into still gets its keys first. Takes effect after you restart Ghostex. Experimental, off by default.",
+        subtitle: "Draw every web page (the Browser, Files, Live pages, extension pages and DevTools) as part of the Ghostex window itself, so menus, tooltips and popups show over pages; a page you clicked into still gets its keys first. Turn it off if a page looks wrong or stops responding; Ghostex also turns it off by itself when pages cannot draw this way. Takes effect after you restart Ghostex. Experimental, off by default.",
         options: &[],
         user_only: false,
     },

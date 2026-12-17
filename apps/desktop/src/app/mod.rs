@@ -211,6 +211,7 @@ pub(crate) mod voice_agent;
 pub(crate) mod web_page_sleep;
 pub(crate) mod web_runtime_install;
 pub(crate) mod web_runtime_prompt_modal_lifecycle;
+pub(crate) mod windowless_switch_back;
 pub(crate) mod work_link_picker_modal_lifecycle;
 pub(crate) mod work_view;
 pub(crate) mod workarea;

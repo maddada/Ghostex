@@ -446,6 +446,12 @@ impl ExtensionsTab {
         } else {
             extension.description.clone()
         };
+        let (windowless_status, windowless_extra) =
+            if extension.id == super::windowless_card::WINDOWLESS_CARD_ID {
+                super::windowless_card::windowless_card_parts(p, enabled, cx)
+            } else {
+                (None, None)
+            };
         let card = grid_card(
             p,
             GridCardSpec {
@@ -456,12 +462,12 @@ impl ExtensionsTab {
                 title: extension.title.clone().into(),
                 badge: extension.badge.clone().map(Into::into),
                 description: description.into(),
-                extra: None,
+                extra: windowless_extra,
                 scope_summary: scoped
                     .then(|| self.describe_scope(&scope_key, cx))
                     .flatten(),
                 meta: meta.into(),
-                status: runtime_meta.map(Into::into),
+                status: runtime_meta.map(Into::into).or(windowless_status),
                 actions,
                 editing,
                 enabled,

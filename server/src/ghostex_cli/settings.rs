@@ -663,14 +663,17 @@ pub(crate) fn values_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
-fn app_not_running_error(error: CliError, entry: &CatalogEntry) -> CliError {
-    let is_dependency_unavailable = match &error {
+fn is_app_not_running(error: &CliError) -> bool {
+    match error {
         CliError::Rpc { response, .. } => ["error", "code"].iter().any(|field| {
             response.get(*field).and_then(Value::as_str) == Some("dependencyUnavailable")
         }),
         _ => false,
-    };
-    if is_dependency_unavailable {
+    }
+}
+
+fn app_not_running_error(error: CliError, entry: &CatalogEntry) -> CliError {
+    if is_app_not_running(&error) {
         CliError::Other(format!(
             "Ghostex desktop app is not running. Open Ghostex and retry, or change \"{}\" in Settings.",
             entry.title
@@ -698,8 +701,12 @@ pub(super) fn apply_setting(
         "patch": { entry.key.clone(): value.clone() },
         "source": SETTINGS_UPDATE_SOURCE,
     });
-    send_gxserver_cli_action("updateSettingsPatch", &payload, flags)
-        .map_err(|error| app_not_running_error(error, entry))?;
+    if let Err(error) = send_gxserver_cli_action("updateSettingsPatch", &payload, flags) {
+        if entry.key == WINDOWLESS_WEB_VIEWS_KEY && is_app_not_running(&error) {
+            return save_windowless_choice_for_next_start(entry, value, previous, flags);
+        }
+        return Err(app_not_running_error(error, entry));
+    }
     let started = Instant::now();
     let mut confirmed = false;
     while started.elapsed() < SETTINGS_WRITE_CONFIRM_TIMEOUT {
@@ -733,6 +740,55 @@ pub(super) fn apply_setting(
     } else {
         println!(
             "{}: {} -> {}",
+            entry.key,
+            format_value(&previous),
+            format_value(&value)
+        );
+    }
+    Ok(())
+}
+
+const WINDOWLESS_WEB_VIEWS_KEY: &str = "windowlessWebViews";
+
+/// CDXC:CefRuntime 2026-12-17 DECISION:
+/// User, on the "Windowless web views on by default?" page (Q1773), picked an off switch that works while the app is closed, for a computer where Windowless keeps Ghostex from opening. This one setting is the exception to the 2026-09-09 rule above: with the app closed its choice waits in `ghostex_paths::windowless_pages::pending_choice_file`, and the app saves it through its own settings file at the next start, before it decides how to draw pages (apps/desktop/src/cef/windowless_pages.rs).
+fn save_windowless_choice_for_next_start(
+    entry: &CatalogEntry,
+    value: Value,
+    previous: Value,
+    flags: &Flags,
+) -> CliResult<()> {
+    let Some(enabled) = value.as_bool() else {
+        return Err(not_writable_error(entry));
+    };
+    let path = ghostex_paths::windowless_pages::pending_choice_file(
+        &ghostex_paths::GhostexPaths::resolve().state_dir,
+    );
+    let body = serde_json::to_vec(&json!({ WINDOWLESS_WEB_VIEWS_KEY: enabled }))
+        .expect("a JSON object serializes");
+    path.parent()
+        .map(std::fs::create_dir_all)
+        .transpose()
+        .and_then(|_| std::fs::write(&path, body))
+        .map_err(|error| {
+            CliError::Other(format!(
+                "Ghostex is not running and the choice could not be saved for its next start ({}): {error}",
+                path.to_string_lossy()
+            ))
+        })?;
+    if flags.truthy("json") {
+        print_json(&json!({
+            "ok": true,
+            "key": entry.key,
+            "title": entry.title,
+            "previous": previous,
+            "value": value,
+            "confirmed": false,
+            "appliesAtNextStart": true,
+        }));
+    } else {
+        println!(
+            "{}: {} -> {} (Ghostex is not running; this applies when it next starts)",
             entry.key,
             format_value(&previous),
             format_value(&value)

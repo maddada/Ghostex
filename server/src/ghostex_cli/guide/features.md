@@ -11792,8 +11792,15 @@ Windowless web views (Settings > Extensions > Experimental, off by default) draw
 page (the Browser and its side panel, Files, Live pages, extension pages and DevTools) as part
 of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and
 clip with the rest of the app. A page you clicked into still gets its keys first; a shortcut
-the page does not use goes on to Ghostex. It takes effect after you restart Ghostex; turn it
-off if a page stops drawing or responding (`windowlessWebViews`). The separate Debugging page sits
+the page does not use goes on to Ghostex. It takes effect after you restart Ghostex (its card
+shows Restart Now after a change); turn it off if a page looks wrong or stops responding, from
+its card or the Browser's ⋯ menu > Page looks wrong?, which restarts Ghostex. Ghostex turns it
+off by itself when pages cannot draw this way: on a computer without graphics acceleration it
+draws pages the older way and the card says why, and after two starts in a row that ended early
+or a page that never drew, it saves the switch off and says so with Try Again. With Ghostex
+closed, `ghostex settings set windowlessWebViews false` applies at its next start, and starting
+Ghostex with `GHOSTEX_WINDOWLESS_WEB_VIEWS=0` draws pages the older way for that run
+(`windowlessWebViews`). The separate Debugging page sits
 in the Settings sidebar's Extensions group and is listed
 while its Debugging extension is on (it is by default;
 switch it off in Settings > Extensions, or `debuggingHidden`, to drop the page). It starts with Show debug UI controls.
