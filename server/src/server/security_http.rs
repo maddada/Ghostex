@@ -701,10 +701,7 @@ fn enroll_key(
                 "Too many apps asked to manage this computer recently, so this one is paused for 15 minutes. Deny any asks you don't know (in Ghostex or on your phone) and try again shortly.".to_string(),
             ));
         }
-        let supports_pin = params
-            .get("supportsPin")
-            .and_then(Value::as_bool)
-            == Some(true);
+        let supports_pin = params.get("supportsPin").and_then(Value::as_bool) == Some(true);
         let nonce = security::random_b64(32);
         let (pin, check_tag, check_phrase) = {
             use sha2::{Digest, Sha256};

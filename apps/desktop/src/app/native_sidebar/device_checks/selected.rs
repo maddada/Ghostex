@@ -278,9 +278,9 @@ impl GhostexGpuiApp {
                 .child(
                     action("Edit", 0)
                         .aria_label(format!("Edit {name}"))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.edit_remote_computer(&edit, cx)
-                        })),
+                        .on_click(
+                            cx.listener(move |app, _, _, cx| app.edit_remote_computer(&edit, cx)),
+                        ),
                 )
                 .child(
                     button(
@@ -290,9 +290,9 @@ impl GhostexGpuiApp {
                         Some("titlebar/refresh.svg"),
                     )
                     .when(!c.busy && c.running.is_none(), |btn| {
-                        btn.on_click(cx.listener(|app, _, _, cx| {
-                            app.request_device_checks(true, cx)
-                        }))
+                        btn.on_click(
+                            cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)),
+                        )
                     })
                     .when(c.busy || c.running.is_some(), |btn| {
                         btn.opacity(0.6).cursor_default()
@@ -302,9 +302,11 @@ impl GhostexGpuiApp {
                 .child(
                     button("Remove…", 0, Look::Danger, Some("titlebar/trash.svg"))
                         .aria_label(format!("Remove {name}"))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.review_remote_removal(&forget, cx)
-                        })),
+                        .on_click(
+                            cx.listener(move |app, _, _, cx| {
+                                app.review_remote_removal(&forget, cx)
+                            }),
+                        ),
                 ),
         );
 
@@ -414,13 +416,15 @@ impl GhostexGpuiApp {
                 "Both computers can open each other's chats and terminals. Remote screen is separate.",
             ));
         } else if !add_ab && !add_ba {
-            panel = panel.child(muted(if ab == DirectionState::Paused || ba == DirectionState::Paused {
-                "One direction is paused. Turn it back on in that computer's card to reconnect."
-            } else if needs_check {
-                "Run Check now to confirm both directions before making changes."
-            } else {
-                "Waiting for approval to finish connecting."
-            }));
+            panel = panel.child(muted(
+                if ab == DirectionState::Paused || ba == DirectionState::Paused {
+                    "One direction is paused. Turn it back on in that computer's card to reconnect."
+                } else if needs_check {
+                    "Run Check now to confirm both directions before making changes."
+                } else {
+                    "Waiting for approval to finish connecting."
+                },
+            ));
         } else if !can_link {
             let offline: Vec<&str> = [first, second]
                 .into_iter()
@@ -577,7 +581,10 @@ impl GhostexGpuiApp {
                 };
                 (job.line.clone(), color)
             } else if local_paused {
-                ("Paused · turn on to reconnect".to_string(), ink.opacity(0.68))
+                (
+                    "Paused · turn on to reconnect".to_string(),
+                    ink.opacity(0.68),
+                )
             } else if both_live {
                 ("Connected both ways".to_string(), channel_color(true))
             } else if either_failed {
@@ -815,15 +822,15 @@ impl GhostexGpuiApp {
                             .child("Both ways"),
                     );
                 } else if either_failed {
-                    right = right.child(
-                        button("Retry", 200 + idx, Look::Secondary, None)
-                            .when(!c.busy && c.running.is_none(), |btn| {
-                                btn.on_click(cx.listener(|app, _, _, cx| {
-                                    cx.stop_propagation();
-                                    app.request_device_checks(true, cx);
-                                }))
-                            }),
-                    );
+                    right = right.child(button("Retry", 200 + idx, Look::Secondary, None).when(
+                        !c.busy && c.running.is_none(),
+                        |btn| {
+                            btn.on_click(cx.listener(|app, _, _, cx| {
+                                cx.stop_propagation();
+                                app.request_device_checks(true, cx);
+                            }))
+                        },
+                    ));
                 } else {
                     if needs_check && !c.busy && c.running.is_none() {
                         right = right.child(

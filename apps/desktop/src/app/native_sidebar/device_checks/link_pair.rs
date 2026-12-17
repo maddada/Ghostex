@@ -113,7 +113,10 @@ impl GhostexGpuiApp {
         checks.link = Some(LinkJob {
             pair,
             names: format!("{} and {}", a.name, b.name),
-            line: format!("Connecting {} and {}… (preparing {first_host})", a.name, b.name),
+            line: format!(
+                "Connecting {} and {}… (preparing {first_host})",
+                a.name, b.name
+            ),
             run,
             ..Default::default()
         });
@@ -141,12 +144,7 @@ impl GhostexGpuiApp {
                 ways.push((a.clone(), b.clone()));
             }
             for (host, joiner) in ways {
-                set_line(
-                    &this,
-                    run,
-                    format!("Preparing {}…", host.name),
-                    cx,
-                );
+                set_line(&this, run, format!("Preparing {}…", host.name), cx);
                 let added: Result<(), String> = async {
                     let code = link::code_of(&host, &background).await?;
                     set_line(
@@ -325,7 +323,8 @@ fn finish(
             if !failed {
                 app.native_sidebar.checks.stale = true;
                 if app.native_sidebar.checks.open {
-                    if app.native_sidebar.checks.busy || app.native_sidebar.checks.running.is_some() {
+                    if app.native_sidebar.checks.busy || app.native_sidebar.checks.running.is_some()
+                    {
                         app.native_sidebar.checks.pending_refresh = true;
                     } else {
                         app.request_device_checks(true, cx);

@@ -329,7 +329,9 @@ impl SecurityState {
             .trusted_manager_keys
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let changed = map.insert(key_id.to_string(), device_id.to_string()).as_deref()
+        let changed = map
+            .insert(key_id.to_string(), device_id.to_string())
+            .as_deref()
             != Some(device_id);
         drop(map);
         if changed {
@@ -347,9 +349,7 @@ impl SecurityState {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let matching: Vec<String> = map
                 .iter()
-                .filter_map(|(key_id, source_id)| {
-                    (source_id == device_id).then(|| key_id.clone())
-                })
+                .filter_map(|(key_id, source_id)| (source_id == device_id).then(|| key_id.clone()))
                 .collect();
             for key_id in &matching {
                 map.remove(key_id);

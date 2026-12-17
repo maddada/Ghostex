@@ -1077,17 +1077,20 @@ fn known_direction_state(c: &Checks, from: &str, to: &str) -> DirectionState {
         if fresh_from["warnings"].as_array().is_some_and(Vec::is_empty)
             && (local_id(from) || server_id(c, to).is_some())
         {
-            let complete = rows(fresh_from).iter().skip(1).all(|d| match d["kind"].as_str() {
-                Some("paired" | "phone") => true,
-                Some("computer") => {
-                    (d["routeOnly"] == true
-                        && d["machineId"].is_null()
-                        && d["serverId"].is_string())
-                        || (d["routeOnly"] != true
-                            && d["serverId"].as_str().is_some_and(|s| !s.is_empty()))
-                }
-                _ => false,
-            });
+            let complete = rows(fresh_from)
+                .iter()
+                .skip(1)
+                .all(|d| match d["kind"].as_str() {
+                    Some("paired" | "phone") => true,
+                    Some("computer") => {
+                        (d["routeOnly"] == true
+                            && d["machineId"].is_null()
+                            && d["serverId"].is_string())
+                            || (d["routeOnly"] != true
+                                && d["serverId"].as_str().is_some_and(|s| !s.is_empty()))
+                    }
+                    _ => false,
+                });
             if complete {
                 return DirectionState::NotConnected;
             }
@@ -1192,12 +1195,13 @@ impl GhostexGpuiApp {
             if local_id(id) {
                 return;
             }
-            let mut machines: Vec<Value> = crate::shared_settings::shared_sidebar_settings_snapshot()
-                .object()
-                .get("remoteMachines")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let mut machines: Vec<Value> =
+                crate::shared_settings::shared_sidebar_settings_snapshot()
+                    .object()
+                    .get("remoteMachines")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
             let Some(machine) = machines
                 .iter_mut()
                 .find(|m| m.get("id").and_then(Value::as_str) == Some(id))

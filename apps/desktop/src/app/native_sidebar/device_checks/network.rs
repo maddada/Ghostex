@@ -285,9 +285,7 @@ pub(super) fn network(
                 .drag_over::<MeshDrag>(move |s, drag, _, _| {
                     if drag.id != target && drag.generation == generation {
                         let accent = channel_color(true);
-                        s.border_2()
-                            .border_color(accent)
-                            .bg(accent.opacity(0.12))
+                        s.border_2().border_color(accent).bg(accent.opacity(0.12))
                     } else {
                         s
                     }

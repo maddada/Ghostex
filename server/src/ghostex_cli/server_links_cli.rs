@@ -270,9 +270,7 @@ fn waiting_approval(row: &Value) -> Option<String> {
         && !reverse_check.is_empty()
         && still_waits)
         .then(|| {
-            format!(
-                "{name} is still waiting for your approval to link back ({reverse_check})"
-            )
+            format!("{name} is still waiting for your approval to link back ({reverse_check})")
         })
 }
 
