@@ -321,6 +321,7 @@ impl FilesPanel {
                 div()
                     .id(("remote-screen-file", index))
                     .group(group.clone())
+                    .w_full()
                     .h(px(ROW_HEIGHT))
                     .px(px(8.0))
                     .flex()

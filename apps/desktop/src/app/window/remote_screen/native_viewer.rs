@@ -28,8 +28,8 @@ use tungstenite::Message;
 use super::native_sound::{SoundPlayer, SoundSwitch};
 use super::top_bar::{ScreenCommand, ScreenInfo};
 
-/// How near the window's edge the mouse moves a screen shown at its actual size, and the fastest
-/// step of that. The page viewer's numbers (the vendored page's web/src/client/pointer.ts).
+/// How near the window's edge the mouse moves a screen shown at its actual size, and the most it
+/// moves in a 60th of a second. The page viewer's numbers (the vendored page's web/src/client/pointer.ts).
 const ACTUAL_EDGE: f32 = 56.0;
 const ACTUAL_STEP: f32 = 24.0;
 
@@ -77,6 +77,7 @@ pub(crate) struct NativeRemoteScreenViewer {
     scale_factor: f32,
     /// The mouse, while it is over the screen.
     mouse: Option<Point<Pixels>>,
+    slid_at: Instant,
     _poller: gpui::Task<()>,
 }
 
@@ -174,6 +175,7 @@ impl NativeRemoteScreenViewer {
             pan: Point::default(),
             scale_factor: window.scale_factor(),
             mouse: None,
+            slid_at: Instant::now(),
             _poller: poller,
         }
     }
@@ -267,6 +269,9 @@ impl NativeRemoteScreenViewer {
 
     /// Actual size: while the mouse is near the window's edge, the screen moves that way.
     fn slide(&mut self, window_hovered: bool) -> bool {
+        // By the time that passed, so a slow frame does not slow it down.
+        let frames = (self.slid_at.elapsed().as_secs_f32() * 60.0).min(6.0);
+        self.slid_at = Instant::now();
         if !self.actual_size {
             return false;
         }
@@ -282,7 +287,7 @@ impl NativeRemoteScreenViewer {
             } else {
                 0.0
             };
-            (into / ACTUAL_EDGE).clamp(-1.0, 1.0) * ACTUAL_STEP
+            (into / ACTUAL_EDGE).clamp(-1.0, 1.0) * ACTUAL_STEP * frames
         };
         let at = mouse - view.origin;
         let dx = toward(at.x.as_f32(), view.size.width.as_f32());

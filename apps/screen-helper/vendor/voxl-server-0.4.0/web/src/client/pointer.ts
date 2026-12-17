@@ -10,7 +10,8 @@ const BUTTONS = [1, 2, 3, 8, 9];
 /** Trackpad mode keeps the cursor this far (CSS px) inside the window in a zoomed-in view. */
 const EDGE = 32;
 
-/** Actual size: how near the window's edge the mouse moves the view, and its fastest step. */
+/** Actual size: how near the window's edge the mouse moves the view, and the most it moves in a
+ * 60th of a second. */
 const ACTUAL_EDGE = 56;
 const ACTUAL_STEP = 24;
 
@@ -115,17 +116,19 @@ export function setupPointer(app: App, zoom: Zoom, onInteract: () => void) {
 	let sliding = false;
 	const edge = (at: number, size: number) =>
 		Math.max(-1, Math.min(1, inside(at, size, ACTUAL_EDGE) / ACTUAL_EDGE));
-	function slide() {
+	function slide(last = performance.now() - 1000 / 60) {
 		sliding = false;
 		if (!mouse || !zoom.actual) return;
-		const dx = edge(mouse.clientX, window.innerWidth) * ACTUAL_STEP,
-			dy = edge(mouse.clientY, window.innerHeight) * ACTUAL_STEP;
+		const now = performance.now(),
+			step = ACTUAL_STEP * Math.min(6, ((now - last) * 60) / 1000);
+		const dx = edge(mouse.clientX, window.innerWidth) * step,
+			dy = edge(mouse.clientY, window.innerHeight) * step;
 		if (!dx && !dy) return;
 		const [leftX, leftY] = zoom.pan(dx, dy);
 		if (leftX === dx && leftY === dy) return;
 		move(mouse);
 		sliding = true;
-		requestAnimationFrame(slide);
+		requestAnimationFrame(() => slide(now));
 	}
 	document.addEventListener('pointerleave', () => (mouse = null));
 
