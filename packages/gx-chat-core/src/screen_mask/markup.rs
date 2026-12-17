@@ -164,7 +164,7 @@ fn read_markdown(text: &str) -> Read {
 /// Every mask clipped to one shell word, after every detector and reading has run.
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran past its value hid commands Run still executed (`sh -c "…"↵echo "OK"` lost its last line, `"abc123"&&pwd`, `?code=val123;pwd`, `` `--password` `echo ok` ``) and swallowed the fields after a value (`"cmd":"… abc123","API_KEY":…`); fixing each reader in turn kept opening new cases (desktop reviews). So one invariant holds for every mask, whatever found it: it covers characters of a single shell word only, and every quote inside it has its partner inside it; an unclosed quote, a command substitution (a backtick outside single quotes, `$(`) and a code span's or block's boundary are never covered. In code (what Run, Copy and Paste act on) a word ends at any unquoted whitespace, line end, `;`, `|`, `&` or line continuation, and quotes cross lines. In prose a word ends at whitespace, at `;`, `|` and `&` before whitespace or doubled (`&&`, `||`), so a link's `?token=abc;d123&code=…` stays one value, and quotes (also curly ones) close on their line. In runnable code (a shell, untagged or plain-text fence, a code span, a `!` shell card's command, a tool's command, `command_spans`) `;`, `&`, `|`, `<`, `>` and a line end are never covered even inside quotes, because an inner shell (`sh -c '…'`) reads the text again, and every `'` quotes; a `#` starting a word starts a comment to its line's end, where quotes open nothing. A mask that breaks it is clipped, never extended, until it holds: inside the quote around its start, before a quote it opens (or inside it, when it opens at its start), before what it may not cover, then to the word holding its start. What a clip cuts off is read again on its own (twice at most), so a value it held is still found (`?code=val123;API_KEY=secret456`). Plain text read without Markdown (`screen_spans`: terminals, labels, the server's pages) is clipped as prose the same way, so every masking path holds it. Exceptions: a mask over a code span's whole content with no shell operator in it (the span is the value, `` Password: `correct horse` ``), a reference's label (`Reference`), and a private key block or a saved value, which match exact text and never run on.
-/// Known cost (2026-12-17, desktop review 8): in runnable code a value quoted across lines (`export API_KEY='abc123↵xyz456'`) shows its later lines, since the line end is a hard boundary there.
+/// A quoted value cut at a hard boundary inside its quote keeps every piece masked (`'abc123↵xyz456'` → `'••••••••↵••••••••'`, `Words::quoted_parts`): the boundary shows, the value does not.
 fn shell_words(text: &str, code: &[Code], spans: Vec<MaskSpan>) -> Vec<MaskSpan> {
     if spans.is_empty() {
         return spans;
@@ -204,6 +204,8 @@ fn shell_words(text: &str, code: &[Code], spans: Vec<MaskSpan>) -> Vec<MaskSpan>
             pieces.push((start..span.end, None));
         }
         for (piece, index) in pieces {
+            // Further pieces of a quoted value the clip cut at a hard boundary inside its quote.
+            let mut rest: Vec<Range<usize>> = Vec::new();
             let clipped = match index {
                 None => prose
                     .get_or_insert_with(|| Words::prose(bytes, code))
@@ -222,14 +224,25 @@ fn shell_words(text: &str, code: &[Code], spans: Vec<MaskSpan>) -> Vec<MaskSpan>
                     {
                         Some(piece.clone())
                     } else {
-                        words[index]
-                            .get_or_insert_with(|| {
-                                Words::code(bytes, block.range.clone(), block.runnable)
-                            })
-                            .clip(piece.clone())
+                        let words = words[index].get_or_insert_with(|| {
+                            Words::code(bytes, block.range.clone(), block.runnable)
+                        });
+                        let clipped = words.clip(piece.clone());
+                        if block.runnable {
+                            if let Some(kept) = &clipped {
+                                rest = words.quoted_parts(bytes, piece.clone(), kept.clone());
+                            }
+                        }
+                        clipped
                     }
                 }
             };
+            out.extend(rest.iter().map(|part| MaskSpan {
+                start: part.start,
+                end: part.end,
+                keep: 0,
+                kind: MaskKind::Value,
+            }));
             if let Some(kept) = &clipped {
                 out.push(MaskSpan {
                     start: kept.start,
@@ -569,6 +582,46 @@ impl Words {
 
     /// `piece` clipped to the invariant, or `None` when nothing of it is left. Each step only
     /// shrinks it, and a cut may expose another quote, so the steps repeat until nothing changes.
+    /// The other pieces of a quoted value whose mask `piece` was clipped to `kept` at a hard
+    /// boundary inside its quote, when `piece` covers the quote's whole inside: the rest of it,
+    /// split at every `;`, `&`, `|`, `<`, `>` and line end, each piece clipped. So
+    /// `'abc123↵xyz456'` draws `'••••••••↵••••••••'` and `"a;b c"` draws `"••••••••;••••••••"`.
+    fn quoted_parts(
+        &self,
+        bytes: &[u8],
+        piece: Range<usize>,
+        kept: Range<usize>,
+    ) -> Vec<Range<usize>> {
+        let around = self
+            .quotes
+            .partition_point(|(open, _, _)| *open < kept.start);
+        let Some(&(_, inside, closing)) = around.checked_sub(1).and_then(|at| self.quotes.get(at))
+        else {
+            return Vec::new();
+        };
+        // Only a value that is the whole quote: a value that starts inside a quote (a link's
+        // query in `sh -c 'curl …?code=val123;./deploy'`) ends at the boundary.
+        if inside > kept.start || kept.end > closing || piece.start > inside || piece.end < closing
+        {
+            return Vec::new();
+        }
+        let (from, to) = (piece.start.max(inside), piece.end.min(closing));
+        let mut parts = Vec::new();
+        let mut start = from;
+        for at in from..=to {
+            if at == to || is_operator(bytes[at]) {
+                if start < at && !(start < kept.end && kept.start < at) {
+                    parts.extend(
+                        self.clip(start..at)
+                            .filter(|part| part.end <= kept.start || part.start >= kept.end),
+                    );
+                }
+                start = at + 1;
+            }
+        }
+        parts
+    }
+
     fn clip(&self, piece: Range<usize>) -> Option<Range<usize>> {
         let (mut start, mut end) = (piece.start, piece.end);
         loop {
