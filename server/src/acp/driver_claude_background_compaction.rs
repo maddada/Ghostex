@@ -47,6 +47,8 @@ pub(super) struct BackgroundCompaction {
     ready: Option<PreparedCopy>,
     /// The cut of the last copy started, so the same stretch is never summarized twice.
     tried_cut: Option<String>,
+    /// Background shells and agents Claude has running (`background_tasks_changed`).
+    pub(super) running_tasks: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -519,6 +521,10 @@ pub(super) fn apply_before_send(
             && s.fresh_session_id.is_none();
         if !current || !enabled() {
             drop_ready(&mut s.background);
+            return Applied::No;
+        }
+        // The move restarts Claude, which would end them; Claude compacts in place instead.
+        if s.background.running_tasks > 0 {
             return Applied::No;
         }
         let usage = &s.background.usage;

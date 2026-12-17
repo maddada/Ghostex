@@ -1370,6 +1370,13 @@ fn spawn_and_init_claude(
         state,
     )?;
 
+    // Background shells and agents end with the Claude that ran them.
+    state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .background
+        .running_tasks = 0;
+
     let mut command = Command::new(&prog);
     // A resumed session's first request otherwise goes out before its MCP servers connect, and
     // Claude Code tells the agent they disconnected. A value the user or the command set wins.
@@ -1829,6 +1836,13 @@ fn spawn_and_init_claude(
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                                 s.compacting = false;
                                 s.compacting_started_at = None;
+                            } else if subtype == Some("background_tasks_changed") {
+                                let running = msg
+                                    .get("tasks")
+                                    .and_then(Value::as_array)
+                                    .map_or(0, Vec::len);
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                s.background.running_tasks = running;
                             }
                         }
                         "stream_event" => {
