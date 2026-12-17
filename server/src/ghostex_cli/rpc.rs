@@ -625,6 +625,9 @@ fn send_gxserver_envelope(
         .map(|body| body.get("ok") == Some(&Value::Bool(false)))
         .unwrap_or(false);
     if !status_ok || body_not_ok {
+        if let Some(copy) = other_copy_that_refused(target, status) {
+            return Err(rpc_error(copy));
+        }
         return Err(rpc_error(response_body.unwrap_or_else(|| {
             json!({
                 "error": format!("http-{status}"),
@@ -634,6 +637,20 @@ fn send_gxserver_envelope(
         })));
     }
     Ok(response_body.unwrap_or_else(|| json!({})))
+}
+
+/// The error when another copy of Ghostex, which has this one's port, refused this one's token.
+fn other_copy_that_refused(target: &Target, status: u16) -> Option<Value> {
+    if status != 401 || target.kind != "local" {
+        return None;
+    }
+    let port = url::Url::parse(&target.base_url).ok()?.port()?;
+    let copy = ghostex_paths::port_conflict::other_copy(port)?;
+    Some(json!({
+        "error": ghostex_paths::port_conflict::OTHER_COPY_CODE,
+        "message": copy.to_string(),
+        "ok": false,
+    }))
 }
 
 type EnvelopeOutcome = Result<(bool, u16, Option<Value>), ureq::Error>;

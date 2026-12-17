@@ -2557,6 +2557,11 @@ reason under it and Retry, Edit and Remove. Edit is the only thing that moves
 its words back to the chat box (Escape still takes back a message that has not
 left). An answer given in a coordinator's list or Work panel waits out a
 restarting service the same way.
+If two copies of Ghostex on one computer use the same port, only one can run. The
+other says "Another copy of Ghostex is using port ...", with the app it is, its
+version when that copy says it, and its process number. End that process (and
+remove or update the old copy), then try again; Ghostex never stops it for you.
+Connecting to a computer that has this problem says the same.
 A chat you open while Ghostex is busy shows the copy it saved last time at once,
 with "Updating" above the chat box until Ghostex answers. After 10 seconds the
 line says "Ghostex is busy, so this may be out of date." with Try now; the chat

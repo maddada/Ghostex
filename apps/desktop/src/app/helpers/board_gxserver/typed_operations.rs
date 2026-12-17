@@ -111,7 +111,7 @@ pub(crate) fn gxserver_post_typed_operation_across_restart(
             continue;
         }
         if !(dropped && repeatable) || Instant::now() >= restart_deadline {
-            return answer;
+            return super::port_conflict::explain_other_ghostex_copy(answer);
         }
         // The old gxserver may still be closing its port; the next connect waits for the new one.
         std::thread::sleep(Duration::from_millis(250));

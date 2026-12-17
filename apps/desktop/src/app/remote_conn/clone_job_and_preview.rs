@@ -154,7 +154,16 @@ impl GhostexGpuiApp {
                     option["platform"] = serde_json::json!(match target.execution_target {
                         GpuiRemoteExecutionTarget::WindowsPowerShell => "Win32",
                         GpuiRemoteExecutionTarget::WindowsWsl { .. } => "Linux",
-                        GpuiRemoteExecutionTarget::PosixHost => "POSIX",
+                        GpuiRemoteExecutionTarget::PosixHost => {
+                            // Which system it is, once its gxserver has said so.
+                            let system = crate::app::gx_store::computer_icon_facts(&machine_id)
+                                .and_then(|facts| facts.platform);
+                            match system.as_deref() {
+                                Some("macos") => "MacIntel",
+                                Some("linux") => "Linux",
+                                _ => "POSIX",
+                            }
+                        }
                     });
                     if matches!(
                         target.execution_target,

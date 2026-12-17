@@ -73,8 +73,19 @@ pub(crate) fn gpui_gxserver_start_failure() -> Option<GpuiGxserverStartFailure> 
         return None;
     };
     let output = launch_output_since(&gpui_gxserver_launch_log_path(), log_offset);
-    let reason = plain_reason(&output, &exit_note, port_holder);
+    let reason = plain_reason(&output, &exit_note, |port| {
+        ghostex_paths::port_conflict::port_conflict(port).map(|conflict| conflict.to_string())
+    });
     Some(GpuiGxserverStartFailure { exit_note, reason })
+}
+
+/// Another copy of Ghostex answers on the port, so this one's gxserver can't start: known at once,
+/// without waiting for the start to give up.
+pub(crate) fn gpui_other_ghostex_copy_start_failure() -> Option<GpuiGxserverStartFailure> {
+    Some(GpuiGxserverStartFailure {
+        reason: super::gpui_other_ghostex_copy_message()?,
+        exit_note: "another copy of Ghostex answers on this port".to_string(),
+    })
 }
 
 /// What gxserver printed since `offset`, the end of it at most.
@@ -94,34 +105,40 @@ fn launch_output_since(log: &Path, offset: u64) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// The reason in plain words: a taken port names its holder; anything else quotes the last lines
+/// The reason in plain words: a taken port names who has it; anything else quotes the last lines
 /// gxserver printed, or says how it ended when it printed nothing.
 fn plain_reason(
     output: &str,
     exit_note: &str,
-    holder_of: impl Fn(u16) -> Option<String>,
+    conflict_on: impl Fn(u16) -> Option<String>,
 ) -> String {
     let lines = last_lines(output, QUOTED_LINES);
+    // gxserver named another copy of Ghostex itself.
+    if let Some(line) = lines
+        .iter()
+        .rev()
+        .find(|line| ghostex_paths::port_conflict::is_other_copy_message(line))
+    {
+        return line.clone();
+    }
     if let Some(port) = port_in_use(&lines) {
-        let holder = holder_of(port);
+        if let Some(conflict) = conflict_on(port) {
+            return conflict;
+        }
         // A program that has the port without listening on it is only found by gxserver, which
         // names it itself (Linux, server/src/server/port_takeover_linux.rs).
-        if holder.is_none() {
-            let named = lines.iter().rev().find(|line| {
-                line.contains("already in use by ")
-                    && (line.contains("(process ")
-                        || line.contains("self-connected")
-                        || line.contains("another account")
-                        || line.contains("still closing"))
-            });
-            if let Some(named) = named {
-                return named.clone();
-            }
-        }
-        let holder = holder.unwrap_or_else(|| "another program".to_string());
-        return format!(
-            "Port {port} is already in use by {holder}, so it can\u{2019}t listen there. Quit that program, then click Try again."
-        );
+        let named = lines.iter().rev().find(|line| {
+            line.contains("already in use by ")
+                && (line.contains("(process ")
+                    || line.contains("self-connected")
+                    || line.contains("another account")
+                    || line.contains("still closing"))
+        });
+        return named.cloned().unwrap_or_else(|| {
+            format!(
+                "Port {port} is already in use by another program, so it can\u{2019}t listen there. Quit that program, then click Try again."
+            )
+        });
     }
     if lines.is_empty() {
         return format!("It stopped right after starting and printed nothing ({exit_note}).");
@@ -192,111 +209,6 @@ fn port_in_use(lines: &[String]) -> Option<u16> {
     })
 }
 
-/// The program listening on `port` on this computer, as "name (process N)", when it is cheap to
-/// find: Linux reads /proc (only the user's own processes are visible), macOS asks lsof.
-fn port_holder(port: u16) -> Option<String> {
-    #[cfg(target_os = "linux")]
-    {
-        let inodes: Vec<u64> = ["/proc/net/tcp", "/proc/net/tcp6"]
-            .iter()
-            .filter_map(|table| fs::read_to_string(table).ok())
-            .flat_map(|table| listening_socket_inodes(&table, port))
-            .collect();
-        if inodes.is_empty() {
-            return None;
-        }
-        let (pid, name) = socket_owner(&inodes)?;
-        Some(format!("{name} (process {pid})"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let output = crate::app::helpers::gpui_run_command_with_captured_output_timeout(
-            Path::new("/usr/sbin/lsof"),
-            &["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-Fpc"],
-            Duration::from_secs(2),
-            4096,
-        )
-        .ok()?;
-        let (pid, name) = parse_lsof_listener(&output.stdout)?;
-        Some(format!("{name} (process {pid})"))
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = port;
-        None
-    }
-}
-
-/// The socket inodes listening on `port` in a /proc/net/tcp or tcp6 table.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn listening_socket_inodes(table: &str, port: u16) -> Vec<u64> {
-    const LISTEN: &str = "0A";
-    table
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let local = fields.get(1)?;
-            if *fields.get(3)? != LISTEN {
-                return None;
-            }
-            let local_port = u16::from_str_radix(local.rsplit(':').next()?, 16).ok()?;
-            if local_port != port {
-                return None;
-            }
-            fields.get(9)?.parse().ok()
-        })
-        .collect()
-}
-
-/// The process holding one of these socket inodes, and its name.
-#[cfg(target_os = "linux")]
-fn socket_owner(inodes: &[u64]) -> Option<(u32, String)> {
-    let targets: Vec<String> = inodes
-        .iter()
-        .map(|inode| format!("socket:[{inode}]"))
-        .collect();
-    for entry in fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(fds) = fs::read_dir(entry.path().join("fd")) else {
-            continue;
-        };
-        let holds = fds.flatten().any(|fd| {
-            fs::read_link(fd.path())
-                .ok()
-                .and_then(|target| target.to_str().map(str::to_owned))
-                .is_some_and(|target| targets.contains(&target))
-        });
-        if holds {
-            let name = fs::read_to_string(entry.path().join("comm"))
-                .map(|name| name.trim().to_string())
-                .unwrap_or_else(|_| "a program".to_string());
-            return Some((pid, name));
-        }
-    }
-    None
-}
-
-/// The first listener in `lsof -Fpc` output: a `p<pid>` line and its `c<command>` line.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn parse_lsof_listener(output: &str) -> Option<(u32, String)> {
-    let mut pid = None;
-    for line in output.lines() {
-        if let Some(value) = line.strip_prefix('p') {
-            pid = value.trim().parse().ok();
-        } else if let (Some(name), Some(pid)) = (line.strip_prefix('c'), pid) {
-            return Some((pid, name.trim().to_string()));
-        }
-    }
-    None
-}
-
 /// launchd's account of the gxserver job's last run, when it is not running and did not stop
 /// normally.
 #[cfg(target_os = "macos")]
@@ -350,11 +262,11 @@ mod tests {
         let output = "\u{1b}[31mPort 58744 is already in use and did not respond as a compatible gxserver. Stop the conflicting process or update Ghostex/gxserver so their protocol versions match.\u{1b}[0m\n";
         let reason = plain_reason(output, "exit code 1", |port| {
             assert_eq!(port, 58744);
-            Some("python3 (process 4242)".to_string())
+            Some("Port 58744 is already in use by python3 (process 4242)".to_string())
         });
         assert_eq!(
             reason,
-            "Port 58744 is already in use by python3 (process 4242), so it can\u{2019}t listen there. Quit that program, then click Try again."
+            "Port 58744 is already in use by python3 (process 4242)"
         );
         let unknown = plain_reason(output, "exit code 1", |_| None);
         assert!(unknown.contains("by another program"), "{unknown}");
@@ -380,20 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn the_proc_tcp_table_gives_the_listening_socket() {
-        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:E588 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 98765 1 0000000000000000 100 0 0 10 0\n   1: 0100007F:E588 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 11111 1 0000000000000000 20 4 30 10 -1\n   2: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 22222 1 0000000000000000 100 0 0 10 0\n";
-        assert_eq!(listening_socket_inodes(table, 58760), vec![98765]);
-        assert_eq!(listening_socket_inodes(table, 8080), vec![22222]);
-        assert!(listening_socket_inodes(table, 58744).is_empty());
-    }
-
-    #[test]
-    fn lsof_and_launchctl_output_parse() {
-        assert_eq!(
-            parse_lsof_listener("p4242\ncpython3\nf5\n"),
-            Some((4242, "python3".to_string()))
-        );
-        assert_eq!(parse_lsof_listener(""), None);
+    fn launchctl_output_parses() {
         let print = "gui/501/com.madda.ghostex.gxserver = {\n\tactive count = 0\n\tstate = not running\n\tprogram = /Applications/Ghostex.app/gxserver\n\tlast exit code = 1\n}\n";
         assert_eq!(
             parse_launchctl_print(print),
