@@ -947,23 +947,22 @@ Boundary:
 }
 
 pub fn resources_usage() -> String {
-    "Ghostex resources - print the desktop app's Resources panel
+    "Ghostex resources - print this computer's Resources breakdown
 
 Usage:
-  ghostex resources [--json] [--timeout-ms n]
+  ghostex resources [--json] [--fresh] [--timeout-ms n]
 
 Output:
-  Without --json, prints the same header totals, sections, and rows the
-  Resources panel in the desktop titlebar shows, followed by the per-process
-  sample every row was summed from (one line per pid).
-  With --json, prints the raw snapshot: header, sections[].rows[], and
-  processes[], with memoryMb as floating-point megabytes.
+  Without --json, prints the machine RAM/swap summary and the same grouped
+  sections the Resources panel shows (Temp files, Builds, Apps, Agents),
+  sorted heaviest-first.
+  With --json, prints the raw snapshot: machine, rows[], and processes[],
+  with memoryMb as floating-point megabytes.
 
 Notes:
-  The numbers come from the running desktop app, sampled when you run the
-  command, so the app must be open and connected to gxserver.
-  memoryMetric names the ledger memoryMb is read from (phys_footprint on macOS,
-  which is what Activity Monitor's Memory column shows)."
+  Sampled directly by gxserver (no desktop window required): resident PSS on
+  Linux, phys_footprint on macOS, and private bytes on Windows. Pass --fresh
+  to skip the 8-second snapshot cache."
         .to_string()
 }
 

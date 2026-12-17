@@ -258,6 +258,9 @@ mod update_available_demo;
 // The top bar's Updates button and list: `app` holds the stand-ins its rows file reads.
 #[path = "native_modal_demo/updates_menu_app.rs"]
 mod app;
+/// The Resources pop-up, drawn from the app's own titlebar_panels/resources.rs.
+#[path = "native_modal_demo/resources_popup.rs"]
+mod resources_popup_demo;
 #[path = "../app/window/update_available_modal.rs"]
 mod update_available_modal;
 #[path = "native_modal_demo/updates_menu.rs"]
@@ -1027,6 +1030,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "updates-menu" => updates_menu_demo::open(&demo, cx),
         "usage-loading" => usage_loading_demo::open(&demo, cx),
         "usage-popup" => usage_popup_demo::open(&demo, cx),
+        "resources-popup" => resources_popup_demo::open(&demo, cx),
         "share-popover" => share_popover_demo::open(&demo, cx),
         "share-link-popover" => share_link_popover_demo::open(&demo, cx),
         "share-inbox-ping" => share_link_popover_demo::open_inbox_ping(&demo, cx),

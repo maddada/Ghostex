@@ -53,13 +53,23 @@ pub(crate) fn gpui_native_resource_is_app_bundle_process(
     process: &GpuiNativeResourceProcess,
 ) -> bool {
     let command = process.command.to_ascii_lowercase();
+    let exe = gpui_native_resource_process_name(process);
     command.contains("/ghostex.app/contents/")
         || command.contains("/ghostex-dev.app/contents/")
+        || (cfg!(target_os = "linux")
+            && (command.starts_with("/opt/ghostex/")
+                || matches!(
+                    exe.as_str(),
+                    "Ghostex" | "ghostex-gpui" | "ghostex-gpui-cef-helper" | "gxserver"
+                ))
+            && !command.contains("/bin/zmx")
+            && !command.contains("/bin/ghostex"))
         || (cfg!(target_os = "windows")
             && [
                 "ghostex.exe",
                 "ghostex-gpui.exe",
                 "ghostex-gpui-cef-helper.exe",
+                "gxserver.exe",
             ]
             .iter()
             .any(|executable| command.contains(executable)))
@@ -75,6 +85,7 @@ pub(crate) fn gpui_native_resource_is_app_shell_process(
         return false;
     }
     let command = process.command.to_ascii_lowercase();
+    let exe = gpui_native_resource_process_name(process);
     [
         "/ghostex.app/contents/macos/",
         "/ghostex.app/contents/frameworks/",
@@ -84,6 +95,13 @@ pub(crate) fn gpui_native_resource_is_app_shell_process(
     .iter()
     .any(|marker| command.contains(marker))
         || gpui_native_resource_is_gxserver_process(process)
+        || (cfg!(target_os = "linux")
+            && (matches!(
+                exe.as_str(),
+                "Ghostex" | "ghostex-gpui" | "ghostex-gpui-cef-helper"
+            ) || (command.starts_with("/opt/ghostex/")
+                && !command.contains("/bin/zmx")
+                && !command.contains("/bin/ghostex"))))
         || (cfg!(target_os = "windows")
             && [
                 "ghostex.exe",
@@ -253,17 +271,25 @@ pub(crate) fn gpui_native_resource_child_rows(
     processes: &[GpuiNativeResourceProcess],
     excluded_pid: Option<u32>,
 ) -> Vec<GpuiNativeResourceChild> {
-    processes
+    let mut children = processes
         .iter()
         .filter(|process| Some(process.pid) != excluded_pid)
-        .take(8)
         .map(|process| GpuiNativeResourceChild {
             cpu: process.cpu,
             label: gpui_native_resource_process_name(process),
             memory_mb: process.memory_mb,
             pid: process.system_pid,
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // Sort heaviest-first so large compilers/workers are never hidden behind tiny shells.
+    children.sort_by(|a, b| {
+        b.memory_mb
+            .partial_cmp(&a.memory_mb)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.pid.cmp(&b.pid))
+    });
+    children.truncate(12);
+    children
 }
 
 pub(crate) fn find_app_bundle_root(path: &std::path::Path) -> Option<PathBuf> {

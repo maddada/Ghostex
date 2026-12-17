@@ -1,23 +1,19 @@
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::{
-    actions::send_gxserver_cli_action,
     args::parse_args,
     output::print_json,
-    rpc::{CliError, CliResult},
+    rpc::{call_gxserver_rpc, CliError, CliResult},
     usage::resources_usage,
 };
 
 /*
-CDXC:Resources 2026-09-04 WHY:
-`ghostex resources` prints the desktop Resources panel so RAM/CPU figures can
-be audited from a terminal instead of screenshots. It does not sample anything
-itself: the snapshot is produced by the running desktop app through the
-`readResourcesSnapshot` renderer command, so every number here is the number
-the panel would draw at the same instant. Formatting below mirrors the panel's
-compact CPU/RAM chips so the two can be compared line by line.
-SEE-ALSO: apps/desktop/src/app/titlebar/resources_snapshot_export.rs,
-apps/desktop/src/app/gx_store/renderer_commands/perform.rs (`ReadResourcesSnapshot`).
+CDXC:Resources 2026-12-17 WHY:
+`ghostex resources` reads `/api/readResources` straight from gxserver, the same canonical
+PSS/phys_footprint/private-bytes snapshot the desktop popup, remote computers and the phone draw.
+It no longer requires the desktop window to be open, works on remote targets, and prints the exact
+grouped breakdown (Temp files, Builds, Apps, Agents) plus per-pid audit data with `--json`.
+SEE-ALSO: server/src/resources/mod.rs, apps/desktop/src/app/window/titlebar_panels/resources.rs.
 */
 pub fn resources_command(args: &[String]) -> CliResult<()> {
     if args
@@ -34,7 +30,12 @@ pub fn resources_command(args: &[String]) -> CliResult<()> {
             resources_usage()
         )));
     }
-    let snapshot = send_gxserver_cli_action("readResourcesSnapshot", &json!({}), &parsed.flags)?;
+    let fresh = parsed.flags.truthy("fresh");
+    let snapshot = call_gxserver_rpc(
+        "/api/readResources",
+        &json!({ "fresh": fresh }),
+        &parsed.flags,
+    )?;
     if parsed.flags.truthy("json") {
         print_json(&snapshot);
         return Ok(());
@@ -44,110 +45,131 @@ pub fn resources_command(args: &[String]) -> CliResult<()> {
 }
 
 fn print_snapshot(snapshot: &Value) {
-    let header = snapshot.get("header").cloned().unwrap_or(Value::Null);
+    let machine = snapshot.get("machine").cloned().unwrap_or(Value::Null);
     println!(
-        "Resources  sampled {}  memory metric: {}",
-        text(snapshot, "sampledAt"),
-        text(snapshot, "memoryMetric")
+        "Resources ({})  sampled {}  metric: {}  pressure: {}",
+        text(&machine, "computerName"),
+        text(&machine, "sampledAt"),
+        text(&machine, "memoryMetric"),
+        text(&machine, "pressure"),
     );
+    let tmp_note = if machine.get("tmpfsIsRam") == Some(&Value::Bool(true)) {
+        format!(
+            "  /tmp {} ({} safe)",
+            format_memory(number(&machine, "tmpfsMb")),
+            format_memory(number(&machine, "tmpfsSafeMb")),
+        )
+    } else {
+        String::new()
+    };
     println!(
-        "CPU {}  RAM {}  sleep inactive: {}  sleep all: {}",
-        format_cpu(number(&header, "cpu")),
-        format_memory(number(&header, "memoryMb")),
-        integer(&header, "inactiveTerminalSleepCount"),
-        integer(&header, "sleepAllSessionCount"),
+        "CPU {}  Apps & agents {} / {}  Swap {}  Free {}{}  Idle sleep: {} ({})",
+        format_cpu(number(&machine, "totalCpu")),
+        format_memory(number(&machine, "appsAndAgentsMb")),
+        format_memory(number(&machine, "totalRamMb")),
+        format_memory(number(&machine, "swapUsedMb")),
+        format_memory(number(&machine, "availableRamMb")),
+        tmp_note,
+        integer(&machine, "idleSleepCount"),
+        format_memory(number(&machine, "idleSleepMb")),
     );
 
-    let sections = snapshot
-        .get("sections")
+    let rows = snapshot
+        .get("rows")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if sections.is_empty() {
-        println!("\nNo grouped sessions matched running processes.");
+    if rows.is_empty() {
+        println!("\nNo active resources sampled.");
+        return;
     }
-    for section in &sections {
+
+    for (kind, heading) in [
+        ("tmp", "TEMP FILES"),
+        ("build", "BUILDS"),
+        ("app", "APPS"),
+        ("agent", "AGENTS"),
+        ("orphan", "OTHER"),
+    ] {
+        let group: Vec<&Value> = rows
+            .iter()
+            .filter(|row| row.get("kind").and_then(Value::as_str) == Some(kind))
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        let sec_mem: f64 = group.iter().map(|r| number(r, "memoryMb")).sum();
+        let sec_cpu: f64 = group
+            .iter()
+            .filter_map(|r| r.get("cpu").and_then(Value::as_f64))
+            .sum();
+        let cpu_part = if kind == "tmp" {
+            String::new()
+        } else {
+            format!("  CPU {}", format_cpu(sec_cpu))
+        };
         println!(
-            "\n{}  CPU {}  RAM {}  {}",
-            text(section, "label"),
-            format_cpu(number(section, "cpu")),
-            format_memory(number(section, "memoryMb")),
-            ghostex_gx_protocol::plural(
-                section.get("rowCount").and_then(Value::as_u64).unwrap_or(0),
-                "row",
-                "rows",
-            ),
+            "\n{}{}  RAM {}  {}",
+            heading,
+            cpu_part,
+            format_memory(sec_mem),
+            ghostex_gx_protocol::plural(group.len(), "row", "rows"),
         );
-        let rows = section
-            .get("rows")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for row in &rows {
+        for row in group {
+            let cpu_col = row
+                .get("cpu")
+                .and_then(Value::as_f64)
+                .map(format_cpu)
+                .unwrap_or_else(|| "-".to_string());
+            let mut flags = Vec::new();
+            if row.get("idle") == Some(&Value::Bool(true)) {
+                flags.push("idle");
+            }
+            if row.get("bloated") == Some(&Value::Bool(true)) {
+                flags.push("bloated");
+            }
+            let flag_text = if flags.is_empty() {
+                String::new()
+            } else {
+                format!("  [{}]", flags.join(", "))
+            };
             println!(
-                "  {:<48} {:<40} CPU {:>4}  RAM {:>8}  pids {}{}",
-                truncate(&text(row, "label"), 48),
-                truncate(&text(row, "detail"), 40),
-                format_cpu(number(row, "cpu")),
+                "  {:<38} {:<30} CPU {:>4}  RAM {:>8}{}",
+                truncate(&text(row, "title"), 38),
+                truncate(&text(row, "subtitle"), 30),
+                cpu_col,
                 format_memory(number(row, "memoryMb")),
-                row.get("pids")
-                    .and_then(Value::as_array)
-                    .map(|pids| pids.len())
-                    .unwrap_or(0),
-                if row.get("sleepCandidate") == Some(&Value::Bool(true)) {
-                    "  [idle]"
-                } else {
-                    ""
-                },
+                flag_text,
             );
-            let children = row
-                .get("children")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for child in &children {
-                println!(
-                    "      {:<36} pid {:>6}  CPU {:>4}  RAM {:>8}",
-                    truncate(&text(child, "label"), 36),
-                    integer(child, "pid"),
-                    format_cpu(number(child, "cpu")),
-                    format_memory(number(child, "memoryMb")),
-                );
+            if let Some(children) = row.get("children").and_then(Value::as_array) {
+                for child in children {
+                    let id_text = if let Some(pid) = child.get("pid").and_then(Value::as_u64) {
+                        format!("pid {pid}")
+                    } else {
+                        text(child, "subtitle")
+                    };
+                    let c_cpu = child
+                        .get("cpu")
+                        .and_then(Value::as_f64)
+                        .map(format_cpu)
+                        .unwrap_or_else(|| "-".to_string());
+                    println!(
+                        "      {:<34} {:<16} CPU {:>4}  RAM {:>8}",
+                        truncate(&text(child, "label"), 34),
+                        truncate(&id_text, 16),
+                        c_cpu,
+                        format_memory(number(child, "memoryMb")),
+                    );
+                }
             }
         }
     }
-
-    let processes = snapshot
-        .get("processes")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    println!(
-        "\nPROCESSES ({} behind the rows above)",
-        ghostex_gx_protocol::plural(processes.len(), "sampled pid", "sampled pids")
-    );
-    println!(
-        "{:>7} {:>7} {:>6} {:>10}  NAME",
-        "PID", "PPID", "CPU", "RAM"
-    );
-    for process in &processes {
-        println!(
-            "{:>7} {:>7} {:>6} {:>10}  {}",
-            integer(process, "pid"),
-            integer(process, "ppid"),
-            format_cpu(number(process, "cpu")),
-            format_memory(number(process, "memoryMb")),
-            text(process, "name"),
-        );
-    }
 }
 
-/// Same rounding as the panel's compact CPU chip.
 fn format_cpu(cpu: f64) -> String {
     format!("{:.0}%", cpu.max(0.0).trunc())
 }
 
-/// Same rounding as the panel's compact RAM chip.
 fn format_memory(memory_mb: f64) -> String {
     let memory_mb = memory_mb.max(0.0);
     if memory_mb >= 1024.0 {

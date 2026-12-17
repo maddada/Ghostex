@@ -4,9 +4,14 @@
 //! them every 30 seconds and keeps what the rows say. A click starts an agent in that computer's
 //! No project folder with gxserver's fix prompt typed in its chat box, not sent.
 //!
-//! CDXC:Resources 2026-12-16 DECISION:
-//! User: "move disk full and similar notifications to the bottom of the sidebar please and show it as notification on phone and pc also for which machine has this issue. make clicking on it start a session in "no project" folder with text written but not sent about fixing the storage being full -> safe actions done automatically, stuff not sure about it gives a live page about what can be done to fix those". One row per low computer at the sidebar's bottom (`native_sidebar/bottom_rows.rs`), named after the computer, gone by itself once it has room again; the bell row gxserver writes (`computer:load`) starts the same fix. This supersedes Q5900's chip in the sidebar's top row. An older gxserver sends no `fixDraft`: its row still shows, and this computer's opens Resources as before.
-//! SEE-ALSO: server/src/computer_load.rs (the reading, `fixDraft`, the bell row and the phone push), apps/desktop/src/notification_feed/computer_load_banners.rs (the system notification).
+//! CDXC:Resources 2026-12-17 DECISION:
+//! User (W582, Q1778–Q1779): clicking a Memory low warning (bottom sidebar row, bell row, or
+//! system banner) opens the upgraded Resources popup directly for that computer (local or remote),
+//! while Disk almost full (or combined disk+memory) keeps PR #1745's No project fix-agent chat.
+//! "Ask an agent…" lives inside Resources' `⋯` menu.
+//! SEE-ALSO: server/src/computer_load.rs, server/src/resources/mod.rs,
+//! apps/desktop/src/app/window/titlebar_panels/resources.rs,
+//! apps/desktop/src/notification_feed/computer_load_banners.rs.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -34,6 +39,8 @@ pub(crate) struct ComputerLoadWarning {
     pub(crate) label: String,
     /// Its tooltip.
     pub(crate) detail: String,
+    pub(crate) low_memory: bool,
+    pub(crate) low_disk: bool,
     /// gxserver's prompt for the fix agent; `None` from an older gxserver.
     pub(crate) fix_draft: Option<String>,
 }
@@ -101,7 +108,7 @@ fn warning_from(machine_id: &str, name: &str, reading: &Value) -> Option<Compute
     let disk_line = disk.map(|free| {
         format!("Only {free} of disk left on {name}: agents and worktrees may fail to save files.")
     });
-    let memory_line = format!("{name} is running low on memory, which slows the agents.");
+    let memory_line = format_memory_summary_line(name, &reading["memorySummary"]);
     let (label, lines) = match (low_memory, low_disk) {
         (true, true) => (
             format!("Memory and disk low on {name}"),
@@ -123,7 +130,9 @@ fn warning_from(machine_id: &str, name: &str, reading: &Value) -> Option<Compute
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if fix_draft.is_some() {
+    if low_memory && !low_disk {
+        detail.push_str(" Click to open Resources.");
+    } else if fix_draft.is_some() {
         detail.push_str(" Click to start an agent that frees up room there.");
     } else if machine_id == LOCAL_MACHINE_ID {
         detail.push_str(" Click to open Resources.");
@@ -132,8 +141,28 @@ fn warning_from(machine_id: &str, name: &str, reading: &Value) -> Option<Compute
         machine_id: machine_id.to_string(),
         label,
         detail,
+        low_memory,
+        low_disk,
         fix_draft,
     })
+}
+
+fn format_memory_summary_line(name: &str, summary: &Value) -> String {
+    let used_mb = summary["usedMb"].as_f64().unwrap_or(0.0);
+    let total_mb = summary["totalMb"].as_f64().unwrap_or(0.0);
+    if total_mb >= 1024.0 && used_mb > 0.0 {
+        let used = gigabytes((used_mb * 1024.0 * 1024.0) as u64);
+        let total = gigabytes((total_mb * 1024.0 * 1024.0) as u64);
+        if let (Some(top_label), Some(top_mb)) = (
+            summary["topItemLabel"].as_str().filter(|s| !s.is_empty()),
+            summary["topItemMb"].as_f64().filter(|mb| *mb >= 256.0),
+        ) {
+            let top = gigabytes((top_mb * 1024.0 * 1024.0) as u64);
+            return format!("{name}: {used} / {total} memory used (top: {top_label} {top}).");
+        }
+        return format!("{name}: {used} / {total} memory used.");
+    }
+    format!("{name} is running low on memory, which slows the agents.")
 }
 
 fn fix_plan(machine_id: &str, reading: &Value) -> Option<FixPlan> {
@@ -243,8 +272,9 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// A click on a computer's row: the fix agent when its gxserver wrote a prompt, else this
-    /// computer's Resources (an older gxserver).
+    /// A click on a computer's bottom-sidebar row:
+    /// - Memory-only low -> opens the upgraded Resources popup for that computer (`Q1778`).
+    /// - Disk low (or disk + memory) -> starts/opens the No project fix-agent chat (`PR #1745`).
     pub(crate) fn activate_computer_load_row(
         &mut self,
         machine_id: &str,
@@ -254,11 +284,124 @@ impl GhostexGpuiApp {
         let Some(warning) = for_machine(machine_id) else {
             return;
         };
-        if warning.fix_draft.is_some() {
+        if warning.low_memory && !warning.low_disk {
+            self.open_resources_panel_for_machine(machine_id, window, cx);
+        } else if warning.fix_draft.is_some() {
             self.fix_computer_load(machine_id, cx);
         } else if machine_id == LOCAL_MACHINE_ID {
-            self.open_sidebar_menu_panel(ghostex_gx_core::MENU_PANEL_RESOURCES, window, cx);
+            self.open_resources_panel_for_machine(machine_id, window, cx);
         }
+    }
+
+    /// Resolves `(machine_id, computer_name, remote_target)` for the Resources popup.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn resolve_resources_popup_target(
+        &self,
+    ) -> (String, String, Option<GpuiRemoteGxserverRequestTarget>) {
+        if let Some(wanted) = self.resources_popup_machine_id.as_deref()
+            && wanted != LOCAL_MACHINE_ID
+            && let Some((id, name, target)) = self
+                .computer_load_targets()
+                .into_iter()
+                .find(|(id, _, _)| id == wanted)
+        {
+            return (id, name, target);
+        }
+        (
+            LOCAL_MACHINE_ID.to_string(),
+            crate::host_name::local_computer_name(),
+            None,
+        )
+    }
+
+    /// Bell row or system notification click for `computer:load`: opens Resources when only memory
+    /// is low on that computer (`Q1778`), else starts/opens the No project fix agent.
+    pub(crate) fn open_computer_load_notification(
+        &mut self,
+        machine_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let memory_only =
+            for_machine(machine_id).is_some_and(|warning| warning.low_memory && !warning.low_disk);
+        #[cfg(not(ghostex_web))]
+        if memory_only && let Some(main_window) = self.main_window_handle {
+            let machine = machine_id.to_string();
+            let app_entity = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = main_window.update(cx, |_, window, cx| {
+                    let _ = app_entity.update(cx, |app, cx| {
+                        app.open_resources_panel_for_machine(&machine, window, cx);
+                    });
+                });
+            });
+            return;
+        }
+        let _ = memory_only;
+        self.fix_computer_load(machine_id, cx);
+    }
+
+    /// Focuses a session from the Resources popup (local or remote).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn focus_resources_session(
+        &mut self,
+        machine_id: &str,
+        project_id: String,
+        session_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.open_computer_load_fix_session(machine_id, project_id, session_id, cx);
+    }
+
+    /// "Ask an agent…" from inside the Resources `⋯` menu: starts a No project memory-cleanup chat
+    /// on `machine_id` with a fresh prompt typed (not sent), even if memory isn't currently over
+    /// the low-memory threshold.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn ask_agent_free_memory(&mut self, machine_id: &str, cx: &mut gpui::Context<Self>) {
+        let Some((machine_id, name, target)) = self
+            .computer_load_targets()
+            .into_iter()
+            .find(|(id, _, _)| id == machine_id)
+        else {
+            self.gx_store_create_toast(
+                "warning",
+                "Computer not connected",
+                Some("Connect to that computer first, then try again."),
+                cx,
+            );
+            return;
+        };
+        let fallback_draft = format!(
+            "{name} is using a lot of memory. Please inspect `ghostex resources --json` and help me free up memory safely.\n\n\
+1. Group what is using memory: builds, agents, MCP helpers, `/tmp` files (if tmpfs), and Ghostex itself.\n\
+2. Stop only what is clearly safe (stale caches, leftover dev servers or dead test servers). Never stop an active agent session or my desktop apps.\n\
+3. Put anything you are not sure about on a Live page made with `ghostex show` so I can choose.\n\n\
+End by saying how much memory is free now."
+        );
+        cx.spawn(async move |this, cx| {
+            let reading_machine = machine_id.clone();
+            let plan = cx
+                .background_executor()
+                .spawn(async move {
+                    read_load(&target).and_then(|reading| fix_plan(&reading_machine, &reading))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match plan {
+                Some(FixPlan {
+                    machine_id,
+                    session: Some((project_id, session_id)),
+                    ..
+                }) => {
+                    this.open_computer_load_fix_session(&machine_id, project_id, session_id, cx);
+                }
+                Some(plan) => {
+                    let _ = this.start_computer_load_fix_session(&plan.machine_id, &plan.draft, cx);
+                }
+                None => {
+                    let _ = this.start_computer_load_fix_session(&machine_id, &fallback_draft, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// The row's ×: hides the warning on every client of that computer until what is low clears

@@ -1125,8 +1125,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Whether this computer is short of memory or free disk, for the apps' warning
         // (computer_load.rs); it changes nothing.
         "/api/readComputerLoad" => remote_allowed(path),
-        // Hides the warning until what is low clears, from any of the user's devices.
+        // Hides the warning until what is low clears (or snoozes memory alerts), from any of the user's devices.
         "/api/dismissComputerLoad" => remote_allowed(path),
+        // Canonical per-session, build, app and `/tmp` memory snapshot and safe one-click relief
+        // actions (resources/mod.rs), shared across desktop, web, CLI, remote computers and phone.
+        "/api/readResources" | "/api/resourcesAction" => remote_allowed(path),
         // The Storage page (storage_extension/http.rs), for any of the user's devices and through
         // another computer's relay: removals from anyone but your own devices need the owner's
         // signed approval, which the handler asks for.

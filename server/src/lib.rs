@@ -132,6 +132,7 @@ pub(crate) mod push;
 pub mod remote_access;
 pub(crate) mod remote_screen;
 pub mod repository_clone;
+pub(crate) mod resources;
 pub mod resume_lookup;
 pub mod runtime;
 pub(crate) mod sealed_copy;

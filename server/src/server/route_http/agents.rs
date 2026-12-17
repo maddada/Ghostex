@@ -34,14 +34,40 @@ pub(super) async fn route_agents_http(
                 crate::computer_load::read_endpoint_value(&state),
             ),
         ),
-        "/api/dismissComputerLoad" => routed_json(
-            Some(endpoint.path),
-            StatusCode::OK,
-            rpc_success(
-                request_id,
-                crate::computer_load::dismiss_endpoint_value(&state),
-            ),
-        ),
+        "/api/dismissComputerLoad" => {
+            let params = read_domain_rpc_params(&body_json).unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(
+                    request_id,
+                    crate::computer_load::dismiss_endpoint_value(&state, &params),
+                ),
+            )
+        }
+        "/api/readResources" => {
+            let params = read_domain_rpc_params(&body_json).unwrap_or_default();
+            let result = crate::resources::read_endpoint_value(&state, &params).await;
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            )
+        }
+        "/api/resourcesAction" => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::resources::action_endpoint_value(&state, &params).await {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         "/api/readMemoryGuard" => routed_json(
             Some(endpoint.path),
             StatusCode::OK,

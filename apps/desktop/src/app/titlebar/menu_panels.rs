@@ -122,9 +122,39 @@ impl GhostexGpuiApp {
         if !self.sidebar_menu_panel_shown(panel) {
             return;
         }
+        if panel == AppMenuPanel::Resources {
+            self.resources_popup_machine_id = None;
+        }
         let trigger_bounds = self.sidebar_menu_panel_trigger_bounds();
         self.set_gpui_titlebar_popup_open(
             panel.popup_kind(),
+            true,
+            Some(trigger_bounds),
+            window,
+            cx,
+        );
+    }
+
+    /// Opens the Resources popup targeting `machine_id` (this computer or a connected remote
+    /// computer), used when clicking a "Memory low on <computer>" notice (W582, Q1778).
+    pub(crate) fn open_resources_panel_for_machine(
+        &mut self,
+        machine_id: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let wanted =
+            (machine_id != ghostex_gx_core::LOCAL_MACHINE_ID).then(|| machine_id.to_string());
+        if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+            if self.resources_popup_machine_id == wanted {
+                return;
+            }
+            self.close_gpui_titlebar_popup(Some(GpuiTitlebarPopupKind::Resources), window, cx);
+        }
+        self.resources_popup_machine_id = wanted;
+        let trigger_bounds = self.sidebar_menu_panel_trigger_bounds();
+        self.set_gpui_titlebar_popup_open(
+            GpuiTitlebarPopupKind::Resources,
             true,
             Some(trigger_bounds),
             window,

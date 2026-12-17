@@ -1025,6 +1025,12 @@ pub(crate) mod remote_conn {
     }
 }
 
+/// Low-memory/disk notice refresh (app/computer_load_warning.rs): no-op in the standalone preview.
+#[allow(dead_code)]
+pub(crate) mod computer_load_warning {
+    pub(crate) fn refresh_soon() {}
+}
+
 /// Broadcast mode (app/screenshot_mode.rs): the preview reads no settings, so it is always off.
 #[allow(dead_code)]
 pub(crate) mod screenshot_mode {

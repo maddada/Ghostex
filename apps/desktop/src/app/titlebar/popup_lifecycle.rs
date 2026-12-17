@@ -431,9 +431,16 @@ impl GhostexGpuiApp {
         {
             self.mark_shown_notifications_read(cx);
         }
+        let closing_resources = self
+            .titlebar_popup_menu
+            .as_ref()
+            .is_some_and(|state| state.kind == GpuiTitlebarPopupKind::Resources);
         self.context_menu = None;
         self.titlebar_popup_menu = None;
         self.close_titlebar_popup_in_window(window, cx);
+        if closing_resources {
+            self.resources_popup_machine_id = None;
+        }
         if let Some(popup_window) = self.titlebar_popup_window.take() {
             let popup_window = gpui::AnyWindowHandle::from(popup_window);
             let _ = popup_window.update(cx, |_, popup_window, _| {
@@ -471,6 +478,9 @@ impl GhostexGpuiApp {
             self.context_menu = None;
             self.titlebar_popup_menu = None;
             self.titlebar_popup_window = None;
+            if kind == GpuiTitlebarPopupKind::Resources {
+                self.resources_popup_machine_id = None;
+            }
             self.titlebar_dropdown_previous_focus_handle = None;
             // A dropdown drawn inside the window that closed itself gave the keyboard back on its
             // own way out (`close_titlebar_popup_window`); one a panel's row closed goes here.
@@ -676,10 +686,16 @@ impl GhostexGpuiApp {
                 }))
             }
             GpuiTitlebarPopupKind::Resources => {
-                let snapshot = self.gpui_native_resources_snapshot(cx);
-                GpuiTitlebarPopupContent::Reading(
-                    cx.new(|_| GpuiTitlebarReadingPanel::resources(main_app, snapshot)),
-                )
+                let (machine_id, computer_name, target) = self.resolve_resources_popup_target();
+                GpuiTitlebarPopupContent::Reading(cx.new(|cx| {
+                    GpuiTitlebarReadingPanel::resources(
+                        main_app,
+                        machine_id,
+                        computer_name,
+                        target,
+                        cx,
+                    )
+                }))
             }
             GpuiTitlebarPopupKind::Notifications => {
                 let feed = self.notification_feed_for_panel(self.notification_feed_state.clone());

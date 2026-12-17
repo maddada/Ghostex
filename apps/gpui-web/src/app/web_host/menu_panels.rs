@@ -20,4 +20,15 @@ impl GhostexGpuiApp {
             cx,
         );
     }
+
+    pub(crate) fn open_resources_panel_for_machine(
+        &mut self,
+        machine_id: &str,
+        _window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        // The web build doesn't host native titlebar popups, so fall back to starting the fix
+        // chat on that computer (or toast if none).
+        self.fix_computer_load(machine_id, cx);
+    }
 }
