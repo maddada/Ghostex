@@ -97,7 +97,7 @@ impl GhostexGpuiApp {
         let main_window = gpui::Window::window_handle(window);
         if !titlebar_menus_draw_in_window()
             || self.main_window_handle != Some(main_window)
-            || self.dialog_covers_dropdown(popup_bounds, window, cx)
+            || self.dialog_covers_dropdown(kind, popup_bounds, window, cx)
         {
             return false;
         }
@@ -136,20 +136,28 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// Whether an open dialog lies over `popup_bounds` (in `window`'s screen coordinates).
+    /// Whether an open dialog lies over a `kind` dropdown at `popup_bounds` (in `window`'s screen coordinates).
     ///
     /// CDXC:ContextMenus 2026-12-17 WHY: Dialogs are still windows of their own above the main window, which stays clickable beside them, so a dropdown drawn inside it opened under the dialog: with Add Project or How Ghostex works open, the bell seemed to do nothing. Such a dropdown opens in its own window, which stacks above the dialog, as it does with Windowless web views off. Goes away once the dialogs draw inside the window too.
     fn dialog_covers_dropdown(
         &self,
+        kind: GpuiTitlebarPopupKind,
         popup_bounds: Bounds<Pixels>,
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         use crate::app::window::visual_page_modal::frame::shared_frame;
-        let place = Bounds::new(
-            popup_bounds.origin - window.bounds().origin + shared_frame(window).origin,
+        let main = shared_frame(window);
+        let mut place = Bounds::new(
+            popup_bounds.origin - window.bounds().origin + main.origin,
             popup_bounds.size,
         );
+        // A panel that measures itself grows up or down from here as its content changes, so a
+        // dialog anywhere above or below it counts.
+        if kind.fits_itself_before_showing() || kind == GpuiTitlebarPopupKind::SessionLinks {
+            place.origin.y = main.origin.y;
+            place.size.height = main.size.height;
+        }
         let mut dialogs = crate::app::window::popup_frame::dialog_windows(cx);
         // An extension's modal opens without being attached to the main window.
         dialogs.extend(self.app_modal_window.map(gpui::AnyWindowHandle::from));
