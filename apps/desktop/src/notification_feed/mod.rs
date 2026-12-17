@@ -676,6 +676,36 @@ pub(crate) fn notification_feed_badge_label(unread_count: usize) -> String {
     }
 }
 
+/// The count bubble in the top-right corner of a sidebar top-row button: the bell's, and a sidebar
+/// extension's mode button's. The button must be `relative()`.
+pub(crate) fn top_row_count_bubble(
+    label: String,
+    color: u32,
+    text_size: f32,
+    light: bool,
+    scale: f32,
+) -> gpui::Div {
+    div()
+        .absolute()
+        .top(px(1.0 * scale))
+        .right(px(1.0 * scale))
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(px(14.0 * scale))
+        .h(px(14.0 * scale))
+        .px(px(3.0 * scale))
+        .rounded_full()
+        .border_1()
+        .border_color(titlebar_background())
+        .bg(rgb(color))
+        .text_size(px(text_size * scale))
+        .line_height(px(12.0 * scale))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(notification_badge_text_color(color, light))
+        .child(label)
+}
+
 impl GhostexGpuiApp {
     /// `{ "type": "notificationFeedState", … }` from the Rust store's feed reads.
     /// Repaints the bell only when the feed actually changed, and pushes the new
@@ -984,29 +1014,13 @@ impl GhostexGpuiApp {
                 icon_color,
             ))
             .when(badge_count > 0, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(1.0 * scale))
-                        .right(px(1.0 * scale))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .min_w(px(14.0 * scale))
-                        .h(px(14.0 * scale))
-                        .px(px(3.0 * scale))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(titlebar_background())
-                        .bg(rgb(badge_color))
-                        .text_size(px(
-                            crate::app::window::native_modal_kit::UI_TEXT_BELL_COUNT * scale
-                        ))
-                        .line_height(px(12.0 * scale))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(notification_badge_text_color(badge_color, appearance.light))
-                        .child(notification_feed_badge_label(badge_count)),
-                )
+                this.child(top_row_count_bubble(
+                    notification_feed_badge_label(badge_count),
+                    badge_color,
+                    crate::app::window::native_modal_kit::UI_TEXT_BELL_COUNT,
+                    appearance.light,
+                    scale,
+                ))
             })
             .into_any_element()
     }
