@@ -267,29 +267,73 @@ fn code_blocks(markdown: &str) -> Vec<(usize, String)> {
 /// the mapped piece on its own lost links wrapped over quoted lines and reference links, whose
 /// address sits in a definition elsewhere (tenth review), so both texts are parsed whole.
 pub fn real_link(shown: &str, real: &str, href: &str) -> Option<String> {
-    if shown == real {
-        return None;
-    }
-    let drawn: Vec<Range<usize>> = link_spans(shown)
-        .into_iter()
-        .filter(|(_, url)| url == href)
-        .map(|(range, _)| range)
-        .collect();
-    if drawn.is_empty() {
-        return None;
-    }
-    let masks = masks_of(shown, real)?;
-    let twins = link_spans(real);
-    let mut found: Option<&str> = None;
-    for range in drawn {
-        let at = real_at(&masks, range.start)?..real_at(&masks, range.end)?;
-        let (_, real_url) = twins.iter().find(|(twin, _)| *twin == at)?;
-        if found.is_some_and(|seen| seen != real_url) {
-            return None;
+    RealLinks::new(shown, real).get(href)
+}
+
+/// [`real_link`] for every link of one masked field at once: both texts are parsed and masked
+/// once, so a reply with many links resolves each by a lookup.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: the chat resolves every link it draws, and parsing and masking the whole reply again for each one took a second for a reply with 256 masked commands (desktop review).
+pub struct RealLinks {
+    /// Each drawn address with its real one, `None` when a link drawn with it can't be mapped or
+    /// two hold different real addresses.
+    by_href: std::collections::HashMap<String, Option<String>>,
+}
+
+impl RealLinks {
+    pub fn new(shown: &str, real: &str) -> Self {
+        let mut by_href = std::collections::HashMap::new();
+        if shown == real {
+            return Self { by_href };
         }
-        found = Some(real_url);
+        let drawn = link_spans(shown);
+        if drawn.is_empty() {
+            return Self { by_href };
+        }
+        let masks = masks_of(shown, real);
+        let twins: std::collections::HashMap<(usize, usize), String> = link_spans(real)
+            .into_iter()
+            .map(|(range, url)| ((range.start, range.end), url))
+            .collect();
+        // The shift from drawn to real positions after each mask, for a binary search.
+        let mut shifts = Vec::new();
+        if let Some(masks) = &masks {
+            let mut shift: isize = 0;
+            for mask in masks {
+                shift += mask.real.len() as isize - mask.shown.len() as isize;
+                shifts.push(shift);
+            }
+        }
+        let real_at = |at: usize| -> Option<usize> {
+            let masks = masks.as_ref()?;
+            let before = masks.partition_point(|mask| mask.shown.start < at);
+            if before > 0 && masks[before - 1].shown.end > at {
+                return None;
+            }
+            let shift = if before == 0 { 0 } else { shifts[before - 1] };
+            usize::try_from(at as isize + shift).ok()
+        };
+        for (range, url) in drawn {
+            let found = (|| {
+                let at = (real_at(range.start)?, real_at(range.end)?);
+                twins.get(&at).cloned()
+            })();
+            let entry = by_href.entry(url).or_insert(found.clone());
+            if *entry != found {
+                *entry = None;
+            }
+        }
+        Self { by_href }
     }
-    found.filter(|url| *url != href).map(str::to_string)
+
+    /// The real address of link `href` as drawn, or `None` when it is the same or can't be found.
+    pub fn get(&self, href: &str) -> Option<String> {
+        self.by_href
+            .get(href)
+            .cloned()
+            .flatten()
+            .filter(|url| url != href)
+    }
 }
 
 /// Every link of `markdown` with where its source sits and its address, in order: a reference
