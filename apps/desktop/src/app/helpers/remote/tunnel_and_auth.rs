@@ -84,6 +84,7 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
         candidates.retain(|port| *port != kept);
         candidates.insert(0, kept);
     }
+    let mut other_copy = None;
     for local_port in candidates {
         let Some(port_guard) = gpui_try_reserve_remote_tunnel_port(local_port) else {
             continue;
@@ -93,8 +94,16 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
                 Ok(tunnel) => tunnel,
                 Err(_) => continue,
             };
-        if let Some(capabilities) =
-            gpui_wait_for_remote_authenticated_health(local_port, token, tunnel.child.as_mut())
+        let health =
+            gpui_wait_for_remote_authenticated_health(local_port, token, tunnel.child.as_mut());
+        // Asked while the tunnel still runs.
+        if matches!(health, Err(GpuiRemoteHealthWaitFailure::TokenRefused)) {
+            other_copy = ghostex_paths::port_conflict::open_health(
+                local_port,
+                GPUI_REMOTE_OTHER_COPY_TIMEOUT,
+            );
+        }
+        if let Ok(capabilities) = health
             && tunnel
                 .child
                 .as_mut()
@@ -137,6 +146,14 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
         if tunnel_was_running {
             break;
         }
+    }
+    // The token was just read from that computer's own Ghostex, so a gxserver there that refuses it
+    // is another copy's (CDXC:ServerDaemon 2026-12-17 in packages/paths/src/port_conflict.rs).
+    if let Some(health) = other_copy {
+        return Err(ghostex_paths::port_conflict::other_copy_on_that_computer(
+            gpui_remote_gxserver_port(&config.remote_machine_id, execution_target),
+            &health,
+        ));
     }
     Err(match execution_target {
         GpuiRemoteExecutionTarget::PosixHost | GpuiRemoteExecutionTarget::WindowsPowerShell => {
@@ -322,6 +339,20 @@ pub(crate) fn gpui_remote_gxserver_candidate_ports() -> Vec<u16> {
     ports
 }
 
+/// How long a gxserver there may refuse a token read from that computer a moment ago before the
+/// connect gives up: it can be restarting, but a refusal never turns into a yes by itself.
+const GPUI_REMOTE_TOKEN_REFUSED_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the open health answer may take to cross the tunnel.
+const GPUI_REMOTE_OTHER_COPY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Why no healthy answer came through a new tunnel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GpuiRemoteHealthWaitFailure {
+    NotReached,
+    /// A gxserver answers there and keeps refusing the token.
+    TokenRefused,
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 /// Waits for the new tunnel to carry a healthy answer. The port refuses until SSH has logged in
 /// and bound it, which takes several round trips on a slow link, so the wait lasts
@@ -337,32 +368,42 @@ pub(crate) fn gpui_wait_for_remote_authenticated_health(
     local_port: u16,
     token: &str,
     mut tunnel: Option<&mut std::process::Child>,
-) -> Option<GpuiRemoteGxserverCapabilities> {
+) -> Result<GpuiRemoteGxserverCapabilities, GpuiRemoteHealthWaitFailure> {
     let has_ssh_process = tunnel.is_some();
     let deadline = Instant::now() + GPUI_REMOTE_GXSERVER_HEALTH_DEADLINE;
     let mut refused_since: Option<Instant> = None;
+    let mut token_refused_since: Option<Instant> = None;
     let mut attempt: usize = 0;
     const FAST_BACKOFF_MS: [u64; 5] = [20, 50, 100, 100, 100];
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return None;
+            return Err(GpuiRemoteHealthWaitFailure::NotReached);
         }
         if let Some(child) = tunnel.as_deref_mut()
             && !matches!(child.try_wait(), Ok(None))
         {
-            return None;
+            return Err(GpuiRemoteHealthWaitFailure::NotReached);
         }
-        match gpui_remote_health_probe(
+        let probe = gpui_remote_health_probe(
             local_port,
             token,
             remaining.min(GPUI_REMOTE_GXSERVER_HEALTH_TIMEOUT),
-        ) {
-            GpuiRemoteHealthProbe::Healthy(capabilities) => return Some(capabilities),
+        );
+        if matches!(probe, GpuiRemoteHealthProbe::TokenRefused) {
+            let since = *token_refused_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= GPUI_REMOTE_TOKEN_REFUSED_PATIENCE {
+                return Err(GpuiRemoteHealthWaitFailure::TokenRefused);
+            }
+        } else {
+            token_refused_since = None;
+        }
+        match probe {
+            GpuiRemoteHealthProbe::Healthy(capabilities) => return Ok(capabilities),
             GpuiRemoteHealthProbe::Refused if !has_ssh_process => {
                 let since = *refused_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= GPUI_REMOTE_GXSERVER_REGISTERED_FORWARD_REFUSAL_DEADLINE {
-                    return None;
+                    return Err(GpuiRemoteHealthWaitFailure::NotReached);
                 }
             }
             _ => refused_since = None,

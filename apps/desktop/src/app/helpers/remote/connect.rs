@@ -943,6 +943,11 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
     if stderr.contains(GPUI_REMOTE_PACKAGE_INCOMPLETE_MARKER) {
         return GPUI_REMOTE_PACKAGE_INCOMPLETE_MESSAGE.to_string();
     }
+    if let Some(message) =
+        ghostex_paths::port_conflict::other_copy_said_by_that_computer(&result.stderr)
+    {
+        return message;
+    }
     // The remote token read stops when `gxserver start` there met another account's listener, or
     // one run as root (ghostex_paths::loopback_owner::REFUSAL_MARKER, lowercased like `stderr`).
     if stderr.contains("so ghostex did not send it the access token") {
@@ -1560,6 +1565,9 @@ pub(crate) fn gpui_remote_token_read_command() -> &'static str {
         // every refusal has (ghostex_paths::loopback_owner::REFUSAL_MARKER); the token must not
         // go through the tunnel to that listener.
         "if grep -q 'so Ghostex did not send it the access token' \"$GHOSTEX_REMOTE_START_LOG\" 2>/dev/null; then cat \"$GHOSTEX_REMOTE_START_LOG\" >&2; rm -f \"$GHOSTEX_REMOTE_START_LOG\"; exit 125; fi; ",
+        // Another copy of Ghostex there has the port, and `start` named it
+        // (ghostex_paths::port_conflict::other_copy_said_by_that_computer).
+        "if grep -q 'Another copy of Ghostex is using port' \"$GHOSTEX_REMOTE_START_LOG\" 2>/dev/null; then cat \"$GHOSTEX_REMOTE_START_LOG\" >&2; rm -f \"$GHOSTEX_REMOTE_START_LOG\"; exit 125; fi; ",
         "[ \"$GHOSTEX_REMOTE_START_LOG\" = /dev/null ] || rm -f \"$GHOSTEX_REMOTE_START_LOG\"; ",
         "GHOSTEX_REMOTE_COMMAND_LINK=\"$(readlink \"$GHOSTEX_REMOTE_COMMAND_BIN\" 2>/dev/null || true)\"; ",
         "case \"$GHOSTEX_REMOTE_COMMAND_BIN|$GHOSTEX_REMOTE_COMMAND_LINK\" in *\"$GHOSTEX_REMOTE_LEGACY_ROOT/\"*) GHOSTEX_REMOTE_TOKEN_FILE=\"$GHOSTEX_REMOTE_LEGACY_ROOT/auth/token\";; esac; ",

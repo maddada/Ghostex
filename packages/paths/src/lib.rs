@@ -16,6 +16,7 @@ pub mod loopback_owner;
 #[cfg(target_os = "macos")]
 pub mod macos_launch_agent;
 pub mod missing_folder;
+pub mod port_conflict;
 pub mod portable;
 pub mod powershell;
 pub mod same_folder;
