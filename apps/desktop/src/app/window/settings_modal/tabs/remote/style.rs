@@ -773,7 +773,7 @@ pub(super) fn dialog_overlay<V: 'static>(
 const FOLD_HEADER_BAND_ALPHA: f32 = 0.07;
 const FOLD_BODY_TINT_ALPHA: f32 = 0.022;
 /// How far the rows an open fold holds are set in from its header's text.
-const FOLD_BODY_INDENT: f32 = 16.0;
+pub(super) const FOLD_BODY_INDENT: f32 = 16.0;
 
 /// One of the page's bottom rows (This computer, Tailscale, Advanced): its title, one line under it
 /// and a chevron; the whole row opens or closes what it holds in place ([`fold_group`]).
@@ -792,11 +792,45 @@ pub(super) fn fold_row<V: 'static>(
 ) -> AnyElement {
     let wash = switch_row_wash(t.foreground);
     let title: SharedString = title.into();
-    h_flex()
+    header_row(t, title.clone(), line, leading, open)
         .id(SharedString::from(format!("remote-fold-{id}")))
         .role(gpui::Role::Button)
-        .aria_label(title.clone())
+        .aria_label(title)
         .aria_expanded(open)
+        .cursor_pointer()
+        .hover(move |this| this.bg(hsla(wash)))
+        .on_press(cx, on_press)
+        .child(settings_icon(
+            if open {
+                ICON_FOLD_OPEN
+            } else {
+                ICON_FOLD_CLOSED
+            },
+            16.0,
+            t.muted,
+        ))
+        .into_any_element()
+}
+
+/// The header of rows that are always shown ([`fold_row`] without its chevron and press).
+pub(super) fn fixed_header(
+    t: &RemoteTokens,
+    title: impl Into<SharedString>,
+    line: String,
+    leading: Option<AnyElement>,
+) -> AnyElement {
+    header_row(t, title.into(), line, leading, true).into_any_element()
+}
+
+/// A header's icon, title and line, on the header band while its rows show.
+fn header_row(
+    t: &RemoteTokens,
+    title: SharedString,
+    line: String,
+    leading: Option<AnyElement>,
+    band: bool,
+) -> gpui::Div {
+    h_flex()
         .w_full()
         .min_w_0()
         .min_h(px(52.0))
@@ -804,15 +838,12 @@ pub(super) fn fold_row<V: 'static>(
         .py(px(8.0))
         .gap(px(12.0))
         .items_center()
-        .cursor_pointer()
-        .when(open, |this| {
+        .when(band, |this| {
             this.bg(hsla(Rgba {
                 a: FOLD_HEADER_BAND_ALPHA,
                 ..t.foreground
             }))
         })
-        .hover(move |this| this.bg(hsla(wash)))
-        .on_press(cx, on_press)
         .children(leading)
         .child(
             v_flex()
@@ -829,25 +860,16 @@ pub(super) fn fold_row<V: 'static>(
                 )
                 .child(detail(t, line, false)),
         )
-        .child(settings_icon(
-            if open {
-                ICON_FOLD_OPEN
-            } else {
-                ICON_FOLD_CLOSED
-            },
-            16.0,
-            t.muted,
-        ))
-        .into_any_element()
 }
 
 /// A fold of the page's bottom frame: its header ([`fold_row`]) and, while open, the rows it holds,
-/// set in on their own tint under a hairline, each after the first under a hairline that starts at
-/// the indent.
+/// set in by `indent` on their own tint under a hairline, each after the first under a hairline that
+/// starts at the indent.
 pub(super) fn fold_group(
     t: &RemoteTokens,
     header: AnyElement,
     body: Vec<AnyElement>,
+    indent: f32,
 ) -> AnyElement {
     let divider = t.edge(0.70);
     let body = (!body.is_empty()).then(|| {
@@ -860,7 +882,7 @@ pub(super) fn fold_group(
                 a: FOLD_BODY_TINT_ALPHA,
                 ..t.foreground
             }))
-            .pl(px(FOLD_BODY_INDENT))
+            .pl(px(indent))
             .children(body.into_iter().enumerate().map(|(index, row)| {
                 div()
                     .w_full()

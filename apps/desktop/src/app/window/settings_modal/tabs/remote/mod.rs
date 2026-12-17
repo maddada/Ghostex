@@ -1498,18 +1498,30 @@ impl RemoteTab {
                 RemoteFold::RemoteScreen => machines::tile_icon(t, style::ICON_DEVICE_DESKTOP),
                 RemoteFold::Advanced => machines::tile_icon(t, style::ICON_ADJUSTMENTS),
             });
-            let header = style::fold_row(
-                t,
-                fold.anchor(),
-                title,
-                line,
-                leading,
-                open,
-                move |tab: &mut Self, _window, cx| tab.toggle_fold(fold, cx),
-                cx,
-            );
+            // CDXC:Settings 2026-12-17 DECISION: the user, of Remote screen: "Please fix the gap on
+            // the left side of the options under remote screen, also please remove the
+            // collapsibility of the top bar of this feature in settings". Its rows always show,
+            // flush with their header. Replaces the 2026-11-10 fold and inset (`style::fold_row`)
+            // for Remote screen; the other rows keep both.
+            let fixed = fold == RemoteFold::RemoteScreen;
+            let open = open || fixed;
+            let header = if fixed {
+                style::fixed_header(t, title, line, leading)
+            } else {
+                style::fold_row(
+                    t,
+                    fold.anchor(),
+                    title,
+                    line,
+                    leading,
+                    open,
+                    move |tab: &mut Self, _window, cx| tab.toggle_fold(fold, cx),
+                    cx,
+                )
+            };
+            let indent = if fixed { 0.0 } else { style::FOLD_BODY_INDENT };
             if !open {
-                rows.push(style::fold_group(t, header, Vec::new()));
+                rows.push(style::fold_group(t, header, Vec::new(), indent));
                 continue;
             }
             // What an open fold holds is set in under its header (CDXC:Settings 2026-11-10 on
@@ -1538,7 +1550,7 @@ impl RemoteTab {
                         .into_any_element(),
                 ],
             };
-            rows.push(style::fold_group(t, header, body));
+            rows.push(style::fold_group(t, header, body, indent));
         }
         paired_devices::rows_frame(t, rows)
     }
