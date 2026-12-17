@@ -147,69 +147,78 @@ pub(crate) fn save_remote_machine_headlessly(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = settings_path(paths);
-    let owned_before = gxserver_owns_settings(paths) == Some(true);
-    let previous = std::fs::read(&path).ok().map(|bytes| digest(&bytes));
-    let read = ghostex_paths::settings_file::read(&path)
-        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-    let mut settings = read.object.unwrap_or_default();
-    let mut machines = settings
-        .get("remoteMachines")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let existing = machines.iter().position(|candidate| {
-        candidate.get("transport").and_then(Value::as_str) == Some("easyConnect")
-            && candidate.get("easyConnectAddress").and_then(Value::as_str) == Some(address.as_str())
-    });
-    let id = match existing {
-        Some(index) => {
-            let entry = &mut machines[index];
-            entry["name"] = json!(name);
-            entry["sshUser"] = json!(ssh_user);
-            entry["sshPort"] = json!(ssh_port);
-            entry["disabled"] = json!(false);
-            entry
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .unwrap_or_default()
-                .to_string()
-        }
-        None => {
-            let id = format!(
-                "remote-{}",
-                &uuid::Uuid::new_v4().simple().to_string()[..12]
-            );
-            machines.push(json!({
-                "id": id,
-                "name": name,
-                "transport": "easyConnect",
-                "easyConnectAddress": address,
-                "sshHost": "",
-                "sshUser": ssh_user,
-                "sshPort": ssh_port,
-            }));
-            id
-        }
-    };
-    settings.insert("remoteMachines".to_string(), Value::Array(machines));
-    let bytes = serde_json::to_vec_pretty(&Value::Object(settings))
-        .map_err(|error| format!("Could not encode the settings: {error}"))?;
+    let marker = marker_path(paths);
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)
             .map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
     }
-    let marker = marker_path(paths);
-    let new_hash = digest(&bytes);
-    if owned_before {
-        let _ = ghostex_paths::durable_file::write_durably(
-            &marker,
-            json!({ "sha256": new_hash, "previous": previous })
-                .to_string()
-                .as_bytes(),
-        );
-    }
-    ghostex_paths::settings_file::save(&path, &bytes)
+    let ((id, owned_before, new_hash), _problems) =
+        ghostex_paths::settings_file::update(&path, |read| {
+            let previous = (!read.bytes.is_empty()).then(|| digest(&read.bytes));
+            let owned_before = match &previous {
+                None => true,
+                Some(hash) => vouched_hashes(paths).is_some_and(|hashes| hashes.contains(hash)),
+            };
+            let mut settings = read.object.unwrap_or_default();
+            let mut machines = settings
+                .get("remoteMachines")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let existing = machines.iter().position(|candidate| {
+                candidate.get("transport").and_then(Value::as_str) == Some("easyConnect")
+                    && candidate.get("easyConnectAddress").and_then(Value::as_str)
+                        == Some(address.as_str())
+            });
+            let id = match existing {
+                Some(index) => {
+                    let entry = &mut machines[index];
+                    entry["name"] = json!(name);
+                    entry["sshUser"] = json!(ssh_user);
+                    entry["sshPort"] = json!(ssh_port);
+                    entry["disabled"] = json!(false);
+                    entry
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .unwrap_or_default()
+                        .to_string()
+                }
+                None => {
+                    let id = format!(
+                        "remote-{}",
+                        &uuid::Uuid::new_v4().simple().to_string()[..12]
+                    );
+                    machines.push(json!({
+                        "id": id,
+                        "name": name,
+                        "transport": "easyConnect",
+                        "easyConnectAddress": address,
+                        "sshHost": "",
+                        "sshUser": ssh_user,
+                        "sshPort": ssh_port,
+                    }));
+                    id
+                }
+            };
+            settings.insert("remoteMachines".to_string(), Value::Array(machines));
+            let bytes = serde_json::to_vec_pretty(&Value::Object(settings)).map_err(|error| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Could not encode the settings: {error}"),
+                )
+            })?;
+            let new_hash = digest(&bytes);
+            if owned_before {
+                ghostex_paths::durable_file::write_durably(
+                    &marker,
+                    json!({ "sha256": new_hash, "previous": previous })
+                        .to_string()
+                        .as_bytes(),
+                )?;
+            }
+            Ok(((id, owned_before, new_hash), bytes))
+        })
         .map_err(|error| format!("Could not save {}: {error}", path.display()))?;
     if owned_before {
         let _ = ghostex_paths::durable_file::write_durably(

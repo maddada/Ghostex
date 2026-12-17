@@ -135,6 +135,9 @@ pub struct SecurityState {
     retired_owner_keys: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
     /// Owner keys this computer's own app enrolled: never retired (`owner.rs`).
     app_owner_keys: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    /// Door-only owner keys enrolled headlessly via a paired computer's `managerProof`
+    /// (`key_id -> paired_device_id`), retired if that paired computer is removed.
+    trusted_manager_keys: Arc<std::sync::Mutex<std::collections::BTreeMap<String, String>>>,
     /// Until when (ms) a pairing code shown to the token file (a terminal's `ghostex
     /// computer-code`) counts as just shown (`policy.rs`).
     token_file_code_until: Arc<std::sync::Mutex<u64>>,
@@ -163,6 +166,7 @@ impl SecurityState {
             door_only_keys: Arc::default(),
             retired_owner_keys: Arc::default(),
             app_owner_keys: Arc::default(),
+            trusted_manager_keys: Arc::default(),
             first_key_secret_hash: Arc::default(),
             owner_key_requests: Arc::default(),
             owner_key_denials: Arc::default(),
@@ -199,6 +203,10 @@ impl SecurityState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) =
             saved.app_owner_keys.into_iter().collect();
+        *state
+            .trusted_manager_keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = saved.trusted_manager_keys;
         *state
             .approved_computers
             .lock()
@@ -288,6 +296,11 @@ impl SecurityState {
                     .iter()
                     .cloned()
                     .collect(),
+                trusted_manager_keys: self
+                    .trusted_manager_keys
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone(),
             },
         )
     }

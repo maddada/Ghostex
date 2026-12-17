@@ -45,6 +45,7 @@ pub(crate) struct Checks {
     picker_from: Option<String>,
     picker_to: Option<String>,
     picker_menu: Option<u8>,
+    picker_slot_focus: [Option<gpui::FocusHandle>; 2],
     /// A link this page started between the computers of a pair (link_pair.rs).
     link: Option<link_pair::LinkJob>,
     scroll: gpui::ScrollHandle,
@@ -307,12 +308,23 @@ impl GhostexGpuiApp {
                     cx.notify();
                     return;
                 }
+                // Preserve computer selection by stable computer ID across full refreshes so
+                // removing or reordering a source never reassigns `local:N` to another computer.
+                let prev_selected_id = if checks.expanded.is_some() {
+                    selected_computer(checks, &computers(checks)).map(|m| m.id.clone())
+                } else {
+                    None
+                };
                 checks.stale = false;
                 checks.sources = ids;
                 // A recheck keeps the previous report on screen. Its expiry
                 // still applies until the replacement actually arrives.
                 checks.displayed_generation = generation;
                 checks.reports = reports;
+                if checks.expanded.is_some() {
+                    checks.expanded =
+                        prev_selected_id.and_then(|id| selection_key_for_computer(checks, &id));
+                }
                 checks.note_failures();
                 if std::mem::take(&mut checks.quiet_followup) {
                     app.request_device_checks(true, cx);
@@ -566,25 +578,26 @@ impl GhostexGpuiApp {
             for (n, (i, source, r)) in edges.iter().enumerate() {
                 let key = format!("{i}:{}", text(r, "id"));
                 let paired = matches!(r["kind"].as_str(), Some("phone" | "paired"));
-                let relevant = if selected.len() == 2 {
-                    [(selected[0], selected[1]), (selected[1], selected[0])]
-                        .into_iter()
-                        .any(|(a, b)| {
-                            evidence(checks, a, b).is_some_and(|v| std::ptr::eq(v, *r))
-                                || (local_id(a) && *i == 0 && r["machineId"] == b.as_str())
-                        })
-                } else {
-                    checks.expanded.as_ref() == Some(&key)
-                        || selected.first().is_some_and(|id| {
-                            (*i == 0 && r["machineId"] == id.as_str())
-                                || (paired
-                                    && (checks.sources.get(*i).and_then(Option::as_ref)
-                                        == Some(*id)
-                                        || (*i == 0 && local_id(id))))
-                                || evidence(checks, id, ghostex_gx_core::LOCAL_MACHINE_ID)
-                                    .is_some_and(|v| std::ptr::eq(v, *r))
-                        })
-                };
+                let relevant = r["state"] == "failed"
+                    || if selected.len() == 2 {
+                        [(selected[0], selected[1]), (selected[1], selected[0])]
+                            .into_iter()
+                            .any(|(a, b)| {
+                                evidence(checks, a, b).is_some_and(|v| std::ptr::eq(v, *r))
+                                    || (local_id(a) && *i == 0 && r["machineId"] == b.as_str())
+                            })
+                    } else {
+                        checks.expanded.as_ref() == Some(&key)
+                            || selected.first().is_some_and(|id| {
+                                (*i == 0 && r["machineId"] == id.as_str())
+                                    || (paired
+                                        && (checks.sources.get(*i).and_then(Option::as_ref)
+                                            == Some(*id)
+                                            || (*i == 0 && local_id(id))))
+                                    || evidence(checks, id, ghostex_gx_core::LOCAL_MACHINE_ID)
+                                        .is_some_and(|v| std::ptr::eq(v, *r))
+                            })
+                    };
                 if !relevant {
                     continue;
                 }
@@ -1007,13 +1020,6 @@ enum DirectionState {
 }
 
 impl DirectionState {
-    fn is_saved(self) -> bool {
-        matches!(
-            self,
-            Self::Connected | Self::Failed | Self::Paused | Self::Waiting | Self::SavedUnchecked
-        )
-    }
-
     fn label(self) -> &'static str {
         match self {
             Self::Connected => "Connected",
@@ -1027,56 +1033,88 @@ impl DirectionState {
     }
 }
 
+fn row_direction_state(row: &Value) -> DirectionState {
+    match row["state"].as_str() {
+        Some("live") => DirectionState::Connected,
+        Some("failed") => DirectionState::Failed,
+        Some("off") => DirectionState::Paused,
+        Some("waiting") => DirectionState::Waiting,
+        _ => DirectionState::SavedUnchecked,
+    }
+}
+
 /// Reads the best known state of `from → to` without hiding known links behind "Unverified"
 /// when the other computer hasn't reported back yet (W593, Q1834).
+/// Expired or stale reports preserve saved-link knowledge (`SavedUnchecked`/`Paused`/`Waiting`)
+/// but never assert current reachability (`Connected`) or confirmed absence (`NotConnected`).
 fn known_direction_state(c: &Checks, from: &str, to: &str) -> DirectionState {
     if from == to {
         return DirectionState::NotConnected;
     }
-    let row = evidence(c, from, to).or_else(|| {
-        if local_id(from) {
-            return direct_row(c, to);
+    if let Some(row) = evidence(c, from, to) {
+        return row_direction_state(row);
+    }
+    if let Some(fresh_from) = report(c, from) {
+        let row = if local_id(from) {
+            rows(fresh_from)
+                .iter()
+                .skip(1)
+                .find(|d| saved_machine(d) && d["machineId"] == to)
+        } else {
+            server_id(c, to).and_then(|to_sid| {
+                rows(fresh_from)
+                    .iter()
+                    .skip(1)
+                    .find(|d| saved_machine(d) && d["serverId"] == to_sid)
+            })
+        };
+        if let Some(row) = row {
+            return row_direction_state(row);
         }
-        let idx = c.sources.iter().position(|s| s.as_deref() == Some(from))?;
-        let data = c.reports.get(idx)?.1.as_ref().ok()?;
-        let to_sid = server_id(c, to)?;
-        rows(data)
+        if has_link(c, from, to) == Some(false) {
+            return DirectionState::NotConnected;
+        }
+        if fresh_from["warnings"].as_array().is_some_and(Vec::is_empty)
+            && (local_id(from) || server_id(c, to).is_some())
+        {
+            let complete = rows(fresh_from).iter().skip(1).all(|d| match d["kind"].as_str() {
+                Some("paired" | "phone") => true,
+                Some("computer") => {
+                    (d["routeOnly"] == true
+                        && d["machineId"].is_null()
+                        && d["serverId"].is_string())
+                        || (d["routeOnly"] != true
+                            && d["serverId"].as_str().is_some_and(|s| !s.is_empty()))
+                }
+                _ => false,
+            });
+            if complete {
+                return DirectionState::NotConnected;
+            }
+        }
+        return DirectionState::NotChecked;
+    }
+    let raw_row = if local_id(from) {
+        direct_row(c, to)
+    } else {
+        c.sources
             .iter()
-            .skip(1)
-            .find(|d| saved_machine(d) && d["serverId"] == to_sid)
-    });
-    if let Some(row) = row {
+            .position(|s| s.as_deref() == Some(from))
+            .and_then(|idx| c.reports.get(idx)?.1.as_ref().ok())
+            .and_then(|data| {
+                let to_sid = server_id(c, to)?;
+                rows(data)
+                    .iter()
+                    .skip(1)
+                    .find(|d| saved_machine(d) && d["serverId"] == to_sid)
+            })
+    };
+    if let Some(row) = raw_row {
         return match row["state"].as_str() {
-            Some("live") => DirectionState::Connected,
-            Some("failed") => DirectionState::Failed,
             Some("off") => DirectionState::Paused,
             Some("waiting") => DirectionState::Waiting,
             _ => DirectionState::SavedUnchecked,
         };
-    }
-    if has_link(c, from, to) == Some(false) {
-        return DirectionState::NotConnected;
-    }
-    // Check `from`'s own report even if `to` hasn't reported yet.
-    let from_idx = if local_id(from) {
-        Some(0)
-    } else {
-        c.sources.iter().position(|s| s.as_deref() == Some(from))
-    };
-    if let Some(idx) = from_idx
-        && let Some((_, Ok(data))) = c.reports.get(idx)
-        && data["checked"] == true
-        && data["warnings"].as_array().is_some_and(Vec::is_empty)
-        && server_id(c, to).is_some()
-    {
-        let complete = rows(data).iter().skip(1).all(|d| match d["kind"].as_str() {
-            Some("paired" | "phone") => true,
-            Some("computer") => d["serverId"].as_str().is_some_and(|s| !s.is_empty()),
-            _ => false,
-        });
-        if complete {
-            return DirectionState::NotConnected;
-        }
     }
     DirectionState::NotChecked
 }
@@ -1179,8 +1217,17 @@ impl GhostexGpuiApp {
                 }),
                 cx,
             );
+            if is_local_machine_paused(id) != paused {
+                self.native_sidebar.checks.notice =
+                    Some("Could not save that connection change. Try again.".into());
+                cx.notify();
+                return;
+            }
+            self.native_sidebar.checks.notice = None;
             self.native_sidebar.checks.stale = true;
-            if !self.native_sidebar.checks.busy && self.native_sidebar.checks.running.is_none() {
+            if self.native_sidebar.checks.busy || self.native_sidebar.checks.running.is_some() {
+                self.native_sidebar.checks.pending_refresh = true;
+            } else {
                 self.request_device_checks(true, cx);
             }
             cx.notify();
@@ -1261,6 +1308,19 @@ fn state_label(r: &Value, stale: bool) -> (&str, gpui::Hsla) {
 
 mod network;
 use network::network;
+
+fn selection_key_for_computer(c: &Checks, id: &str) -> Option<String> {
+    if local_id(id) {
+        return (!c.reports.is_empty()).then(|| "local:0".to_string());
+    }
+    if let Some(row) = direct_row(c, id) {
+        return Some(format!("0:{}", text(row, "id")));
+    }
+    c.sources
+        .iter()
+        .position(|s| s.as_deref() == Some(id))
+        .map(|idx| format!("local:{idx}"))
+}
 
 fn selected_computer<'a>(c: &Checks, pc: &'a [Computer]) -> Option<&'a Computer> {
     let Some(target) = c.expanded.as_deref() else {

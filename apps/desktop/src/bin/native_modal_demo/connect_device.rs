@@ -118,6 +118,7 @@ fn poll_answer(state: &str) -> ConnectPoll {
     }
     let waiting = if matches!(state, "ask" | "presence" | "connected") {
         vec![WaitingDevice {
+            pending_id: "pd_demo".to_string(),
             name: "Mo's iPhone".to_string(),
             kind_label: "iPhone".to_string(),
             phone: true,

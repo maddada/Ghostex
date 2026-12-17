@@ -1073,6 +1073,7 @@ fn open_owner_session(transport: &Transport, may_ask: bool) -> Result<String, St
         let mut params = json!({
             "key": key_json(&public_key, &public_key, "Ghostex app"),
             "scope": ghostex_gx_protocol::approval::OWNER_SCOPE_DOOR,
+            "supportsPin": true,
         });
         // The approver key goes along, so the one approval that lets this app act as the owner
         // there also lets it answer requests there (server/src/server/security_http.rs,
@@ -2065,7 +2066,7 @@ fn note_key_words(transport: &Transport, request: &ApprovalRequest) {
     let Some(key_id) = request.target.as_deref() else {
         return;
     };
-    let use_pin = request.pin.is_some() || request.summary.contains("(PIN: ");
+    let use_pin = request.pin.is_some();
     let (shown, is_pin) = if use_pin {
         let digest = ring::digest::digest(
             &ring::digest::SHA256,

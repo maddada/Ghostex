@@ -263,31 +263,14 @@ fn one_line(name: &str) -> String {
     cut
 }
 
-/// The 4-character PIN on `request`, from its structured `pin` field or fallback text.
+/// The 4-character PIN on `request`, from its structured `pin` field only.
+/// Never parse caller-controlled text (`summary` / `detail`) for a PIN marker (CWE-451):
+/// a legacy caller could put `(PIN: K7M4)` in its device name and spoof a verification PIN.
 fn request_pin(request: &ApprovalRequest) -> Option<String> {
-    if let Some(pin) = request
+    request
         .pin
         .as_deref()
         .map(str::trim)
-        .filter(|pin| is_valid_pin(pin))
-    {
-        return Some(pin.to_string());
-    }
-    if let Some(pin) = request
-        .summary
-        .rsplit_once("(PIN: ")
-        .and_then(|(_, rest)| rest.split_once(')'))
-        .map(|(pin, _)| pin.trim())
-        .filter(|pin| is_valid_pin(pin))
-    {
-        return Some(pin.to_string());
-    }
-    request
-        .detail
-        .as_deref()
-        .and_then(|detail| detail.split_once("PIN: "))
-        .and_then(|(_, rest)| rest.split_once('.'))
-        .map(|(pin, _)| pin.trim())
         .filter(|pin| is_valid_pin(pin))
         .map(str::to_string)
 }

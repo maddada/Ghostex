@@ -469,10 +469,10 @@ impl GhostexGpuiApp {
                         .await
                         .map(|answer| crate::app::connect_device_modal_lifecycle::waiting_devices_of(&answer))
                         .unwrap_or_default();
-                    if let Some(device) = waiting.into_iter().find(|device| {
-                        (pin.is_some() && device.pin == pin)
-                            || (!words.is_empty() && device.words == words)
-                    }) {
+                    if let Some(device) = waiting
+                        .into_iter()
+                        .find(|device| !device.pending_id.is_empty() && device.pending_id == pending_id)
+                    {
                         break device.approval_id;
                     }
                     if started.elapsed() > BACK_REQUEST_WAIT {

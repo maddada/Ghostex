@@ -1,6 +1,8 @@
 //! Below the graph: the selected computer card with inline connection switches (W593, Q1833–Q1835),
 //! or the clean pair card when the user drags one computer onto another or clicks an arrow.
 use super::*;
+#[cfg(not(ghostex_web))]
+use crate::app::window::native_modal_kit::stopping_press;
 use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
     switch_row_wash,
@@ -68,7 +70,7 @@ impl GhostexGpuiApp {
         } else if let Some(row) = row {
             state_label(row, c.stale)
         } else {
-            ("Connected", channel_color(true))
+            ("Not checked yet", quiet)
         };
         let icon = self
             .sidebar_machine_icon_asset(&id)
@@ -324,16 +326,26 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let ab = known_direction_state(c, &first.id, &second.id);
         let ba = known_direction_state(c, &second.id, &first.id);
-        let both_connected = ab.is_saved()
-            && ba.is_saved()
-            && ab != DirectionState::Failed
-            && ba != DirectionState::Failed;
+        let both_connected = ab == DirectionState::Connected && ba == DirectionState::Connected;
         let can_link = self.can_link_pair(&first.id, &second.id);
         let job = c
             .link
             .as_ref()
             .filter(|job| link_pair::is_pair(job, &first.id, &second.id));
         let running = job.is_some_and(|job| !job.failed && !job.done);
+        let other_job = c
+            .link
+            .as_ref()
+            .filter(|j| !link_pair::is_pair(j, &first.id, &second.id) && !j.failed && !j.done);
+        let add_ab = ab == DirectionState::NotConnected;
+        let add_ba = ba == DirectionState::NotConnected;
+        let needs_check = matches!(
+            ab,
+            DirectionState::NotChecked | DirectionState::SavedUnchecked | DirectionState::Failed
+        ) || matches!(
+            ba,
+            DirectionState::NotChecked | DirectionState::SavedUnchecked | DirectionState::Failed
+        );
         let ink = titlebar_active_text_color();
         let (pill, pill_color) = if running {
             ("Connecting…", ink.opacity(0.75))
@@ -341,10 +353,16 @@ impl GhostexGpuiApp {
             ("Connected both ways", channel_color(true))
         } else if ab == DirectionState::Failed || ba == DirectionState::Failed {
             ("Can't reach", channel_color(false))
-        } else if ab.is_saved() || ba.is_saved() {
+        } else if ab == DirectionState::Paused || ba == DirectionState::Paused {
+            ("Paused", ink.opacity(0.72))
+        } else if ab == DirectionState::Waiting || ba == DirectionState::Waiting {
+            ("Waiting for approval", ink.opacity(0.75))
+        } else if ab == DirectionState::Connected || ba == DirectionState::Connected {
             ("One-way", ink.opacity(0.75))
-        } else {
+        } else if ab == DirectionState::NotConnected && ba == DirectionState::NotConnected {
             ("Not connected", ink.opacity(0.72))
+        } else {
+            ("Not checked yet", ink.opacity(0.72))
         };
 
         panel = panel
@@ -386,10 +404,23 @@ impl GhostexGpuiApp {
             } else {
                 muted(job.line.clone())
             });
+        } else if let Some(other) = other_job {
+            panel = panel.child(muted(format!(
+                "Still connecting {}. Connect these two once that is done.",
+                other.names
+            )));
         } else if both_connected {
             panel = panel.child(muted(
                 "Both computers can open each other's chats and terminals. Remote screen is separate.",
             ));
+        } else if !add_ab && !add_ba {
+            panel = panel.child(muted(if ab == DirectionState::Paused || ba == DirectionState::Paused {
+                "One direction is paused. Turn it back on in that computer's card to reconnect."
+            } else if needs_check {
+                "Run Check now to confirm both directions before making changes."
+            } else {
+                "Waiting for approval to finish connecting."
+            }));
         } else if !can_link {
             let offline: Vec<&str> = [first, second]
                 .into_iter()
@@ -415,11 +446,9 @@ impl GhostexGpuiApp {
         }
 
         let mut actions = h_flex().flex_wrap().items_center().gap(px(8.));
-        if !running && !both_connected && can_link {
+        if !running && other_job.is_none() && !both_connected && (add_ab || add_ba) && can_link {
             let a = first.clone();
             let b = second.clone();
-            let add_ab = !ab.is_saved();
-            let add_ba = !ba.is_saved();
             actions = actions.child(
                 button(
                     if job.is_some_and(|j| j.failed) {
@@ -443,7 +472,7 @@ impl GhostexGpuiApp {
                 })),
             );
         }
-        if !running && (ab == DirectionState::NotChecked || ba == DirectionState::NotChecked || ab == DirectionState::Failed || ba == DirectionState::Failed) {
+        if !running && needs_check {
             actions = actions.child(
                 button(
                     if c.busy { "Checking…" } else { "Check now" },
@@ -526,10 +555,17 @@ impl GhostexGpuiApp {
             let local_paused = remote_if_local
                 .as_deref()
                 .is_some_and(is_local_machine_paused);
-            let both_saved = ab.is_saved() && ba.is_saved();
+            let ab_live = ab == DirectionState::Connected;
+            let ba_live = ba == DirectionState::Connected;
             let either_failed = ab == DirectionState::Failed || ba == DirectionState::Failed;
-            let both_live = both_saved && !either_failed && !local_paused;
-            let unchecked_side = ab == DirectionState::NotChecked || ba == DirectionState::NotChecked;
+            let both_live = ab_live && ba_live && !local_paused;
+            let needs_check = matches!(
+                ab,
+                DirectionState::NotChecked | DirectionState::SavedUnchecked
+            ) || matches!(
+                ba,
+                DirectionState::NotChecked | DirectionState::SavedUnchecked
+            );
 
             let (subtitle, sub_color) = if let Some(job) = job {
                 let color = if job.failed {
@@ -546,33 +582,45 @@ impl GhostexGpuiApp {
                 ("Connected both ways".to_string(), channel_color(true))
             } else if either_failed {
                 (
-                    if ab == DirectionState::Connected || ba == DirectionState::Connected {
+                    if ab_live || ba_live {
                         "One-way · return can't reach".to_string()
                     } else {
                         "Can't reach".to_string()
                     },
                     channel_color(false),
                 )
-            } else if ab.is_saved() && ba == DirectionState::NotChecked {
+            } else if ab == DirectionState::Paused || ba == DirectionState::Paused {
+                ("Paused".to_string(), ink.opacity(0.68))
+            } else if ab == DirectionState::Waiting || ba == DirectionState::Waiting {
+                ("Waiting for approval".to_string(), ink.opacity(0.72))
+            } else if ab_live && ba == DirectionState::NotChecked {
                 (
-                    format!("One-way · {} can open {} · return not checked yet", selected.name, other.name),
+                    format!(
+                        "One-way · {} can open {} · return not checked yet",
+                        selected.name, other.name
+                    ),
                     ink.opacity(0.72),
                 )
-            } else if ba.is_saved() && ab == DirectionState::NotChecked {
+            } else if ba_live && ab == DirectionState::NotChecked {
                 (
-                    format!("One-way · {} can open {} · outbound not checked yet", other.name, selected.name),
+                    format!(
+                        "One-way · {} can open {} · outbound not checked yet",
+                        other.name, selected.name
+                    ),
                     ink.opacity(0.72),
                 )
-            } else if ab.is_saved() && !ba.is_saved() {
+            } else if ab_live && !ba_live {
                 (
                     format!("One-way · {} can open {}", selected.name, other.name),
                     ink.opacity(0.72),
                 )
-            } else if ba.is_saved() && !ab.is_saved() {
+            } else if ba_live && !ab_live {
                 (
                     format!("One-way · {} can open {}", other.name, selected.name),
                     ink.opacity(0.72),
                 )
+            } else if ab == DirectionState::SavedUnchecked || ba == DirectionState::SavedUnchecked {
+                ("Saved · not checked yet".to_string(), ink.opacity(0.68))
             } else if ab == DirectionState::NotConnected && ba == DirectionState::NotConnected {
                 ("Not connected".to_string(), ink.opacity(0.68))
             } else {
@@ -618,12 +666,13 @@ impl GhostexGpuiApp {
 
             let sel_clone = selected.clone();
             let other_clone = other.clone();
-            let add_ab = !ab.is_saved();
-            let add_ba = !ba.is_saved();
+            let add_ab = ab == DirectionState::NotConnected;
+            let add_ba = ba == DirectionState::NotConnected;
 
             // Decide row interaction:
-            // 1. Local pair (This computer <-> B) when paused or connected both ways: row-wide switch!
-            // 2. Any unlinked pair when both are reachable: row-wide switch (OFF -> links headlessly)!
+            // 1. Local pair (This computer <-> B) when locally paused (takes precedence over any
+            //    failed return check) or connected both ways: row-wide switch on desktop (Edit on web).
+            // 2. Confirmed unlinked pair (`NotConnected` both ways) when both are reachable: row-wide switch.
             // 3. One-way / unchecked / failed / remote-to-remote connected: direct crisp buttons!
             let row_el: AnyElement = if running {
                 h_flex()
@@ -639,47 +688,66 @@ impl GhostexGpuiApp {
                     .child(muted("Connecting…"))
                     .into_any_element()
             } else if let Some(remote_id) = remote_if_local.clone()
-                && (local_paused || both_live)
-                && !either_failed
+                && (local_paused || (both_live && !either_failed))
                 && !job.is_some_and(|j| j.failed)
             {
-                let is_on = !local_paused;
-                let a11y_label = format!("Connection with {}", other.name);
-                h_flex()
-                    .id(("device-conn-switch", idx))
-                    .w_full()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(border.opacity(0.7))
-                    .switch_row_press(
-                        wash,
-                        false,
-                        RowToggle {
-                            press: bind_press(cx, move |app: &mut Self, _, cx| {
-                                app.toggle_local_machine_paused(&remote_id, is_on, cx);
-                            }),
-                            switch: Some(RowSwitchA11y {
-                                label: a11y_label.into(),
-                                checked: is_on,
-                                accessibility_id: None,
-                            }),
-                        },
-                    )
-                    .child(label_block)
-                    .child(draw_switch(
-                        SwitchShape::REGULAR,
-                        switch_off,
-                        light,
-                        is_on,
-                        false,
-                    ))
-                    .into_any_element()
-            } else if !ab.is_saved()
-                && !ba.is_saved()
+                #[cfg(not(ghostex_web))]
+                {
+                    let is_on = !local_paused;
+                    let a11y_label = format!("Connection with {}", other.name);
+                    h_flex()
+                        .id(("device-conn-switch", idx))
+                        .w_full()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(border.opacity(0.7))
+                        .switch_row_press(
+                            wash,
+                            false,
+                            RowToggle {
+                                press: bind_press(cx, move |app: &mut Self, _, cx| {
+                                    app.toggle_local_machine_paused(&remote_id, is_on, cx);
+                                }),
+                                switch: Some(RowSwitchA11y {
+                                    label: a11y_label.into(),
+                                    checked: is_on,
+                                    accessibility_id: None,
+                                }),
+                            },
+                        )
+                        .child(label_block)
+                        .child(draw_switch(
+                            SwitchShape::REGULAR,
+                            switch_off,
+                            light,
+                            is_on,
+                            false,
+                        ))
+                        .into_any_element()
+                }
+                #[cfg(ghostex_web)]
+                {
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(border.opacity(0.7))
+                        .child(label_block)
+                        .child(action("Edit", 500 + idx).on_click(cx.listener(
+                            move |app, _, _, cx| app.edit_remote_computer(&remote_id, cx),
+                        )))
+                        .into_any_element()
+                }
+            } else if add_ab
+                && add_ba
                 && !either_failed
                 && can_link
                 && !other_running
@@ -757,7 +825,7 @@ impl GhostexGpuiApp {
                             }),
                     );
                 } else {
-                    if unchecked_side && !c.busy && c.running.is_none() {
+                    if needs_check && !c.busy && c.running.is_none() {
                         right = right.child(
                             button("Check now", 300 + idx, Look::Quiet, None).on_click(
                                 cx.listener(|app, _, _, cx| {
@@ -767,7 +835,7 @@ impl GhostexGpuiApp {
                             ),
                         );
                     }
-                    if can_link && !other_running {
+                    if (add_ab || add_ba) && can_link && !other_running {
                         let btn_label = if job.is_some_and(|j| j.failed) {
                             "Try again"
                         } else {
@@ -788,7 +856,7 @@ impl GhostexGpuiApp {
                                 }),
                             ),
                         );
-                    } else if !can_link {
+                    } else if (add_ab || add_ba) && !can_link {
                         let paused_name = if is_local_machine_paused(&other.id) {
                             Some(other.name.as_str())
                         } else if is_local_machine_paused(&selected.id) {
@@ -798,7 +866,7 @@ impl GhostexGpuiApp {
                         };
                         if let Some(name) = paused_name {
                             right = right.child(muted(format!("Resume {name} first")));
-                        } else if !unchecked_side {
+                        } else if !needs_check {
                             let offline = if self.link_pair_target(&other.id).is_none() {
                                 &other.name
                             } else {
@@ -807,22 +875,36 @@ impl GhostexGpuiApp {
                             right = right.child(muted(format!("Reconnect {offline} first")));
                         }
                     }
-                    if let Some(remote_id) = remote_if_local.clone() {
+                }
+                if !both_live && let Some(remote_id) = remote_if_local.clone() {
+                    #[cfg(not(ghostex_web))]
+                    {
                         let is_on = !local_paused;
                         let a11y_label = format!("Connection with {}", other.name);
                         right = right.child(
-                            div()
+                            h_flex()
                                 .id(("device-conn-local-switch", idx))
-                                .role(gpui::Role::Switch)
-                                .aria_label(a11y_label)
-                                .aria_toggled(
-                                    crate::app::window::native_modal_kit::a11y_toggled(is_on),
+                                .rounded_full()
+                                .p(px(2.))
+                                .switch_row_press(
+                                    wash,
+                                    false,
+                                    RowToggle {
+                                        press: stopping_press(bind_press(
+                                            cx,
+                                            move |app: &mut Self, _, cx| {
+                                                app.toggle_local_machine_paused(
+                                                    &remote_id, is_on, cx,
+                                                );
+                                            },
+                                        )),
+                                        switch: Some(RowSwitchA11y {
+                                            label: a11y_label.into(),
+                                            checked: is_on,
+                                            accessibility_id: None,
+                                        }),
+                                    },
                                 )
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    cx.stop_propagation();
-                                    app.toggle_local_machine_paused(&remote_id, is_on, cx);
-                                }))
                                 .child(draw_switch(
                                     SwitchShape::REGULAR,
                                     switch_off,
@@ -831,6 +913,12 @@ impl GhostexGpuiApp {
                                     false,
                                 )),
                         );
+                    }
+                    #[cfg(ghostex_web)]
+                    {
+                        right = right.child(action("Edit", 600 + idx).on_click(cx.listener(
+                            move |app, _, _, cx| app.edit_remote_computer(&remote_id, cx),
+                        )));
                     }
                 }
                 h_flex()

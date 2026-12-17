@@ -104,6 +104,7 @@ pub(crate) struct ConnectCode {
 /// A phone or computer that used the code and waits for Approve, with its 4-char PIN (or legacy words).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaitingDevice {
+    pub(crate) pending_id: String,
     pub(crate) name: String,
     /// "iPhone", "Android" or "computer": what the device says it is, in the user's words.
     pub(crate) kind_label: String,

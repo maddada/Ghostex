@@ -292,6 +292,7 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
+                security.retire_trusted_manager_keys_for_device(&device.id);
                 // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
                 super::server_links::on_device_removed(&paths, &device.id, link_pin, true);
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
@@ -795,33 +796,41 @@ pub(crate) async fn handle_remote_access_http(
                     if let Some(machine) =
                         answer.get("addMachine").and_then(Value::as_object).cloned()
                     {
-                        let added_by_app = state
+                        match state
                             .event_hub
                             .dispatch_renderer_command(
                                 "addRemoteMachine".to_string(),
                                 machine.clone(),
-                                4_000,
+                                8_000,
                             )
                             .await
-                            .is_ok();
-                        if added_by_app {
-                            answer["machineAdded"] = json!(true);
-                        } else {
-                            let save_paths = state.paths.clone();
-                            let saved = tokio::task::spawn_blocking(move || {
-                                crate::headless_settings::save_remote_machine_headlessly(
-                                    &save_paths,
-                                    &machine,
-                                )
-                            })
-                            .await
-                            .ok()
-                            .and_then(Result::ok);
-                            if let Some(machine_id) = saved {
+                        {
+                            Ok(_) => {
                                 answer["machineAdded"] = json!(true);
-                                answer["addedHeadlessly"] = json!(true);
-                                answer["machineId"] = json!(machine_id);
-                            } else {
+                            }
+                            Err(err) if err.is_no_renderer() => {
+                                // Only take over settings persistence when no desktop window is
+                                // attached; never overwrite behind an attached renderer whose
+                                // reply timed out.
+                                let save_paths = state.paths.clone();
+                                let saved = tokio::task::spawn_blocking(move || {
+                                    crate::headless_settings::save_remote_machine_headlessly(
+                                        &save_paths,
+                                        &machine,
+                                    )
+                                })
+                                .await
+                                .ok()
+                                .and_then(Result::ok);
+                                if let Some(machine_id) = saved {
+                                    answer["machineAdded"] = json!(true);
+                                    answer["addedHeadlessly"] = json!(true);
+                                    answer["machineId"] = json!(machine_id);
+                                } else {
+                                    answer["machineAdded"] = json!(false);
+                                }
+                            }
+                            Err(_) => {
                                 answer["machineAdded"] = json!(false);
                             }
                         }

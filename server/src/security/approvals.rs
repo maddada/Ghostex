@@ -774,6 +774,35 @@ impl ApprovalStore {
         withdrawn
     }
 
+    /// Withdraws pending requests matching `action` and `target` (for example after an owner key
+    /// was enrolled headlessly so its older manual approval card cannot linger).
+    pub fn withdraw_for_target(
+        &self,
+        action: SensitiveAction,
+        target: &str,
+        why: &str,
+        now_ms: u64,
+    ) -> Vec<ApprovalRequest> {
+        let mut requests = self.lock();
+        let mut withdrawn = Vec::new();
+        for stored in requests.values_mut() {
+            if stored.request.status == ApprovalStatus::Pending
+                && stored.request.action == action
+                && stored.request.target.as_deref() == Some(target)
+            {
+                stored.request.status = ApprovalStatus::Expired;
+                stored.request.decided_at_ms = Some(now_ms);
+                stored.ended = Some(why.to_string());
+                stored.resume = None;
+                withdrawn.push(stored.request.clone());
+            }
+        }
+        if !withdrawn.is_empty() {
+            self.save(&requests);
+        }
+        withdrawn
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, StoredRequest>> {
         self.requests
             .lock()

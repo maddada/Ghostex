@@ -199,6 +199,7 @@ pub(crate) fn waiting_devices_of(answer: &Value) -> Vec<WaitingDevice> {
                 return None;
             }
             Some(WaitingDevice {
+                pending_id: text(device, "id").unwrap_or_default(),
                 name: text(device, "name").unwrap_or_else(|| "A new device".to_string()),
                 kind_label: kind_label(&platform),
                 phone: is_phone_platform(&platform),

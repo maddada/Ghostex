@@ -213,15 +213,19 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                 match &place {
                     Some(place) => println!("Approve it {place}."),
                     None => println!(
-                        "Approve it in Ghostex on a computer or phone that owns {here}, where it shows with the same words."
+                        "Approve it in Ghostex on a computer or phone that owns {here}, where it shows with the same {}.",
+                        if device.pin.is_some() { "PIN" } else { "words" }
                     ),
                 }
                 println!("Waiting… (Ctrl+C to stop)");
                 approved_elsewhere.push((device.approval_id.clone(), device.name.clone()));
                 continue;
             }
-            let approve =
-                ask_yes_no("Do they match the words on that computer? Approve it? [y/N] ");
+            let approve = ask_yes_no(if device.pin.is_some() {
+                "Does this PIN match the other computer? Approve it? [y/N] "
+            } else {
+                "Do they match the words on that computer? Approve it? [y/N] "
+            });
             if approve && requires_presence(&parsed.flags) {
                 match confirm_it_is_you(&device.name) {
                     Ok(()) => {}
@@ -486,7 +490,7 @@ struct WaitingDevice {
 fn hand_over(name: &str, here: &str, flags: &super::args::Flags) {
     println!("Let in: {name}. It signs in with your SSH login for {here}.");
     println!(
-        "Waiting for {name} to sign in and ask to manage {here}: it shows the words to check there. (Ctrl+C to skip; {name} still connects.)"
+        "Waiting for {name} to sign in and ask to manage {here}: it shows the PIN (or words on older versions) to check there. (Ctrl+C to skip; {name} still connects.)"
     );
     let started = Instant::now();
     let mut seen: HashSet<String> = HashSet::new();

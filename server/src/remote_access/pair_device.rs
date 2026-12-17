@@ -346,7 +346,7 @@ pub fn parse_pair_device_params(body: &Value) -> Result<PairDeviceParams, PairDe
             PairingDeviceKind::Phone => params.approver_key,
             PairingDeviceKind::Computer => None,
         },
-        supports_pin: params.supports_pin || params.kind == PairingDeviceKind::Computer,
+        supports_pin: params.supports_pin,
     })
 }
 
@@ -439,7 +439,7 @@ fn approval_action(
     approver_key_id: Option<&str>,
     over_ssh: bool,
 ) -> ActionRequest {
-    let use_pin = params.supports_pin || params.kind == PairingDeviceKind::Computer;
+    let use_pin = params.supports_pin;
     let check_phrase = if use_pin {
         format!("PIN: {pin}")
     } else {

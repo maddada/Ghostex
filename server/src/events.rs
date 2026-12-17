@@ -387,6 +387,12 @@ impl RendererCommandError {
             message: format!("Timed out waiting {timeout_ms}ms for renderer command {action}."),
         }
     }
+
+    /// True only when no desktop renderer was attached when the command was dispatched
+    /// (never true for a timeout or disconnect while an attached desktop may still be writing).
+    pub fn is_no_renderer(&self) -> bool {
+        self.message == NO_RENDERER_MESSAGE
+    }
 }
 
 /// Whether a broadcast event can change what `/api/trayStatus` reports (working/needsYou/done

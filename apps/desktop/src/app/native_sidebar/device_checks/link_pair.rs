@@ -33,7 +33,7 @@ pub(super) struct LinkJob {
     /// The pair under review, as `Checks::pair` holds it.
     pub(super) pair: (String, String),
     /// "<computer> and <computer>", for another pair's panel while this one runs.
-    names: String,
+    pub(super) names: String,
     pub(super) line: String,
     pub(super) failed: bool,
     pub(super) done: bool,
@@ -105,7 +105,9 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let add_ab = add_ab || !add_ba;
+        if !add_ab && !add_ba {
+            return;
+        }
         let run = NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let first_host = if add_ab { &b.name } else { &a.name };
         checks.link = Some(LinkJob {
@@ -146,7 +148,7 @@ impl GhostexGpuiApp {
                     cx,
                 );
                 let added: Result<(), String> = async {
-                    let code = link::code_of(&host).await?;
+                    let code = link::code_of(&host, &background).await?;
                     set_line(
                         &this,
                         run,
@@ -176,13 +178,16 @@ impl GhostexGpuiApp {
                     return;
                 }
             }
-            finish(
-                &this,
-                run,
-                format!("{} and {} are connected both ways.", a.name, b.name),
-                false,
-                cx,
-            );
+            let saved_message = match (add_ab, add_ba) {
+                (true, true) => format!(
+                    "Saved connections between {} and {}. Checking status…",
+                    a.name, b.name
+                ),
+                (true, false) => format!("Saved {} on {}. Checking status…", b.name, a.name),
+                (false, true) => format!("Saved {} on {}. Checking status…", a.name, b.name),
+                (false, false) => return,
+            };
+            finish(&this, run, saved_message, false, cx);
         })
         .detach();
         #[cfg(ghostex_web)]

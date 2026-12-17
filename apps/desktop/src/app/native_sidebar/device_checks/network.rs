@@ -44,9 +44,15 @@ pub(super) fn network(
                     status: if i == 0 {
                         "This computer"
                     } else if local.is_some() {
-                        "Connected"
+                        if report.as_ref().is_ok_and(|v| v["checked"] == true) {
+                            "Checked"
+                        } else {
+                            "Saved"
+                        }
+                    } else if matches!(report, Err(reason) if reason == BUSY_ELSEWHERE) {
+                        "Checking…"
                     } else {
-                        "Can't reach"
+                        "No report"
                     }
                     .into(),
                     color: quiet,
