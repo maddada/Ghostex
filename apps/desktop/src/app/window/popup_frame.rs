@@ -305,6 +305,36 @@ pub(crate) fn fade_out_popup_window(_window: &Window, _reduce_motion: bool) -> O
     None
 }
 
+thread_local! {
+    /// The dialog windows attached over a workspace window, closed ones included until the next
+    /// `dialog_windows`.
+    static DIALOG_WINDOWS: std::cell::RefCell<Vec<gpui::AnyWindowHandle>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records `window` as a dialog drawn over a workspace window, from where each one is attached to
+/// it (`attach_gpui_app_modal_window_to_main_window`).
+pub(crate) fn note_dialog_window(window: &Window) {
+    let dialog = gpui::Window::window_handle(window);
+    DIALOG_WINDOWS.with(|windows| {
+        let mut windows = windows.borrow_mut();
+        if !windows.contains(&dialog) {
+            windows.push(dialog);
+        }
+    });
+}
+
+/// The dialog windows that are still open.
+#[cfg(not(ghostex_web))]
+pub(crate) fn dialog_windows(cx: &gpui::App) -> Vec<gpui::AnyWindowHandle> {
+    let open = cx.windows();
+    DIALOG_WINDOWS.with(|windows| {
+        let mut windows = windows.borrow_mut();
+        windows.retain(|dialog| open.contains(dialog));
+        windows.clone()
+    })
+}
+
 /// CDXC:PlatformSupport 2026-09-23 WHY:
 /// Windows menus and borderless child dialogs must be tool popups. Normal app windows are eligible for FancyZones' last-zone placement, which moved both the chat model menu and Add Worktree dialog to the main window's top-left despite correct requested bounds.
 /// CDXC:PlatformSupport 2026-09-24 WHY:
