@@ -26,7 +26,7 @@ mod session_tokens;
 pub(crate) use approvals::random_b64;
 pub use approvals::{
     expired_message, params_digest, ActionRequest, ApprovalError, ApprovalStore, Created,
-    APPROVED_TTL_MS, GONE_MESSAGE, PENDING_TTL_MS,
+    APPROVED_TTL_MS, GONE_MESSAGE, PAIRING_PENDING_TTL_MS, PENDING_TTL_MS,
 };
 pub use approver_keys::{
     approver_key_id, key_id_of, verify_approval_signature, ApproverKeyError, ApproverKeys,
@@ -118,8 +118,12 @@ pub struct SecurityState {
     persist_path: Option<Arc<PathBuf>>,
     save_lock: Arc<std::sync::Mutex<()>>,
     events: broadcast::Sender<SecurityEvent>,
-    /// When the token file made its "act as you" requests in the last hour (review round 3, R3-2).
+    /// When the token file made its "act as you" requests in the rate window.
     owner_key_requests: Arc<std::sync::Mutex<Vec<u64>>>,
+    /// Recent owner-key request denials (CDXC:Security 2026-12-17, Q1837: 3 denials lock out 15m).
+    owner_key_denials: Arc<std::sync::Mutex<Vec<u64>>>,
+    /// Until when (ms) new owner-key requests are locked out after repeated denials.
+    owner_key_locked_until: Arc<std::sync::Mutex<u64>>,
     /// The app's own "act as you" requests (they carried this start's value), never pushed out.
     app_owner_key_requests: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     /// SHA-256 of the one-time value the app handed over at start (review round 2, R2-3 in `policy.rs`).
@@ -131,6 +135,9 @@ pub struct SecurityState {
     retired_owner_keys: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
     /// Owner keys this computer's own app enrolled: never retired (`owner.rs`).
     app_owner_keys: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    /// Door-only owner keys enrolled headlessly via a paired computer's `managerProof`
+    /// (`key_id -> paired_device_id`), retired if that paired computer is removed.
+    trusted_manager_keys: Arc<std::sync::Mutex<std::collections::BTreeMap<String, String>>>,
     /// Until when (ms) a pairing code shown to the token file (a terminal's `ghostex
     /// computer-code`) counts as just shown (`policy.rs`).
     token_file_code_until: Arc<std::sync::Mutex<u64>>,
@@ -159,8 +166,11 @@ impl SecurityState {
             door_only_keys: Arc::default(),
             retired_owner_keys: Arc::default(),
             app_owner_keys: Arc::default(),
+            trusted_manager_keys: Arc::default(),
             first_key_secret_hash: Arc::default(),
             owner_key_requests: Arc::default(),
+            owner_key_denials: Arc::default(),
+            owner_key_locked_until: Arc::default(),
             app_owner_key_requests: Arc::default(),
         }
     }
@@ -193,6 +203,10 @@ impl SecurityState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) =
             saved.app_owner_keys.into_iter().collect();
+        *state
+            .trusted_manager_keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = saved.trusted_manager_keys;
         *state
             .approved_computers
             .lock()
@@ -282,6 +296,11 @@ impl SecurityState {
                     .iter()
                     .cloned()
                     .collect(),
+                trusted_manager_keys: self
+                    .trusted_manager_keys
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone(),
             },
         )
     }

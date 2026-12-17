@@ -203,10 +203,11 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 copy_text: None,
                 hint: None,
                 middle_label: None,
-                pairing: (!ask.words.is_empty()).then(|| NoticeModalPairing {
+                pairing: (ask.pin.is_some() || !ask.words.is_empty()).then(|| NoticeModalPairing {
                     name: String::new(),
                     kind_label: String::new(),
                     phone,
+                    pin: ask.pin,
                     words: ask.words,
                     check: ask.check.unwrap_or_default(),
                 }),

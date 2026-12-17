@@ -19,8 +19,16 @@ use serde::{Deserialize, Serialize};
 /// base64 standard with padding; signature: ASN.1 DER, base64 standard.
 pub const DEVICE_KEY_ALGORITHM: &str = "ecdsaP256Sha256";
 
-/// First line of the bytes hashed into the match words.
+/// First line of the bytes hashed into the match words (legacy 11.2.1+ phones).
 pub const PAIRING_WORDS_DOMAIN: &str = "ghostex-pairing-words-v1";
+/// First line of the bytes hashed into the 4-character match PIN.
+///
+/// CDXC:Security 2026-12-17 DECISION:
+/// User (W593, Q1837 "4 letters + numbers (K7M4, no 0/O/1/I/L)"): replace 3-word and 4-word
+/// pairing/approval codes everywhere with 4-character unambiguous alphanumeric PINs (paired with
+/// 3-minute expiry, max 3 attempts per 15 min, and 15-minute lockout after 3 denials/failures).
+/// `PAIRING_WORDS` stays on the wire for backwards compatibility with older phones (11.2.1+).
+pub const PAIRING_PIN_DOMAIN: &str = "ghostex-pairing-pin-v1";
 /// First line of the payload a pending phone signs to read its pairing status.
 pub const PAIRING_STATUS_DOMAIN: &str = "ghostex-pairing-status-v1";
 /// First line of the payload a paired phone signs to renew its device token.
@@ -28,8 +36,38 @@ pub const DEVICE_TOKEN_RENEW_DOMAIN: &str = "ghostex-device-token-v1";
 /// First line of [`easy_connect_client_keys_payload`].
 pub const EASY_CONNECT_CLIENT_KEYS_DOMAIN: &str = "ghostex-easy-connect-client-keys-v1";
 
-/// How many words both screens show.
+/// How many words legacy screens show.
 pub const PAIRING_WORD_COUNT: usize = 3;
+/// How many characters both screens show for a pairing or owner-key PIN.
+pub const PAIRING_PIN_LENGTH: usize = 4;
+/// Unambiguous uppercase alphanumeric alphabet (31 characters, skipping `0/O/1/I/L`).
+/// Never reorder or edit: the phone's copy (`apps/mobile/app/src/machines/pairingWords.ts`)
+/// must match index for index.
+pub const PAIRING_PIN_ALPHABET: &[u8; 31] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+/// The bytes whose SHA-256 picks the 4-character pairing PIN:
+///
+/// ```text
+/// ghostex-pairing-pin-v1
+/// <the QR's one-time nonce, as scanned>
+/// <the device's public key, base64 as sent>
+/// ```
+pub fn pairing_pin_input(nonce: &str, device_public_key: &str) -> Vec<u8> {
+    format!("{PAIRING_PIN_DOMAIN}\n{nonce}\n{device_public_key}").into_bytes()
+}
+
+/// The 4-character PIN for `digest` (SHA-256 of [`pairing_pin_input`] or
+/// [`crate::approval::owner_key_pin_input`]): four consecutive big-endian `u32` slices modulo
+/// [`PAIRING_PIN_ALPHABET`].len() (31), giving 923,521 uniform combinations with no `0/O/1/I/L`.
+pub fn pairing_match_pin(digest: &[u8]) -> String {
+    let mut out = String::with_capacity(PAIRING_PIN_LENGTH);
+    let len = PAIRING_PIN_ALPHABET.len() as u32;
+    for chunk in digest.chunks_exact(4).take(PAIRING_PIN_LENGTH) {
+        let value = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        out.push(PAIRING_PIN_ALPHABET[(value % len) as usize] as char);
+    }
+    out
+}
 
 /// The bytes whose SHA-256 picks the match words:
 ///
@@ -162,6 +200,10 @@ pub struct PendingDevice {
     pub id: String,
     pub name: String,
     pub platform: String,
+    /// 4-character alphanumeric match PIN (CDXC:Security 2026-12-17, Q1837). Absent from older
+    /// gxservers and legacy phones that predate PIN support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     pub words: Vec<String>,
     /// The approval request (`SensitiveAction::PairingApproveDevice`) to approve or deny.
     pub approval_id: String,

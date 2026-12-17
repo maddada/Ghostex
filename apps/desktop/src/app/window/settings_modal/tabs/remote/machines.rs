@@ -59,6 +59,7 @@ enum ComputerPairing {
     Starting,
     Waiting {
         pending_id: String,
+        pin: Option<String>,
         words: Vec<String>,
         computer: String,
     },
@@ -220,29 +221,44 @@ impl RemoteTab {
                 if dialog.pairing != Some(ComputerPairing::Starting) {
                     return;
                 }
-                let words: Option<Vec<String>> = result.as_ref().ok().and_then(|value| {
-                    value.get("words")?.as_array().map(|words| {
-                        words
-                            .iter()
-                            .filter_map(|word| word.as_str().map(str::to_string))
-                            .collect()
-                    })
+                let pin: Option<String> = result.as_ref().ok().and_then(|value| {
+                    value
+                        .get("pin")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|pin| !pin.is_empty())
+                        .map(str::to_string)
                 });
+                let words: Vec<String> = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| {
+                        value.get("words")?.as_array().map(|words| {
+                            words
+                                .iter()
+                                .filter_map(|word| word.as_str().map(str::to_string))
+                                .collect()
+                        })
+                    })
+                    .unwrap_or_default();
                 let pending_id = result
                     .as_ref()
                     .ok()
                     .and_then(|value| value.get("pendingId")?.as_str().map(str::to_string));
-                dialog.pairing = Some(match (result, pending_id, words) {
-                    (Ok(value), Some(pending_id), Some(words)) => ComputerPairing::Waiting {
-                        pending_id,
-                        words,
-                        computer: value
-                            .get("computerName")
-                            .and_then(Value::as_str)
-                            .unwrap_or("the other computer")
-                            .to_string(),
-                    },
-                    (Err(error), _, _) => ComputerPairing::Failed(error),
+                dialog.pairing = Some(match (result, pending_id) {
+                    (Ok(value), Some(pending_id)) if pin.is_some() || !words.is_empty() => {
+                        ComputerPairing::Waiting {
+                            pending_id,
+                            pin,
+                            words,
+                            computer: value
+                                .get("computerName")
+                                .and_then(Value::as_str)
+                                .unwrap_or("the other computer")
+                                .to_string(),
+                        }
+                    }
+                    (Err(error), _) => ComputerPairing::Failed(error),
                     _ => ComputerPairing::Failed(
                         "The other computer sent an unreadable answer.".to_string(),
                     ),
@@ -1119,35 +1135,38 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
             ))
             .into_any_element(),
         ComputerPairing::Waiting {
-            words, computer, ..
-        } => frame
-            .items_center()
-            .child(detail(
-                t,
-                format!(
-                    "Approve this computer on {computer}. Check it shows the same three words:"
-                ),
-                true,
-            ))
-            .child(
-                div()
-                    .text_size(px(18.0))
-                    .line_height(px(26.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(t.foreground))
-                    // Dots in Broadcast mode, as `pairing_words` draws them (native_modal_kit/controls.rs).
-                    .child(if crate::app::screenshot_mode::screenshot_mode_on() {
-                        "••••• · ••••• · •••••".to_string()
+            pin,
+            words,
+            computer,
+            ..
+        } => {
+            let has_pin = pin.as_deref().is_some_and(|pin| !pin.trim().is_empty());
+            frame
+                .items_center()
+                .gap(px(8.0))
+                .child(detail(
+                    t,
+                    if has_pin {
+                        format!("Approve this computer on {computer}. Check it shows the same PIN:")
                     } else {
-                        words.join(" · ")
-                    }),
-            )
-            .child(detail(
-                t,
-                "Click Approve there only if it shows these words.",
-                true,
-            ))
-            .into_any_element(),
+                        format!(
+                            "Approve this computer on {computer}. Check it shows the same three words:"
+                        )
+                    },
+                    true,
+                ))
+                .child(pairing_code_boxes(&t.p.modal, pin.as_deref(), words, true))
+                .child(detail(
+                    t,
+                    if has_pin {
+                        "Click Approve there only if it shows this PIN."
+                    } else {
+                        "Click Approve there only if it shows these words."
+                    },
+                    true,
+                ))
+                .into_any_element()
+        }
         ComputerPairing::Failed(message) => frame
             .child(
                 div()

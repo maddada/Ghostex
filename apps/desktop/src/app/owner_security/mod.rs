@@ -91,9 +91,11 @@ struct OwnerSession {
     door_only: bool,
     /// When `token` was opened: a door session lapses (`DOOR_SESSION_REFRESH`).
     opened_at: Option<Instant>,
-    /// The three words of this app's waiting "act as you" request there, which its card shows too
-    /// (from the request's nonce and the key id, `approval::owner_key_words_input`).
+    /// The 4-character PIN (or legacy words from older servers) of this app's waiting "act as you"
+    /// request there, which its card shows too.
     key_words: Option<String>,
+    /// True when `key_words` holds a 4-character PIN rather than legacy words.
+    key_is_pin: bool,
     /// The server id that computer gave when this app asked there (review round 3, R3-4: the
     /// waiting message names the computer and id this app means, the card there names its own).
     server_id: Option<String>,
@@ -214,6 +216,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
+        | "/api/signManagerEnroll"
         // Having that computer connect to another (CDXC:RemotePairing 2026-12-17 in
         // server/src/remote_access/connect_back.rs).
         | crate::app::link_computers::OWNER_CONNECT_BACK
@@ -339,17 +342,23 @@ fn ask_again_after_lapse(transport: &Transport) {
 /// Why this app can't make a code or approve on `transport`'s gxserver yet: its owner key waits
 /// for an Approve there, or that Approve was denied or lapsed. `None` when neither.
 fn owner_refusal(transport: &Transport) -> Option<String> {
-    let (open, waiting, gave_up, words, flooded, offered) =
+    let (open, waiting, gave_up, words, is_pin, flooded, offered) =
         with_session(&transport.key(), |session| {
             (
                 session.token.is_some(),
                 session.waiting_approval.is_some(),
                 session.gave_up,
                 session.key_words.clone().unwrap_or_default(),
+                session.key_is_pin,
                 session.flooded.clone(),
                 session.old_key_offer.is_some(),
             )
         });
+    let check_phrase = if is_pin {
+        format!("PIN {words}")
+    } else {
+        format!("the words {words}")
+    };
     let me = this_computer_name();
     let local = matches!(transport, Transport::Local);
     // The card's own question names the computer plainly (the approval cards page, 2026-11-17).
@@ -371,11 +380,11 @@ fn owner_refusal(transport: &Transport) -> Option<String> {
         }
         (false, false, _) if flooded.is_some() => flooded,
         (false, true, _) if local => Some(format!(
-            "{} approve \"Let {me} manage {there}?\" first, only if it shows the words {words}. Then Ghostex here can show the code and approve devices.",
+            "{} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. Then Ghostex here can show the code and approve devices.",
             capitalized(&place())
         )),
         (false, true, _) => Some(format!(
-            "{} approve \"Let {me} manage {there}?\" first, only if it shows the words {words}. Then you can show {there}'s pairing code and approve its devices from here.",
+            "{} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. Then you can show {there}'s pairing code and approve its devices from here.",
             capitalized(&place())
         )),
         (false, false, true) if local => Some(format!(
@@ -1064,6 +1073,7 @@ fn open_owner_session(transport: &Transport, may_ask: bool) -> Result<String, St
         let mut params = json!({
             "key": key_json(&public_key, &public_key, "Ghostex app"),
             "scope": ghostex_gx_protocol::approval::OWNER_SCOPE_DOOR,
+            "supportsPin": true,
         });
         // The approver key goes along, so the one approval that lets this app act as the owner
         // there also lets it answer requests there (server/src/server/security_http.rs,
@@ -1944,12 +1954,45 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
         }
         with_session(&key, |session| session.waiting_approval = None);
     }
+    // CDXC:Security 2026-12-17 DECISION (W593, Q1836 "Trusted manager auto-links"):
+    // For a remote computer this app already reaches, try headless trusted-manager enrollment
+    // before falling back to a manual approval popup:
+    // 1. Attach a fresh P-256 `managerProof` signed by this computer's pairing device key (if this
+    //    computer is already paired with the remote over Easy Connect — works on macOS/Linux/Win).
+    // 2. If the remote still refuses (SSH-only or headless with no owner yet), run
+    //    `computer-code --enroll-manager` over this app's authenticated SSH login so the remote's
+    //    gxserver traces the process to root `sshd` and enrolls the door-only key headlessly.
+    let remote_door = matches!(transport, Transport::Remote(_))
+        && params.get("scope").and_then(Value::as_str)
+            == Some(ghostex_gx_protocol::approval::OWNER_SCOPE_DOOR);
+    if remote_door
+        && params.get("managerProof").is_none()
+        && let Some(proof) = build_trusted_manager_proof(transport, &params)
+        && let Some(obj) = params.as_object_mut()
+    {
+        obj.insert("managerProof".to_string(), proof);
+    }
     let (status, body) = raw_rpc(transport, "/api/enrollOwnerKey", &params)?;
     let refused: Value = serde_json::from_str(&body).unwrap_or_default();
-    // Too many asked to act as you there this hour (review round 3, R3-2): say so, ask later.
+    if let Transport::Remote(target) = transport
+        && remote_door
+        && (text(&refused, "error").as_deref() == Some(OWNER_APPROVAL_NEEDED_ERROR)
+            || waiting_request_in(status, &body).is_some())
+    {
+        let mut ssh_params = params.clone();
+        if let Some(obj) = ssh_params.as_object_mut() {
+            obj.remove("managerProof");
+            obj.remove("askOwner");
+        }
+        if let Ok(enrolled) = handover::enroll_manager_over_ssh(&target.machine_id, &ssh_params) {
+            return Ok(enrolled);
+        }
+    }
+    // Too many asked to act as you there recently (review round 3, R3-2; tightened Q1837).
     if text(&refused, "error").as_deref() == Some("ownerKeyRequestsFlooded") {
         let message = text(&refused, "message").unwrap_or_else(|| {
-            "Too many apps asked to manage that computer this hour. Try again later.".to_string()
+            "Too many apps asked to manage that computer recently. Try again in 15 minutes."
+                .to_string()
         });
         with_session(&key, |session| session.flooded = Some(message.clone()));
         return Err(message);
@@ -1991,23 +2034,64 @@ fn expected_computer(transport: &Transport) -> String {
     }
 }
 
-/// Keeps the words of this app's own "act as you" request on `transport`, worked out here
-/// from the request's nonce and the key id it names (review round 2, R2-2 in
-/// server/src/server/security_http.rs), for the waiting messages.
+/// Asks local gxserver to sign a `ghostex-manager-enroll-v1` proof with this computer's pairing
+/// device key so a remote computer that already paired with this one can enroll our door-only
+/// owner key headlessly (W593, Q1836).
+fn build_trusted_manager_proof(transport: &Transport, params: &Value) -> Option<Value> {
+    let public_key_b64 = params.pointer("/key/publicKey").and_then(Value::as_str)?;
+    let new_key_id = key_id_of(public_key_b64)?;
+    let target_server_id = with_session(&transport.key(), |session| session.server_id.clone())
+        .or_else(|| {
+            rpc(transport, "/api/securityStatus", json!({}))
+                .ok()
+                .and_then(|status| text(&status, "serverId"))
+        })?;
+    let local_req = json!({
+        "targetServerId": target_server_id,
+        "newKeyId": new_key_id,
+    });
+    let (status, body) = raw_rpc(&Transport::Local, "/api/signManagerEnroll", &local_req).ok()?;
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    let envelope: Value = serde_json::from_str(&body).ok()?;
+    (envelope.get("ok").and_then(Value::as_bool) == Some(true))
+        .then(|| envelope.get("result").cloned())
+        .flatten()
+}
+
+/// Keeps the 4-character PIN (or legacy words from older servers) of this app's own "act as you"
+/// request on `transport`, worked out here from the request's nonce and the key id it names.
 fn note_key_words(transport: &Transport, request: &ApprovalRequest) {
     let Some(key_id) = request.target.as_deref() else {
         return;
     };
-    let digest = ring::digest::digest(
-        &ring::digest::SHA256,
-        &ghostex_gx_protocol::approval::owner_key_words_input(&request.nonce, key_id),
-    );
-    let words = ghostex_gx_protocol::approval::owner_key_words(digest.as_ref());
+    let use_pin = request.pin.is_some();
+    let (shown, is_pin) = if use_pin {
+        let digest = ring::digest::digest(
+            &ring::digest::SHA256,
+            &ghostex_gx_protocol::approval::owner_key_pin_input(&request.nonce, key_id),
+        );
+        (
+            ghostex_gx_protocol::approval::owner_key_pin(digest.as_ref()),
+            true,
+        )
+    } else {
+        let digest = ring::digest::digest(
+            &ring::digest::SHA256,
+            &ghostex_gx_protocol::approval::owner_key_words_input(&request.nonce, key_id),
+        );
+        (
+            ghostex_gx_protocol::approval::owner_key_words(digest.as_ref()),
+            false,
+        )
+    };
     let server_id = rpc(transport, "/api/securityStatus", json!({}))
         .ok()
         .and_then(|status| text(&status, "serverId"));
     with_session(&transport.key(), |session| {
-        session.key_words = Some(words);
+        session.key_words = Some(shown);
+        session.key_is_pin = is_pin;
         session.flooded = None;
         if server_id.is_some() {
             session.server_id = server_id;

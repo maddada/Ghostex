@@ -57,6 +57,10 @@ impl SettingsRead {
 /// After the power-loss wipe the app read the damaged file as an empty object, as if it were a first run, and the next save wrote those defaults over everything. A damaged file is now copied to `<file>.corrupt-<time>` (the newest five are kept) and replaced by `<file>.bak`. Restoring the last good copy is crash recovery, not a fallback hiding a bug of ours: the cause is outside the app, and it costs at most the last hour of changes (see [`save`]). With no good copy the file is set aside and Ghostex starts on defaults, so nothing is overwritten. A missing file is deliberately not restored, because deleting it is how a person starts over.
 /// SEE-ALSO: packages/paths/src/durable_file.rs.
 pub fn read(path: &Path) -> io::Result<SettingsRead> {
+    read_inner(path, false)
+}
+
+fn read_inner(path: &Path, holds_lock: bool) -> io::Result<SettingsRead> {
     let bytes = match retry_while_busy(|| fs::read(path)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(SettingsRead::default()),
@@ -68,7 +72,7 @@ pub fn read(path: &Path) -> io::Result<SettingsRead> {
             bytes,
             problems: Vec::new(),
         }),
-        None => repair(path),
+        None => repair_inner(path, holds_lock),
     }
 }
 
@@ -80,6 +84,23 @@ pub fn read(path: &Path) -> io::Result<SettingsRead> {
 /// `<file>.bak` holds the file as it was on disk before this save, already proven to parse, and is refreshed at most hourly. Mirroring every save would let one bad save destroy the only copy straight away, and would double the flushes of a burst of saves such as stepping the zoom.
 pub fn save(path: &Path, bytes: &[u8]) -> io::Result<Vec<String>> {
     let _lock = lock(path);
+    save_unlocked(path, bytes)
+}
+
+/// Performs a locked read-modify-write of the settings file so concurrent writers across
+/// processes serialize across both the read and the write.
+pub fn update<T, F>(path: &Path, mutate: F) -> io::Result<(T, Vec<String>)>
+where
+    F: FnOnce(SettingsRead) -> io::Result<(T, Vec<u8>)>,
+{
+    let _lock = lock(path);
+    let read = read_inner(path, true)?;
+    let (value, bytes) = mutate(read)?;
+    let problems = save_unlocked(path, &bytes)?;
+    Ok((value, problems))
+}
+
+fn save_unlocked(path: &Path, bytes: &[u8]) -> io::Result<Vec<String>> {
     let mut problems = Vec::new();
     let mut before = None;
     match retry_while_busy(|| fs::read(path)) {
@@ -175,9 +196,9 @@ fn refresh_backup(path: &Path, previous: &[u8], problems: &mut Vec<String>) {
     remove_stale_temporary_files(path, BACKUP_INTERVAL);
 }
 
-fn repair(path: &Path) -> io::Result<SettingsRead> {
+fn repair_inner(path: &Path, holds_lock: bool) -> io::Result<SettingsRead> {
     std::thread::sleep(IN_PLACE_SAVE_GRACE);
-    let _lock = lock(path);
+    let _lock = if holds_lock { None } else { lock(path) };
     // Another thread or process may have finished the same repair while this one waited.
     let bytes = match retry_while_busy(|| fs::read(path)) {
         Ok(bytes) => bytes,
