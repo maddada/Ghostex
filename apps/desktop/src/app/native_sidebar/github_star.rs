@@ -11,6 +11,15 @@
 //! to appear another day and just once": a second card, only after a star, on a later day than
 //! the star, shown until it is used or dismissed, then never again.
 //!
+//!
+//! CDXC:Growth 2026-12-17 DECISION:
+//! User: "let's please add this to be shown 2nd time they open the app please and make it nice
+//! message pls". The star card no longer waits for sent prompts: it shows from the second launch
+//! of the app (the first never asks), still once only, ended for good by Star or Dismiss. A state
+//! file written before launches were counted belongs to someone who already opened the app, so
+//! its next launch counts as the second. Supersedes the 2026-11-14 "after a number of sent
+//! prompts" trigger.
+//!
 //! The state is per computer: one small file in Ghostex's state folder. A computer that cannot
 //! write that file could never keep a dismissal, so it never asks (the web build has no file
 //! system and never asks).
@@ -28,18 +37,27 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub(crate) const GHOSTEX_REPOSITORY_URL: &str = "https://github.com/maddada/Ghostex";
-/// Sent prompts before the star card can show.
-const PROMPTS_BEFORE_ASKING: u32 = 8;
+/// The app launch on which the star card first shows (the first launch never asks).
+const LAUNCHES_BEFORE_ASKING: u32 = 2;
 /// How long after the latest sent prompt the star card waits, so it never lands under the
 /// pointer during a send.
 const QUIET_AFTER_SEND: Duration = Duration::from_secs(20);
+/// The star card's words: warm, short, and one line on why a star helps.
+const STAR_TITLE: &str = "Enjoying Ghostex?";
+const STAR_DETAIL: &str =
+    "Ghostex is a small open source project. A star on GitHub helps others find it.";
+const STAR_LABEL: &str = "Star on GitHub";
+const STAR_DISMISS: &str = "No thanks";
 /// What the X compose box starts with. The reader finishes the sentence.
 const POST_TEXT: &str = "I've been using Ghostex, a free, open source workspace for coding agents. What I like about it:";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct StarRequestState {
+    /// Kept so older apps reading this file still count; the star card no longer depends on it.
     pub(crate) prompts_sent: u32,
+    /// App launches counted so far; `None` in a file written before launches were counted.
+    pub(crate) launches: Option<u32>,
     /// The local day (days since 1970-01-01) Star on GitHub was pressed.
     pub(crate) starred_on_day: Option<i64>,
     /// Dismiss on the star card: neither card shows again.
@@ -60,7 +78,7 @@ impl StarRequestState {
         if let Some(starred_on) = self.starred_on_day {
             return (today > starred_on && !self.post_done).then_some(StarRequestCard::Post);
         }
-        (!self.star_dismissed && self.prompts_sent >= PROMPTS_BEFORE_ASKING && quiet)
+        (!self.star_dismissed && self.launches.unwrap_or(0) >= LAUNCHES_BEFORE_ASKING && quiet)
             .then_some(StarRequestCard::Star)
     }
 }
@@ -91,14 +109,24 @@ fn state_path() -> Option<std::path::PathBuf> {
 
 fn read_state() -> Option<Loaded> {
     let path = state_path()?;
-    let state = match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+    let mut state = match std::fs::read(&path) {
+        Ok(bytes) => {
+            let mut state: StarRequestState = serde_json::from_slice(&bytes).unwrap_or_default();
+            // A file from before launches were counted: this computer has run Ghostex already.
+            state.launches.get_or_insert(1);
+            state
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => StarRequestState::default(),
         Err(error) => {
             log::warn!("Could not read the star request state: {error}");
             return None;
         }
     };
+    // The state is read once per run, so this read is this launch.
+    state.launches = Some(state.launches.unwrap_or(0).saturating_add(1));
+    if !write_state(&state) {
+        return None;
+    }
     Some(Loaded {
         state,
         last_send: None,
@@ -284,13 +312,23 @@ impl GhostexGpuiApp {
             .detach();
         }
         let card = card?;
+        Some(self.native_sidebar_star_request_card(card, appearance, cx))
+    }
+
+    fn native_sidebar_star_request_card(
+        &self,
+        card: StarRequestCard,
+        appearance: &SidebarAppearance,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
         let scale = appearance.scale;
         let insets = self.native_sidebar_side_insets(scale);
-        let (title, detail, label, icon, url) = match card {
+        let (title, detail, label, dismiss, icon, url) = match card {
             StarRequestCard::Star => (
-                "Ghostex is free and open source",
-                "If it saves you time, a star on GitHub is the best thanks.",
-                "Star on GitHub",
+                STAR_TITLE,
+                STAR_DETAIL,
+                STAR_LABEL,
+                STAR_DISMISS,
                 "titlebar/github-mark.svg",
                 GHOSTEX_REPOSITORY_URL.to_string(),
             ),
@@ -298,6 +336,7 @@ impl GhostexGpuiApp {
                 "Thanks for the star!",
                 "Tell people what you like about Ghostex on X?",
                 "Post on X",
+                "Dismiss",
                 "titlebar/brand-x-logo.svg",
                 post_on_x_url(),
             ),
@@ -318,84 +357,78 @@ impl GhostexGpuiApp {
                 appearance.foreground,
             ),
         };
-        Some(
-            v_flex()
-                .id("native-sidebar-star-request")
-                .flex_shrink_0()
-                .ml(px(insets.left))
-                .mr(px(insets.right))
-                .mt(px(6.0 * scale))
-                .mb(px(6.0 * scale))
-                .px(px(10.0 * scale))
-                .pt(px(8.0 * scale))
-                .pb(px(9.0 * scale))
-                .rounded(px(9.0 * scale))
-                .border_1()
-                .border_color(appearance.foreground.opacity(0.12))
-                .bg(card_fill(appearance))
-                .occlude()
-                .text_size(px(12.0 * scale))
-                .child(
-                    h_flex().gap(px(7.0 * scale)).child(lead_icon).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.5 * scale))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(appearance.foreground)
-                            .child(title),
-                    ),
-                )
-                .child(
+        v_flex()
+            .id("native-sidebar-star-request")
+            .flex_shrink_0()
+            .ml(px(insets.left))
+            .mr(px(insets.right))
+            .mt(px(6.0 * scale))
+            .mb(px(6.0 * scale))
+            .px(px(10.0 * scale))
+            .pt(px(8.0 * scale))
+            .pb(px(9.0 * scale))
+            .rounded(px(9.0 * scale))
+            .border_1()
+            .border_color(appearance.foreground.opacity(0.12))
+            .bg(card_fill(appearance))
+            .occlude()
+            .text_size(px(12.0 * scale))
+            .child(
+                h_flex().gap(px(7.0 * scale)).child(lead_icon).child(
                     div()
-                        .mt(px(3.0 * scale))
-                        .pl(px(20.0 * scale))
-                        .text_color(appearance.muted)
-                        .child(detail),
-                )
-                .child(
-                    h_flex()
-                        .mt(px(8.0 * scale))
-                        .pl(px(20.0 * scale))
-                        .gap(px(6.0 * scale))
-                        .flex_wrap()
-                        .child(
-                            card_button(
-                                "native-sidebar-star-request-open",
-                                label,
-                                Some(icon),
-                                true,
-                                appearance,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    cx.stop_propagation();
-                                    open_in_system_browser(&url);
-                                    answer(card, true);
-                                    cx.notify();
-                                },
-                            )),
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.5 * scale))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(appearance.foreground)
+                        .child(title),
+                ),
+            )
+            .child(
+                div()
+                    .mt(px(3.0 * scale))
+                    .pl(px(20.0 * scale))
+                    .text_color(appearance.muted)
+                    .child(detail),
+            )
+            .child(
+                h_flex()
+                    .mt(px(8.0 * scale))
+                    .pl(px(20.0 * scale))
+                    .gap(px(6.0 * scale))
+                    .flex_wrap()
+                    .child(
+                        card_button(
+                            "native-sidebar-star-request-open",
+                            label,
+                            Some(icon),
+                            true,
+                            appearance,
                         )
-                        .child(
-                            card_button(
-                                "native-sidebar-star-request-dismiss",
-                                "Dismiss",
-                                None,
-                                false,
-                                appearance,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    cx.stop_propagation();
-                                    answer(card, false);
-                                    cx.notify();
-                                },
-                            )),
-                        ),
-                )
-                .into_any_element(),
-        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            open_in_system_browser(&url);
+                            answer(card, true);
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        card_button(
+                            "native-sidebar-star-request-dismiss",
+                            dismiss,
+                            None,
+                            false,
+                            appearance,
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            answer(card, false);
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .into_any_element()
     }
 }
 
@@ -404,13 +437,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn star_card_waits_for_enough_prompts_and_a_quiet_moment() {
+    fn star_card_waits_for_the_second_launch_and_a_quiet_moment() {
         let mut state = StarRequestState {
-            prompts_sent: PROMPTS_BEFORE_ASKING - 1,
+            launches: Some(1),
             ..Default::default()
         };
         assert_eq!(state.card(100, true), None);
-        state.prompts_sent = PROMPTS_BEFORE_ASKING;
+        state.launches = Some(LAUNCHES_BEFORE_ASKING);
         assert_eq!(state.card(100, false), None);
         assert_eq!(state.card(100, true), Some(StarRequestCard::Star));
     }
@@ -418,7 +451,7 @@ mod tests {
     #[test]
     fn dismissing_the_star_card_ends_both_cards() {
         let state = StarRequestState {
-            prompts_sent: 50,
+            launches: Some(50),
             star_dismissed: true,
             ..Default::default()
         };
