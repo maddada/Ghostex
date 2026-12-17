@@ -16106,7 +16106,7 @@
     {
       "key": "remoteScreenSound",
       "title": "Sound",
-      "subtitle": "Let viewers hear what this computer plays. Each viewer starts muted, and nothing is captured until one turns sound on.",
+      "subtitle": "Let viewers hear this computer. Nothing is captured until one turns sound on.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
