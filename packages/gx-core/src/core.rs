@@ -260,8 +260,13 @@ pub enum Effect {
         agent_name: Option<String>,
     },
     /// The user saw an orchestrator with threads that may have finished unseen: ask its machine
-    /// (`/api/acknowledgeCoordinatorThreads`) to mark their finished turns seen.
-    AcknowledgeCoordinatorThreads { session: SessionKey },
+    /// (`/api/acknowledgeCoordinatorThreads`) to mark their finished turns seen. `on_screen` is
+    /// true when nobody asked: a thread finished while the orchestrator was the focused session,
+    /// which the host performs only while somebody is there to see it (`user_presence`).
+    AcknowledgeCoordinatorThreads {
+        session: SessionKey,
+        on_screen: bool,
+    },
     /// A live delta moved a session of this computer into unacknowledged attention: play the
     /// configured sound (`needsYouSound` when `needs_you` is true, else `completionSound`) unless
     /// the user turned it off.
@@ -499,7 +504,9 @@ impl Core {
             let still_pending = self
                 .presentation
                 .machine(&pending.machine)
-                .is_some_and(|entry| entry.is_pending_session(&pending.project_id, &pending.session_id));
+                .is_some_and(|entry| {
+                    entry.is_pending_session(&pending.project_id, &pending.session_id)
+                });
             if !still_pending {
                 self.pending_focus = None;
                 output.changes.focus_changed = true;
@@ -861,12 +868,12 @@ impl Core {
                     self.presentation
                         .stage_pending_session(&session, *row, expires_at_ms);
                 if focus && output.changes.ignored.is_none() {
-                    let is_pending = self
-                        .presentation
-                        .machine(&session.machine)
-                        .is_some_and(|entry| {
-                            entry.is_pending_session(&session.project_id, &session.session_id)
-                        });
+                    let is_pending =
+                        self.presentation
+                            .machine(&session.machine)
+                            .is_some_and(|entry| {
+                                entry.is_pending_session(&session.project_id, &session.session_id)
+                            });
                     if is_pending {
                         self.pending_focus = Some(session);
                         output.changes.focus_changed = true;

@@ -401,7 +401,7 @@ fn attention_row_alert_verdict(
             push_alerts: false,
         };
     }
-    // A finished reply that landed while the user was viewing that chat in a focused Ghostex
+    // A finished reply that landed while the user was there, viewing that chat in a focused Ghostex
     // window (`quietWhileViewing` -> `attention.alerts == false`) writes its bell row already read
     // so it does not light the bell or dock badge, while phone pushes still go through
     // `push/runtime.rs`'s `quietPhoneWhileActive` 2-minute interaction gate (so walking away with
