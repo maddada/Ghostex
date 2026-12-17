@@ -11735,9 +11735,9 @@ Settings a theme fills the setup on show and never changes Ghostex uses; from a 
 `ghostex theme apply` still switches an app showing light mode to Dark for a dark theme. No theme
 changes your fonts. The looks share Inkstone's calm way:
 a deep, muted colour, paper-white text, a muted accent, faint borders and an Animated
-background, each in its own hue. Out of the box Ghostex uses Dark with the Polar Night
-artwork, the custom colour #404e78 and a sky-blue accent, and light mode has the Gruvbox Material
-Light artwork on a warm cream (#fcf3da); a computer that already had Ghostex set up keeps the look it had.
+background, each in its own hue. Out of the box Ghostex uses Dark with the Aurora Fjord
+artwork, the custom colour #404e78 and a sky-blue accent, and light mode has the Hillside Farm
+artwork on a warm cream (#fcf3da); a computer that already had Ghostex set up keeps the look it had.
 Under the themes and Artwork, **Customize this look** folds the rest into one card of rows:
 **Colours**, **Window transparency**, **Chat colours** and **Terminal
 colours**, each with a summary of what it is set to ("Midnight, soft", "Paused while artwork is
