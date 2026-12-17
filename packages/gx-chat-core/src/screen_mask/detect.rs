@@ -33,11 +33,11 @@ pub fn screen_spans_with(text: &str, known: &[KnownValue]) -> Vec<MaskSpan> {
     merge(spans)
 }
 
-/// The rest of a link's last secret query value where a chunk separator (`;`, `,`, `(`) cut the
-/// chunk inside it: the value runs on to the next `&` or `#`, or to where the link ends. Returns
-/// where the mask ends, so a chunk it covered is not scanned again.
+/// The query of a link that a chunk separator (`;`, `,`, `(`) cut: the cut value runs on to the
+/// next `&` or `#`, and every later secret parameter up to the link's end is masked too. Returns
+/// where the link ends, so a chunk inside it is not scanned for this again.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: chunks end at `;` and `,`, so `?token=abc;d123` and `?token=abc,d123` drew `d123` (phone review). Joining chunks inside links instead hid the second link's IP in `https://example.org/;https://10.20.30.40/` and rescanned the text once per `;`.
+/// CDXC:ScreenshotMode 2026-12-17 WHY: chunks end at `;` and `,`, so `?token=abc;d123`, `?token=abc.,d123` and the `&sig=` or `&code=` after such a cut were drawn (phone and desktop reviews). Joining chunks inside links instead hid the second link's IP in `https://example.org/;https://10.20.30.40/` and rescanned the text once per `;`.
 fn query_value_tail(
     text: &str,
     start: usize,
@@ -48,33 +48,47 @@ fn query_value_tail(
         return None;
     }
     let query = chunk.find(['?', '#'])?;
-    let pair_start = query + 1 + chunk[query + 1..].rfind(['&', '#']).map_or(0, |at| at + 1);
-    let (name, _) = chunk[pair_start..].split_once('=')?;
-    let end = start + chunk.len();
-    if !secret_parameter(name) || !matches!(text.as_bytes().get(end), Some(b';' | b',' | b'(')) {
+    let bytes = text.as_bytes();
+    // The chunk dropped its trailing sentence punctuation: the cut comes after it.
+    let mut end = start + chunk.len();
+    while matches!(
+        bytes.get(end),
+        Some(b'.' | b':' | b'!' | b'?' | b'*' | b'_')
+    ) {
+        end += 1;
+    }
+    if !matches!(bytes.get(end), Some(b';' | b',' | b'(')) {
         return None;
     }
     let mut depth = 0usize;
-    let len = text[end..]
-        .find(|c: char| {
-            // An unmatched `)` or `]` ends the link, as `url_prefix_len` reads it.
-            let stop = c.is_whitespace()
-                || matches!(
-                    c,
-                    '&' | '#' | '"' | '\'' | '`' | '<' | '>' | '{' | '}' | '|'
-                )
-                || (matches!(c, ')' | ']') && depth == 0);
-            match c {
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth = depth.saturating_sub(1),
-                _ => {}
+    let link_end = end
+        + text[end..]
+            .find(|c: char| {
+                // An unmatched `)` or `]` ends the link, as `url_prefix_len` reads it.
+                let stop = c.is_whitespace()
+                    || matches!(c, '"' | '\'' | '`' | '<' | '>' | '{' | '}' | '|')
+                    || (matches!(c, ')' | ']') && depth == 0);
+                match c {
+                    '(' | '[' => depth += 1,
+                    ')' | ']' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                stop
+            })
+            .unwrap_or(text.len() - end);
+    // Every pair from the chunk's last one to the link's end, each value to its `&` or `#`.
+    let mut offset =
+        start + query + 1 + chunk[query + 1..].rfind(['&', '#']).map_or(0, |at| at + 1);
+    for pair in text[offset..link_end].split(['&', '#']) {
+        if let Some((name, value)) = pair.split_once('=') {
+            if !value.is_empty() && secret_parameter(name) {
+                let from = offset + name.len() + 1;
+                spans.push(MaskSpan::new(from, from + value.len(), 0, MaskKind::Value));
             }
-            stop
-        })
-        .unwrap_or(text.len() - end);
-    let value_start = start + pair_start + name.len() + 1;
-    spans.push(MaskSpan::new(value_start, end + len, 0, MaskKind::Value));
-    Some(end + len)
+        }
+        offset += pair.len() + 1;
+    }
+    Some(link_end)
 }
 
 /// Bytes that end a chunk: whitespace, quotes and brackets. `@ . : / = ? &` stay inside, so an
@@ -558,7 +572,14 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
             index += 1;
         }
         let name = &text[name_start..index];
-        if name.len() > 64 || !secret_name(name) {
+        // Compared as bytes: a multi-byte character (`│`, `—`) can end right before the name.
+        let flag = name_start >= 2 && &bytes[name_start - 2..name_start] == b"--";
+        let secret = if flag {
+            secret_flag(name)
+        } else {
+            secret_name(name)
+        };
+        if name.len() > 64 || !secret {
             continue;
         }
         let mut cursor = index;
@@ -568,8 +589,6 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
         while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
             cursor += 1;
         }
-        // Compared as bytes: a multi-byte character (`│`, `—`) can end right before the name.
-        let flag = name_start >= 2 && &bytes[name_start - 2..name_start] == b"--";
         let spaced = match bytes.get(cursor) {
             Some(b'=') if bytes.get(cursor + 1) != Some(&b'=') => false,
             Some(b':') if bytes.get(cursor + 1) != Some(&b':') => false,
@@ -583,56 +602,107 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
         while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
             cursor += 1;
         }
-        let quote = match bytes.get(cursor) {
-            Some(quote @ (b'"' | b'\'' | b'`')) => {
-                cursor += 1;
-                Some(*quote)
-            }
-            _ => None,
-        };
-        // A flag's value is the argument after it, never the next flag (`--password-stdin --token
-        // abc123`): that flag is read as a name of its own.
-        if spaced && quote.is_none() && bytes.get(cursor) == Some(&b'-') {
+        // A flag's value is the argument after it, never the next flag (`--password --token
+        // abc123`): that flag is read as a name of its own. `-abc123` is a value.
+        if spaced && bytes[cursor..].starts_with(b"--") {
             continue;
         }
-        let value_start = cursor;
-        let value_len = match quote {
-            // To the closing quote; a backslash escapes the next byte (`"abc\"123"`), except in a
-            // code span, which has no escapes.
-            Some(quote) => {
-                let rest = &bytes[value_start..];
-                let mut at = 0;
-                while at < rest.len() && rest[at] != quote && rest[at] != b'\n' {
-                    at += if rest[at] == b'\\' && quote != b'`' {
-                        2
-                    } else {
-                        1
-                    };
-                }
-                at.min(rest.len())
-            }
-            // A backtick or a pipe ends it too: a mask must leave Markdown's code spans and table
-            // cells as they are (transcript/screen_mask.rs `real_twin_key`).
-            None => text[value_start..]
-                .find(|c: char| {
-                    c.is_whitespace()
-                        || matches!(c, '`' | '|')
-                        || (!flag && matches!(c, ',' | ';' | '}' | ')' | ']' | '"' | '\''))
-                })
-                .unwrap_or(text.len() - value_start),
-        };
-        let value = &text[value_start..value_start + value_len];
-        // CDXC:ScreenshotMode 2026-12-17 WHY: a shell flag's value is one argument, so it runs to its closing quote or to whitespace. A quoted value is one string, so it runs to its closing quote over escaped quotes and spaces. Neither is read as code: cut at the first `,`, rejected as a call for its `(` or for a leading `!`, `--password pa,ss123`, `--password "abc(123)"`, `--password '!Hello123'` and `` **Password:** `abc(123)` `` were drawn in full (phone and desktop reviews). Placeholders and variables (`$PW`, `<token>`, `{{key}}`) stay readable.
-        if secret_value(value, flag || quote.is_some()) {
-            spans.push(MaskSpan::new(
-                value_start,
-                value_start + value_len,
-                0,
-                MaskKind::Value,
-            ));
-            index = value_start + value_len;
+        let quoted = matches!(bytes.get(cursor), Some(b'"' | b'\'' | b'`'));
+        let (value_start, value_end, end) = shell_value(bytes, cursor, flag);
+        let value = &text[value_start..value_end];
+        if secret_value(value, flag || quoted) {
+            spans.push(MaskSpan::new(value_start, value_end, 0, MaskKind::Value));
+            index = end;
         }
     }
+}
+
+/// A value read as one shell word from `at`: the bytes to mask (inside the outer quotes) and where
+/// the word ends.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY:
+/// A secret's value is one argument, so it is read the way a shell reads one word, and a mask never runs over Markdown's own structure. Quoted parts and backslash escapes join the word (`'abc'\''xyz'`, `abc\ xyz`, `"abc\"123"`, `"red blue"`); single quotes have no escapes, so `'abc123\'` ends at its quote. A quote never runs past a backtick, a line end or (a code span) a blank line, and a code span may wrap one line. A flag's unquoted part runs to whitespace or a shell operator (`; & | < > ( )`), so `--password abc123;API_KEY=…` stops at `;` and `--password pa,ss123` is whole. Any other value keeps its earlier ends (`, ; } ) ] " '`, backtick, pipe) and takes only quoted parts and escapes after a closing quote. Reading `\'` as an escape in single quotes ran a value through a run-command link and broke it; reading a flag's value to the next whitespace swallowed `;API_KEY="red` (desktop reviews).
+fn shell_value(bytes: &[u8], at: usize, flag: bool) -> (usize, usize, usize) {
+    let plain_end = |byte: u8| {
+        byte.is_ascii_whitespace()
+            || matches!(byte, b'`' | b'|' | b';')
+            || if flag {
+                matches!(byte, b'&' | b'<' | b'>' | b'(' | b')')
+            } else {
+                matches!(byte, b',' | b'}' | b')' | b']' | b'"' | b'\'')
+            }
+    };
+    let opened = matches!(bytes.get(at), Some(b'"' | b'\'' | b'`'));
+    let mut cursor = at;
+    // Where the last closed quote's closing quote sits, when the word ends right after it.
+    let mut closed_at = None;
+    // A quote or an escape may continue the word; for a value that is not a flag, plain bytes may
+    // follow only while no quote has closed.
+    let mut quote_seen = false;
+    while let Some(&byte) = bytes.get(cursor) {
+        match byte {
+            b'\'' | b'"' | b'`' if cursor == at || (byte != b'`' && (flag || quote_seen)) => {
+                match quote_end(bytes, cursor + 1, byte) {
+                    Some(close) => {
+                        closed_at = Some(close);
+                        quote_seen = true;
+                        cursor = close + 1;
+                    }
+                    None => {
+                        let stop = unclosed_end(bytes, cursor + 1);
+                        return (if opened { at + 1 } else { at }, stop, stop);
+                    }
+                }
+                if byte == b'`' {
+                    break;
+                }
+            }
+            b'\\' if bytes.get(cursor + 1).is_some_and(|next| *next != b'\n') => {
+                closed_at = None;
+                cursor += 2;
+                // The escaped byte may be the start of a multi-byte character.
+                while bytes.get(cursor).is_some_and(|next| (*next & 0xC0) == 0x80) {
+                    cursor += 1;
+                }
+            }
+            _ if !plain_end(byte) && (flag || !quote_seen) => {
+                closed_at = None;
+                cursor += 1;
+            }
+            _ => break,
+        }
+    }
+    let start = if opened { at + 1 } else { at };
+    let end_of_mask = match closed_at {
+        Some(close) if close + 1 == cursor => close,
+        _ => cursor,
+    };
+    (start.min(end_of_mask), end_of_mask, cursor)
+}
+
+/// The closing `quote` from `from`: none in single quotes is escaped, a backslash escapes in
+/// double quotes, and a code span may wrap one line. `None` at a line end (a blank line for a code
+/// span), a backtick inside another quote, or the end of the text.
+fn quote_end(bytes: &[u8], from: usize, quote: u8) -> Option<usize> {
+    let mut at = from;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            _ if byte == quote => return Some(at),
+            b'\n' if quote == b'`' && bytes.get(at + 1) != Some(&b'\n') => at += 1,
+            b'\n' | b'`' => return None,
+            b'\\' if quote == b'"' => at += 2,
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+/// Where an unclosed quoted value stops: its line end, a backtick, or the end of the text.
+fn unclosed_end(bytes: &[u8], from: usize) -> usize {
+    bytes[from.min(bytes.len())..]
+        .iter()
+        .position(|byte| matches!(byte, b'\n' | b'`'))
+        .map_or(bytes.len(), |len| from + len)
 }
 
 /// A name whose value is a credential: one of its parts is a secret word, or `key` after `api`,
@@ -640,23 +710,37 @@ fn secret_assignments(text: &str, spans: &mut Vec<MaskSpan>) {
 fn secret_name(name: &str) -> bool {
     let parts = name_parts(name);
     parts.iter().any(|part| secret_part(part))
-        || parts.windows(2).any(|pair| {
-            matches!(pair[1].as_str(), "key" | "keys")
-                && matches!(
-                    pair[0].as_str(),
-                    "api"
-                        | "access"
-                        | "private"
-                        | "secret"
-                        | "client"
-                        | "signing"
-                        | "encryption"
-                        | "master"
-                        | "license"
-                        | "openai"
-                        | "anthropic"
-                )
-        })
+        || parts.windows(2).any(|pair| key_pair(&pair[0], &pair[1]))
+}
+
+/// A flag that takes a secret: its name ends in the secret word (`--password`, `--api-key`,
+/// `--github-token`).
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: `--password-stdin` and `--token-file` are switches or say where the secret comes from, so the word after them is prose or a path, not a secret: `Use --password-stdin with Docker.` drew `with` masked (desktop review).
+fn secret_flag(name: &str) -> bool {
+    match name_parts(name).as_slice() {
+        [.., before, last] if key_pair(before, last) => true,
+        [.., last] => secret_part(last),
+        [] => false,
+    }
+}
+
+fn key_pair(before: &str, last: &str) -> bool {
+    matches!(last, "key" | "keys")
+        && matches!(
+            before,
+            "api"
+                | "access"
+                | "private"
+                | "secret"
+                | "client"
+                | "signing"
+                | "encryption"
+                | "master"
+                | "license"
+                | "openai"
+                | "anthropic"
+        )
 }
 
 fn secret_part(part: &str) -> bool {
@@ -716,7 +800,12 @@ fn secret_value(value: &str, whole: bool) -> bool {
     let first = value.chars().next().unwrap_or(' ');
     let code =
         !whole && (matches!(first, '*' | '[' | '(' | '&' | '|' | '!') || value.contains('('));
-    if matches!(first, '$' | '<' | '{' | '%' | '•')
+    // A placeholder, also inside help's brackets or emphasis (`[<value>]`, `**<value>**`): a
+    // variable, `<name>`, `{{name}}`, `%NAME%` or `%s`. `%abc123` is a value.
+    let inner = value.trim_start_matches(['[', '(', '*', '_', '~']);
+    let placeholder = inner.starts_with(['$', '<', '{', '•'])
+        || (inner.starts_with('%') && (inner.len() <= 3 || inner.ends_with('%')));
+    if placeholder
         || code
         || value.starts_with("process.env")
         || value.starts_with("os.environ")

@@ -79,11 +79,12 @@ pub(super) fn nudge_chats_on_mask_change() {
 /// Parse the draft's references directly from the shared core parser without a JSON round-trip,
 /// with Broadcast mode's masks over what must not show (`broadcast_masks`).
 pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
-    let masked = mask_key().is_some();
-    let mut references = parse_draft_references(draft, masked);
-    if masked {
-        broadcast_masks(draft, &mut references);
+    if mask_key().is_none() {
+        return parse_draft_references(draft, None);
     }
+    let spans = ghostex_gx_chat_core::screen_mask::screen_spans(draft);
+    let mut references = parse_draft_references(draft, Some(&spans));
+    broadcast_masks(draft, &spans, &mut references);
     references
 }
 
@@ -94,11 +95,12 @@ pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
 /// A key pasted into the chat box on stream must not show, but it is still sent as typed (Broadcast mode is display only). The mask is an inline replacement like a pill: the buffer keeps the text, the caret steps over the mask as one piece and Delete removes it whole, and unlike a pill a double click never opens it (OrcDev: "Seeing a hidden value: Turn Broadcast mode off. No hover or click reveal."). It has no tooltip, so a hover shows nothing either.
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran into a pill used to be dropped whole, so `password=abc123[1](https://a.b)` showed `abc123` once the link was a pill (phone review). The mask is cut around each pill instead, as the phone's chat box does; a piece cut from its value is drawn as a plain mask, so no part of the value's kind or prefix reads.
-fn broadcast_masks(draft: &str, references: &mut Vec<ComposerReference>) {
-    use ghostex_gx_chat_core::screen_mask::{
-        MaskKind, MaskSpan, MaskStyle, apply_spans, screen_spans,
-    };
-    let spans = screen_spans(draft);
+fn broadcast_masks(
+    draft: &str,
+    spans: &[ghostex_gx_chat_core::screen_mask::MaskSpan],
+    references: &mut Vec<ComposerReference>,
+) {
+    use ghostex_gx_chat_core::screen_mask::{MaskKind, MaskSpan, MaskStyle, apply_spans};
     if spans.is_empty() {
         return;
     }
@@ -107,7 +109,7 @@ fn broadcast_masks(draft: &str, references: &mut Vec<ComposerReference>) {
         .map(|reference| reference.range.clone())
         .collect();
     pills.sort_by_key(|range| range.start);
-    for span in spans {
+    for &span in spans {
         let mut from = span.start;
         let mut pieces = Vec::new();
         for pill in &pills {
@@ -151,11 +153,15 @@ fn broadcast_masks(draft: &str, references: &mut Vec<ComposerReference>) {
     references.sort_by_key(|reference| reference.range.start);
 }
 
-/// The draft's references; with `masked` (Broadcast mode), a pill whose label holds a key, email,
-/// IP or private value is drawn from the masked label.
+/// The draft's references; with Broadcast mode's `spans` over the draft, a pill whose label holds
+/// a key, email, IP or private value is drawn from the masked label, and a pill inside a masked
+/// value (`API_KEY="[abc123](https://a.org)"`) is drawn as a mask.
 ///
-/// CDXC:ScreenshotMode 2026-12-17 WHY: a pill draws its label, not the text under it, so the draft's masks never reached it and `[alice@example.com](https://a.org)` drew the email (desktop review). The detector reads the whole label, before the pill shortens it, so a value the shortening would cut is still found.
-fn parse_draft_references(draft: &str, masked: bool) -> Vec<ComposerReference> {
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a pill draws its label, not the text under it, so the draft's masks never reached it: `[alice@example.com](https://a.org)` and a pill inside a quoted key drew their values (desktop reviews). The detector reads the whole label, before the pill shortens it, so a value the shortening would cut is still found. The pill keeps its address, so it still opens what it points at.
+fn parse_draft_references(
+    draft: &str,
+    spans: Option<&[ghostex_gx_chat_core::screen_mask::MaskSpan]>,
+) -> Vec<ComposerReference> {
     use ghostex_gx_chat_core::composer::reference_pills::reference_pill_text;
     use ghostex_gx_chat_core::screen_mask::mask_text;
     let rows = ghostex_gx_chat_core::composer::queries::composer_references(draft);
@@ -167,11 +173,28 @@ fn parse_draft_references(draft: &str, masked: bool) -> Vec<ComposerReference> {
         .filter_map(|reference| {
             let start = byte_offset(&boundaries, reference.start)?;
             let end = byte_offset(&boundaries, reference.end)?;
-            let pill = match masked.then(|| mask_text(&reference.label)) {
-                Some(std::borrow::Cow::Owned(label)) => {
-                    reference_pill_text(&label, &reference.path, reference.kind)
+            let pill = match spans {
+                None => reference.pill,
+                Some(spans) => {
+                    // Where the pill's label is written (`[label](…)`); a mask inside its address
+                    // (a link's secret parameter) leaves the label as it is.
+                    let label = match draft[start..end].find("](") {
+                        Some(close) if draft[start..].starts_with('[') => start + 1..start + close,
+                        _ => start..end,
+                    };
+                    // The spans are in order: the first one ending after the label starts.
+                    let first = spans.partition_point(|span| span.end <= label.start);
+                    let covered = spans.get(first).is_some_and(|span| span.start < label.end);
+                    match mask_text(&reference.label) {
+                        _ if covered => {
+                            reference_pill_text("••••••••", &reference.path, reference.kind)
+                        }
+                        std::borrow::Cow::Owned(label) => {
+                            reference_pill_text(&label, &reference.path, reference.kind)
+                        }
+                        std::borrow::Cow::Borrowed(_) => reference.pill,
+                    }
                 }
-                _ => reference.pill,
             };
             (start < end).then_some(ComposerReference {
                 range: start..end,

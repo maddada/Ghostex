@@ -1105,12 +1105,17 @@ pub fn chat_spans(text: &str) -> Vec<MaskSpan> {
         return spans;
     }
     let mut out = Vec::with_capacity(spans.len());
+    // Both are in order, so each span looks only at the ranges from the first one not before it.
+    let mut first = 0;
     for span in spans {
+        while kept.get(first).is_some_and(|range| range.end <= span.start) {
+            first += 1;
+        }
         let mut start = span.start;
         let mut keep = span.keep;
-        for range in kept
+        for range in kept[first..]
             .iter()
-            .filter(|range| range.start < span.end && range.end > span.start)
+            .take_while(|range| range.start < span.end)
         {
             if range.start > start {
                 out.push(MaskSpan {
