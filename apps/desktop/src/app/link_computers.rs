@@ -58,9 +58,11 @@ pub(crate) fn is_unknown_route(message: &str) -> bool {
         || lower.contains("404")
 }
 
-/// `host`'s one-time code, as the connect routes take it.
+/// `host`'s one-time code, as the connect routes take it. When Easy Connect is off on a computer
+/// this app manages, turns it on automatically so headless linking needs no trip there (W593,
+/// Q1836).
 pub(crate) async fn code_of(host: &LinkEnd) -> Result<Value, String> {
-    let answer = gx_rpc_with_timeout(
+    let mut answer = gx_rpc_with_timeout(
         host.target.clone(),
         "/api/remotePairingCode",
         json!({ "openTunnel": true }),
@@ -68,6 +70,32 @@ pub(crate) async fn code_of(host: &LinkEnd) -> Result<Value, String> {
     )
     .await
     .map_err(|error| error.message)?;
+    if answer
+        .get("easyConnect")
+        .filter(|entry| !entry.is_null())
+        .is_none()
+    {
+        if gx_rpc_with_timeout(
+            host.target.clone(),
+            "/api/updateTailcatState",
+            json!({ "kind": "setEnabled", "enabled": true }),
+            ASK_TIMEOUT,
+        )
+        .await
+        .is_ok()
+        {
+            if let Ok(retried) = gx_rpc_with_timeout(
+                host.target.clone(),
+                "/api/remotePairingCode",
+                json!({ "openTunnel": true }),
+                ASK_TIMEOUT,
+            )
+            .await
+            {
+                answer = retried;
+            }
+        }
+    }
     let Some(entry) = answer.get("easyConnect").filter(|entry| !entry.is_null()) else {
         return Err(format!(
             "Easy Connect is off on {}. Turn it on there in Settings › Devices, then try again.",

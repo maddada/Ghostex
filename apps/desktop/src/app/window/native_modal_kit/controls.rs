@@ -787,10 +787,68 @@ pub(crate) fn modal_text_area_with_paste(
         .into_any_element()
 }
 
-/// A pairing's three words, side by side in raised boxes, as the biggest thing on screen: the one
-/// drawing of them on the computer, for the Connect a phone window, the approval notice and the
-/// waiting row in Settings > Devices (CDXC:RemotePairing 2026-11-10 in
-/// window/connect_device_modal.rs). `compact` is the Settings row's smaller size.
+/// A pairing's 4-character PIN, drawn as four crisp monospace tiles side by side (W593,
+/// user choice 2026-12-17: 4-character uppercase alphanumeric PIN instead of word codes).
+/// Broadcast mode masks each tile with a dot, matching [`pairing_words`].
+pub(crate) fn pairing_pin(p: &ModalPalette, pin: &str, compact: bool) -> AnyElement {
+    let hidden = crate::app::screenshot_mode::screenshot_mode_on();
+    let (width, height, size, line, gap) = if compact {
+        (44.0, 42.0, 20.0, 24.0, 8.0)
+    } else {
+        (64.0, 64.0, 28.0, 34.0, 10.0)
+    };
+    let chars: Vec<String> = pin
+        .trim()
+        .chars()
+        .map(|ch| {
+            if hidden {
+                "•".to_string()
+            } else {
+                ch.to_string()
+            }
+        })
+        .collect();
+    h_flex()
+        .w_full()
+        .justify_center()
+        .gap(px(gap))
+        .children(chars.into_iter().map(|ch| {
+            div()
+                .w(px(width))
+                .h(px(height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.raised))
+                .font_family(MODAL_MONO_FONT)
+                .text_size(px(size))
+                .line_height(px(line))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hsla(p.foreground))
+                .child(ch)
+        }))
+        .into_any_element()
+}
+
+/// Draws the pairing verification code: 4-character PIN tiles when present, falling back to the
+/// legacy three-word boxes only for older gxservers or un-updated 11.2.1 phones.
+pub(crate) fn pairing_code_boxes(
+    p: &ModalPalette,
+    pin: Option<&str>,
+    words: &[String],
+    compact: bool,
+) -> AnyElement {
+    if let Some(pin) = pin.map(str::trim).filter(|pin| !pin.is_empty()) {
+        return pairing_pin(p, pin, compact);
+    }
+    pairing_words(p, words, compact)
+}
+
+/// A pairing's three words, side by side in raised boxes, kept as fallback for older gxservers and
+/// un-updated 11.2.1 phones. `compact` is the Settings row's smaller size.
 ///
 /// CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory lists the three pairing words among
 /// what leaks on a stream, and OrcDev's answer for seeing a hidden value is "Turn Broadcast mode
@@ -831,6 +889,19 @@ pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -
                 })
         }))
         .into_any_element()
+}
+
+/// The one line under the PIN (or legacy words) wherever it shows.
+pub(crate) fn pairing_check_sentence(phone: bool, has_pin: bool) -> String {
+    if has_pin {
+        if phone {
+            "Approve only if your phone shows the same PIN.".to_string()
+        } else {
+            "Approve only if that computer shows the same PIN.".to_string()
+        }
+    } else {
+        pairing_words_sentence(phone)
+    }
 }
 
 /// The one line under the words wherever they show (CDXC:Security 2026-11-17 DECISION in

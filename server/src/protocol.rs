@@ -1441,6 +1441,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/cancelComputerPairing"
         // CDXC:RemotePairing 2026-11-14 WHY: Connect both ways (remote_access/connect_back.rs): this computer signs its ask with its pairing key, and the computer it connected to takes the ask from its desktop's connection; the ask is checked against that computer's paired computers, so the token alone can't start one.
         | crate::remote_access::connect_back::SIGN_CONNECT_BACK_ENDPOINT
+        | "/api/signManagerEnroll"
         | crate::remote_access::connect_back::CONNECT_BACK_ENDPOINT
         | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT
         /*

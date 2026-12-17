@@ -252,6 +252,7 @@ pub(crate) async fn handle_remote_access_http(
                     );
                     if let Ok(request) = security.approvals.deny(&pending.approval_id, &caller, now)
                     {
+                        record_pair_device_failure_or_denial();
                         security.publish(crate::security::SecurityEvent::ApprovalDenied {
                             request,
                             by: caller.clone(),
@@ -500,6 +501,7 @@ pub(crate) async fn handle_remote_access_http(
                 let mut answer = json!({
                     "status": PairingStatus::Pending,
                     "pendingId": started.pending_id,
+                    "pin": started.pin,
                     "words": started.words,
                     "expiresAtMs": started.expires_at_ms,
                     "user": started.user,
@@ -604,6 +606,7 @@ pub(crate) async fn handle_remote_access_http(
                     "autoApproved": auto_approved,
                     "pendingId": started.pending_id,
                     "nonce": nonce,
+                    "pin": started.pin,
                     "words": started.words,
                     "expiresAtMs": started.expires_at_ms,
                     "user": started.user,
@@ -784,28 +787,83 @@ pub(crate) async fn handle_remote_access_http(
                     .map_err(|error| RemoteAccessHttpError::bad_request(format!("{error:#}")))
             })
             .await;
-            // Connect both ways: this computer's desktop adds the computer that asked
-            // (CDXC:RemotePairing 2026-11-14 in connect_back.rs).
+            // Connect both ways: this computer's desktop adds the computer that asked, or when no
+            // desktop window is attached (headless server / app closed), gxserver writes the
+            // remoteMachines entry directly (CDXC:RemotePairing 2026-12-17, W593 Q1836).
             match answer {
                 Ok(Ok(mut answer)) => {
                     if let Some(machine) =
                         answer.get("addMachine").and_then(Value::as_object).cloned()
                     {
-                        let added = state
+                        let added_by_app = state
                             .event_hub
                             .dispatch_renderer_command(
                                 "addRemoteMachine".to_string(),
-                                machine,
-                                15_000,
+                                machine.clone(),
+                                4_000,
                             )
                             .await
                             .is_ok();
-                        answer["machineAdded"] = json!(added);
+                        if added_by_app {
+                            answer["machineAdded"] = json!(true);
+                        } else {
+                            let save_paths = state.paths.clone();
+                            let saved = tokio::task::spawn_blocking(move || {
+                                crate::headless_settings::save_remote_machine_headlessly(
+                                    &save_paths,
+                                    &machine,
+                                )
+                            })
+                            .await
+                            .ok()
+                            .and_then(Result::ok);
+                            if let Some(machine_id) = saved {
+                                answer["machineAdded"] = json!(true);
+                                answer["addedHeadlessly"] = json!(true);
+                                answer["machineId"] = json!(machine_id);
+                            } else {
+                                answer["machineAdded"] = json!(false);
+                            }
+                        }
                     }
                     Ok(Ok(answer))
                 }
                 other => other,
             }
+        }
+        "/api/signManagerEnroll" => {
+            if !security.keeps_door(&caller) {
+                return RemoteAccessHttpError {
+                    status: StatusCode::FORBIDDEN,
+                    code: "forbidden",
+                    message: "Only the Ghostex app on this computer or your phone can sign manager enrollment."
+                        .to_string(),
+                }
+                .into_response(endpoint_path, request_id);
+            }
+            let target_server_id = params
+                .get("targetServerId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let new_key_id = params
+                .get("newKeyId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let (Some(target_server_id), Some(new_key_id)) = (target_server_id, new_key_id) else {
+                return RemoteAccessHttpError::bad_request(
+                    "targetServerId and newKeyId are required.",
+                )
+                .into_response(endpoint_path, request_id);
+            };
+            tokio::task::spawn_blocking(move || {
+                super::computer_pairing::sign_manager_enroll(&paths, &target_server_id, &new_key_id)
+                    .map_err(|error| RemoteAccessHttpError::bad_request(format!("{error:#}")))
+            })
+            .await
         }
         crate::remote_access::connect_back::SIGN_CONNECT_BACK_ENDPOINT => {
             // Only the door's keepers, and only for the code this computer shows now
@@ -1213,7 +1271,7 @@ impl From<PairDeviceError> for RemoteAccessHttpError {
             PairDeviceError::RateLimited => Self {
                 status: StatusCode::TOO_MANY_REQUESTS,
                 code: PAIR_DEVICE_RATE_LIMITED_ERROR,
-                message: "Too many pairing attempts. Wait a minute and scan again.".to_string(),
+                message: "Too many pairing attempts. Wait 15 minutes and try again.".to_string(),
             },
             PairDeviceError::CodeExpired => Self {
                 status: StatusCode::GONE,

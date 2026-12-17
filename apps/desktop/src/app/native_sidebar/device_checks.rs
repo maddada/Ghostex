@@ -12,6 +12,7 @@ mod controls;
 mod evidence;
 mod link_pair;
 mod look;
+mod picker;
 mod removal;
 mod selected;
 use look::{Look, action, button, detail_card, fact, note};
@@ -34,16 +35,16 @@ pub(crate) struct Checks {
     sources: Vec<Option<String>>,
     expanded: Option<String>,
     screen_help: Option<String>,
-    manual: bool,
-    options: bool,
     legend: bool,
     details: bool,
-    handoff: bool,
     pending_refresh: bool,
     legend_focus: Option<gpui::FocusHandle>,
-    all: bool,
-    connect_from: Option<String>,
     pair: Option<(String, String)>,
+    /// The "Connect two computers" two-picker bar above the graph (W593, Q1835).
+    picker_open: bool,
+    picker_from: Option<String>,
+    picker_to: Option<String>,
+    picker_menu: Option<u8>,
     /// A link this page started between the computers of a pair (link_pair.rs).
     link: Option<link_pair::LinkJob>,
     scroll: gpui::ScrollHandle,
@@ -51,7 +52,7 @@ pub(crate) struct Checks {
     quiet_followup: bool,
     /// Connection cards whose four checks are shown (Show the 4 checks).
     steps: std::collections::BTreeSet<String>,
-    /// The last finished check found a failure (opens the details once when one appears).
+    /// The last finished check found a failure (selects it once when one appears).
     trouble: bool,
 }
 
@@ -100,15 +101,17 @@ fn first_failure(c: &Checks) -> Option<String> {
 }
 
 impl Checks {
-    /// After a check: a failure opens its evidence, and a new one selects its computer.
+    /// After a check: keep technical diagnostics folded behind Connection details (W593, Q1833),
+    /// and select the first failing computer once when a new problem appears.
     fn note_failures(&mut self) {
         let trouble = !failures(self).is_empty();
-        self.details = trouble;
+        if !trouble {
+            self.details = false;
+        }
         if trouble
             && !self.trouble
             && self.pair.is_none()
-            && !self.all
-            && self.connect_from.is_none()
+            && self.expanded.is_none()
             && let Some(key) = first_failure(self)
         {
             self.expanded = Some(key);
@@ -178,7 +181,6 @@ impl GhostexGpuiApp {
         self.flush_remote_controls(cx);
         let generation = self.native_sidebar.checks.generation + 1;
         self.native_sidebar.checks = Checks {
-            manual: self.native_sidebar.checks.manual,
             generation,
             ..Default::default()
         };
@@ -249,12 +251,7 @@ impl GhostexGpuiApp {
         }
         checks.busy = true;
         checks.confirm = None;
-        checks.expanded = None;
         checks.screen_help = None;
-        checks.details = false;
-        checks.pair = None;
-        checks.connect_from = None;
-        checks.all = false;
         checks.generation += 1;
         let generation = checks.generation;
         cx.notify();
@@ -408,13 +405,14 @@ impl GhostexGpuiApp {
         } else if checks.busy {
             Some("Checking connections…".to_owned())
         } else if checks.stale || expired {
-            Some("Stale checks. Recheck before reviewing connections.".to_owned())
+            Some("Connection status needs a refresh.".to_owned())
         } else {
             Some(format!(
-                "Connection problem: {}. The details are below. Fix it, then recheck.",
+                "Can't reach {}. Open Connection details below to troubleshoot.",
                 failing.join(", ")
             ))
         };
+        let can_connect_two = computers(checks).len() >= 2;
         let actions = h_flex()
             .flex_none()
             .gap(px(8.))
@@ -433,6 +431,22 @@ impl GhostexGpuiApp {
                         cx.notify();
                     })),
             )
+            .when(can_connect_two, |actions| {
+                actions.child(
+                    button(
+                        "Connect devices",
+                        0,
+                        if checks.picker_open {
+                            Look::Primary
+                        } else {
+                            Look::Secondary
+                        },
+                        Some("titlebar/link.svg"),
+                    )
+                    .aria_expanded(checks.picker_open)
+                    .on_click(cx.listener(|app, _, _, cx| app.toggle_connect_picker(cx))),
+                )
+            })
             .child(
                 button(
                     "Add computer",
@@ -453,7 +467,7 @@ impl GhostexGpuiApp {
                         if checks.busy {
                             "Checking…"
                         } else if checked {
-                            "Recheck all"
+                            "Check now"
                         } else {
                             "Check all"
                         },
@@ -498,6 +512,9 @@ impl GhostexGpuiApp {
                 .is_some_and(|f| f.is_focused(window))
         {
             body = body.child(note(MESH_KEY.replace('\n', " ")))
+        }
+        if checks.picker_open && can_connect_two {
+            body = body.child(self.connect_picker_bar(checks, cx));
         }
         let mut caption = None;
         if !locals.is_empty() {
@@ -979,71 +996,108 @@ fn has_link(c: &Checks, from: &str, to: &str) -> Option<bool> {
     Some(false)
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PairState {
-    Both,
-    Forward,
-    Reverse,
-    Missing,
-    Unknown,
+enum DirectionState {
+    Connected,
+    Failed,
+    Paused,
+    Waiting,
+    SavedUnchecked,
+    NotConnected,
+    NotChecked,
 }
-fn pair_state(c: &Checks, a: &str, b: &str) -> PairState {
-    match (has_link(c, a, b), has_link(c, b, a)) {
-        (Some(true), Some(true)) => PairState::Both,
-        (Some(true), Some(false)) => PairState::Forward,
-        (Some(false), Some(true)) => PairState::Reverse,
-        (Some(false), Some(false)) => PairState::Missing,
-        _ => PairState::Unknown,
+
+impl DirectionState {
+    fn is_saved(self) -> bool {
+        matches!(
+            self,
+            Self::Connected | Self::Failed | Self::Paused | Self::Waiting | Self::SavedUnchecked
+        )
     }
-}
-fn direction_label(c: &Checks, a: &Computer, b: &Computer) -> String {
-    let label = match has_link(c, &a.id, &b.id) {
-        Some(true) => match evidence(c, &a.id, &b.id).and_then(|r| r["state"].as_str()) {
-            Some("live") => "Saved · Channel live",
-            Some("failed") => "Saved · Check failed",
-            Some("off") => "Saved · Agent access off",
-            Some("waiting") => "Saved · Awaiting approval",
-            _ => "Saved · Reachability unverified",
-        },
-        Some(false) => "Not set up",
-        None if c.stale => "Stale · Recheck",
-        None => "Unknown · Incomplete report",
-    };
-    format!("{} → {}   ·   {label}", a.name, b.name)
-}
-fn pair_label(c: &Checks, a: &Computer, b: &Computer) -> String {
-    let state = pair_state(c, &a.id, &b.id);
-    let (a, b) = if state == PairState::Reverse {
-        (b, a)
-    } else {
-        (a, b)
-    };
-    let label = match state {
-        PairState::Both => "Both ways",
-        PairState::Forward | PairState::Reverse => "One-way",
-        PairState::Missing => "Not connected",
-        PairState::Unknown => "Unverified",
-    };
-    let arrow = match state {
-        PairState::Both => "↔",
-        PairState::Forward | PairState::Reverse => "→",
-        _ => "·",
-    };
-    format!("{label}   {} {arrow} {}", a.name, b.name)
-}
-fn mesh_suggestions(c: &Checks, pc: &[Computer]) -> Vec<(usize, usize)> {
-    let mut pairs = Vec::new();
-    for (i, a) in pc.iter().enumerate() {
-        for (j, b) in pc.iter().enumerate().skip(i + 1) {
-            if matches!(
-                pair_state(c, &a.id, &b.id),
-                PairState::Forward | PairState::Reverse | PairState::Missing
-            ) {
-                pairs.push((i, j))
-            }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Connected => "Connected",
+            Self::Failed => "Can't reach",
+            Self::Paused => "Paused",
+            Self::Waiting => "Waiting for approval",
+            Self::SavedUnchecked => "Saved · not checked yet",
+            Self::NotConnected => "Not connected",
+            Self::NotChecked => "Not checked yet",
         }
     }
-    pairs
 }
+
+/// Reads the best known state of `from → to` without hiding known links behind "Unverified"
+/// when the other computer hasn't reported back yet (W593, Q1834).
+fn known_direction_state(c: &Checks, from: &str, to: &str) -> DirectionState {
+    if from == to {
+        return DirectionState::NotConnected;
+    }
+    let row = evidence(c, from, to).or_else(|| {
+        if local_id(from) {
+            return direct_row(c, to);
+        }
+        let idx = c.sources.iter().position(|s| s.as_deref() == Some(from))?;
+        let data = c.reports.get(idx)?.1.as_ref().ok()?;
+        let to_sid = server_id(c, to)?;
+        rows(data)
+            .iter()
+            .skip(1)
+            .find(|d| saved_machine(d) && d["serverId"] == to_sid)
+    });
+    if let Some(row) = row {
+        return match row["state"].as_str() {
+            Some("live") => DirectionState::Connected,
+            Some("failed") => DirectionState::Failed,
+            Some("off") => DirectionState::Paused,
+            Some("waiting") => DirectionState::Waiting,
+            _ => DirectionState::SavedUnchecked,
+        };
+    }
+    if has_link(c, from, to) == Some(false) {
+        return DirectionState::NotConnected;
+    }
+    // Check `from`'s own report even if `to` hasn't reported yet.
+    let from_idx = if local_id(from) {
+        Some(0)
+    } else {
+        c.sources.iter().position(|s| s.as_deref() == Some(from))
+    };
+    if let Some(idx) = from_idx
+        && let Some((_, Ok(data))) = c.reports.get(idx)
+        && data["checked"] == true
+        && data["warnings"].as_array().is_some_and(Vec::is_empty)
+        && server_id(c, to).is_some()
+    {
+        let complete = rows(data).iter().skip(1).all(|d| match d["kind"].as_str() {
+            Some("paired" | "phone") => true,
+            Some("computer") => d["serverId"].as_str().is_some_and(|s| !s.is_empty()),
+            _ => false,
+        });
+        if complete {
+            return DirectionState::NotConnected;
+        }
+    }
+    DirectionState::NotChecked
+}
+
+fn direction_label(c: &Checks, a: &Computer, b: &Computer) -> String {
+    let state = known_direction_state(c, &a.id, &b.id);
+    format!("{} → {}   ·   {}", a.name, b.name, state.label())
+}
+
+fn is_local_machine_paused(id: &str) -> bool {
+    if local_id(id) {
+        return false;
+    }
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("remoteMachines")
+        .and_then(Value::as_array)
+        .and_then(|machines| machines.iter().find(|m| m["id"] == id))
+        .is_some_and(|m| m["disabled"] == true)
+}
+
 #[cfg(not(ghostex_web))]
 fn connected_for_pairing(app: &GhostexGpuiApp, id: &str) -> bool {
     app.remote_machine_connect_states
@@ -1055,7 +1109,7 @@ fn connected_for_pairing(_: &GhostexGpuiApp, _: &str) -> bool {
     false
 }
 // The sidebar tooltip truncates each line at 320 px. Keep the key readable on hover.
-const MESH_KEY: &str = "Arrows show the connection direction.\nSolid means checked. Red means failed.\nDashed means unverified.\nOne-way and Both ways describe saved links.\nSelect an arrow for details.";
+const MESH_KEY: &str = "Arrows show which computer can open which.\nGreen means connected. Red means can't reach.\nDashed means not checked yet.\nDrag a computer onto another to connect them.";
 fn card_fill() -> gpui::Hsla {
     // Remote lives in the workspace. Use the same glass and Chat box role as
     // the inline composer, including any alpha supplied by the user's theme.
@@ -1089,12 +1143,53 @@ impl GhostexGpuiApp {
             return;
         }
         checks.expanded = None;
-        checks.handoff = false;
         checks.pair = Some((from, to));
-        checks.all = false;
-        checks.connect_from = None;
         checks.screen_help = None;
         cx.notify();
+    }
+
+    fn toggle_local_machine_paused(&mut self, id: &str, paused: bool, cx: &mut Context<Self>) {
+        #[cfg(not(ghostex_web))]
+        {
+            if local_id(id) {
+                return;
+            }
+            let mut machines: Vec<Value> = crate::shared_settings::shared_sidebar_settings_snapshot()
+                .object()
+                .get("remoteMachines")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let Some(machine) = machines
+                .iter_mut()
+                .find(|m| m.get("id").and_then(Value::as_str) == Some(id))
+            else {
+                return;
+            };
+            if let Some(obj) = machine.as_object_mut() {
+                obj.insert("disabled".to_string(), json!(paused));
+            }
+            let normalized =
+                ghostex_gx_core::normalize_remote_machine_settings(Some(&Value::Array(machines)));
+            self.handle_gpui_app_modal_update_settings_patch_message(
+                &json!({
+                    "type": "updateSettingsPatch",
+                    "source": "settings:remoteMachines",
+                    "patch": { "remoteMachines": normalized },
+                }),
+                cx,
+            );
+            self.native_sidebar.checks.stale = true;
+            if !self.native_sidebar.checks.busy && self.native_sidebar.checks.running.is_none() {
+                self.request_device_checks(true, cx);
+            }
+            cx.notify();
+        }
+        #[cfg(ghostex_web)]
+        {
+            self.edit_remote_computer(id, cx);
+            let _ = paused;
+        }
     }
     fn edit_remote_computer(&mut self, id: &str, cx: &mut Context<Self>) {
         if local_id(id)
@@ -1139,20 +1234,28 @@ fn channel_color(live: bool) -> gpui::Hsla {
 fn state_label(r: &Value, stale: bool) -> (&str, gpui::Hsla) {
     let quiet = titlebar_active_text_color().opacity(0.72);
     if stale {
-        return ("Stale", quiet);
+        return ("Needs refresh", quiet);
     }
     match r["state"].as_str() {
-        Some("live") => ("Channel live", channel_color(true)),
-        Some("failed") => (text(r, "agents"), channel_color(false)),
-        Some("off" | "partial" | "waiting") => (text(r, "agents"), quiet),
-        Some("recent") => ("Recent contact", quiet),
-        Some("stale") => ("Stale", quiet),
+        Some("live") => ("Connected", channel_color(true)),
+        Some("failed") => {
+            if text(r, "agents") == "Access denied" {
+                ("Access blocked", channel_color(false))
+            } else {
+                ("Can't reach", channel_color(false))
+            }
+        }
+        Some("off") => ("Paused", quiet),
+        Some("waiting") => ("Waiting for approval", quiet),
+        Some("partial") => ("Needs setup", quiet),
+        Some("recent") => ("Connected recently", quiet),
+        Some("stale") => ("Needs refresh", quiet),
         Some("legacy") => ("Pair again", quiet),
         _ if r["routeOnly"] == true && r["routeResult"] == "Ghostex answered" => {
-            ("Access untested", quiet)
+            ("Not checked yet", quiet)
         }
         _ if r["agents"] == "Check unavailable" => ("Update needed", quiet),
-        _ => ("Untested", quiet),
+        _ => ("Not checked yet", quiet),
     }
 }
 

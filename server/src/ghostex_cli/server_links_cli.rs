@@ -44,6 +44,18 @@ fn flag(row: &Value, key: &str) -> bool {
     row.get(key).and_then(Value::as_bool) == Some(true)
 }
 
+fn verification_label(row: &Value) -> String {
+    let pin = text(row, "pin");
+    if !pin.is_empty() {
+        return format!("PIN: {pin}");
+    }
+    let w = words(row.get("words"));
+    if !w.is_empty() {
+        return format!("words: {w}");
+    }
+    String::new()
+}
+
 fn words(value: Option<&Value>) -> String {
     value
         .and_then(Value::as_array)
@@ -81,10 +93,10 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
     println!(
         "Asked {other} to link with {here}. Approve it in Ghostex or on your phone, where it asks \"Let {here} link its agents with {other}?\"."
     );
-    println!(
-        "Approve only if it shows these words: {}",
-        words(started.get("words"))
-    );
+    let check = verification_label(&started);
+    if !check.is_empty() {
+        println!("Approve only if it shows the same {check}");
+    }
     // This computer has no owner yet, so the link back can't be approved here (gxserver words
     // it, CDXC:ServerLinks 2026-12-03 at `no_owner_refusal`): said now, not after the approval.
     let link_back_blocked = text(&started, "linkBackBlocked").to_string();
@@ -178,13 +190,13 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
                     println!("Linked one way: agents on {here} can use {other}, but {other} wasn't let in to link back. {error}");
                     return Ok(());
                 }
-                let reverse_words = words(reverse.get("words"));
-                let said = format!("{error}{reverse_words}");
+                let reverse_check = verification_label(reverse);
+                let said = format!("{error}{reverse_check}");
                 if said != said_reverse && !said.is_empty() {
                     said_reverse = said;
                     if error.is_empty() {
                         println!(
-                            "Now {other} asks to link back. Approve it {link_back_place}, where it asks \"Let {other} link its agents with {here}?\", only if it shows these words: {reverse_words}"
+                            "Now {other} asks to link back. Approve it {link_back_place}, where it asks \"Let {other} link its agents with {here}?\", only if it shows the same {reverse_check}"
                         );
                     } else {
                         println!("{other} couldn't be asked to link back yet ({error}). It is asked again in five minutes; then approve it {link_back_place}.");
@@ -239,12 +251,12 @@ fn waiting_approval(row: &Value) -> Option<String> {
     let name = text(row, "name");
     if text(row, "state") == "pairing" {
         return Some(format!(
-            "The link with {name} is still waiting for your approval (words: {})",
-            words(row.get("words"))
+            "The link with {name} is still waiting for your approval ({})",
+            verification_label(row)
         ));
     }
     let reverse = row.get("reverse").filter(|reverse| !reverse.is_null())?;
-    let reverse_words = words(reverse.get("words"));
+    let reverse_check = verification_label(reverse);
     // An ask to link back waits for its approval as long as any pairing does.
     let asked_at_ms = reverse
         .get("askedAtMs")
@@ -255,11 +267,11 @@ fn waiting_approval(row: &Value) -> Option<String> {
     (!flag(row, "incoming")
         && !flag(reverse, "denied")
         && text(reverse, "error").is_empty()
-        && !reverse_words.is_empty()
+        && !reverse_check.is_empty()
         && still_waits)
         .then(|| {
             format!(
-                "{name} is still waiting for your approval to link back (words: {reverse_words})"
+                "{name} is still waiting for your approval to link back ({reverse_check})"
             )
         })
 }
@@ -347,7 +359,7 @@ pub(crate) fn print_summary() {
     println!("\nServer links (kept by gxserver here, no app needed):");
     for row in rows {
         let state = match text(&row, "state") {
-            "pairing" => format!("waiting for approval ({})", words(row.get("words"))),
+            "pairing" => format!("waiting for approval ({})", verification_label(&row)),
             "ended" => format!("ended: {}", text(&row, "error")),
             _ if !flag(&row, "agentAccess") => "Agent access off".to_string(),
             _ => match (flag(&row, "outgoing"), flag(&row, "incoming")) {

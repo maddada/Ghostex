@@ -22,15 +22,14 @@ use super::{approver_keys::ApproverKeyError, Principal};
 
 /// How long a request waits for the owner.
 pub const PENDING_TTL_MS: u64 = 10 * 60 * 1000;
+/// How long a PIN-verified pairing or owner-key request waits (CDXC:Security 2026-12-17, Q1837:
+/// tightened from 10 minutes to 3 minutes alongside 4-character PINs).
+pub const PAIRING_PENDING_TTL_MS: u64 = 3 * 60 * 1000;
 /// How long an approval stays spendable once signed.
 pub const APPROVED_TTL_MS: u64 = 2 * 60 * 1000;
-/*
-CDXC:Security 2026-11-17 FIX:
-The user, after restarting the Mac's Ghostex once the other computers were rebuilt, met two approval modals and Touch ID for asks nobody made: "we shouldn't spam the user with approvals like this". Other computers' apps had asked at connect on their own, and for a few hours that day such an ask ("Let <computer> (Ghostex app) show the pairing code of …") waited a day, so it came back as a modal at every restart of the Mac's app. The apps now ask only on the user's own click there (apps/desktop/src/app/owner_security/mod.rs, `ensure_owner_session`), with the user right there, so these asks wait the usual ten minutes again; one stored with a longer wait lapses ten minutes after it was made (`sweep`), so the day-long asks made in the background go at once.
-*/
 /// The longest an "act as you" request (`addApproverKey`) waits for the owner, whatever it was
 /// stored with.
-pub const OWNER_KEY_ASK_TTL_MS: u64 = PENDING_TTL_MS;
+pub const OWNER_KEY_ASK_TTL_MS: u64 = PAIRING_PENDING_TTL_MS;
 /// Decided requests stay readable this long (so the asking agent learns the answer), then go.
 pub const DECIDED_RETENTION_MS: u64 = 30 * 60 * 1000;
 
@@ -55,6 +54,8 @@ pub struct ActionRequest {
     pub replaces: Option<String>,
     /// The request's nonce when the asker made it ([`ActionRequest::nonce`]); random otherwise.
     pub nonce: Option<String>,
+    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837).
+    pub pin: Option<String>,
 }
 
 impl ActionRequest {
@@ -69,7 +70,14 @@ impl ActionRequest {
             pending_ttl_ms: None,
             replaces: None,
             nonce: None,
+            pin: None,
         }
+    }
+
+    /// Sets the 4-character match PIN shown on both screens.
+    pub fn pin(mut self, pin: impl Into<String>) -> Self {
+        self.pin = Some(pin.into());
+        self
     }
 
     /// The request gets `nonce` (random, made by the asker), which words on its card come from.
@@ -366,6 +374,7 @@ impl ApprovalStore {
             replaced_by: None,
             decided_by_kind: None,
             decided_understanding: Vec::new(),
+            pin: action.pin.clone(),
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {

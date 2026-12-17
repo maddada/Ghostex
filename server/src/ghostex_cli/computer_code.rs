@@ -47,16 +47,16 @@ Connect on (ghostex tailcat enable).
 
 Once this computer has an owner (the Ghostex app on one of your other computers, or a paired
 phone), the code prints at once, and each computer or phone that uses it shows here with its
-three words. Approve it in Ghostex on one of them, where it asks \"Let <it> connect to <this
-computer>?\" with the same words; this terminal names them. You don't need this computer's screen.
+4-character PIN. Approve it in Ghostex on one of them, where it asks \"Let <it> connect to <this
+computer>?\" with the same PIN; this terminal names them. You don't need this computer's screen.
 When this computer's only owner is its own Ghostex app, a computer that joins can be let in here
 instead (y). It gets the connection only, and signs in with your SSH login here; once it has, it
-can ask to manage this computer, which shows here too (y again, with its words).
-On a computer with no owner yet, nothing asks: check the words match the ones on the other
+can ask to manage this computer, which shows here too (y again, with its PIN).
+On a computer with no owner yet, nothing asks: check the PIN matches the one on the other
 computer, then answer y to approve it or n to deny it here.
 
 It keeps running so the other computer can reach this one. A code works once and lapses after
-five minutes; a new one is printed when it does. It stops by itself after 10 minutes with no
+three minutes; a new one is printed when it does. It stops by itself after 10 minutes with no
 computer waiting, and once the first computer is approved. Press Ctrl+C to stop sooner.
 
   --once   Print the code and exit (connect within a minute, then approve in the app or phone)
@@ -79,6 +79,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     // 2026-11-17 DECISION at `terminal_may_approve` in server/src/security/policy.rs).
     if let Some(id) = parsed.flags.text("proveHandover") {
         return prove_handover(&id, &parsed.flags);
+    }
+    if parsed.flags.truthy("enrollManager") {
+        return enroll_manager(&parsed.flags);
     }
     if let Some(extra) = parsed.rest.first() {
         return Err(CliError::Other(format!(
@@ -161,19 +164,22 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             if !seen.insert(device.approval_id.clone()) {
                 continue;
             }
-            println!(
-                "\n{} wants to connect. Its words: {}",
-                device.name,
-                device.words.join(" ")
-            );
+            let check = match device.pin.as_deref() {
+                Some(pin) => format!("PIN: {pin}"),
+                None => format!("words: {}", device.words.join(" ")),
+            };
+            println!("\n{} wants to connect. {check}", device.name);
             let phone = matches!(device.platform.as_str(), "ios" | "android");
             if hands_over && !answers_here && interactive && !phone {
                 println!(
                     "Only {here}'s own Ghostex app owns {here}, so you can let {} in here. It gets the connection only and signs in with your SSH login here; then it can ask to manage {here}.",
                     device.name
                 );
-                let approve =
-                    ask_yes_no("Do they match the words on that computer? Approve it? [y/N] ");
+                let approve = ask_yes_no(if device.pin.is_some() {
+                    "Does this PIN match the other computer? Approve it? [y/N] "
+                } else {
+                    "Do they match the words on that computer? Approve it? [y/N] "
+                });
                 if !approve {
                     let _ = call_gxserver_rpc(
                         "/api/denyApprovalRequest",
@@ -467,6 +473,7 @@ struct WaitingDevice {
     name: String,
     /// "ios", "android", or the computer's system.
     platform: String,
+    pin: Option<String>,
     words: Vec<String>,
     approval_id: String,
 }
@@ -526,13 +533,17 @@ fn hand_over(name: &str, here: &str, flags: &super::args::Flags) {
                 continue;
             };
             println!("\n{}", ask.question);
-            println!(
-                "Asked through {joined}'s SSH login here. Its words: {}",
-                ask.words.join(" ")
-            );
-            if !ask_yes_no(&format!(
-                "Do they match the words on {joined}? Approve it? [y/N] "
-            )) {
+            let check = match ask.pin.as_deref() {
+                Some(pin) => format!("PIN: {pin}"),
+                None => format!("words: {}", ask.words.join(" ")),
+            };
+            println!("Asked through {joined}'s SSH login here. {check}");
+            let prompt = if ask.pin.is_some() {
+                format!("Does this PIN match {joined}? Approve it? [y/N] ")
+            } else {
+                format!("Do they match the words on {joined}? Approve it? [y/N] ")
+            };
+            if !ask_yes_no(&prompt) {
                 let _ = call_gxserver_rpc(
                     "/api/denyApprovalRequest",
                     &json!({ "id": request.id }),
@@ -583,6 +594,34 @@ fn prove_handover(id: &str, flags: &super::args::Flags) -> CliResult<()> {
     Ok(())
 }
 
+/// `--enroll-manager`: run by a connected computer's Ghostex app through its authenticated SSH
+/// login here, with `{ "key": ..., "scope": "door" }` on stdin (CDXC:Security 2026-12-17, W593
+/// Q1836). gxserver verifies this process sits under root `sshd` (`ssh_login_trace::check`) and
+/// enrolls the door-only manager key headlessly.
+fn enroll_manager(flags: &super::args::Flags) -> CliResult<()> {
+    use std::io::Read as _;
+    let mut raw = String::new();
+    std::io::stdin()
+        .read_to_string(&mut raw)
+        .map_err(|error| CliError::Other(format!("Couldn't read manager key JSON: {error}")))?;
+    let mut payload: Value = serde_json::from_str(raw.trim())
+        .map_err(|error| CliError::Other(format!("Invalid manager key JSON: {error}")))?;
+    let Some(obj) = payload.as_object_mut() else {
+        return Err(CliError::Other(
+            "Manager key payload must be a JSON object.".to_string(),
+        ));
+    };
+    obj.insert("scope".to_string(), json!("door"));
+    obj.insert("sshManagerEnroll".to_string(), json!(true));
+    let answer = call_gxserver_rpc(crate::security::OWNER_KEY_ENROLL_ENDPOINT, &payload, flags)?;
+    print_json(&json!({
+        "ok": true,
+        "key": answer.get("key"),
+        "trustedManager": answer.get("trustedManager").and_then(Value::as_bool) == Some(true),
+    }));
+    Ok(())
+}
+
 /// `/api/pairedDevices` `pending`: the computers and phones waiting for approval.
 fn waiting_devices(answer: &Value) -> Vec<WaitingDevice> {
     answer
@@ -598,6 +637,7 @@ fn waiting_devices(answer: &Value) -> Vec<WaitingDevice> {
                     .unwrap_or("A new device")
                     .to_string(),
                 platform: text("platform").unwrap_or_default().to_lowercase(),
+                pin: text("pin").filter(|pin| !pin.is_empty()).map(str::to_string),
                 words: device
                     .get("words")?
                     .as_array()?

@@ -49,6 +49,14 @@ fn status(row: &Value) -> SecurityNoticeRowStatus {
     }
 }
 
+fn pin(row: &Value) -> Option<String> {
+    row["pin"]
+        .as_str()
+        .map(str::trim)
+        .filter(|pin| !pin.is_empty())
+        .map(str::to_string)
+}
+
 fn words(row: &Value) -> Vec<String> {
     row["words"]
         .as_array()
@@ -111,6 +119,7 @@ pub(crate) fn notice_rows(
                     None => kind,
                 },
                 status,
+                pin: pin(row),
                 words: words(row),
                 approval_id: approval_id(row),
             }
@@ -137,6 +146,7 @@ pub(crate) fn notice_rows(
                 id,
                 name: text(row, "name"),
                 status: status(row),
+                pin: None,
                 words: Vec::new(),
                 approval_id: None,
             })
@@ -174,12 +184,17 @@ pub(crate) fn ssh_rows(view: &Value) -> (Vec<SecurityNoticeRow>, Vec<SecurityNot
                 },
                 detail: match status {
                     SecurityNoticeRowStatus::Pending => {
-                        "Approve if the phone shows the same words".to_string()
+                        if pin(row).is_some() {
+                            "Approve if the phone shows the same PIN".to_string()
+                        } else {
+                            "Approve if the phone shows the same words".to_string()
+                        }
                     }
                     SecurityNoticeRowStatus::Paired => "Signs in over SSH".to_string(),
                     _ => "Open Ghostex on it to pair".to_string(),
                 },
                 status,
+                pin: pin(row),
                 words: words(row),
                 approval_id: approval_id(row),
             }
@@ -197,6 +212,7 @@ pub(crate) fn ssh_rows(view: &Value) -> (Vec<SecurityNoticeRow>, Vec<SecurityNot
             pending_id: None,
             detail: "May ask once: Touch ID to let its agents connect".to_string(),
             status: SecurityNoticeRowStatus::Info,
+            pin: None,
             words: Vec::new(),
             approval_id: None,
         })

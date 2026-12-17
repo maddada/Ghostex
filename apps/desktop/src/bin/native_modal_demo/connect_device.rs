@@ -121,7 +121,8 @@ fn poll_answer(state: &str) -> ConnectPoll {
             name: "Mo's iPhone".to_string(),
             kind_label: "iPhone".to_string(),
             phone: true,
-            words: vec!["harbor".into(), "koala".into(), "angle".into()],
+            pin: Some("H4W8".to_string()),
+            words: Vec::new(),
             approval_id: "approval-1".to_string(),
             sets_up_ssh: false,
         }]
@@ -344,7 +345,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         modal.join_started(
                             Ok((
                                 "pd_demo".to_string(),
-                                vec!["amber".into(), "falcon".into(), "river".into()],
+                                Some("K7M4".to_string()),
+                                Vec::new(),
                                 JoinTarget {
                                     name: "MacBook Pro".to_string(),
                                     address: "tcDemo".to_string(),

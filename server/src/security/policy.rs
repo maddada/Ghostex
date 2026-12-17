@@ -29,8 +29,13 @@ Review round 2 (R2-3): on a computer without the app, the first owner key went i
 CDXC:Security 2026-11-16 FIX:
 Review round 3 (R3-2): the cap of three waiting "act as you" requests could be filled by any token-file holder, so the app's own request was refused here or on a connected computer. Now a request that carries this start's one-time value (this computer's app) is never capped or pushed out; any other new request pushes out the oldest waiting one that isn't the app's (as replaced, so its asker may ask again); and the token file makes at most `OWNER_KEY_REQUESTS_PER_HOUR` new ones an hour. Past that it is refused with plain words, which the asking app shows, and the security log notes it once an hour.
 */
-/// New "act as you" requests the token file may make in an hour (review round 3, R3-2).
-pub const OWNER_KEY_REQUESTS_PER_HOUR: usize = 12;
+/// New "act as you" requests the token file may make in a 15-minute window
+/// (CDXC:Security 2026-12-17, Q1837: tightened from 12/hour to 3/15 min alongside 4-char PINs).
+pub const OWNER_KEY_REQUESTS_PER_WINDOW: usize = 3;
+/// Window (and post-denial lockout duration) for owner-key requests: 15 minutes.
+pub const OWNER_KEY_REQUEST_WINDOW_MS: u64 = 15 * 60 * 1000;
+/// Denials within [`OWNER_KEY_REQUEST_WINDOW_MS`] that trigger a 15-minute lockout.
+pub const OWNER_KEY_DENIAL_LOCKOUT_THRESHOLD: usize = 3;
 
 /// Compares two hashes without stopping at the first difference.
 fn same_bytes(left: &[u8], right: &[u8]) -> bool {
@@ -92,6 +97,7 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/pairedDevices",
     "/api/removePairedDevice",
     "/api/signComputerConnectBack",
+    "/api/signManagerEnroll",
     // The owner has this computer connect to another (CDXC:RemotePairing 2026-12-17 in
     // remote_access/connect_back.rs).
     crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT,
@@ -230,19 +236,40 @@ impl SecurityState {
             .is_some_and(|hash| same_bytes(hash, &Sha256::digest(presented.as_bytes())))
     }
 
-    /// Notes a new "act as you" request from the token file; `false` when the hour's cap
-    /// (`OWNER_KEY_REQUESTS_PER_HOUR`) is reached, so it isn't made.
+    /// Notes a new "act as you" request from the token file; `false` when locked out or when the
+    /// 15-minute cap ([`OWNER_KEY_REQUESTS_PER_WINDOW`]) is reached, so it isn't made.
     pub fn note_owner_key_request(&self, now_ms: u64) -> bool {
+        if now_ms < self.window(&self.owner_key_locked_until) {
+            return false;
+        }
         let mut recent = self
             .owner_key_requests
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        recent.retain(|at| at + 60 * 60 * 1000 > now_ms);
-        if recent.len() >= OWNER_KEY_REQUESTS_PER_HOUR {
+        recent.retain(|at| at + OWNER_KEY_REQUEST_WINDOW_MS > now_ms);
+        if recent.len() >= OWNER_KEY_REQUESTS_PER_WINDOW {
             return false;
         }
         recent.push(now_ms);
         true
+    }
+
+    /// Notes an owner-key request denial; 3 denials within 15 minutes trigger a 15-minute lockout
+    /// (CDXC:Security 2026-12-17, Q1837).
+    pub fn note_owner_key_denial(&self, now_ms: u64) {
+        let mut denials = self
+            .owner_key_denials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        denials.retain(|at| at + OWNER_KEY_REQUEST_WINDOW_MS > now_ms);
+        denials.push(now_ms);
+        if denials.len() >= OWNER_KEY_DENIAL_LOCKOUT_THRESHOLD {
+            self.set_window(
+                &self.owner_key_locked_until,
+                now_ms + OWNER_KEY_REQUEST_WINDOW_MS,
+            );
+            denials.clear();
+        }
     }
 
     /// The app's own "act as you" request here (it carried this start's value): never pushed out.

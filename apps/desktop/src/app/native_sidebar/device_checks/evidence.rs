@@ -89,13 +89,13 @@ impl GhostexGpuiApp {
         let (send, send_value) = proof_step(&r["probe"]["message"]);
         let (read, read_value) = proof_step(&r["probe"]["read"]);
         let verdict = if stale {
-            "Out of date"
+            "Needs refresh"
         } else if r["state"] == "failed" {
-            "Failed"
+            "Can't reach"
         } else if r["state"] == "live" {
-            "Channel live"
+            "Connected"
         } else {
-            "Unverified"
+            "Not checked yet"
         };
         let summary = format!(
             "Ghostex connection: {verdict}\nLast contact: {seen}\nReach: {reach_value}\nSession list: {list_value}\nDiagnostic send: {send_value}\nDiagnostic read: {read_value}"

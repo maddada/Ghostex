@@ -612,6 +612,9 @@ pub(crate) fn view_with_pairings(
         }
         if let Some(waiting) = waiting {
             row["words"] = json!(waiting.words);
+            if let Some(pin) = &waiting.pin {
+                row["pin"] = json!(pin);
+            }
             row["approvalId"] = json!(waiting.approval_id);
             row["pendingId"] = json!(waiting.id);
         }
@@ -654,6 +657,9 @@ pub(crate) fn view_with_pairings(
             row["name"] = json!(device.name);
             row["kind"] = json!(phone_kind(&device.platform));
             row["words"] = json!(device.words);
+            if let Some(pin) = &device.pin {
+                row["pin"] = json!(pin);
+            }
             row["approvalId"] = json!(device.approval_id);
             row["pendingId"] = json!(device.id);
         }

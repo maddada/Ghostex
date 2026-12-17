@@ -319,13 +319,25 @@ impl GhostexGpuiApp {
                     .and_then(Value::as_str)
                     .ok_or("The other computer sent an unreadable answer.")?
                     .to_string();
+                let pin = answer
+                    .get("pin")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|pin| !pin.is_empty())
+                    .map(str::to_string);
                 let words: Vec<String> = answer
                     .get("words")
                     .and_then(Value::as_array)
-                    .ok_or("The other computer sent an unreadable answer.")?
-                    .iter()
-                    .filter_map(|word| word.as_str().map(str::to_string))
-                    .collect();
+                    .map(|words| {
+                        words
+                            .iter()
+                            .filter_map(|word| word.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if pin.is_none() && words.is_empty() {
+                    return Err("The other computer sent an unreadable answer.".to_string());
+                }
                 let mut target = target;
                 if let Some(name) = answer
                     .get("computerName")
@@ -334,7 +346,7 @@ impl GhostexGpuiApp {
                 {
                     target.name = name.trim().to_string();
                 }
-                Ok((pending_id, words, target))
+                Ok((pending_id, pin, words, target))
             });
             let _ = this.update(cx, |app, cx| {
                 app.update_connect_window_in(cx, |modal, _window, cx| {
@@ -430,6 +442,12 @@ impl GhostexGpuiApp {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
+                let pin = asked
+                    .get("pin")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|pin| !pin.is_empty())
+                    .map(str::to_string);
                 let words: Vec<String> = asked
                     .get("words")
                     .and_then(Value::as_array)
@@ -437,12 +455,13 @@ impl GhostexGpuiApp {
                     .flatten()
                     .filter_map(|word| word.as_str().map(str::to_string))
                     .collect();
-                if pending_id.is_empty() || words.is_empty() {
+                if pending_id.is_empty() || (pin.is_none() && words.is_empty()) {
                     return Err(format!("{name} sent an unreadable answer. Try again."));
                 }
                 progress(&this, cx, Ok(Some(BackStep::Approving)));
-                // Its request shows here with the same words; the click on Connect both ways was
-                // the owner's answer (the approvals rule still applies: Touch ID when asked).
+                // Its request shows here with the same PIN (or legacy words); the click on
+                // Connect both ways was the owner's answer (the approvals rule still applies:
+                // Touch ID when asked).
                 let started = Instant::now();
                 let approval_id = loop {
                     let waiting = background
@@ -450,7 +469,10 @@ impl GhostexGpuiApp {
                         .await
                         .map(|answer| crate::app::connect_device_modal_lifecycle::waiting_devices_of(&answer))
                         .unwrap_or_default();
-                    if let Some(device) = waiting.into_iter().find(|device| device.words == words) {
+                    if let Some(device) = waiting.into_iter().find(|device| {
+                        (pin.is_some() && device.pin == pin)
+                            || (!words.is_empty() && device.words == words)
+                    }) {
                         break device.approval_id;
                     }
                     if started.elapsed() > BACK_REQUEST_WAIT {

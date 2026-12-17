@@ -107,6 +107,119 @@ pub(crate) fn save_synced_data_access(
     }))
 }
 
+/// Adds or updates an Easy Connect remote machine directly in `native-sidebar-settings.json`
+/// when no desktop renderer is attached (CDXC:RemotePairing 2026-12-17 DECISION, W593 Q1836).
+/// Uses the same locked durable settings file writer (`ghostex_paths::settings_file`) and exact
+/// `remoteMachines` entry schema as `apps/desktop/src/app/remote_conn/easy_connect_machines.rs`,
+/// so headless servers and computers with the desktop app closed complete linking cleanly.
+pub(crate) fn save_remote_machine_headlessly(
+    paths: &GxserverPaths,
+    machine: &Map<String, Value>,
+) -> Result<String, String> {
+    let name = machine
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Missing remote machine name.".to_string())?
+        .to_string();
+    let address = machine
+        .get("easyConnectAddress")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Missing Easy Connect address.".to_string())?
+        .to_string();
+    let ssh_user = machine
+        .get("sshUser")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    let ssh_port = machine
+        .get("sshPort")
+        .and_then(Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port > 0)
+        .unwrap_or(22);
+
+    let _one_at_a_time = SAVING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = settings_path(paths);
+    let owned_before = gxserver_owns_settings(paths) == Some(true);
+    let previous = std::fs::read(&path).ok().map(|bytes| digest(&bytes));
+    let read = ghostex_paths::settings_file::read(&path)
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    let mut settings = read.object.unwrap_or_default();
+    let mut machines = settings
+        .get("remoteMachines")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let existing = machines.iter().position(|candidate| {
+        candidate.get("transport").and_then(Value::as_str) == Some("easyConnect")
+            && candidate.get("easyConnectAddress").and_then(Value::as_str) == Some(address.as_str())
+    });
+    let id = match existing {
+        Some(index) => {
+            let entry = &mut machines[index];
+            entry["name"] = json!(name);
+            entry["sshUser"] = json!(ssh_user);
+            entry["sshPort"] = json!(ssh_port);
+            entry["disabled"] = json!(false);
+            entry
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .unwrap_or_default()
+                .to_string()
+        }
+        None => {
+            let id = format!(
+                "remote-{}",
+                &uuid::Uuid::new_v4().simple().to_string()[..12]
+            );
+            machines.push(json!({
+                "id": id,
+                "name": name,
+                "transport": "easyConnect",
+                "easyConnectAddress": address,
+                "sshHost": "",
+                "sshUser": ssh_user,
+                "sshPort": ssh_port,
+            }));
+            id
+        }
+    };
+    settings.insert("remoteMachines".to_string(), Value::Array(machines));
+    let bytes = serde_json::to_vec_pretty(&Value::Object(settings))
+        .map_err(|error| format!("Could not encode the settings: {error}"))?;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)
+            .map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
+    }
+    let marker = marker_path(paths);
+    let new_hash = digest(&bytes);
+    if owned_before {
+        let _ = ghostex_paths::durable_file::write_durably(
+            &marker,
+            json!({ "sha256": new_hash, "previous": previous })
+                .to_string()
+                .as_bytes(),
+        );
+    }
+    ghostex_paths::settings_file::save(&path, &bytes)
+        .map_err(|error| format!("Could not save {}: {error}", path.display()))?;
+    if owned_before {
+        let _ = ghostex_paths::durable_file::write_durably(
+            &marker,
+            json!({ "sha256": new_hash }).to_string().as_bytes(),
+        );
+    }
+    Ok(id)
+}
+
 /// Saves an `updateSettingsPatch` patch when gxserver owns the settings file here (a `null`
 /// value removes the key). `Ok(None)` when it does not, so the caller answers as before.
 pub(crate) fn save_settings_patch(

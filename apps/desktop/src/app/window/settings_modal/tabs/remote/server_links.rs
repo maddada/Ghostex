@@ -39,6 +39,7 @@ pub(super) struct LinkRow {
     pub(super) incoming: bool,
     pub(super) agent_access: bool,
     pub(super) error: Option<String>,
+    pub(super) pin: Option<String>,
     pub(super) words: Vec<String>,
 }
 
@@ -79,6 +80,12 @@ fn read_rows(answer: &Value) -> Vec<LinkRow> {
                 .and_then(Value::as_str)
                 .filter(|error| !error.is_empty())
                 .map(str::to_string),
+            pin: row
+                .get("pin")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|pin| !pin.is_empty())
+                .map(str::to_string),
             words: row
                 .get("words")
                 .and_then(Value::as_array)
@@ -97,11 +104,17 @@ fn read_rows(answer: &Value) -> Vec<LinkRow> {
 /// Where the link stands, in a line.
 fn row_detail(row: &LinkRow) -> String {
     match row.state.as_str() {
-        "pairing" => format!(
-            "Waiting for approval on {}. Words: {}",
-            row.name,
-            row.words.join(" · ")
-        ),
+        "pairing" => {
+            if let Some(pin) = row.pin.as_deref().filter(|pin| !pin.is_empty()) {
+                format!("Waiting for approval on {}. PIN: {pin}", row.name)
+            } else {
+                format!(
+                    "Waiting for approval on {}. Words: {}",
+                    row.name,
+                    row.words.join(" · ")
+                )
+            }
+        }
         "ended" => format!(
             "Not linked: {}",
             row.error.clone().unwrap_or_else(|| "it ended.".to_string())

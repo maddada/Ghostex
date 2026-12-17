@@ -184,16 +184,26 @@ pub(crate) fn waiting_devices_of(answer: &Value) -> Vec<WaitingDevice> {
         .flatten()
         .filter_map(|device| {
             let platform = text(device, "platform").unwrap_or_default();
+            let pin = text(device, "pin").filter(|pin| !pin.trim().is_empty());
+            let words: Vec<String> = device
+                .get("words")
+                .and_then(Value::as_array)
+                .map(|words| {
+                    words
+                        .iter()
+                        .filter_map(|word| word.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if pin.is_none() && words.is_empty() {
+                return None;
+            }
             Some(WaitingDevice {
                 name: text(device, "name").unwrap_or_else(|| "A new device".to_string()),
                 kind_label: kind_label(&platform),
                 phone: is_phone_platform(&platform),
-                words: device
-                    .get("words")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|word| word.as_str().map(str::to_string))
-                    .collect(),
+                pin,
+                words,
                 approval_id: text(device, "approvalId").filter(|id| !id.is_empty())?,
                 sets_up_ssh: device.get("setsUpSsh").and_then(Value::as_bool) == Some(true),
             })

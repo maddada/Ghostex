@@ -1527,6 +1527,16 @@ pub(crate) fn gpui_remote_prove_handover_command(request_id: &str) -> Option<Str
     })
 }
 
+/// Runs `computer-code --enroll-manager` there through this SSH login, reading `{ key, scope }`
+/// from stdin (CDXC:Security 2026-12-17 DECISION, W593 Q1836). `exec` ensures gxserver traces the
+/// command straight to the root SSH server (`ssh_login_trace::check`).
+pub(crate) fn gpui_remote_enroll_manager_command() -> &'static str {
+    concat!(
+        gpui_remote_gxserver_bin_selection!(),
+        "if [ -x \"$GXSERVER_BIN\" ]; then exec \"$GXSERVER_BIN\" computer-code --enroll-manager; elif [ -x \"$GHOSTEX_BIN\" ]; then exec \"$GHOSTEX_BIN\" computer-code --enroll-manager; else exit 127; fi"
+    )
+}
+
 pub(crate) fn gpui_remote_token_read_command() -> &'static str {
     /*
     Remote packages released before the platform-storage migration remain

@@ -1,87 +1,25 @@
-//! Below the graph: the selected computer, a pair under review, and the missing directions.
+//! Below the graph: the selected computer card with inline connection switches (W593, Q1833–Q1835),
+//! or the clean pair card when the user drags one computer onto another or clicks an arrow.
 use super::*;
+use crate::app::window::native_modal_kit::{
+    RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
+    switch_row_wash,
+};
 
 impl GhostexGpuiApp {
-    /// The row under the graph: review the missing directions and the display options.
-    pub(super) fn graph_tools(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
+    /// Quiet one-line hint right under the graph (replaces "Review missing connections" and
+    /// "Display options", W593 Q1833 / Q1835).
+    pub(super) fn graph_tools(&self, c: &Checks, _cx: &mut Context<Self>) -> AnyElement {
         let pc = computers(c);
-        let proposals = mesh_suggestions(c, &pc).len();
-        let reviewing = c.all || c.connect_from.is_some() || c.pair.is_some();
-        let mut row = h_flex().w_full().flex_wrap().items_center().gap(px(8.));
-        if !reviewing && proposals > 0 {
-            row = row.child(
-                button("Review missing connections", 0, Look::Secondary, None)
-                    .aria_label(format!("Review missing connections, {proposals}"))
-                    .child(
-                        div()
-                            .px(px(7.))
-                            .rounded_full()
-                            .bg(titlebar_active_segment_color())
-                            .text_size(px(12.))
-                            .child(proposals.to_string()),
-                    )
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        let c = &mut app.native_sidebar.checks;
-                        c.all = true;
-                        c.pair = None;
-                        c.connect_from = None;
-                        c.expanded = None;
-                        cx.notify();
-                    })),
-            );
-            if !c.manual {
-                row = row.child(muted("Nothing connects until you review it."));
-            }
+        if pc.len() < 2 {
+            return div().into_any_element();
         }
-        row = row.child(div().flex_1()).child(
-            button(
-                "Display options",
-                0,
-                Look::Quiet,
-                Some("titlebar/adjustments-horizontal.svg"),
-            )
-            .aria_expanded(c.options)
-            .on_click(cx.listener(|app, _, _, cx| {
-                let c = &mut app.native_sidebar.checks;
-                c.options = !c.options;
-                cx.notify();
-            })),
-        );
-        v_flex()
-            .w_full()
-            .flex_none()
-            .gap(px(8.))
-            .child(row)
-            .when(c.options, |col| {
-                col.child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            action(
-                                if c.manual {
-                                    "Show suggestions · Off"
-                                } else {
-                                    "Show suggestions · On"
-                                },
-                                0,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                let c = &mut app.native_sidebar.checks;
-                                c.manual = !c.manual;
-                                cx.notify()
-                            })),
-                        )
-                        .child(muted(
-                            "Changes only the hint. Review opens a list and never pairs automatically.",
-                        )),
-                )
-            })
+        muted("Drag any computer onto another to connect, or click one to manage its links.")
             .into_any_element()
     }
 
-    /// The selected computer, a pair under review, or the list of missing directions.
+    /// Below the graph: either a focused pair card (from drag-and-drop or arrow click) or the
+    /// selected computer card with inline connections to every other computer.
     pub(super) fn mesh_panel(
         &self,
         c: &Checks,
@@ -89,202 +27,48 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pc = computers(c);
-        let proposals = mesh_suggestions(c, &pc);
         let ink = titlebar_active_text_color();
         let quiet = ink.opacity(0.72);
+        let border = titlebar_popup_menu_border_color();
         let mut panel = v_flex()
             .w_full()
             .flex_none()
-            .gap(px(10.))
+            .gap(px(12.))
             .rounded(px(12.))
             .border_1()
-            .border_color(titlebar_popup_menu_border_color())
+            .border_color(border)
             .bg(card_fill())
             .p(px(16.));
+
         if let Some((a, b)) = &c.pair
             && let (Some(first), Some(second)) = (
                 pc.iter().find(|m| &m.id == a),
                 pc.iter().find(|m| &m.id == b),
             )
         {
-            let state = pair_state(c, a, b);
-            let (from, to) = if state == PairState::Reverse {
-                (second, first)
-            } else {
-                (first, second)
-            };
-            let mut line = h_flex().gap(px(8.)).flex_wrap();
-            panel = panel
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(pair_label(c, from, to)),
-                )
-                .child(muted(direction_label(c, from, to)))
-                .child(muted(direction_label(c, to, from)));
-            let gap = matches!(state, PairState::Forward | PairState::Reverse);
-            // Connect both ways from here, when this app reaches both (link_pair.rs).
-            let mut link = self.link_pair_controls(c, from, to, gap, cx);
-            // A link started here keeps its line whatever the (possibly stale) checks say now.
-            if Self::has_link_job(c, &from.id, &to.id)
-                && let Some((status, button)) = link.take()
-            {
-                panel = panel.child(status);
-                line = line.children(button);
-            } else if gap {
-                let blocked = evidence(c, &from.id, &to.id).is_none_or(|r| {
-                    matches!(
-                        r["state"].as_str(),
-                        Some("waiting" | "off" | "failed" | "partial" | "stale")
-                    )
-                });
-                panel = panel.child(format!(
-                    "Add {} → {}. Keep {} → {}.",
-                    to.name, from.name, from.name, to.name
-                ));
-                let owner_here = local_id(&from.id);
-                let target = to.id.clone();
-                let direct =
-                    owner_here && self.gpui_remote_gxserver_request_target(&target).is_some();
-                let unique = [from, to]
-                    .iter()
-                    .all(|m| pc.iter().filter(|p| p.name == m.name).count() == 1);
-                if blocked || !unique {
-                    panel = panel.child(muted(if !unique {
-                        "Rename duplicate computers before choosing a direction."
-                    } else {
-                        "Resolve the failed check, disabled access or pending approval first. Then recheck."
-                    }));
-                } else if direct && connected_for_pairing(self, &target) {
-                    panel = panel.child(muted("Review the return request on this computer. The existing link and agent and screen permissions stay as set."));
-                    let generation = c.generation;
-                    let review = button("Connect both ways", 1, Look::Primary, None);
-                    line = line.child(review.on_click(cx.listener(move |app, _, _, cx| {
-                        let c = &app.native_sidebar.checks;
-                        let local = ghostex_gx_core::LOCAL_MACHINE_ID;
-                        if generation == c.generation
-                            && pair_state(c, local, &target) == PairState::Forward
-                            && app.gpui_remote_gxserver_request_target(&target).is_some()
-                            && connected_for_pairing(app, &target)
-                        {
-                            let params = json!({
-                                "type":"open","modal":"remoteSetup","device":"computer",
-                                "returnTo":target.clone()
-                            });
-                            app.open_app_modal_from_bridge(params, cx);
-                        } else {
-                            app.request_device_checks(true, cx)
-                        }
-                    })));
-                } else if let Some((status, button)) = link.take() {
-                    panel = panel.child(status);
-                    line = line.children(button);
-                } else if c.handoff {
-                    panel = panel.child(muted(format!("On {}, open Settings → Devices. Select One-way · {} → {}, then Connect both ways. Or select that pair under Settings → Connection on a phone paired to both. Approve the return on {}.",from.name,from.name,to.name,from.name)));
-                } else {
-                    panel = panel.child(muted(format!("Continue on {} or a phone paired to both. This viewer can’t authorize that direction.",from.name)));
-                    line = line.child(
-                        button("Connect both ways…", 1, Look::Primary, None).on_click(cx.listener(
-                            |app, _, _, cx| {
-                                app.native_sidebar.checks.handoff = true;
-                                cx.notify()
-                            },
-                        )),
-                    );
-                }
-            } else if state == PairState::Unknown {
-                panel = panel.child(muted("Reconnect or update Ghostex on any computer without a report. Missing information never authorizes pairing."));
-            } else if state == PairState::Missing
-                && let Some((status, button)) = link.take()
-            {
-                panel = panel.child(status);
-                line = line.children(button);
-            } else if state == PairState::Missing {
-                panel = panel.child(muted(format!("Neither direction is saved. On a phone paired to both, open Settings → Connection and select {} and {}.",from.name,to.name)));
-            } else {
-                panel = panel.child(muted("Both directions are saved. Each check shows whether its agent channel answered. Remote screen is separate."));
-            }
-            return panel
-                .child(
-                    line.child(button("Back to graph", 0, Look::Quiet, None).on_click(
-                        cx.listener(|app, _, _, cx| {
-                            let c = &mut app.native_sidebar.checks;
-                            c.pair = None;
-                            c.expanded = None;
-                            cx.notify();
-                        }),
-                    )),
-                )
-                .into_any_element();
+            return self.render_pair_card(panel, c, first, second, cx);
         }
-        if c.all || c.connect_from.is_some() {
-            panel = panel.child(
-                div()
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(if c.all {
-                        "Review missing connections"
-                    } else {
-                        "Choose another computer"
-                    }),
-            );
-            let mut links = Vec::new();
-            if let Some(id) = &c.connect_from
-                && let Some(i) = pc.iter().position(|m| &m.id == id)
-            {
-                for j in 0..pc.len() {
-                    if i != j {
-                        links.push((i, j))
-                    }
-                }
-            } else {
-                links = proposals.clone()
-            }
-            panel = panel.child(muted(if links.is_empty() {
-                "No new links to suggest. Connect each computer and check again to compare both directions."
-            } else {
-                "Each pair needs owner approval. Existing links and Agent access stay as set."
-            }));
-            for (i, j) in links {
-                let a = pc[i].clone();
-                let b = pc[j].clone();
-                panel = panel.child(
-                    h_flex().child(
-                        action("Review", i * pc.len() + j)
-                            .gap(px(10.))
-                            .child(div().text_color(quiet).child(pair_label(c, &a, &b)))
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.review_mesh_pair(a.id.clone(), b.id.clone(), cx)
-                            })),
-                    ),
-                );
-            }
-            return panel
-                .child(
-                    h_flex().child(button("Back", 0, Look::Quiet, None).on_click(cx.listener(
-                        |app, _, _, cx| {
-                            let c = &mut app.native_sidebar.checks;
-                            c.all = false;
-                            c.connect_from = None;
-                            cx.notify();
-                        },
-                    ))),
-                )
-                .into_any_element();
-        }
+
         let Some(selected) = selected_computer(c, &pc) else {
-            return panel.child(muted("This device has no matching saved computer here. Review incoming access under Pairing & access.")).into_any_element();
+            return panel
+                .child(muted(
+                    "This device isn't saved on this computer. Manage incoming devices in Pairing & access.",
+                ))
+                .into_any_element();
         };
+
         let id = selected.id.clone();
         let name = selected.name.clone();
         let row = direct_row(c, &id);
+        let paused = is_local_machine_paused(&id);
         let (status, color) = if local_id(&id) {
             ("This computer", quiet)
+        } else if paused {
+            ("Paused", quiet)
         } else if let Some(row) = row {
             state_label(row, c.stale)
         } else {
-            ("Direct connection", quiet)
+            ("Connected", channel_color(true))
         };
         let icon = self
             .sidebar_machine_icon_asset(&id)
@@ -296,7 +80,8 @@ impl GhostexGpuiApp {
                 }
             })
             .unwrap_or("titlebar/device-desktop.svg");
-        // CDXC:RemoteMachines 2026-12-13 DECISION: the selected computer's card reads as one unit (user: "this area is very ugly and disorganized"): its name and state, one line of advice, then its actions with the main one filled and removal set apart. Add computer and Check all sit in the top bar (Check all only while a connection has failed, Q1625 2026-12-15), and missing connections under the graph.
+
+        // Header row: icon + name + plain status pill
         panel = panel.child(
             h_flex()
                 .gap(px(12.))
@@ -331,11 +116,14 @@ impl GhostexGpuiApp {
                         .when_some(caption, |col, caption| col.child(muted(caption))),
                 ),
         );
+
         if local_id(&id) {
-            return panel
-                .child(muted(
-                    "Manage who can reach this computer in Pairing & access.",
-                ))
+            panel = panel
+                .child(muted(if pc.len() >= 2 {
+                    "Choose which computers can connect with this one below, or add a phone or computer."
+                } else {
+                    "Connect a phone or add another computer to work across devices."
+                }))
                 .child(
                     h_flex()
                         .flex_wrap()
@@ -348,37 +136,52 @@ impl GhostexGpuiApp {
                                 );
                             }),
                         ))
-                        .child(self.connect_to(id, cx)),
-                )
-                .into_any_element();
+                        .child(button("Connect a computer", 0, Look::Secondary, None).on_click(
+                            cx.listener(|app, _, _, cx| {
+                                app.open_app_modal_from_bridge(
+                                    json!({"type":"open","modal":"remoteSetup","device":"computer"}),
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .child(button("Pairing & access", 0, Look::Quiet, None).on_click(
+                            cx.listener(|app, _, _, cx| app.show_controls("easyConnect", cx)),
+                        )),
+                );
+            if pc.len() >= 2 {
+                panel = panel.child(self.connections_list(c, selected, &pc, cx));
+            }
+            return panel.into_any_element();
         }
+
         if self.is_this_computer(&id) {
             return panel
                 .child(muted(
-                    "This saved entry points to this computer. It can’t be removed here.",
+                    "This saved entry points to this computer. It can't be removed here.",
                 ))
                 .into_any_element();
         }
-        // One line of advice, the most urgent first.
-        let hint = if c.stale {
-            "Refresh before relying on these results."
+
+        // Plain-English state summary — zero "Return direction unverified" or check jargon.
+        let hint = if c.busy {
+            "Checking connection status…"
+        } else if paused {
+            "This computer is paused. Turn its connection back on below to reconnect."
+        } else if c.stale {
+            "Status needs a quick refresh to confirm the latest state."
         } else {
             match row.and_then(|r| r["state"].as_str()) {
-                _ if row.is_none() => "Check the saved entry before connecting.",
+                Some("live") => "Connected and ready for chats and terminals.",
                 Some("failed") => {
-                    "The last check failed. Check power and network access, then recheck."
+                    "Couldn't reach this computer. Check that it's awake and online, then try again."
                 }
-                Some("off") => "Check the computer’s switch in Saved computers before retrying.",
-                _ if report(c, &id).is_none() => {
-                    "Return direction unverified. Check from both computers before setting up another connection."
-                }
-                Some("live") => {
-                    "The channel is live. No agent was started by the connection check."
-                }
-                _ => "Not checked yet. Devices checks it each time it opens.",
+                Some("off") => "This computer is paused in Saved computers.",
+                Some("waiting") => "Waiting for approval to finish connecting.",
+                _ => "Connection status hasn't been checked yet.",
             }
         };
         panel = panel.child(muted(hint));
+
         if c.screen_help.as_deref() == Some(&id) {
             let mut steps = v_flex()
                 .gap(px(6.))
@@ -392,18 +195,22 @@ impl GhostexGpuiApp {
                 ));
             }
             steps = steps
-                .child(muted(format!("1   On {name} itself, open Settings → Devices → Remote screen. Turn on Allow remote screen. Leave agent screen control off.")))
-                .child(muted(format!("2   On the viewing computer, select {name} → Open screen in the desktop app. On a phone use Settings → Connection → {name} → More → Open screen.")))
-                .child(muted(format!("3   On {name}, choose Allow once within a minute if asked. Unlock it and allow screen capture there. Stop sharing there when done.")));
+                .child(muted(format!(
+                    "1   On {name}, open Settings → Devices → Remote screen and turn on Allow remote screen."
+                )))
+                .child(muted(format!(
+                    "2   Here, select {name} → Open screen (or on your phone, open Settings → Connection → {name} → Open screen)."
+                )))
+                .child(muted(format!(
+                    "3   On {name}, approve screen sharing if asked. Stop sharing there when done."
+                )));
             panel = panel.child(steps);
         }
+
         let screen = id.clone();
         let edit = id.clone();
         let forget = id.clone();
         let screen_ready = self.remote_screen_open_available(&id);
-        // Remote screen off there: Turn on asks that computer to switch it on instead of showing
-        // the steps to do it there (Q1513, CDXC:RemoteScreen 2026-12-14 in
-        // app/remote_screen_state.rs).
         let can_turn_on = self.remote_screen_can_turn_on(&id);
         if let Some(hint) =
             crate::app::remote_screen_state::remote_screen_permission_hint(&id, &name)
@@ -420,77 +227,629 @@ impl GhostexGpuiApp {
         #[cfg(ghostex_web)]
         let turning_on = false;
         let turn_on = id.clone();
-        panel
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.))
-                    .when(can_turn_on, |row| {
-                        row.child(
-                            button(
-                                if turning_on {
-                                    "Turning on…"
-                                } else {
-                                    "Turn on Remote screen"
-                                },
-                                0,
-                                Look::Primary,
-                                None,
-                            )
-                            .on_click(cx.listener(
-                                move |app, _, _, cx| {
-                                    #[cfg(not(ghostex_web))]
-                                    app.remote_screen_turn_on(turn_on.clone(), cx);
-                                    #[cfg(ghostex_web)]
-                                    let _ = (app, &turn_on, cx);
-                                },
-                            )),
+
+        panel = panel.child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .when(can_turn_on, |row| {
+                    row.child(
+                        button(
+                            if turning_on {
+                                "Turning on…"
+                            } else {
+                                "Turn on Remote screen"
+                            },
+                            0,
+                            Look::Primary,
+                            None,
                         )
-                    })
-                    .when(!can_turn_on, |row| {
-                        row.child(
-                            button("Open screen", 0, Look::Primary, None)
-                                .aria_description(if screen_ready {
-                                    "Remote screen is on. The owner may need to approve."
-                                } else {
-                                    "Shows the setup and approval steps."
-                                })
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    #[cfg(not(ghostex_web))]
-                                    if app.remote_screen_open_available(&screen) {
-                                        app.remote_screen_open(screen.clone(), cx);
-                                        return;
-                                    }
-                                    app.native_sidebar.checks.screen_help = Some(screen.clone());
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .child(
-                        action("Edit", 0)
-                            .aria_label(format!("Edit {name}"))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            #[cfg(not(ghostex_web))]
+                            app.remote_screen_turn_on(turn_on.clone(), cx);
+                            #[cfg(ghostex_web)]
+                            let _ = (app, &turn_on, cx);
+                        })),
+                    )
+                })
+                .when(!can_turn_on, |row| {
+                    row.child(
+                        button("Open screen", 0, Look::Primary, None)
+                            .aria_description(if screen_ready {
+                                "Remote screen is on. The owner may need to approve."
+                            } else {
+                                "Shows the setup and approval steps."
+                            })
                             .on_click(cx.listener(move |app, _, _, cx| {
-                                app.edit_remote_computer(&edit, cx)
+                                #[cfg(not(ghostex_web))]
+                                if app.remote_screen_open_available(&screen) {
+                                    app.remote_screen_open(screen.clone(), cx);
+                                    return;
+                                }
+                                app.native_sidebar.checks.screen_help = Some(screen.clone());
+                                cx.notify();
                             })),
                     )
-                    .child(self.connect_to(id, cx))
-                    .child(div().flex_1())
+                })
+                .child(
+                    action("Edit", 0)
+                        .aria_label(format!("Edit {name}"))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.edit_remote_computer(&edit, cx)
+                        })),
+                )
+                .child(
+                    button(
+                        if c.busy { "Checking…" } else { "Check now" },
+                        0,
+                        Look::Quiet,
+                        Some("titlebar/refresh.svg"),
+                    )
+                    .when(!c.busy && c.running.is_none(), |btn| {
+                        btn.on_click(cx.listener(|app, _, _, cx| {
+                            app.request_device_checks(true, cx)
+                        }))
+                    })
+                    .when(c.busy || c.running.is_some(), |btn| {
+                        btn.opacity(0.6).cursor_default()
+                    }),
+                )
+                .child(div().flex_1())
+                .child(
+                    button("Remove…", 0, Look::Danger, Some("titlebar/trash.svg"))
+                        .aria_label(format!("Remove {name}"))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.review_remote_removal(&forget, cx)
+                        })),
+                ),
+        );
+
+        if pc.len() >= 2 {
+            panel = panel.child(self.connections_list(c, selected, &pc, cx));
+        }
+
+        panel.into_any_element()
+    }
+
+    /// Clean focused card when the user drags one computer onto another or clicks an arrow.
+    fn render_pair_card(
+        &self,
+        mut panel: gpui::Div,
+        c: &Checks,
+        first: &Computer,
+        second: &Computer,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ab = known_direction_state(c, &first.id, &second.id);
+        let ba = known_direction_state(c, &second.id, &first.id);
+        let both_connected = ab.is_saved()
+            && ba.is_saved()
+            && ab != DirectionState::Failed
+            && ba != DirectionState::Failed;
+        let can_link = self.can_link_pair(&first.id, &second.id);
+        let job = c
+            .link
+            .as_ref()
+            .filter(|job| link_pair::is_pair(job, &first.id, &second.id));
+        let running = job.is_some_and(|job| !job.failed && !job.done);
+        let ink = titlebar_active_text_color();
+        let (pill, pill_color) = if running {
+            ("Connecting…", ink.opacity(0.75))
+        } else if both_connected {
+            ("Connected both ways", channel_color(true))
+        } else if ab == DirectionState::Failed || ba == DirectionState::Failed {
+            ("Can't reach", channel_color(false))
+        } else if ab.is_saved() || ba.is_saved() {
+            ("One-way", ink.opacity(0.75))
+        } else {
+            ("Not connected", ink.opacity(0.72))
+        };
+
+        panel = panel
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.))
                     .child(
-                        button("Remove…", 0, Look::Danger, Some("titlebar/trash.svg"))
-                            .aria_label(format!("Remove {name}"))
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.review_remote_removal(&forget, cx)
-                            })),
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} ↔ {}", first.name, second.name)),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(13.))
+                            .text_color(pill_color)
+                            .child(div().size(px(7.)).rounded_full().bg(pill_color))
+                            .child(pill),
                     ),
             )
-            .into_any_element()
+            .child(muted(direction_label(c, first, second)))
+            .child(muted(direction_label(c, second, first)));
+
+        if let Some(job) = job {
+            panel = panel.child(if job.failed {
+                div()
+                    .text_size(px(13.))
+                    .text_color(channel_color(false))
+                    .child(crate::app::screenshot_mode::masked_string(job.line.clone()))
+            } else if job.done {
+                div()
+                    .text_size(px(13.))
+                    .text_color(channel_color(true))
+                    .child(crate::app::screenshot_mode::masked_string(job.line.clone()))
+            } else {
+                muted(job.line.clone())
+            });
+        } else if both_connected {
+            panel = panel.child(muted(
+                "Both computers can open each other's chats and terminals. Remote screen is separate.",
+            ));
+        } else if !can_link {
+            let offline: Vec<&str> = [first, second]
+                .into_iter()
+                .filter(|m| self.link_pair_target(&m.id).is_none())
+                .map(|m| m.name.as_str())
+                .collect();
+            let line = match offline.as_slice() {
+                [one] => format!(
+                    "Reconnect {one} first, then you can connect {} and {} from here.",
+                    first.name, second.name
+                ),
+                _ => format!(
+                    "Reconnect {} and {} first, then you can connect them from here.",
+                    first.name, second.name
+                ),
+            };
+            panel = panel.child(muted(line));
+        } else {
+            panel = panel.child(muted(format!(
+                "Connect {} and {} headlessly from here with no approval popups when this computer manages both.",
+                first.name, second.name
+            )));
+        }
+
+        let mut actions = h_flex().flex_wrap().items_center().gap(px(8.));
+        if !running && !both_connected && can_link {
+            let a = first.clone();
+            let b = second.clone();
+            let add_ab = !ab.is_saved();
+            let add_ba = !ba.is_saved();
+            actions = actions.child(
+                button(
+                    if job.is_some_and(|j| j.failed) {
+                        "Try again"
+                    } else {
+                        "Connect both ways"
+                    },
+                    1,
+                    Look::Primary,
+                    None,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.start_link_pair_directions(
+                        (a.id.clone(), b.id.clone()),
+                        a.clone(),
+                        b.clone(),
+                        add_ab,
+                        add_ba,
+                        cx,
+                    );
+                })),
+            );
+        }
+        if !running && (ab == DirectionState::NotChecked || ba == DirectionState::NotChecked || ab == DirectionState::Failed || ba == DirectionState::Failed) {
+            actions = actions.child(
+                button(
+                    if c.busy { "Checking…" } else { "Check now" },
+                    2,
+                    Look::Secondary,
+                    Some("titlebar/refresh.svg"),
+                )
+                .when(!c.busy && c.running.is_none(), |btn| {
+                    btn.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
+                })
+                .when(c.busy || c.running.is_some(), |btn| {
+                    btn.opacity(0.6).cursor_default()
+                }),
+            );
+        }
+        actions = actions.child(button("Back", 0, Look::Quiet, None).on_click(cx.listener(
+            |app, _, _, cx| {
+                app.native_sidebar.checks.pair = None;
+                cx.notify();
+            },
+        )));
+
+        panel.child(actions).into_any_element()
     }
-    fn connect_to(&self, id: String, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        action("Connect to…", 0).on_click(cx.listener(move |app, _, _, cx| {
-            app.native_sidebar.checks.connect_from = Some(id.clone());
-            cx.notify();
-        }))
+
+    /// Inline "Connections with other computers" rows inside the Selected Device Card (W593, Q1833–Q1835).
+    fn connections_list(
+        &self,
+        c: &Checks,
+        selected: &Computer,
+        pc: &[Computer],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ink = titlebar_active_text_color();
+        let border = titlebar_popup_menu_border_color();
+        let light = chrome_uses_light_appearance();
+        let wash = switch_row_wash(gpui::Rgba::from(ink));
+        let switch_off = SwitchOff {
+            track: gpui::Rgba::from(ink.opacity(0.16)),
+            edge: Some(gpui::Rgba::from(border)),
+            thumb: gpui::Rgba::from(card_fill()),
+        };
+
+        let mut list = v_flex()
+            .w_full()
+            .pt(px(12.))
+            .border_t_1()
+            .border_color(border)
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ink.opacity(0.65))
+                    .child("Connections with other computers"),
+            );
+
+        for (idx, other) in pc.iter().enumerate() {
+            if other.id == selected.id {
+                continue;
+            }
+            let ab = known_direction_state(c, &selected.id, &other.id);
+            let ba = known_direction_state(c, &other.id, &selected.id);
+            let job = c
+                .link
+                .as_ref()
+                .filter(|job| link_pair::is_pair(job, &selected.id, &other.id));
+            let running = job.is_some_and(|j| !j.failed && !j.done);
+            let other_running = c.link.as_ref().is_some_and(|j| {
+                !link_pair::is_pair(j, &selected.id, &other.id) && !j.failed && !j.done
+            });
+            let can_link = self.can_link_pair(&selected.id, &other.id);
+            let remote_if_local = if local_id(&selected.id) {
+                Some(other.id.clone())
+            } else if local_id(&other.id) {
+                Some(selected.id.clone())
+            } else {
+                None
+            };
+            let local_paused = remote_if_local
+                .as_deref()
+                .is_some_and(is_local_machine_paused);
+            let both_saved = ab.is_saved() && ba.is_saved();
+            let either_failed = ab == DirectionState::Failed || ba == DirectionState::Failed;
+            let both_live = both_saved && !either_failed && !local_paused;
+            let unchecked_side = ab == DirectionState::NotChecked || ba == DirectionState::NotChecked;
+
+            let (subtitle, sub_color) = if let Some(job) = job {
+                let color = if job.failed {
+                    channel_color(false)
+                } else if job.done {
+                    channel_color(true)
+                } else {
+                    ink.opacity(0.72)
+                };
+                (job.line.clone(), color)
+            } else if local_paused {
+                ("Paused · turn on to reconnect".to_string(), ink.opacity(0.68))
+            } else if both_live {
+                ("Connected both ways".to_string(), channel_color(true))
+            } else if either_failed {
+                (
+                    if ab == DirectionState::Connected || ba == DirectionState::Connected {
+                        "One-way · return can't reach".to_string()
+                    } else {
+                        "Can't reach".to_string()
+                    },
+                    channel_color(false),
+                )
+            } else if ab.is_saved() && ba == DirectionState::NotChecked {
+                (
+                    format!("One-way · {} can open {} · return not checked yet", selected.name, other.name),
+                    ink.opacity(0.72),
+                )
+            } else if ba.is_saved() && ab == DirectionState::NotChecked {
+                (
+                    format!("One-way · {} can open {} · outbound not checked yet", other.name, selected.name),
+                    ink.opacity(0.72),
+                )
+            } else if ab.is_saved() && !ba.is_saved() {
+                (
+                    format!("One-way · {} can open {}", selected.name, other.name),
+                    ink.opacity(0.72),
+                )
+            } else if ba.is_saved() && !ab.is_saved() {
+                (
+                    format!("One-way · {} can open {}", other.name, selected.name),
+                    ink.opacity(0.72),
+                )
+            } else if ab == DirectionState::NotConnected && ba == DirectionState::NotConnected {
+                ("Not connected".to_string(), ink.opacity(0.68))
+            } else {
+                ("Not checked yet".to_string(), ink.opacity(0.68))
+            };
+
+            let icon = self
+                .sidebar_machine_icon_asset(&other.id)
+                .or_else(|| {
+                    if local_id(&other.id) {
+                        crate::app::gx_chat::session_directory::this_computer_icon()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or("titlebar/device-desktop.svg");
+
+            let label_block = h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(10.))
+                .child(titlebar_svg_icon(icon, 16., ink.opacity(0.85)))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.))
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(other.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(sub_color)
+                                .child(crate::app::screenshot_mode::masked_string(subtitle)),
+                        ),
+                );
+
+            let sel_clone = selected.clone();
+            let other_clone = other.clone();
+            let add_ab = !ab.is_saved();
+            let add_ba = !ba.is_saved();
+
+            // Decide row interaction:
+            // 1. Local pair (This computer <-> B) when paused or connected both ways: row-wide switch!
+            // 2. Any unlinked pair when both are reachable: row-wide switch (OFF -> links headlessly)!
+            // 3. One-way / unchecked / failed / remote-to-remote connected: direct crisp buttons!
+            let row_el: AnyElement = if running {
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(border.opacity(0.7))
+                    .child(label_block)
+                    .child(muted("Connecting…"))
+                    .into_any_element()
+            } else if let Some(remote_id) = remote_if_local.clone()
+                && (local_paused || both_live)
+                && !either_failed
+                && !job.is_some_and(|j| j.failed)
+            {
+                let is_on = !local_paused;
+                let a11y_label = format!("Connection with {}", other.name);
+                h_flex()
+                    .id(("device-conn-switch", idx))
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(border.opacity(0.7))
+                    .switch_row_press(
+                        wash,
+                        false,
+                        RowToggle {
+                            press: bind_press(cx, move |app: &mut Self, _, cx| {
+                                app.toggle_local_machine_paused(&remote_id, is_on, cx);
+                            }),
+                            switch: Some(RowSwitchA11y {
+                                label: a11y_label.into(),
+                                checked: is_on,
+                                accessibility_id: None,
+                            }),
+                        },
+                    )
+                    .child(label_block)
+                    .child(draw_switch(
+                        SwitchShape::REGULAR,
+                        switch_off,
+                        light,
+                        is_on,
+                        false,
+                    ))
+                    .into_any_element()
+            } else if !ab.is_saved()
+                && !ba.is_saved()
+                && !either_failed
+                && can_link
+                && !other_running
+                && !job.is_some_and(|j| j.failed)
+            {
+                let a11y_label = format!("Connect {} and {}", selected.name, other.name);
+                h_flex()
+                    .id(("device-conn-link-switch", idx))
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(border.opacity(0.7))
+                    .switch_row_press(
+                        wash,
+                        false,
+                        RowToggle {
+                            press: bind_press(cx, move |app: &mut Self, _, cx| {
+                                app.start_link_pair_directions(
+                                    (sel_clone.id.clone(), other_clone.id.clone()),
+                                    sel_clone.clone(),
+                                    other_clone.clone(),
+                                    true,
+                                    true,
+                                    cx,
+                                );
+                            }),
+                            switch: Some(RowSwitchA11y {
+                                label: a11y_label.into(),
+                                checked: false,
+                                accessibility_id: None,
+                            }),
+                        },
+                    )
+                    .child(label_block)
+                    .child(draw_switch(
+                        SwitchShape::REGULAR,
+                        switch_off,
+                        light,
+                        false,
+                        false,
+                    ))
+                    .into_any_element()
+            } else {
+                let mut right = h_flex().flex_none().items_center().gap(px(6.));
+                if both_live {
+                    right = right.child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded_full()
+                            .bg(channel_color(true).opacity(0.14))
+                            .text_size(px(12.))
+                            .text_color(channel_color(true))
+                            .child(titlebar_svg_icon(
+                                "titlebar/check.svg",
+                                13.,
+                                channel_color(true),
+                            ))
+                            .child("Both ways"),
+                    );
+                } else if either_failed {
+                    right = right.child(
+                        button("Retry", 200 + idx, Look::Secondary, None)
+                            .when(!c.busy && c.running.is_none(), |btn| {
+                                btn.on_click(cx.listener(|app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.request_device_checks(true, cx);
+                                }))
+                            }),
+                    );
+                } else {
+                    if unchecked_side && !c.busy && c.running.is_none() {
+                        right = right.child(
+                            button("Check now", 300 + idx, Look::Quiet, None).on_click(
+                                cx.listener(|app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.request_device_checks(true, cx);
+                                }),
+                            ),
+                        );
+                    }
+                    if can_link && !other_running {
+                        let btn_label = if job.is_some_and(|j| j.failed) {
+                            "Try again"
+                        } else {
+                            "Connect both ways"
+                        };
+                        right = right.child(
+                            button(btn_label, 400 + idx, Look::Primary, None).on_click(
+                                cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.start_link_pair_directions(
+                                        (sel_clone.id.clone(), other_clone.id.clone()),
+                                        sel_clone.clone(),
+                                        other_clone.clone(),
+                                        add_ab,
+                                        add_ba,
+                                        cx,
+                                    );
+                                }),
+                            ),
+                        );
+                    } else if !can_link {
+                        let paused_name = if is_local_machine_paused(&other.id) {
+                            Some(other.name.as_str())
+                        } else if is_local_machine_paused(&selected.id) {
+                            Some(selected.name.as_str())
+                        } else {
+                            None
+                        };
+                        if let Some(name) = paused_name {
+                            right = right.child(muted(format!("Resume {name} first")));
+                        } else if !unchecked_side {
+                            let offline = if self.link_pair_target(&other.id).is_none() {
+                                &other.name
+                            } else {
+                                &selected.name
+                            };
+                            right = right.child(muted(format!("Reconnect {offline} first")));
+                        }
+                    }
+                    if let Some(remote_id) = remote_if_local.clone() {
+                        let is_on = !local_paused;
+                        let a11y_label = format!("Connection with {}", other.name);
+                        right = right.child(
+                            div()
+                                .id(("device-conn-local-switch", idx))
+                                .role(gpui::Role::Switch)
+                                .aria_label(a11y_label)
+                                .aria_toggled(
+                                    crate::app::window::native_modal_kit::a11y_toggled(is_on),
+                                )
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.toggle_local_machine_paused(&remote_id, is_on, cx);
+                                }))
+                                .child(draw_switch(
+                                    SwitchShape::REGULAR,
+                                    switch_off,
+                                    light,
+                                    is_on,
+                                    false,
+                                )),
+                        );
+                    }
+                }
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(border.opacity(0.7))
+                    .child(label_block)
+                    .child(right)
+                    .into_any_element()
+            };
+
+            list = list.child(row_el);
+        }
+
+        list.into_any_element()
     }
 }

@@ -298,6 +298,7 @@ pub(super) async fn route_control_http(
         | "/api/computerPairingStatus"
         | "/api/cancelComputerPairing"
         | crate::remote_access::connect_back::SIGN_CONNECT_BACK_ENDPOINT
+        | "/api/signManagerEnroll"
         | crate::remote_access::connect_back::CONNECT_BACK_ENDPOINT
         | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT
         | "/api/pairedDeviceSeen"

@@ -374,6 +374,81 @@ const ASK_OWNER_PARAM: &str = "askOwner";
 /// The answer to `askOwner: false` when the key needs the owner's approval.
 const OWNER_APPROVAL_NEEDED: &str = "ownerApprovalNeeded";
 
+/// `/api/enrollOwnerKey`'s optional trusted-manager proof (signed by a paired computer's device
+/// key over `ghostex-manager-enroll-v1`, CDXC:Security 2026-12-17 DECISION, W593 Q1836).
+const MANAGER_PROOF_PARAM: &str = "managerProof";
+/// `/api/enrollOwnerKey`'s flag when called from inside a kernel-traced SSH login
+/// (`ghostex computer-code --enroll-manager`, W593 Q1836).
+const SSH_MANAGER_ENROLL_PARAM: &str = "sshManagerEnroll";
+/// Max age of a signed `managerProof` (5 minutes).
+const MANAGER_PROOF_MAX_AGE_MS: u64 = 5 * 60 * 1000;
+
+fn manager_proof_timestamps() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static LAST: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    LAST.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Verifies `managerProof` against this server's `Paired` computers in SQLite. Only a computer
+/// already paired with this one (holding its private `computer-device-key.pkcs8`) can sign this;
+/// a local untrusted agent on this computer cannot.
+fn verify_trusted_manager_proof(
+    state: &AppState,
+    key_id: &str,
+    proof: &Value,
+    now_ms: u64,
+) -> Option<String> {
+    let device_public_key = proof
+        .get("devicePublicKey")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let timestamp_ms = proof.get("timestampMs").and_then(Value::as_u64)?;
+    let signature = proof
+        .get("signature")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    if timestamp_ms.abs_diff(now_ms) > MANAGER_PROOF_MAX_AGE_MS {
+        return None;
+    }
+    let payload = ghostex_gx_protocol::approval::manager_enroll_signing_payload(
+        &state.security.server_id,
+        key_id,
+        timestamp_ms,
+    )
+    .ok()?;
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    let device = crate::remote_access::RemotePairingRepository::new(&db)
+        .list_devices()
+        .ok()?
+        .into_iter()
+        .find(|device| {
+            device.status == crate::remote_access::PairedDeviceStatus::Paired
+                && device.api_token_hash.is_none()
+                && device
+                    .device_key
+                    .as_ref()
+                    .is_some_and(|key| key.public_key == device_public_key)
+        })?;
+    if !crate::remote_access::pair_device::verify_device_signature(
+        device_public_key,
+        &payload,
+        signature,
+    ) {
+        return None;
+    }
+    let mut last = manager_proof_timestamps()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let prev = last.get(device_public_key).copied().unwrap_or(0);
+    if timestamp_ms <= prev {
+        return None;
+    }
+    last.insert(device_public_key.to_string(), timestamp_ms);
+    Some(device.name)
+}
+
 /// `/api/enrollOwnerKey`'s optional second key: the same app's approver key. Enrolled with the
 /// first owner key while no approver key is, and with a later owner key on the one approval that
 /// lets it in, so the app that may act as the owner here can also answer requests here without a
@@ -422,6 +497,11 @@ fn enroll_key(
         && security.is_first_key_secret(first_key_secret.as_deref());
     params.remove(ASK_OWNER_PARAM);
     params.remove(ghostex_gx_protocol::approval::APPROVAL_ID_PARAM);
+    let manager_proof = params.remove(MANAGER_PROOF_PARAM);
+    let ssh_manager_enroll = params
+        .remove(SSH_MANAGER_ENROLL_PARAM)
+        .and_then(|value| value.as_bool())
+        == Some(true);
     let owner = endpoint_path == security::OWNER_KEY_ENROLL_ENDPOINT;
     // `scope: "door"`: the key opens door sessions only (review M2 in security/policy.rs).
     let door_only = params
@@ -493,6 +573,51 @@ fn enroll_key(
             first_key_secret.as_deref(),
             state.device_api_tokens.names_any_device(),
         );
+    // CDXC:Security 2026-12-17 DECISION (W593, Q1836 "Trusted manager auto-links"):
+    // A computer already authenticated to this one — proven either by (a) a fresh P-256 signature
+    // from a `Paired` computer's device key (`managerProof`, works on macOS/Linux/Windows/WSL2)
+    // or (b) a kernel-traced root `sshd` login (`sshManagerEnroll` via `ssh_login_trace::check`
+    // on macOS/Linux/WSL2) — enrolls its door-only owner key headlessly with zero popups on this
+    // computer, whether this computer already has an owner or is a headless server with none yet.
+    // Local untrusted agents cannot forge either proof.
+    let trusted_manager_source = if owner && door_only && matches!(caller, Principal::LocalAgent) {
+        if let Some(proof) = manager_proof.as_ref() {
+            verify_trusted_manager_proof(state, &key_id, proof, now)
+                .map(|name| format!("paired computer \"{name}\""))
+        } else if ssh_manager_enroll
+            && crate::remote_access::ssh_login_trace::check(
+                crate::server::request_client_address(),
+                state.config.listeners.local.port,
+            )
+            .is_ok()
+        {
+            Some("verified SSH login".to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(source) = trusted_manager_source {
+        security.mark_door_only_key(&key_id);
+        enroll_approved_key(state, caller, true, key, now);
+        crate::audit::record(
+            crate::audit::Action::new(
+                "ownerKey.trustedManagerEnrolled",
+                format!("Enrolled trusted manager key headlessly via {source}"),
+            )
+            .target(key_id.clone()),
+            crate::audit::Actor::from(caller),
+            crate::audit::Outcome::Done,
+            None,
+        );
+        return registry
+            .get(&key_id)
+            .map(|known| json!({ "key": known, "trustedManager": true }))
+            .ok_or_else(|| {
+                EnrollRefusal::Reply("badRequest", "The key could not be kept.".to_string())
+            });
+    }
     if owner
         && matches!(caller, Principal::LocalAgent)
         && !took_first_key
@@ -545,14 +670,14 @@ fn enroll_key(
             note_owner_key_flood(state, caller, now);
             return Err(EnrollRefusal::Reply(
                 OWNER_KEY_FLOODED,
-                "Too many apps asked to manage this computer in the last hour, so this one can't ask yet. Deny the asks you don't know (in Ghostex or on your phone) and try again in an hour.".to_string(),
+                "Too many apps asked to manage this computer recently, so this one is paused for 15 minutes. Deny any asks you don't know (in Ghostex or on your phone) and try again shortly.".to_string(),
             ));
         }
         let nonce = security::random_b64(32);
-        let words = {
+        let pin = {
             use sha2::{Digest, Sha256};
-            ghostex_gx_protocol::approval::owner_key_words(&Sha256::digest(
-                ghostex_gx_protocol::approval::owner_key_words_input(&nonce, &key_id),
+            ghostex_gx_protocol::approval::owner_key_pin(&Sha256::digest(
+                ghostex_gx_protocol::approval::owner_key_pin_input(&nonce, &key_id),
             ))
         };
         // Review round 3 (R3-4): the card names this computer and its server id, so a request
@@ -562,18 +687,18 @@ fn enroll_key(
         let (summary, detail) = if door_only {
             (
                 format!(
-                    "Let {} show the pairing code of {here} and approve new phones and computers there (key words: {words})",
+                    "Let {} show the pairing code of {here} and approve new phones and computers there (PIN: {pin})",
                     key.label
                 ),
-                format!("Approve only if it is your own Ghostex app, on this computer or on one of your computers connected to it, and it shows the same four words and names {here}."),
+                format!("Approve only if it is your own Ghostex app, on this computer or on one of your computers connected to it, and it shows PIN: {pin} and names {here}."),
             )
         } else {
             (
                 format!(
-                    "Let {} act as you on {here} (key words: {words})",
+                    "Let {} act as you on {here} (PIN: {pin})",
                     key.label
                 ),
-                format!("It can then do everything you can do there: show the pairing code, approve new phones and computers, answer secret requests. Approve only if it is your own Ghostex app and it shows the same four words and names {here}."),
+                format!("It can then do everything you can do there: show the pairing code, approve new phones and computers, answer secret requests. Approve only if it is your own Ghostex app and it shows PIN: {pin} and names {here}."),
             )
         };
         let action = ActionRequest::new(
@@ -583,6 +708,8 @@ fn enroll_key(
         .target(key_id.clone())
         .detail(detail)
         .nonce(nonce)
+        .pin(pin)
+        .pending_ttl(security::PAIRING_PENDING_TTL_MS)
         .params(json!({
             "key": serde_json::to_value(&key).unwrap_or(Value::Null),
             "doorOnly": door_only,
@@ -843,6 +970,15 @@ fn handle(
                 .approvals
                 .deny(&id, caller, now)
                 .map_err(|error| approval_error(&error))?;
+            match request.action {
+                ghostex_gx_protocol::approval::SensitiveAction::PairingApproveDevice => {
+                    crate::remote_access::pair_device::record_pair_device_failure_or_denial();
+                }
+                ghostex_gx_protocol::approval::SensitiveAction::AddApproverKey => {
+                    security.note_owner_key_denial(now);
+                }
+                _ => {}
+            }
             security.publish(security::SecurityEvent::ApprovalDenied {
                 request: request.clone(),
                 by: caller.clone(),
