@@ -67,6 +67,14 @@ pub(crate) fn refresh_followed_settings(store: &Entity<SettingsStore>, cx: &mut 
     );
 }
 
+/// The primary computer's name while this computer follows one (`None` on the primary itself
+/// and while no primary is set), for the "Use <main>'s settings" rows (tabs/follow_main.rs).
+pub(crate) fn followed_primary_name(cx: &App) -> Option<SharedString> {
+    cx.try_global::<FollowedByPrimary>()
+        .map(|followed| followed.name.clone())
+        .filter(|name| !name.is_empty())
+}
+
 /// "From Atlas" for a row of a setting that follows the primary computer Atlas.
 pub(crate) fn primary_line(setting: &str, cx: &App) -> Option<SharedString> {
     let followed = cx.try_global::<FollowedByPrimary>()?;

@@ -105,10 +105,32 @@ pub fn category_follows(
 /// The settings-file keys that follow the primary: every setting of a value category the primary
 /// has on (the ones that belong to one computer are never among them, settings_keys.rs
 /// `APPEARANCE_LEFT_OUT`). Empty without a primary, and until the primary has taken over.
+/// Rows besides settings-file keys whose value comes with `prefix`, by their Settings row id.
+///
+/// CDXC:SettingsSync 2026-12-18 DECISION:
+/// User (issue #1814, Live page Q1935): while Sync > Coordinator follows the main computer, the Coordinators page's Thread models and When usage runs low rows show the "From <main>" line other followed rows show. Their values are gxserver's coordinator setup (`coordinator/setup/defaults`), not settings-file keys, so they are named here by row id for that line only; value sync never reads this list.
+fn followed_row_ids(prefix: &str) -> &'static [&'static str] {
+    match prefix {
+        "coordinator" => &[
+            "coordinatorWork-large",
+            "coordinatorWork-focused",
+            "coordinatorWork-simple",
+            "coordinatorLowUsage",
+            "coordinatorLowUsageAgent",
+            "coordinatorWeeklyCap",
+        ],
+        _ => &[],
+    }
+}
+
 pub fn followed_settings(entries: &BTreeMap<String, SyncEntry>) -> Vec<&'static str> {
     SYNC_CATEGORIES
         .iter()
         .filter(|category| category.available && shared_switch(category, entries) == Some(true))
-        .flat_map(|category| category_setting_keys(category.prefix))
+        .flat_map(|category| {
+            category_setting_keys(category.prefix)
+                .into_iter()
+                .chain(followed_row_ids(category.prefix).iter().copied())
+        })
         .collect()
 }

@@ -651,10 +651,8 @@ impl Render for ExtensionsTab {
                     Some(name) => format!(
                         "Showing what Ghostex on {name} runs itself: GBots and CLIProxyAPI. Turning one on here turns it on there."
                     ),
-                    None => {
-                        "Pick a connected remote machine to turn on GBots or CLIProxyAPI there."
-                            .to_string()
-                    }
+                    None => "Pick a connected computer to turn on GBots or CLIProxyAPI there."
+                        .to_string(),
                 },
                 window,
                 cx,
