@@ -270,6 +270,7 @@ impl VoiceAgentTab {
         if dictation {
             tab.read_dictate(cx);
             tab.apply_hex_preview_state(cx);
+            tab.open_hex_install_if_asked(window, cx);
         }
         // Dictate's Add key / Check key lands with the caret in that key's field.
         let focus = match store_request_key(&tab.store, cx).as_deref() {

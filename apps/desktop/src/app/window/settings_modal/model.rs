@@ -652,6 +652,8 @@ pub(crate) struct SettingsOpenRequest {
     /// The voice agent key field (`xai`, `openai`) Voice agent focuses on arrival: Dictate's Add
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
+    /// Dictation opens with Install Hex's dialog up: the Dictate card's Install Hex button.
+    pub(crate) initial_hex_install: bool,
     pub(crate) initial_custom_view_id: Option<String>,
     /// The Extensions page tab to open on (`initialExtensionsTab`, a `PageTab` id such as
     /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
@@ -748,6 +750,7 @@ impl SettingsOpenRequest {
                 .filter(|id| !id.trim().is_empty()),
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
+            initial_hex_install: message["initialHexInstall"] == true,
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),
             initial_extensions_tab: optional_text(message, "initialExtensionsTab")
                 .filter(|tab| super::tabs::extensions::page_tabs::PageTab::from_id(tab).is_some()),

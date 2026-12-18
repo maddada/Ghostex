@@ -45,6 +45,17 @@ pub(crate) struct DictateFailure {
     pub(crate) message: String,
     pub(crate) provider: Option<String>,
     pub(crate) detail: Option<String>,
+    pub(crate) audio: KeptAudio,
+    pub(crate) waits_for_hex: bool,
+}
+
+/// Where a failed dictation's audio is, as the desktop's `voice_agent::KeptAudio` names it.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeptAudio {
+    PastRecordings,
+    ThisComputer,
+    Nowhere,
 }
 
 #[allow(dead_code)]
@@ -112,6 +123,8 @@ fn preview_notice(code: &str) -> Option<DictatePhase> {
             message: message.to_string(),
             provider: None,
             detail: None,
+            audio: KeptAudio::Nowhere,
+            waits_for_hex: false,
         },
     })
 }
@@ -176,6 +189,16 @@ fn preview_failure(code: &str) -> Option<DictatePhase> {
             "Hex 3 isn't installed on this computer. Install it to transcribe with Hex.",
             None,
         ),
+        "hexNotRunning" => (
+            Some("hex"),
+            "Ghostex opened Hex, but it didn't answer in time. Check that Hex is working.",
+            None,
+        ),
+        "hexNoModels" => (
+            Some("hex"),
+            "Hex has no model ready. Open Hex and download a model there. Then transcribe again.",
+            None,
+        ),
         "hexTimeout" => (
             Some("hex"),
             "Hex didn't answer within 112 seconds. Check that Hex is working (try dictating in Hex itself), then transcribe again.",
@@ -190,6 +213,12 @@ fn preview_failure(code: &str) -> Option<DictatePhase> {
             message: message.to_string(),
             provider: provider.map(str::to_string),
             detail: detail.map(str::to_string),
+            audio: if code == "audioMissing" {
+                KeptAudio::Nowhere
+            } else {
+                KeptAudio::PastRecordings
+            },
+            waits_for_hex: matches!(code, "hexNotInstalled" | "hexNotRunning" | "hexNoModels"),
         },
     })
 }
@@ -207,6 +236,10 @@ impl Dictate {
         Self {
             phase: DictatePhase::Idle,
         }
+    }
+
+    pub(crate) fn following(self) -> Self {
+        self
     }
 
     pub(crate) fn phase(&self) -> &DictatePhase {

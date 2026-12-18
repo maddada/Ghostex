@@ -17072,7 +17072,7 @@
     {
       "key": "voiceAgentDictationHistory",
       "title": "Dictation history",
-      "subtitle": "Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer until you delete them.",
+      "subtitle": "Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer for 60 days, or until you delete them.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "dictations",

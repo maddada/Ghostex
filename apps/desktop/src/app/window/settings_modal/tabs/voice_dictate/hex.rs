@@ -7,8 +7,8 @@
 //!   the system presence prompt and runs Hex's own installer (`hex_install_plan.rs`,
 //!   `app/voice_agent/hex_install.rs`) after a confirm dialog that shows the command; a remote
 //!   computer's Hex is installed by its gxserver (`/api/managedTools`).
-//! - Hex not running: Open Hex (this computer, macOS) which then checks again by itself, and
-//!   Check again.
+//! - Hex not running: Open Hex (this computer) which then checks again by itself, and Check
+//!   again. Dictating opens it too.
 //! - Hex running: "Hex is running" with a picker of the models it has ready.
 //!
 //! CDXC:Dictate 2026-11-08 DECISION: User, of the old "Hex isn't running on this computer. Open
@@ -112,6 +112,18 @@ impl VoiceAgentTab {
         cx.notify();
     }
 
+    /// The Dictate card's Install Hex lands on the dialog it would open (`initialHexInstall`).
+    pub(crate) fn open_hex_install_if_asked(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.store.read(cx).request().initial_hex_install {
+            self.dictate.hex_install_confirm = true;
+            self.dictate.hex_confirm_focus.focus(window, cx);
+        }
+    }
+
     /// The Settings preview opens each install step without clicking (`dictation-install-*`).
     pub(crate) fn apply_hex_preview_state(&mut self, cx: &mut Context<Self>) {
         let preview = self.store.read(cx).request().preview_state.clone();
@@ -213,7 +225,7 @@ impl VoiceAgentTab {
             "notRunning" => none(
                 "Hex isn't running",
                 Some(if self.dictate.machine.is_none() {
-                    "Dictation needs Hex open. Turn on Open at login in Hex so it starts with your computer.".to_string()
+                    "Ghostex opens Hex by itself when you dictate.".to_string()
                 } else {
                     "Dictation needs Hex open on that computer. Turn on Open at login in Hex there so it starts with that computer.".to_string()
                 }),
@@ -288,8 +300,13 @@ impl VoiceAgentTab {
                 cx,
             )
         };
-        // Open Hex starts the app on this computer, where the app can (macOS).
-        let can_open = local && cfg!(target_os = "macos");
+        // Open Hex starts the app on this computer, which a web page can't.
+        let can_open = local
+            && cfg!(any(
+                target_os = "macos",
+                target_os = "windows",
+                target_os = "linux"
+            ));
         let mut compact = false;
         let controls: Vec<AnyElement> = match (run_phase.as_deref(), state) {
             (Some("asking" | "installing"), _) => vec![settings_button(

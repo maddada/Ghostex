@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::hex_waiting;
 use super::keys::{self, KeyState};
 use super::provider::{self, Provider};
 use super::recordings::{self, Problem, Recording, Status};
@@ -88,6 +89,7 @@ pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, 
         .await
         .map_err(|error| error.to_string())??
     };
+    hex_waiting::forget(id);
     let settings = {
         let paths = paths.clone();
         tokio::task::spawn_blocking(move || dictate::current_settings(&paths))
@@ -115,7 +117,12 @@ pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, 
     let raw = match outcome {
         Outcome::Text(raw) => raw,
         Outcome::Transient(problem) | Outcome::Final(problem) => {
+            let waits_for_hex = hex_waiting::waits_for(state, &problem).await;
+            let state = state.clone();
             return save(&paths, id, generation, move |recording| {
+                if waits_for_hex {
+                    hex_waiting::add(&state, &recording.id, &problem.code);
+                }
                 recording.status = Status::Failed;
                 recording.error = Some(problem);
             })

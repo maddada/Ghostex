@@ -2660,10 +2660,12 @@ as not installed. Then open Hex (Open Hex starts it and checks again by itself),
 allow the microphone and download a model in Hex's
 settings (Parakeet v3 for English and 24 European languages, Whisper for the
 rest); Ghostex finds it by itself and the row becomes a picker of the models
-Hex has ready. On a Mac you don't need to keep Hex open: when you dictate and
-Hex isn't running, Ghostex opens it in the background and waits for it, so the
-recording is transcribed anyway (from the phone too). On Windows and Linux, turn
-on Open at login in Hex so dictation keeps working after a restart. When Hex
+Hex has ready. You don't need to keep Hex open: when you dictate and Hex isn't
+running, Ghostex opens it in the background, with no window, and waits for it, so the
+recording is transcribed anyway (from the phone too). If Hex isn't installed or
+has no model yet, the recording is kept and transcribed by itself once Hex is
+ready, for up to an hour; while the card above the microphone still shows, the
+words are typed into the chat box then. After that, Try again does it. When Hex
 isn't running, the row says "Hex isn't running" with Open Hex and Check again
 buttons.
 On a Linux computer with Superwhisper installed (Omarchy comes with it), the
@@ -2727,14 +2729,14 @@ says what went wrong in plain words and that your recording is safe in Settings 
 Dictation > Past recordings (no key, a refused key, Hex not installed, no
 internet, too many requests, credit or plan usage, audio the provider couldn't
 read), with Add key or Check key, which opens that key's field in Settings >
-Dictation, Open settings, which opens Settings > Dictation at the engine, and Try
-again; hover its sentence for the provider's own words when it gave any. A
+Dictation, Install Hex when Hex isn't installed, Open settings, which opens
+Settings > Dictation at the engine, and Try again; hover its sentence for the provider's own words when it gave any. A
 microphone Ghostex can't use and a recording with no words show the same kind of
 card; hover a card for its ✕ on the corner. Every recording and its text stay in
-Past recordings for 60 days, or until you delete them, with Copy and Transcribe.
+Past recordings for 60 days, or until you delete them, with Play, Copy and Transcribe.
 While the engine can't transcribe at all (Hex not installed, no key), the
 microphone is greyed: pressing it records nothing and the card says why, with
-Open settings to fix it or pick another engine. In
+Install Hex or Open settings to fix it or pick another engine. In
 the chat box, a small pill right above the microphone shows what Dictate is
 doing: ✕ to cancel, the recording time and a live waveform of your voice while
 you talk (so you can see the microphone hears you; after 3 seconds of silence it
@@ -7997,7 +7999,7 @@ its text, "This transcription was dismissed" with Recover for one you
 cancelled, or why it failed with Try again. Hover a row to Play it, Download
 the audio, Copy its text, Transcribe it (the text is copied to your clipboard
 too) or Delete it; the search field finds dictations by their words.
-Recordings stay on this computer until you delete them, about 0.3 MB for each
+Recordings stay on this computer for 60 days, or until you delete them, about 0.3 MB for each
 minute of speech.
 
 Ghostex cancels the agent's own voice from the speakers, so it works without

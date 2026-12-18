@@ -443,6 +443,10 @@ pub(crate) fn upload(
             UPLOAD_TIMEOUT,
         )?;
         if answer["dictation"].is_object() {
+            // The only copy left is the one gxserver says it has.
+            if answer["dictation"]["audioKept"].as_bool() == Some(false) {
+                return Err("Ghostex's service didn't keep the recording's audio.".to_string());
+            }
             recording.forget();
             return Ok(answer["dictation"].clone());
         }
