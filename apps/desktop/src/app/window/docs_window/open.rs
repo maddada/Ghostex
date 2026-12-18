@@ -1,5 +1,5 @@
 //! Opening the Docs window (the rail's Docs button, `ghostex docs open`), and its Ask: the
-//! question goes to Ghostex AI, whose chat opens in a popup window beside it.
+//! question goes to Ghostex AI, whose chat pops out in front of it, to its right.
 
 use super::view::{DocsWindowCommand, DocsWindowConfig, GpuiDocsWindow};
 use crate::GhostexGpuiApp;
@@ -12,6 +12,9 @@ use std::time::Duration;
 
 /// How long the main window gets to open Ghostex AI's chat before it moves into its popup.
 const POPUP_DELAY: Duration = Duration::from_millis(800);
+/// The popped-out chat's size beside the Docs window.
+const CHAT_WIDTH: f32 = 560.0;
+const CHAT_HEIGHT: f32 = 760.0;
 
 impl GhostexGpuiApp {
     /// Opens the Docs window at `route` (the start page when `None`) and `section`, or moves the
@@ -133,16 +136,41 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
-                app.open_session_popup(
-                    SessionKey {
-                        machine: ghostex_gx_core::MachineId::Local,
-                        project_id,
-                        session_id,
-                    },
-                    cx,
-                );
+                let key = SessionKey {
+                    machine: ghostex_gx_core::MachineId::Local,
+                    project_id,
+                    session_id,
+                };
+                match app.docs_ask_chat_frame(cx) {
+                    Some(frame) => app.open_session_popup_floating(key, frame, cx),
+                    None => app.open_session_popup(key, cx),
+                }
             });
         })
         .detach();
+    }
+
+    /// Where Ghostex AI's chat pops out from the Docs window: beside it on the right, its top
+    /// lined up with the window's, slid back onto the screen where there is no room, so it sits
+    /// in front of the Docs window and the Docs window stays where it is.
+    ///
+    /// CDXC:GhostexDocs 2026-12-18 DECISION: User: "i wanted to pop out the ghostex ai agent chat not the docs. i think docs should stay in it's place". The first version popped the chat out as an ordinary window, which a tiling window manager put behind the floating Docs window, so it looked as if Docs had popped out over the chat.
+    fn docs_ask_chat_frame(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let docs = self.update_native_app_modal(
+            GpuiAppModalKind::Docs,
+            cx,
+            |_: &mut GpuiDocsWindow, window, cx| {
+                crate::app::session_popup::window_global_bounds(window, cx)
+            },
+        )?;
+        let size = gpui::size(
+            gpui::px(CHAT_WIDTH),
+            docs.size.height.min(gpui::px(CHAT_HEIGHT)),
+        );
+        let origin = gpui::point(docs.right() + gpui::px(12.0), docs.top());
+        Some(self.gpui_native_modal_frame_on_screen(gpui::Bounds::new(origin, size), cx))
     }
 }
