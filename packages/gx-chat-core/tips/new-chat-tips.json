@@ -340,7 +340,7 @@
       "id": "floating-capture",
       "icon": "camera",
       "title": "Prompt from any app",
-      "body": "Turn on Floating Capture in Settings > Extensions > Experimental for a small button over every app that sends a prompt."
+      "body": "Turn on Floating Capture in Settings > Extensions > Beta for a small button over every app that sends a prompt."
     }
   ]
 }

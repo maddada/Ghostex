@@ -400,7 +400,7 @@ pub fn settings_gates(platform: Platform) -> Vec<SettingsGate> {
 pub fn off_search_line(id: &str, page: bool) -> String {
     let state =
         if entry(id).and_then(|entry| entry.get("category")) == Some(&J::Str("experimental")) {
-            "Experimental and off"
+            "Beta and off"
         } else {
             "Off"
         };

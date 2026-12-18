@@ -1419,9 +1419,9 @@ says "No sessions tagged X. Right-click a session > Tag As" with a Clear filter
 button.
 
 Workspaces keep different parts of your work apart, for example one per company
-you work for and a Personal one. Workspaces is an experimental built-in
+you work for and a Personal one. Workspaces is a beta built-in
 extension, off by default: turn it on with its switch in Settings > Extensions >
-Experimental. It also
+Staff picks (or the Beta tab). It also
 brings the team backend (see Git and worktrees); Issues Workflow works without it.
 While it is off there is no workspace button, every window shows every project,
 the project menu has no Move to Workspace, and the `ghostex workspace`, `team`
@@ -2757,8 +2757,8 @@ greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.
 Settings: `dictateHotkeyMode`, `dictateMicrophone`, `dictateInsertSpacing` (this computer's own); Dictate's engine and language are saved by each computer's gxserver and changed in Settings > Dictation (`ghostex settings open --tab dictation`). Hotkey: Dictate (`toggleDictation`).
 Read aloud speaks the agent's replies, so you can follow a session while you
-drive or walk. It is experimental and off by default: switch on Read aloud in
-Settings > Extensions > Experimental. On the computer, point at an
+drive or walk. It is in beta and off by default: switch on Read aloud in
+Settings > Extensions > Staff picks (or the Beta tab). On the computer, point at an
 agent's final reply, click the ⋯ beside its time and choose Read aloud; on
 the reply being read it becomes Stop reading. Turn on Auto-read in the chat's
 More actions (⋯) menu, under View, to hear each finished reply of the chat you are looking
@@ -3812,7 +3812,7 @@ On a Codex chat whose last turn is more than 30 minutes old (its prompt cache is
 shows an "Option + Enter to compact then send" hint ("Alt + Enter" on Windows and Linux) until the next turn.
 Compact context in Session details (the context ring) sends `/compact` the same way a typed
 `/compact` goes, and says why in the chat box when it can't run.
-Background compaction (Settings > Extensions, Experimental tab, off by default) makes compacting
+Background compaction (Settings > Extensions, on Staff picks and the Beta tab, off by default) makes compacting
 take seconds in Native Claude and Codex chats. Once a reply ends with a Claude chat about two
 thirds of the way to the point where Claude compacts by itself, Ghostex has Claude write the
 summary on a copy of the chat while you keep working; when your next message would fill the chat
@@ -4004,7 +4004,7 @@ While the agent is working, its thinking shows as a closed "Thinking…" card wi
 
 Show thinking in grey (Settings > Text & Fonts > Power User Flags, on by default) shows the agent's thinking in grey, so it reads apart from the agent's replies, which Text strength sets how bright (`sessionChatMutedThinking`); the phone has its own switch, Grey thinking, in its Settings > Chat, off by default.
 
-Tool call lines (Settings > Extensions > Experimental, off by default; on the phone, Settings > Chat > Tool call lines) draw each run of an agent's tool calls as one quiet line with no box: its tools' icons, the running call's own words while it runs (with "+2 more" for the run's other calls), then the call's words for a run of one or "Used 3 tools" for a longer run, with a red "1 failed" count and the time. Click (or tap) the line to see its calls as rows, each in its tense with its result and time and the reason for a failure; Detailed view opens every line and Normal keeps them shut, and a call waiting for your approval opens its line. Opening a call shows its output's first 12 lines and a Show all button for the rest. A run that starts a background task, or reports one ending, stays as rows (`chatToolCallLines`).
+Tool call lines (Settings > Extensions > Staff picks or Beta, off by default; on the phone, Settings > Chat > Tool call lines) draw each run of an agent's tool calls as one quiet line with no box: its tools' icons, the running call's own words while it runs (with "+2 more" for the run's other calls), then the call's words for a run of one or "Used 3 tools" for a longer run, with a red "1 failed" count and the time. Click (or tap) the line to see its calls as rows, each in its tense with its result and time and the reason for a failure; Detailed view opens every line and Normal keeps them shut, and a call waiting for your approval opens its line. Opening a call shows its output's first 12 lines and a Show all button for the rest. A run that starts a background task, or reports one ending, stays as rows (`chatToolCallLines`).
 
 A call that is still running shows a light sweeping across its words in every look: the tool rows and Tool call lines.
 
@@ -5170,7 +5170,7 @@ and `background-blur` lines in the terminal config do not change Ghostex's panes
 
 On macOS, Terminal shaders runs the `custom-shader` files from
 Ghostex's terminal config over its terminal panes, in the order the config lists them.
-Turn it on in Settings > Extensions > Experimental (`terminalShadersEnabled`). While it is on, terminals use the background color and
+Turn it on in Settings > Extensions > Beta (`terminalShadersEnabled`). While it is on, terminals use the background color and
 opacity from Ghostex's terminal config, so Terminal background and its color are
 hidden. Shader animation follows Ghostty's `custom-shader-animation`. Turn the switch
 off to go back to normal rendering; running sessions keep going. If a shader file
@@ -7157,7 +7157,7 @@ Related settings: Settings > Beads (`beadsViewLayout`, `beadsCardStatusColors`,
 
 The sidebar All Automations page, for automations that belong to no project, is
 a preview: it only says it is coming soon until you turn on All Automations in
-Settings > Extensions > Experimental (`allAutomationsEnabled`). The
+Settings > Extensions > Staff picks or Beta (`allAutomationsEnabled`). The
 Automate view schedules agent work per project: a name, an agent, a
 prompt, a schedule (timer, once, interval, daily, weekly, cron with a
 timezone, or an event), and an execution mode (local checkout, a fresh worktree with an
@@ -7313,7 +7313,7 @@ Settings > Agents (Claude Code, Codex, OpenCode, Pi, Copilot,
 Antigravity, Kiro CLI, a custom agent and the rest, terminal or Native), and each
 GBot can run on a different one. A GBot answers you in short, plain text, not in the
 marked handover sections coordinators use. Turn
-them on in Settings > Extensions, on the Experimental tab (for a connected
+them on in Settings > Extensions, on the Staff picks or Beta tab (for a connected
 computer, pick it at the top of that page first): they are off by
 default, and turning them on asks for your approval (Touch
 ID), so an agent can only ask. While GBots are off, nothing of
@@ -8146,7 +8146,7 @@ agents, a connection from either side is enough.
   between two remote ones. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that
   computer's own sessions. Low memory and disk warnings are off by default:
-  turn them on per computer under Settings > Extensions > Experimental > Low
+  turn them on per computer under Settings > Extensions > Staff picks (or Beta) > Low
   memory and disk warnings (`computerLoadWarningsEnabled`); the Resources
   popup works either way. With them on, when a computer is low on memory
   (sustained for 60 seconds so short compile spikes are ignored) or has under
@@ -9864,9 +9864,9 @@ does from a terminal.
 ### Floating Capture (floating button, screenshots, quick prompts)
 
 Floating Capture puts a small Ghostex button over every app, so you can check
-on your agents and send them a prompt without switching to Ghostex. It is an
-experimental built-in extension, off by default: turn it on in Settings >
-Extensions > Experimental > Floating Capture. While it is off there is no
+on your agents and send them a prompt without switching to Ghostex. It is a
+beta built-in extension, off by default: turn it on in Settings >
+Extensions > Staff picks (or Beta) > Floating Capture. While it is off there is no
 button, no capture hotkeys and no Floating Capture section in Settings; while
 it is on, its settings are under Settings > Integrations > Floating Capture.
 Beside the icon, a narrow dark column shows how many
@@ -10431,8 +10431,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Cloud Boxes, Connectors, Actions, Open In, Beads, Storage, Grok Bot Embed,
   Freefall, Default Apps and Debugging, each only while it is shown. Debugging is a built-in extension, on
   by default, with its switch in the Extensions page's Built-in tab; Connectors
-  and Default Apps are experimental, off by default, with switches in its
-  Experimental tab (`connectorsHidden`, `osIntegrationHidden`,
+  and Default Apps are in beta, off by default, with switches in its
+  Staff picks and Beta tabs (`connectorsHidden`, `osIntegrationHidden`,
   `debuggingHidden`). **Experience > Advanced** never hides a page: it only shows
   or hides the Power User Flags inside pages. A search lists only the pages that
   match.
@@ -10445,10 +10445,14 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   order with Arrange views, and your own views), **Panels & menus** (header
   buttons and ⋯ menu entries), **Installed** (extensions you installed, Install
   from folder…, and Collab), **Community** (the audited third-party extensions
-  you can install; a new one carries a New pill) and **Experimental**. Staff
+  you can install; a new one carries a New pill) and **Beta**. Staff
   picks, the first tab, opens with **From the Community**: the Community
   extensions we feature, such as Mobile Emulators (Beta), which mirrors and drives
-  Android phones, Android emulators and iOS Simulators beside your agents. Each tab shows its count, and Settings
+  Android phones, Android emulators and iOS Simulators beside your agents. Then come the built-in
+  features we'd turn on first, grouped by what they're for: Work on code, Talk to your agents, Keep
+  track of your sessions, Bots and automation, AI sites inside Ghostex and Your team's tools. Each
+  card is the same switch as on its own tab (it stays listed there too), and a Beta feature carries
+  a Beta pill. Each tab shows its count, and Settings
   reopens on the tab you had open. Every extension is a card of its own row:
   every card the same height, with its icon, its name and one line of what it
   does, cut short with "…" when it is longer (point at that line, or at the (i)
@@ -10470,9 +10474,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `NO_PROXY`, a firewall or proxy blocking it, a server error, or a file that
   didn't match its fingerprint), with Try again and the raw error behind
   Details.
-  Experimental holds features that are still early, each off until you turn it
-  on: GBots (beta), Workspaces (it brings workspaces and the team's Slack flow),
-  Read aloud, Connectors (beta), Default Apps, Floating Capture, Background
+  Beta holds features that are still early, each off until you turn it
+  on, and every one of them except Terminal shaders is on Staff picks too, with a Beta pill: GBots, Workspaces (it brings workspaces and the team's Slack flow),
+  Read aloud, Connectors, Default Apps, Floating Capture, Background
   compaction, All Automations, Low memory and disk warnings, Terminal shaders
   (macOS) and Tool call lines. They replace
   the single Enable Experimental Features switch; anyone who had it on keeps
@@ -10485,7 +10489,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Settings pages and rows, hotkeys, Quick Access rows and menus) and turning it
   back on restores everything you had set up. Settings: `actionsHidden`,
   `openInTitlebarButtonHidden`, `cloudBoxesEnabled`, `delayedSendEnabled`,
-  `closeAfterDoneEnabled`; Spaces: `sidebarSpacesEnabled`; Experimental:
+  `closeAfterDoneEnabled`; Spaces: `sidebarSpacesEnabled`; Beta:
   `gbotsEnabled`, `workspacesHidden`, `readAloudHidden`, `connectorsHidden`,
   `osIntegrationHidden`, `ghostexCaptureEnabled`, `backgroundCompactionEnabled`,
   `allAutomationsEnabled`, `computerLoadWarningsEnabled`,
@@ -11013,8 +11017,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `ghostex shown-command open geminiApiConfigure`.
 - Connectors link a workspace to your apps (Gmail, Google Calendar, Slack,
   Notion, GitHub, Linear, Outlook and many more) through Composio. Connectors
-  is experimental and off by default: switch it on in Settings > Extensions >
-  Experimental (or run `ghostex settings set connectorsHidden false`). Switching
+  is in beta and off by default: switch it on in Settings > Extensions >
+  Staff picks or Beta (or run `ghostex settings set connectorsHidden false`). Switching
   it off again (`ghostex settings set connectorsHidden true`) removes its page
   and its apps from agents, and
   `ghostex connectors` refuses until you turn it back on; your sign-ins and
