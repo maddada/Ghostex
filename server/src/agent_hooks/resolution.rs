@@ -283,7 +283,17 @@ pub(crate) fn provider_hook_paths(agent_id: &str, hook_paths: &HookPaths) -> Vec
             .join("config.json")]
         }
         "droid" => vec![hook_paths.home_dir.join(".factory").join("settings.json")],
-        "rovodev" => vec![hook_paths.home_dir.join(".rovo").join("config.yml")],
+        /*
+        CDXC:AgentHooks 2026-12-18 WHY:
+        `rovo` reads `~/.rovo/config.yml` and `acli rovodev` reads `~/.rovodev/config.yml`, so each session runs the hooks of one file only.
+        The old file is listed only when it exists: `acli rovodev` sessions keep their hooks, uninstall removes both, and no file is created for someone who never used acli.
+        */
+        "rovodev" => {
+            let legacy = hook_paths.home_dir.join(".rovodev").join("config.yml");
+            let mut paths = vec![hook_paths.home_dir.join(".rovo").join("config.yml")];
+            paths.extend(Some(legacy).filter(|path| path.is_file()));
+            paths
+        }
         /*
         CDXC:AgentHooks 2026-09-27 WHY:
         A `hermes -p <name>` session reads only `profiles/<name>/config.yaml`, so hooks in the root config never fire for a bot and its chat stays blank.

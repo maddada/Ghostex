@@ -874,10 +874,55 @@ fn uninstall_agent_hooks_removes_notify_and_flat_json_without_autoupgrade() {
 fn rovo_dev_hooks_go_into_the_rovo_cli_config() {
     let temp = tempfile::tempdir().expect("tempdir");
     let hook_paths = HookPaths::new(temp.path().to_path_buf());
+    let rovo_config = temp.path().join(".rovo").join("config.yml");
     assert_eq!(
         provider_hook_paths("rovodev", &hook_paths),
-        vec![temp.path().join(".rovo").join("config.yml")]
+        vec![rovo_config.clone()]
     );
+
+    // An existing Rovo Dev CLI config keeps its hooks for `acli rovodev` sessions.
+    let acli_config = temp.path().join(".rovodev").join("config.yml");
+    write_test_file(&acli_config, "agent:\n  modelId: auto\n");
+    assert_eq!(
+        provider_hook_paths("rovodev", &hook_paths),
+        vec![rovo_config, acli_config]
+    );
+}
+
+#[test]
+fn rovo_dev_cli_config_keeps_its_hooks_and_the_notify_script() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let hook_paths = HookPaths::from_paths(&paths);
+    seed_real_cli(temp.path(), "rovo");
+    let rovo_config = temp.path().join(".rovo/config.yml");
+    let acli_config = temp.path().join(".rovodev/config.yml");
+    write_test_file(&acli_config, "agent:\n  modelId: auto\n");
+    let params = |agent: &str| {
+        json!({ "agentIds": [agent] })
+            .as_object()
+            .cloned()
+            .expect("params")
+    };
+
+    install_agent_hooks(&paths, &params("rovodev")).expect("install");
+    let notify_path = path_string(&hook_paths.notify_hook_path);
+    for config in [&rovo_config, &acli_config] {
+        assert_eq!(
+            read_file_text(config).matches(&notify_path).count(),
+            3,
+            "{config:?}: one hook per event"
+        );
+    }
+
+    // Only `acli rovodev` still runs the notify script, so removing another agent's hooks keeps it.
+    fs::remove_file(&rovo_config).expect("remove rovo config");
+    uninstall_agent_hooks(&paths, &params("qoder")).expect("uninstall qoder");
+    assert!(hook_paths.notify_hook_path.is_file());
+
+    uninstall_agent_hooks(&paths, &params("rovodev")).expect("uninstall rovodev");
+    assert!(!read_file_text(&acli_config).contains(&notify_path));
+    assert!(read_file_text(&acli_config).contains("modelId: auto"));
 }
 
 #[test]
