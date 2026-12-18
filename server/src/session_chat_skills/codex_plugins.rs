@@ -103,32 +103,10 @@ fn active_plugin_version(plugin_base: &Path) -> Option<String> {
 }
 
 fn compare_versions(left: &str, right: &str) -> Ordering {
-    match (semver_parts(left), semver_parts(right)) {
-        (Some(left), Some(right)) => left.cmp(&right),
+    match (semver::Version::parse(left), semver::Version::parse(right)) {
+        (Ok(left), Ok(right)) => left.cmp(&right),
         _ => left.cmp(right),
     }
-}
-
-/// `MAJOR.MINOR.PATCH[-pre][+build]` as a sortable key: a pre-release sorts below its release,
-/// and build metadata is ignored, as semver orders them.
-fn semver_parts(version: &str) -> Option<(u64, u64, u64, bool, String)> {
-    let version = version.split('+').next()?;
-    let (core, pre) = match version.split_once('-') {
-        Some((core, pre)) => (core, Some(pre)),
-        None => (version, None),
-    };
-    let mut numbers = core.split('.').map(|part| part.parse::<u64>().ok());
-    let (major, minor, patch) = (numbers.next()??, numbers.next()??, numbers.next()??);
-    if numbers.next().is_some() {
-        return None;
-    }
-    Some((
-        major,
-        minor,
-        patch,
-        pre.is_none(),
-        pre.unwrap_or_default().to_string(),
-    ))
 }
 
 fn is_version_segment(version: &str) -> bool {
