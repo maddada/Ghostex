@@ -548,13 +548,33 @@ pub(crate) fn handle_needs_you_request(
             {
                 title = format!("Suggestion: {title}");
             }
-            let note = record.add_status_with_kind(
+            let mut note = record.add_status_with_kind(
                 &title,
                 &text(params, "detail"),
                 &from_thread,
                 &crate::coordinators::now_iso(),
                 &kind,
             )?;
+            let availability = text(params, "availability");
+            let details = text(params, "details");
+            let link_raw = text(params, "link");
+            let action = parse_status_action_link(&link_raw);
+            if !availability.is_empty() || !details.is_empty() || action.is_some() {
+                if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
+                    if !availability.is_empty() {
+                        stored.availability = availability.clone();
+                        note.availability = availability;
+                    }
+                    if !details.is_empty() {
+                        stored.details = details.clone();
+                        note.details = details;
+                    }
+                    if let Some(act) = action {
+                        stored.action = Some(act.clone());
+                        note.action = Some(act);
+                    }
+                }
+            }
             store::write(db, &owner.0, &owner.1, &record)?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
             if let Some(thread) = &thread {
@@ -931,6 +951,56 @@ pub(crate) fn add_question_item(
     Ok(item.tag)
 }
 
+/// Parses an optional `--link` argument (`"<url>"` or `"<label>=<url>"`) into a single footer
+/// [`store::StatusAction`] button for direct Inbox status/answer cards.
+fn parse_status_action_link(raw: &str) -> Option<store::StatusAction> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let is_url = |text: &str| {
+        text.starts_with("http://") || text.starts_with("https://") || text.starts_with('/')
+    };
+    // A plain URL may carry `=` in its query (`?return=/dashboard`): only a label that is not
+    // itself a URL is split off.
+    let (label, url) = if is_url(trimmed) {
+        (String::new(), trimmed.to_string())
+    } else if let Some((left, right)) = trimmed.split_once('=') {
+        let left = left.trim();
+        let right = right.trim();
+        if !left.is_empty() && is_url(right) {
+            (left.to_string(), right.to_string())
+        } else {
+            (String::new(), trimmed.to_string())
+        }
+    } else {
+        (String::new(), trimmed.to_string())
+    };
+    if !is_url(&url) {
+        return None;
+    }
+    let label = if !label.is_empty() {
+        label
+    } else if url.contains("/pull/") {
+        url.rsplit('/')
+            .next()
+            .filter(|n| n.chars().all(|c| c.is_ascii_digit()))
+            .map(|n| format!("Open PR #{n}"))
+            .unwrap_or_else(|| "Open PR".to_string())
+    } else if url.contains("/issues/") {
+        url.rsplit('/')
+            .next()
+            .filter(|n| n.chars().all(|c| c.is_ascii_digit()))
+            .map(|n| format!("Open #{n}"))
+            .unwrap_or_else(|| "Open issue".to_string())
+    } else if url.contains("/visual/") {
+        "Open Live page".to_string()
+    } else {
+        "Open link".to_string()
+    };
+    Some(store::StatusAction { label, url })
+}
+
 /// Optional additive fields for auto-posted status cards (Q1088 availability badge, Q1089
 /// collapsed Details Markdown and single footer action link, Q1091-Q1092 pre-seen Recent logging).
 #[derive(Clone, Debug, Default)]
@@ -941,6 +1011,10 @@ pub(crate) struct StatusNoteExtras {
     /// When true, records the status already marked seen so it appears dimmed in Inbox > Recent
     /// with zero unread Finished card and no Seen click required (Q1091-Q1092).
     pub(crate) pre_seen: bool,
+    /// When true, posts even if an earlier card has the same title: each automatic answer card is
+    /// a different reply (its caller dedupes by reply), and answers that open with the same
+    /// sentence get the same title.
+    pub(crate) allow_same_title: bool,
 }
 
 /// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
@@ -1020,10 +1094,11 @@ pub(crate) fn add_auto_status_note_with_extras(
     let session = session_of(repository, project_id, session_id).ok()?;
     let mut record = NeedsYouRecord::of(&session);
     let wanted = clipped_title.to_ascii_lowercase();
-    if record
-        .statuses
-        .iter()
-        .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
+    if !extras.allow_same_title
+        && record
+            .statuses
+            .iter()
+            .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
     {
         return None;
     }

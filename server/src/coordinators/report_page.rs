@@ -11,7 +11,7 @@ use crate::visual_pages::{generic_title_refusal, render_status_page, StatusPage}
 /// Whether `reply` is a progress update from work still running: it has a non-empty In progress or
 /// Kicked off handover section (stop_guard.rs then asks for no page and moves the item's In progress
 /// line instead, progress_row.rs).
-pub(super) fn reply_still_working(reply: &str) -> bool {
+pub(crate) fn reply_still_working(reply: &str) -> bool {
     parse_handover(reply).has_any(&["in progress", "kicked off"])
 }
 
@@ -100,9 +100,30 @@ fn has_incomplete_step_ratio(lower: &str) -> bool {
 }
 
 /// The one line a progress update puts on its item's In progress row: the reply's opening
-/// paragraph, cut as a page's lede is.
+/// paragraph, cut as a page's lede is, or, for a reply that opens with its `In progress` /
+/// `Kicked off` heading and bullets, that section's first bullet in plain words.
 pub(super) fn progress_line(reply: &str) -> Option<String> {
-    lede(reply)
+    lede(reply).or_else(|| {
+        let parsed = parse_handover(reply);
+        let (_, item) = parsed
+            .items(&["in progress", "kicked off"])
+            .into_iter()
+            .next()?;
+        let plain = plain_words(&without_code_spans(item));
+        let plain = plain.trim();
+        if plain.is_empty() {
+            None
+        } else if plain.chars().count() <= LEDE_MAX_CHARS {
+            Some(plain.to_string())
+        } else {
+            let sentence = first_sentence(plain);
+            if sentence.chars().count() <= LEDE_MAX_CHARS {
+                Some(sentence.to_string())
+            } else {
+                Some(cut_at_word(sentence, LEDE_MAX_CHARS))
+            }
+        }
+    })
 }
 
 /// Longest title taken as it is; a longer heading or line falls back to the session's name rather

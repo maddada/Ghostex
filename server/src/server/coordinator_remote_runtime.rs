@@ -1539,6 +1539,8 @@ async fn deliver(
     // waking the v2 coordinator; (3) follow-up wrap-up turns on a remote thread whose attached
     // work items are already finished stay silent unless a blocker, error, PR, or page arrived.
     // v1 coordinators and all substantive finishes on open items keep waking immediately.
+    // A held mid-work reply still moves its item's In progress line, as a local thread's does.
+    let mut held_progress_reply: Option<String> = None;
     let suppress_digest: Option<String> = {
         let coord_key = report.thread.coordinator_key();
         let check_state = state.clone();
@@ -1573,8 +1575,10 @@ async fn deliver(
                         && !urgent
                         && !remote_earlier_has_real
                         && !excerpt.trim().is_empty()
-                        && crate::coordinators::should_hold_finished_text(&excerpt)
+                        && (crate::coordinators::should_hold_finished_text(&excerpt)
+                            || crate::coordinators::still_working_text_holds(&excerpt))
                     {
+                        held_progress_reply = Some(excerpt.clone());
                         let headline = crate::coordinators::report_headline(&excerpt, 140);
                         Some(format!(
                             "Remote thread \"{}\" still in progress: {headline}",
@@ -1678,8 +1682,14 @@ async fn deliver(
     let sent = if let Some(line) = suppress_digest {
         let d_state = state.clone();
         let d_coord = delivery_coordinator.clone();
+        let d_thread = key.clone();
         let _ = tokio::task::spawn_blocking(move || {
             if let Ok(db) = open_gxserver_database(&d_state.paths) {
+                if let Some(reply) = held_progress_reply {
+                    let _ = crate::coordinators::note_remote_thread_progress(
+                        &db, &d_coord, &d_thread, &reply,
+                    );
+                }
                 crate::coordinators::record_coordinator_digest(&db, &d_coord, &line);
             }
         })

@@ -915,6 +915,63 @@ fn is_report(row: &Value) -> bool {
         || row["systemCard"]["kind"] == "agent-message"
 }
 
+/// An internal Ghostex wake delivered to a coordinator (thread report, thread note, active
+/// pipeline check, version upgrade note, resume/offline note, or `<ghostex-system>`-only prompt).
+/// Never matches ordinary user messages or user answers.
+///
+/// CDXC:Coordinators 2026-12-18 DECISION (Q1125 `hide-internal-turns`):
+/// User picked hiding `ok` and silent internal-wake turns on coordinators so internal traffic
+/// collapses cleanly into Quiet View's counted line instead of leaving visible bubbles in chat.
+fn is_internal_coordinator_wake(row: &Value, inputs: &Inputs) -> bool {
+    if is_report(row) {
+        return true;
+    }
+    if !inputs.coordinator || row["role"] != "user" {
+        return false;
+    }
+    let Some(raw) = row["text"].as_str() else {
+        return false;
+    };
+    super::internal_wake::is_internal_coordinator_wake_text(raw)
+}
+
+/// Short internal acknowledgement text a coordinator emits when a wake needs no chat reply
+/// (`ok`, `ok.`, `okay`, `noted`, `noted.`, `got it`).
+fn is_quiet_ack_text(text: &str) -> bool {
+    let trimmed = text
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_ascii_lowercase();
+    matches!(trimmed.as_str(), "ok" | "okay" | "noted" | "got it")
+}
+
+/// Whether `row` is an assistant message that carries only a quiet acknowledgement (`ok`/`noted`)
+/// with no visible cards, waits, images, plans, or failed sends.
+fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: bool) -> bool {
+    if !inputs.coordinator || !after_internal_wake || row["role"] != "assistant" {
+        return false;
+    }
+    let waits = waits_on_approval(row)
+        || row["id"]
+            .as_str()
+            .is_some_and(|id| inputs.approvals.contains(id))
+        || has(row, "questions")
+        || asks_or_pages(row);
+    if waits
+        || has(row, "images")
+        || has(row, "plans")
+        || asks_in_words(row)
+        || ["apiError", "systemCard", "suppressed", "sideQuestion"]
+            .iter()
+            .any(|key| row[*key].is_object())
+        || not_sent(row).next().is_some()
+    {
+        return false;
+    }
+    row["text"].as_str().is_some_and(is_quiet_ack_text)
+}
+
 /// Whether a row's words hold a form, one-click answers or a page: what asks something of the
 /// user, unlike a picture.
 fn asks_or_pages(row: &Value) -> bool {
@@ -943,6 +1000,9 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
         || asks_or_pages(row);
     if is_report(row) {
         return waits || (inputs.worker && is_agents_message(row));
+    }
+    if is_internal_coordinator_wake(row, inputs) {
+        return waits;
     }
     if waits
         || has(row, "images")
@@ -1101,11 +1161,15 @@ impl Counts {
         sent: &[Value],
         reply: Option<&crate::document::ProjectedMessage>,
         inputs: &Inputs,
+        after_internal_wake: &mut bool,
     ) -> Option<QuietTurnTail> {
         let mut kept = Vec::new();
         for row in artifacts {
             if is_report(row) {
                 self.reports += 1;
+            }
+            if row["role"] == "user" {
+                *after_internal_wake = is_internal_coordinator_wake(row, inputs);
             }
             self.sent += sent_count(list(row, "sentMessages"));
             if reads(row, inputs) {
@@ -1119,6 +1183,8 @@ impl Counts {
         if let Some(reply) = reply {
             self.sent += sent_count(list(reply, "sentMessages"));
         }
+        let reply_visible =
+            reply.is_some_and(|row| !is_quiet_coordinator_ack(row, inputs, *after_internal_wake));
         let tail = QuietTurnTail {
             turn,
             artifacts: kept,
@@ -1132,7 +1198,7 @@ impl Counts {
             } else {
                 failed_sends(sent).collect()
             },
-            reply: reply.is_some(),
+            reply: reply_visible,
         };
         (!tail.artifacts.is_empty()
             || tail.questions
@@ -1154,9 +1220,21 @@ enum Place {
     Ends(Vec<QuietTurnTail>),
 }
 
-fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
+fn place(
+    item: &TranscriptItem,
+    counts: &mut Counts,
+    inputs: &Inputs,
+    after_internal_wake: &mut bool,
+) -> Place {
     match item {
         TranscriptItem::Message { message } => {
+            if message["role"] == "user" {
+                *after_internal_wake = is_internal_coordinator_wake(message, inputs);
+            }
+            if is_quiet_coordinator_ack(message, inputs, *after_internal_wake) {
+                counts.row(message);
+                return Place::Folds;
+            }
             if reads(message, inputs) {
                 Place::Reads
             } else {
@@ -1185,6 +1263,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                 sent_messages,
                 final_message.as_ref(),
                 inputs,
+                after_internal_wake,
             ) {
                 Some(tail) => Place::Ends(vec![tail]),
                 None => Place::Folds,
@@ -1210,6 +1289,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                         &turn.sent_messages,
                         turn.final_message.as_ref(),
                         inputs,
+                        after_internal_wake,
                     )
                 })
                 .collect();
@@ -1268,6 +1348,7 @@ fn stretches<'a>(
     let mut length = 0usize;
     let mut turn_rows: Vec<TurnRow> = Vec::new();
     let mut all_items: Vec<&'a TranscriptItem> = Vec::new();
+    let mut after_internal_wake = false;
     for (at, item) in items.enumerate() {
         length = at + 1;
         all_items.push(item);
@@ -1276,15 +1357,15 @@ fn stretches<'a>(
             replies.push((id, at));
         }
         answers.extend(answers_in(item).into_iter().map(|card| (card, at)));
-        if replies_in(item) {
-            last_reply = Some(at);
-        }
         // A row read changes no count, so the counts below are the open line's either way.
         let mut counts = open
             .as_mut()
             .map(|open| std::mem::take(&mut open.counts))
             .unwrap_or_default();
-        let placed = place(item, &mut counts, inputs);
+        let placed = place(item, &mut counts, inputs, &mut after_internal_wake);
+        if matches!(placed, Place::Reads | Place::Ends(_)) && replies_in(item) {
+            last_reply = Some(at);
+        }
         match placed {
             Place::Reads => {
                 if let Some(Open { start, key, .. }) = open.take() {
