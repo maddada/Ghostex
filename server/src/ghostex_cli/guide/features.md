@@ -11443,7 +11443,9 @@ helper Ghostex didn't install (your own Go or Homebrew copy, or the one a Linux
 package ships, which updates with Ghostex) is shown and left alone. Each card
 shows the installed and newest versions, one word for its state (Failed,
 Needs you, Updating, Major), what the update does (for example "4 sessions
-restart on it when idle") and an Update button; a failed update keeps its error
+restart on it when idle": only chats whose agent is running now restart, a few
+at a time, and the rest start on the new version the next time they start) and
+an Update button; a failed update keeps its error
 on the card with Retry and Dismiss, and an update Ghostex can't finish for you (an
 extension asking for new permissions) says Needs you with Review…, which opens
 the page where you approve it. Everything already current, and the agents
