@@ -4,7 +4,7 @@
 //! so what follows the primary is the same everywhere.
 //!
 //! CDXC:SettingsSync 2026-12-05 DECISION:
-//! User (Q486 to Q492, every recommended choice, and the note "when we set a primary it's set for all machines and the phone also"): the primary is picked in Settings > Sync and that pick holds for every computer and phone; the Sync switches set there decide what follows it everywhere; a followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got and may still change things, and when it is back its own change of the same setting meanwhile wins; computers and phones with an older Ghostex follow it through today's sync; the settings that belong to one computer (glass picture or video, scale and zoom, shortcuts between different systems) stay on each computer; without a primary, sync works exactly as before. Only a computer can be the primary, never a phone.
+//! User (Q486 to Q492, every recommended choice, and the note "when we set a primary it's set for all machines and the phone also"): the primary is picked in Settings > Sync and that pick holds for every computer and phone; the Sync switches set there decide what follows it everywhere; a followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got and may still change things, and when it is back its own change of the same setting meanwhile wins; computers and phones with an older Ghostex follow it through today's sync; the settings that belong to one computer (glass picture or video, scale and zoom, shortcuts between different systems) stay on each computer; without a primary, sync works exactly as before. Only a computer can be the primary, never a phone. Since 2026-12-19 (Q1968, apps/desktop/src/app/window/settings_modal/fields/primary_line.rs) a followed setting is read-only on the others while the main computer is offline.
 //!
 //! SEE-ALSO: server/src/settings_sync/primary.rs (taking over, the primary winning a conflict), apps/desktop/src/app/window/settings_modal/tabs/sync.rs and fields/row.rs (the menu and the "From <primary>" line), apps/mobile/app/src/settingsSync/primary.ts.
 
@@ -119,6 +119,9 @@ fn followed_row_ids(prefix: &str) -> &'static [&'static str] {
             "coordinatorLowUsageAgent",
             "coordinatorWeeklyCap",
         ],
+        // Autopilot's shared settings (server settings_sync/autopilot_bridge.rs), named once so
+        // its page can tell they follow the main computer.
+        "autopilot" => &["autopilotShared"],
         _ => &[],
     }
 }

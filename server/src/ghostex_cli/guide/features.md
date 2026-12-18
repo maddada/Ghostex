@@ -9086,9 +9086,21 @@ agents, a connection from either side is enough.
   on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows "From <name>" in Settings on the
   other computers and on the phone (phone Settings > Sync shows the primary).
   Changing such a setting on another computer changes it on the primary too.
-  While the primary is offline the others keep the settings they got from it
-  and can still change them; when it is back, a setting it changed in the
-  meantime wins. Settings that belong to one computer (the glass picture or
+  While the primary is offline the others keep the settings they got from it,
+  and those settings are read-only there ("From <name> · offline, last seen …")
+  until it is back. With No main computer picked, pages with a Sync switch
+  (Agents, Accounts, Background model, Coordinators, Autopilot) say to pick
+  one. On the main computer, picking another computer in those pages says that
+  computer uses this one's settings, with Change them here. A computer that
+  starts following the main computer keeps a copy of its own settings:
+  Settings > Sync > Backup > Restore puts them back (while it follows, they
+  reach the main computer too). A new install starts with every Sync switch
+  on; an existing one keeps its switches and Settings > Sync offers Set things
+  once (Turn all on or Not now) one time. Autopilot's switch syncs what it
+  answers, its limits, GitHub commands and the supervisor model; turning
+  Autopilot on, the projects it covers, allowed folders and limit resets stay
+  on each computer. Browser Use and Computer Use have nothing to sync: they
+  are installs and system permissions on each computer. Settings that belong to one computer (the glass picture or
   video, interface scale and zoom, keyboard shortcuts on another system) and
   sign-ins stay on each computer, and a computer or phone with an older
   Ghostex follows the primary through the switches it has on. With No main
@@ -9096,7 +9108,8 @@ agents, a connection from either side is enough.
   Settings:
   `syncSpaces` (Sidebar organization, on by default), `syncBoosts` (on by default), `syncAppearance`, `syncAgentDefaults`,
   `syncSoundsAndNotifications`, `syncKeybindings`, `syncCoordinator`,
-  `syncAgents`, `syncSkills`, `syncAccounts`.
+  `syncAutopilot`, `syncAgents`, `syncSkills`, `syncAccounts` (all on for a
+  new install).
 - **Export and import settings**: to bring your settings to a computer that
   isn't connected to this one, use Settings > Sync > Export and import. Export
   settings saves a JSON file (named after the computer and the day) with your

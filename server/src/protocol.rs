@@ -399,7 +399,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeSettingsSyncComputer"
         | "/api/restoreSettingsSyncComputer"
         | "/api/deleteSyncedProjectGroup"
-        | "/api/setSettingsSyncPrimary" => remote_allowed(path),
+        | "/api/setSettingsSyncPrimary"
+        | "/api/answerSettingsSyncOffer"
+        | "/api/restoreSettingsSyncBackup" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
         // Settings > Agents' Title Generation Agent picker, which only projects the model picker

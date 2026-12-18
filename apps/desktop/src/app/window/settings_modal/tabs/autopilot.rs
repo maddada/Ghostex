@@ -130,6 +130,17 @@ impl AutopilotTab {
             return;
         }
         let read = params["op"] == "read";
+        let shared_change = params["op"] == "set"
+            && params["patch"]
+                .as_object()
+                .is_some_and(|patch| patch.keys().any(|key| key != "enabled"));
+        if self.machine.is_none()
+            && shared_change
+            && super::follow_main::refuses_while_main_offline(&self.store, &["autopilotShared"], cx)
+        {
+            cx.notify();
+            return;
+        }
         params["limit"] = json!(self.log_limit);
         if !read {
             self.saving += 1;
@@ -876,6 +887,33 @@ impl Render for AutopilotTab {
             )
         {
             blocks.push(PageBlock::section("machinePicker", picker));
+        }
+        if !search.tab.is_searching
+            && let Some(name) =
+                super::machine_picker::picked_machine_choice(&self.store.clone(), cx)
+                    .map(|c| c.name)
+            && let Some(note) = super::follow_main::picked_follows_this_section(
+                self,
+                &p,
+                "syncAutopilot",
+                "Autopilot's answers, limits and supervisor",
+                &name,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", note));
+        }
+        if self.machine.is_none()
+            && !search.tab.is_searching
+            && let Some(row) = super::follow_main::follow_main_section(
+                self,
+                &p,
+                "syncAutopilot",
+                "Autopilot's answers, limits and supervisor",
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", row));
         }
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();

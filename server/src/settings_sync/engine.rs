@@ -27,7 +27,7 @@ pub(super) struct Engine<'a> {
     pub(super) state: &'a AppState,
     pub(super) db: &'a Connection,
     pub(super) store: SyncStore,
-    settings: Option<Value>,
+    pub(super) settings: Option<Value>,
     pub(super) server_id: String,
     pub(super) name: String,
     /// A first sync in this step found Spaces named differently on the two computers.
@@ -64,6 +64,7 @@ pub(super) fn with_engine<T>(
         code: "unavailable",
         message: format!("Settings sync waits: {error}"),
     })?;
+    let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
     let loaded_text = serde_json::to_string(&loaded).ok();
     // Forget old values and undo actions together. Leaving a baseline would export a deletion.
@@ -86,6 +87,7 @@ pub(super) fn with_engine<T>(
         settings_patch: serde_json::Map::new(),
         retry_keys: std::collections::BTreeSet::new(),
     };
+    engine.decide_starting_switches(existed);
     let result = step(&mut engine)?;
     // Skills make the stored row a few megabytes; a step that changed nothing doesn't rewrite it.
     if serde_json::to_string(&engine.store).ok() != loaded_text {
@@ -549,6 +551,7 @@ impl Engine<'_> {
     pub(super) fn import(&mut self) -> Result<(), DomainStateError> {
         self.export()?;
         let patch = self.import_values()?;
+        self.back_up_before_following(&patch);
         // A new value from this step is no retry.
         for key in patch.keys() {
             self.retry_keys.remove(key);

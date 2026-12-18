@@ -957,6 +957,19 @@ impl Render for BackgroundModelTab {
             blocks.push(PageBlock::section("machinePicker", picker));
         }
         if let Some(choice) = super::machine_picker::picked_machine_choice(&self.store, cx) {
+            if let Some(note) = super::follow_main::picked_follows_this_section(
+                self,
+                &p,
+                "syncAgentDefaults",
+                "The background model and the other agent defaults",
+                &choice.name,
+                cx,
+            ) {
+                blocks.push(PageBlock::section("followMain", note));
+                return div()
+                    .size_full()
+                    .child(settings_page(&self.store, tab, &p, blocks, cx));
+            }
             blocks.push(PageBlock::plain(super::super::fields::static_note(
                 &p,
                 format!(

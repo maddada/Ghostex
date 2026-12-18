@@ -661,6 +661,9 @@ impl SettingsStore {
         } else {
             patch
         };
+        if source == "settings:control" && self.refuses_while_main_offline(&patch, cx) {
+            return;
+        }
         if patch.contains_key("sidebarTheme") {
             self.end_setup_preview(cx);
         }
@@ -690,6 +693,22 @@ impl SettingsStore {
         );
     }
 
+    /// A Settings edit of a setting that follows the main computer while it is offline: refused
+    /// with a toast that says why (CDXC:SettingsSync 2026-12-19 in fields/primary_line.rs).
+    fn refuses_while_main_offline(
+        &mut self,
+        patch: &Map<String, Value>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keys: Vec<&str> = patch.keys().map(String::as_str).collect();
+        let Some(why) = super::fields::primary_line::followed_while_main_offline(&keys, cx) else {
+            return false;
+        };
+        self.toast("info", "Main computer offline", &why, cx);
+        self.notify_content(cx);
+        true
+    }
+
     /// `updateDraftDebounced(key, value)`: shows the value now and saves it after 180ms without
     /// further edits.
     pub(crate) fn update_setting_debounced(
@@ -699,6 +718,11 @@ impl SettingsStore {
         cx: &mut Context<Self>,
     ) {
         let key = ghostex_settings_catalog::setups::setup_key(key, self.setup_light());
+        let mut probe = Map::new();
+        probe.insert(key.to_string(), Value::Null);
+        if self.refuses_while_main_offline(&probe, cx) {
+            return;
+        }
         self.settings.set(key, value.clone());
         self.setup_view_cache.borrow_mut().take();
         self.pending_patch

@@ -201,6 +201,16 @@ impl CoordinatorsTab {
 
     /// One change (server/src/coordinators/settings.rs `apply_change`); the answer is the page.
     fn set(&mut self, change: Value, cx: &mut Context<Self>) {
+        if self.machine.is_none()
+            && super::follow_main::refuses_while_main_offline(
+                &self.store,
+                &["coordinatorWork-large", "coordinatorLowUsage"],
+                cx,
+            )
+        {
+            cx.notify();
+            return;
+        }
         self.call("/api/setCoordinatorSettings", change, cx);
     }
 
@@ -691,6 +701,25 @@ impl CoordinatorsTab {
     }
 }
 
+impl CoordinatorsTab {
+    /// On the main computer, with another computer picked that follows it (follow_main.rs).
+    fn picked_follows_this(
+        &mut self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let name = super::machine_picker::picked_machine_choice(&self.store.clone(), cx)?.name;
+        super::follow_main::picked_follows_this_section(
+            self,
+            p,
+            "syncCoordinator",
+            "Thread models, When usage runs low and the playbook",
+            &name,
+            cx,
+        )
+    }
+}
+
 impl Render for CoordinatorsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = SettingsTabId::Coordinators;
@@ -717,6 +746,11 @@ impl Render for CoordinatorsTab {
                 )
             {
                 blocks.push(PageBlock::section("followMain", row));
+            }
+            if self.machine.is_some()
+                && let Some(note) = self.picked_follows_this(&p, cx)
+            {
+                blocks.push(PageBlock::section("followMain", note));
             }
         }
         if search.tab.is_searching && !search.has_matches() {
