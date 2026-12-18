@@ -22,6 +22,9 @@ pub enum MaskKind {
     Value,
     /// The body of a `-----BEGIN … PRIVATE KEY-----` block.
     PrivateKey,
+    /// A reference link's label or identifier, or its definition's label, holding a mask: every
+    /// label of one identifier draws the same, and each identifier (`group`) differently.
+    Reference(u32),
 }
 
 /// A byte range of the text to mask, on char boundaries.

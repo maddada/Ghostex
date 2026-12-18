@@ -282,7 +282,13 @@ fn fence_title_attribute(meta: &str) -> Option<&str> {
         let rest = &meta[start..];
         let Some(name) = ["title=", "filename=", "file="]
             .into_iter()
-            .find(|name| rest.len() >= name.len() && rest[..name.len()].eq_ignore_ascii_case(name))
+            // Compared as bytes: the meta may hold multi-byte text (`js 文件名.js`), and a name's
+            // length can end inside a character.
+            .find(|name| {
+                rest.as_bytes()
+                    .get(..name.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(name.as_bytes()))
+            })
         else {
             continue;
         };

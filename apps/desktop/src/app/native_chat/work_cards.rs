@@ -3324,7 +3324,7 @@ impl NativeChatView {
                             .font_family(super::fonts::CHAT_MONO)
                             .text_size(px(PROSE_SIZE * 0.9 * s))
                             .text_color(p.strengthened(p.prose))
-                            .child(crate::app::screenshot_mode::masked_string(display_cmd)),
+                            .child(crate::app::screenshot_mode::masked_command(display_cmd)),
                     )
                     .child(
                         div()

@@ -1744,10 +1744,18 @@ impl NativeChatView {
         chat: gpui::WeakEntity<Self>,
         real: Option<(SharedString, SharedString)>,
     ) -> TextView {
+        // Every link of the view resolves through one parse of both texts (`RealLinks`).
+        let real_links = std::sync::OnceLock::new();
         let real_href = std::sync::Arc::new(move |href: &str| -> String {
             real.as_ref()
                 .and_then(|(shown, real)| {
-                    ghostex_gx_chat_core::transcript::real_selection::real_link(shown, real, href)
+                    real_links
+                        .get_or_init(|| {
+                            ghostex_gx_chat_core::transcript::real_selection::RealLinks::new(
+                                shown, real,
+                            )
+                        })
+                        .get(href)
                 })
                 .unwrap_or_else(|| href.to_owned())
         });

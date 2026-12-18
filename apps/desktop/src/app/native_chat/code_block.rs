@@ -156,6 +156,13 @@ pub(super) fn header(
     let start = block.span.as_ref().map(|span| span.start);
     let real = real.cloned();
     let open = named.as_ref().and_then(|header| header.href.clone());
+    // Broadcast mode masks the header's `href` like any text (gx-chat-core
+    // `transcript/screen_mask.rs` `chat_spans`): Open file reads the same block's header from
+    // the real twin when pressed.
+    let real_open = real
+        .clone()
+        .zip(start)
+        .map(|(pair, start)| (pair, start, code.clone()));
     let chat = chat.clone();
     div()
         .flex()
@@ -236,6 +243,17 @@ pub(super) fn header(
                         "Open file",
                         p,
                         move |cx| {
+                            let href = real_open
+                                .as_ref()
+                                .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+                                .and_then(|((shown, real), start, code)| {
+                                    ghostex_gx_chat_core::transcript::real_selection::real_code_block_info(
+                                        shown, real, *start, code,
+                                    )
+                                })
+                                .and_then(|info| parse(Some(&info)))
+                                .and_then(|header| header.href)
+                                .unwrap_or_else(|| href.clone());
                             let _ = chat.update(cx, |chat, cx| {
                                 chat.invoke(
                                     json!({"type":"openMarkdownLink","href":href,"external":false}),
