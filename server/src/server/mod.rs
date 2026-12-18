@@ -148,6 +148,7 @@ mod close_after_done_runtime;
 pub mod commit_message_generation;
 mod coordinator_close;
 mod coordinator_compaction;
+mod coordinator_copy;
 mod coordinator_open_http;
 mod coordinator_remote_note;
 mod coordinator_remote_runtime;

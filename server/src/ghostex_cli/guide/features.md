@@ -6463,7 +6463,14 @@ version of the Projects features in Cursor and Claude Code.
   it). While Settings > Sync has a main computer, a "Use <main>'s settings"
   row under the picker is that page's Sync switch (Coordinators, Agents,
   Accounts and Background model have one), and followed rows say "From
-  <main>". **Thread
+  <main>". Beside the picker's heading, **Copy from <main>** (or **Copy
+  from…** with no main computer set, listing the connected computers) shows
+  what would change on the picked computer first (Thread models, When usage
+  runs low and the Playbook switches; Cancel or Copy), then offers Undo.
+  Sign-ins, keys and installs never copy, and an agent that isn't installed
+  there is named and left as it is; a main computer that isn't connected
+  shows "<main> is offline", and an older Ghostex says to update it. The
+  phone's Settings › Coordinators has the same Copy. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level
@@ -6836,7 +6843,8 @@ terminal outside Ghostex. Only you turn it on or put a project or a session in
 it; an agent that tries is refused, and can only turn it off or take one out. The
 page is an On/Off switch for when you go to sleep or step away, Which sessions,
 When it asks a question, the limit resets, the supervisor and What it did; what
-agents may do without asking is on Settings > Permissions. While it is on, Ghostex
+agents may do without asking is on Settings > Permissions. With another computer connected, the "Editing settings
+for" picker at the top shows and changes that computer's Autopilot. While it is on, Ghostex
 looks at every session it covers as soon as an agent finishes a turn, and sweeps
 all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
 

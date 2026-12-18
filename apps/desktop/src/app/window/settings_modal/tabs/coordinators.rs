@@ -34,6 +34,7 @@ use gpui::{
     SharedString, Styled as _, Task, Window, div, px,
 };
 
+mod copy_from;
 mod work_picker;
 use gpui_component::h_flex;
 use serde_json::{Value, json};
@@ -68,6 +69,8 @@ pub(crate) struct CoordinatorsTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
     customize: CustomizeCoordinatorState,
+    /// Copy from <main> (coordinators/copy_from.rs).
+    copy: copy_from::CopyState,
     /// The Thread models rows' pickers (coordinators/work_picker.rs).
     work_pickers: work_picker::WorkPickers,
     /// The last `/api/readCoordinatorSettings` answer.
@@ -147,6 +150,7 @@ impl CoordinatorsTab {
             store,
             fields: FieldStates::default(),
             customize: Default::default(),
+            copy: Default::default(),
             work_pickers,
             view: None,
             machine: None,
@@ -296,6 +300,7 @@ impl CoordinatorsTab {
         self.machine = machine.clone();
         self.view = None;
         self.error = None;
+        self.reset_copy();
         for picker in self.work_pickers.clone() {
             picker.update(cx, |picker, _| picker.set_machine(machine.clone()));
         }
@@ -308,7 +313,9 @@ impl CoordinatorsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
-        let picker = machine_picker::render_machine_picker_described(
+        let actions = self.copy_action(p, window, cx);
+        let rows = self.copy_rows(p, cx);
+        let picker = machine_picker::render_machine_picker_with(
             self,
             p,
             &self.store.clone(),
@@ -320,6 +327,8 @@ impl CoordinatorsTab {
                 None => "A coordinator uses the setup of the computer it runs on. Pick a connected computer to change its setup.".to_string(),
             }
             },
+            actions,
+            rows,
             window,
             cx,
         )?;

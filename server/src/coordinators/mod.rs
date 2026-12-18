@@ -12,6 +12,7 @@ mod coming_pages;
 mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
+mod copy_from;
 mod create;
 mod customize;
 mod delivery;
@@ -96,6 +97,9 @@ pub use close::*;
 pub use coming_pages::*;
 pub use compaction_policy::*;
 pub(crate) use completion_gate::*;
+pub use copy_from::{
+    handle_copy_coordinator_settings, CopyOutcome, COPY_COORDINATOR_SETTINGS_ENDPOINT,
+};
 pub use create::*;
 pub use customize::*;
 pub use delivery::*;

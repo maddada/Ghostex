@@ -700,6 +700,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Its Thread models pickers (server/coordinator_work_menu.rs): a kind, the picker's view
         // and a pick, which it saves as `setCoordinatorSettings` does.
         | "/api/coordinatorWorkMenu"
+        // Copy from <main> (coordinators/copy_from.rs): an op, and the other computer's
+        // copyable setup and Playbook switches (picks, a percentage and five settings values).
+        | "/api/copyCoordinatorSettings"
         | "/api/tellCoordinatorReread"
         | "/api/resolveCoordinatorThread"
         // CDXC:SessionChat 2026-10-14 WHY: `ghostex agents send` hands gxserver a message it left waiting so the sender's chat card can say when it arrived (agent_message_deliveries.rs); like `linkCoordinatorThread` it carries project/session ids, a send id and the message text.
