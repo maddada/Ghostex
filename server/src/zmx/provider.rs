@@ -280,7 +280,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     } else {
         None
     };
-    let probed_session = if probe.lifecycle_state == "missing"
+    let mut probed_session = if probe.lifecycle_state == "missing"
         && explicit_startup_text.is_none()
         && queued_launch_startup_text.is_none()
     {
@@ -428,6 +428,29 @@ pub(crate) fn start_session_provider_with_observed_state(
                 crate::acp::acp_approval_level_from_launch_command(&startup_text),
             )
         });
+        // The host's channel hands it the saved level as soon as it connects, so a chat that
+        // follows the level settings has its saved level brought in line before it starts
+        // (CDXC:NativeApprovals 2026-12-18 in acp/approval.rs `saved_level_counts`).
+        if let Some((_, level)) = launched_acp.as_ref() {
+            let mut runtime_settings = probed_session
+                .get("runtimeSettings")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if crate::acp::approval::follow_settings_level(&mut runtime_settings, *level) {
+                let mut update = Map::new();
+                update.insert("projectId".to_string(), json!(lifecycle.project_id));
+                update.insert("sessionId".to_string(), json!(lifecycle.session_id));
+                update.insert(
+                    "runtimeSettings".to_string(),
+                    Value::Object(runtime_settings.clone()),
+                );
+                repository.update_session(&update)?;
+                if let Some(slot) = probed_session.get_mut("runtimeSettings") {
+                    *slot = Value::Object(runtime_settings);
+                }
+            }
+        }
         if crate::acp::session_is_acp(&probed_session) || launched_acp.is_some() {
             if let Ok(auth_token) = std::fs::read_to_string(&context.auth_token_file) {
                 if let Some(secret) = crate::acp::channel::channel_secret_for_session(
@@ -546,7 +569,11 @@ pub(crate) fn start_session_provider_with_observed_state(
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        if crate::acp::apply_acp_runtime_settings(&mut runtime_settings, family, *approval_level) {
+        let followed =
+            crate::acp::approval::follow_settings_level(&mut runtime_settings, *approval_level);
+        if crate::acp::apply_acp_runtime_settings(&mut runtime_settings, family, *approval_level)
+            || followed
+        {
             update.insert(
                 "runtimeSettings".to_string(),
                 Value::Object(runtime_settings),

@@ -347,6 +347,7 @@ pub(crate) fn start(
     );
     if let Some((family, approval_level)) = plan.launched_acp.as_ref() {
         crate::acp::apply_acp_runtime_settings(&mut runtime, family, *approval_level);
+        crate::acp::approval::follow_settings_level(&mut runtime, *approval_level);
     }
     endpoint::update_session_changes(repository, session, &runtime, Map::new())?;
     let cwd = session["cwd"].as_str().map(str::to_string).or_else(|| {
