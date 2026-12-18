@@ -140,16 +140,65 @@ pub(crate) fn followed_primary_name(cx: &App) -> Option<SharedString> {
         .filter(|name| !name.is_empty())
 }
 
-/// "From Atlas" for a row of a setting that follows the primary computer Atlas, and while Atlas
-/// is offline "From Atlas · offline, last synced 2 h ago".
-pub(crate) fn primary_line(setting: &str, cx: &App) -> Option<SharedString> {
+/// The small computer icon a followed row shows beside its label: "From Atlas" in its tooltip,
+/// and whether the row is read-only because Atlas is offline.
+pub(crate) struct FollowedMarker {
+    pub(crate) tooltip: SharedString,
+    pub(crate) offline: bool,
+}
+
+/// How many followed rows the page being drawn has shown, for its one banner
+/// ([`take_followed_banner`]).
+#[derive(Default)]
+struct FollowedRowsShown(usize);
+
+impl Global for FollowedRowsShown {}
+
+/// The marker for a row of `setting` while it follows the main computer (counted for the banner).
+pub(crate) fn followed_marker(setting: &str, cx: &mut App) -> Option<FollowedMarker> {
     let followed = cx.try_global::<FollowedByPrimary>()?;
     if followed.name.is_empty() || !followed.settings.contains(setting) {
         return None;
     }
+    let marker = FollowedMarker {
+        tooltip: format!("From {}", followed.name).into(),
+        offline: followed.offline_since.is_some(),
+    };
+    note_followed_shown(cx);
+    Some(marker)
+}
+
+/// A page that shows followed settings outside a Settings row (Autopilot's own controls) counts
+/// them for the banner.
+pub(crate) fn note_followed_shown(cx: &mut App) {
+    cx.default_global::<FollowedRowsShown>().0 += 1;
+}
+
+/// The page's one line about the main computer, once some followed row was drawn since the last
+/// call: (text, offline). Resets the count for the next page.
+pub(crate) fn take_followed_banner(cx: &mut App) -> Option<(String, bool)> {
+    let shown = std::mem::take(&mut cx.default_global::<FollowedRowsShown>().0);
+    if shown == 0 {
+        return None;
+    }
+    let followed = cx.try_global::<FollowedByPrimary>()?;
+    if followed.name.is_empty() {
+        return None;
+    }
+    let name = &followed.name;
     Some(match main_offline_words(followed) {
-        Some(offline) => format!("From {} · {offline}", followed.name).into(),
-        None => format!("From {}", followed.name).into(),
+        Some(offline) => (
+            format!(
+                "{name}, your main computer, is {offline}. Settings marked with the computer icon are read-only until it is back."
+            ),
+            true,
+        ),
+        None => (
+            format!(
+                "Settings marked with the computer icon follow {name}, your main computer. Changing one here changes it on {name} too."
+            ),
+            false,
+        ),
     })
 }
 
@@ -164,7 +213,7 @@ fn main_offline_words(followed: &FollowedByPrimary) -> Option<String> {
                 60..=1439 => format!("{} h ago", minutes / 60),
                 _ => format!("{} d ago", minutes / 1440),
             };
-            format!("offline, last seen {ago}")
+            format!("offline (last seen {ago})")
         }
         None => "offline".to_string(),
     })

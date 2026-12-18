@@ -144,7 +144,7 @@ pub(crate) fn picked_follows_this_section<V: SettingsPage>(
 }
 
 /// A page's own save (one that doesn't go through the settings file) of settings that follow the
-/// main computer, while it is offline: refused with the toast a Settings row shows
+/// main computer, while it is offline: refused like a Settings row's (the page's banner says why)
 /// (CDXC:SettingsSync 2026-12-19 in fields/primary_line.rs).
 pub(crate) fn refuses_while_main_offline(
     store: &gpui::Entity<super::super::store::SettingsStore>,
