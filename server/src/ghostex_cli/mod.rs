@@ -40,6 +40,7 @@ mod coordinator;
 mod debug;
 mod device_checks;
 pub mod diagnostics;
+mod docs;
 pub mod editors;
 pub mod extension_panel;
 pub mod extensions;
@@ -634,6 +635,7 @@ fn is_known_command(name: &str) -> bool {
         "install-generate-title-skill",
         "move-codex-session",
         "install-move-codex-session-skill",
+        "docs",
         "guide",
         "agent-guide",
         "agent-sync",
@@ -1310,6 +1312,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "install-move-codex-session-skill" => {
             skills::install_move_codex_session_skill_command(args)
         }
+        "docs" => docs::docs_command(args),
         "guide" => guide::guide_command(args),
         "agent-guide" => agent_guide::agent_guide_command(args),
         "voice" => voice::voice_command(args),

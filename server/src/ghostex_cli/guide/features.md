@@ -871,7 +871,7 @@ sidebar. It stays when you hide the sidebar. By default it holds Search,
 Ghostex AI, GBots, Agents Hub, All Automations, Remote screen (while another computer is
 saved), Hermes, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web and Freefall
 (GBots and these last seven each only while the feature is on), Storage (while Storage is
-installed), then ⋯. **Usage** (the chart) and Settings sit at the bottom. **Autopilot** (the plane) shows
+installed), then ⋯. **Docs** (the book), **Usage** (the chart) and Settings sit at the bottom. **Autopilot** (the plane) shows
 while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
@@ -903,8 +903,8 @@ whole window like Claude and Grok Bot: the sidebar, the side panel and the
 Commands pane step aside, and clicking the lit icon again (or showing the
 sidebar, or opening a session) brings them back as they were. Agents Hub opened
 from the sidebar menu or the command palette still opens in its own window. At
-the rail's foot are **Usage**, which opens the Usage window (right-click it to
-unpin it), and under it the account usage switch (once
+the rail's foot are **Docs**, which opens the Docs window (see "Docs" below), then **Usage**,
+which opens the Usage window (right-click either to unpin it), and under it the account usage switch (once
 an account is starred): one click pins or unpins the usage tiles at the bottom
 of the sidebar, and pointing at it shows them there while they are not pinned
 (they stay while you move onto them, and hide again when the pointer leaves).
@@ -6569,6 +6569,24 @@ coordinator set-goal|set-instructions`, `ghostex coordinator edit [--goal=<text>
 note list in one call, as the editors save), and `ghostex coordinator guide` (the
 coordinator's own playbook, ending with your playbook overrides). `ghostex coordinator --help` lists every flag. `ghostex orchestrator …`
 is an alias that runs the same commands.
+
+## Docs (the Ghostex docs in a window)
+
+**Docs** on the rail (the book, at the foot above Usage) opens the Ghostex docs, the pages at
+ghostex.dev/docs, in a window of its own laid out like Settings: the docs' sections down the
+left (Start, Basics, Views, Workflows, Skills, Anywhere, Customize), the section's pages beside
+them (the open page lists its parts; click one to jump there), and the page on the right. It
+moves like Settings, opens where you left it, and closes on its X or Escape. Links to other
+sites open in your browser. One box at the top does two things: type and the parts of the docs
+that match show under it (arrow keys and Enter, or a click, open one); press Enter on the first
+row, **Ask Ghostex AI**, and the question goes to Ghostex AI, whose chat opens in a popup window
+beside the docs. It answers from the docs and can open the part that answers it in the Docs
+window. The docs need the internet the first time; after that the window searches the copy
+from your last visit and the page shows when you are back online. Docs and Settings share a
+window slot, so opening one closes the other. Unpinned, Docs is in the rail's ⋯ menu. In the web
+app the Docs button opens ghostex.dev/docs in a new tab. From a terminal: `ghostex docs` lists
+the pages, `ghostex docs search <words>` searches them, `ghostex docs read <page>[#part]`
+prints one, and `ghostex docs open <page>[#part]` opens it in the Docs window.
 
 ## Ghostex AI
 

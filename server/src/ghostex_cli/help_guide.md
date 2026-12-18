@@ -16,6 +16,7 @@ they ask for one.
    ghostex guide settings    # every setting: key, type, allowed values, default, what it does
    ghostex guide hotkeys     # every shortcut and its default binding
    ghostex guide connectors  # connecting Slack, Google, GitHub and other apps: the best way for each
+   ghostex docs search <words>  # the public docs (ghostex.dev/docs); `ghostex docs open <page>#<part>` shows one in the Docs window
    ```
 
    The guide is printed by the installed `ghostex` binary, so it always matches
