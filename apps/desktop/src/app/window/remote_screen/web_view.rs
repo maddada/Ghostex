@@ -45,6 +45,22 @@ impl RemoteScreenWebView {
         self.backend.focus();
     }
 
+    /// A picture of what the page shows now, for the window to draw while the page steps aside for
+    /// a menu (none when WebKit could not take one). `done` runs once, on the main thread.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn take_picture(
+        &self,
+        done: impl FnOnce(Option<std::sync::Arc<gpui::RenderImage>>) + 'static,
+    ) {
+        self.backend.take_picture(Box::new(done));
+    }
+
+    /// Hides the page while the window draws over it (a menu, over its picture), or shows it again.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_covered(&self, covered: bool) {
+        self.backend.set_covered(covered);
+    }
+
     /// Moves the view onto `bounds` (window coordinates, logical pixels); unchanged bounds cost nothing.
     pub(crate) fn place(&self, bounds: Bounds<Pixels>) {
         if self.frame.get() == Some(bounds) {
@@ -84,9 +100,53 @@ mod backend {
             height: f64,
         );
         fn GhostexGpuiRemoteScreenWebViewDestroy(handle: *mut c_void);
+        fn GhostexGpuiRemoteScreenWebViewTakePicture(
+            handle: *mut c_void,
+            done: extern "C" fn(*mut c_void, *const u8, usize, usize, usize),
+            context: *mut c_void,
+        );
+        fn GhostexGpuiRemoteScreenWebViewSetCovered(handle: *mut c_void, covered: bool);
     }
 
     type Heard = Box<dyn Fn(String)>;
+    type PictureDone = Box<dyn FnOnce(Option<std::sync::Arc<gpui::RenderImage>>)>;
+
+    extern "C" fn picture_taken(
+        context: *mut c_void,
+        bgra: *const u8,
+        width: usize,
+        height: usize,
+        bytes_per_row: usize,
+    ) {
+        if context.is_null() {
+            return;
+        }
+        // The shim calls this once for each `take_picture`, on the main thread, with the box that
+        // call let go of.
+        let done = unsafe { Box::from_raw(context.cast::<PictureDone>()) };
+        done(picture(bgra, width, height, bytes_per_row));
+    }
+
+    /// The shim's BGRA rows as the picture GPUI draws (its atlas takes BGRA too).
+    fn picture(
+        bgra: *const u8,
+        width: usize,
+        height: usize,
+        bytes_per_row: usize,
+    ) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        if bgra.is_null() || width == 0 || height == 0 || bytes_per_row < width * 4 {
+            return None;
+        }
+        let rows = unsafe { std::slice::from_raw_parts(bgra, bytes_per_row * height) };
+        let mut pixels = Vec::with_capacity(width * height * 4);
+        for row in rows.chunks_exact(bytes_per_row) {
+            pixels.extend_from_slice(&row[..width * 4]);
+        }
+        let frame = image::RgbaImage::from_raw(width as u32, height as u32, pixels)?;
+        Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
+            image::Frame::new(frame),
+        ])))
+    }
 
     extern "C" fn page_said(context: *mut c_void, message: *const c_char) {
         if context.is_null() || message.is_null() {
@@ -138,6 +198,21 @@ mod backend {
 
         pub(super) fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
             unsafe { GhostexGpuiRemoteScreenWebViewSetFrame(self.handle, x, y, width, height) };
+        }
+
+        pub(super) fn take_picture(&self, done: PictureDone) {
+            let context = Box::into_raw(Box::new(done));
+            unsafe {
+                GhostexGpuiRemoteScreenWebViewTakePicture(
+                    self.handle,
+                    picture_taken,
+                    context.cast(),
+                )
+            };
+        }
+
+        pub(super) fn set_covered(&self, covered: bool) {
+            unsafe { GhostexGpuiRemoteScreenWebViewSetCovered(self.handle, covered) };
         }
     }
 

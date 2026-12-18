@@ -70,6 +70,22 @@ impl RemoteScreenPermissions {
     }
 }
 
+/// Why a screen works only in part (watch without control), with the computer's own steps
+/// (server/src/remote_screen/diagnose.rs `Problem::json`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RemoteScreenProblem {
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub code: String,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub blocking: bool,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub title: String,
+    #[serde(deserialize_with = "crate::de::null_as_default")]
+    pub steps: String,
+    pub fix_steps: Option<String>,
+}
+
 /// One computer's Remote screen status. Every field is optional on the wire, so an older or newer
 /// gxserver's answer still reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +103,12 @@ pub struct RemoteScreenStatus {
     pub locked: bool,
     pub viewer_device_id: Option<String>,
     pub viewer_name: Option<String>,
+    /// When the running stream started (the start's `startedAtMs`), so a viewer knows the
+    /// `problems` are its stream's.
+    pub started_at_ms: Option<u64>,
+    /// What works only in part on the running stream now; `None` while nothing runs, or from a
+    /// gxserver that doesn't say.
+    pub problems: Option<Vec<RemoteScreenProblem>>,
     /// `macos`, `windows`, `linux-wayland-wlroots`, `linux-wayland-portal` or `linux-x11`.
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub platform: String,
@@ -100,6 +122,9 @@ pub struct RemoteScreenStatus {
     /// Viewers may hear this computer (absent from a gxserver without sound).
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub sound_enabled: bool,
+    /// `sharp`, `balanced` or `smooth`: the picture while things move (`remoteScreenQuality`);
+    /// `None` from a gxserver without the setting.
+    pub quality: Option<String>,
     /// A viewer has its sound on right now.
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub listening: bool,

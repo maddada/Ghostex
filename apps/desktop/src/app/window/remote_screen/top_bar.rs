@@ -8,12 +8,20 @@
 //! screen buttons that floated over the screen moved there too. From a page of ideas for the bar
 //! they then picked the connection's delay, a screenshot, view only, a keys menu and actual size.
 //! In full screen the bar hides, and comes back over the screen while the mouse is at the top edge.
+//!
+//! CDXC:RemoteScreen 2026-12-18 DECISION: the user, of the Keys menu with a notice strip shown:
+//! "this dropdown appears far from the button when we have the notice shown there pls fix". The
+//! page drew the menus at its own top, under the strips. On Linux and macOS the bar draws them
+//! itself, hanging from their button over the strips and the screen; on macOS the screen steps
+//! aside for them behind a picture of itself (window.rs, the house rule for anything drawn over a
+//! web view). Windows still has the page draw them until WebView2's picture is built and tested
+//! there.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "windows"))]
 use gpui::{Anchor, anchored, deferred};
 use gpui::{
     AnyElement, Bounds, ClipboardItem, Context, EventEmitter, FontWeight, Image, ImageFormat,
@@ -129,6 +137,8 @@ impl ScreenCommand {
 
 pub(super) enum BarEvent {
     Command(ScreenCommand),
+    /// Picture while things move was set to this (`remoteScreenQuality` on the viewed computer).
+    Quality(&'static str),
     /// The Files panel was opened or closed.
     Files(bool),
     FullScreen,
@@ -137,8 +147,11 @@ pub(super) enum BarEvent {
     Close,
     /// The menu to draw under the bar (none closes it). The web view covers what the app draws
     /// below the bar, so there the viewer page draws the menu.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
     Menu(Option<Value>),
+    /// A menu opened (the screen steps aside behind its picture) or closed.
+    #[cfg(target_os = "macos")]
+    MenuShown(bool),
     /// A control was used: the keyboard belongs to the viewed computer again.
     Refocus,
 }
@@ -147,14 +160,34 @@ pub(super) enum BarEvent {
 enum MenuKind {
     Displays,
     Keys,
+    Quality,
+}
+
+/// What a menu row does.
+#[derive(Clone)]
+enum MenuPick {
+    Command(ScreenCommand),
+    Quality(&'static str),
 }
 
 struct MenuRow {
     label: SharedString,
     detail: SharedString,
     checked: bool,
-    command: ScreenCommand,
+    pick: MenuPick,
 }
+
+/// The Quality menu: `remoteScreenQuality`'s value, its name and what it does (the Settings row's
+/// words, apps/desktop/src/app/window/settings_modal/tabs/remote/remote_screen.rs).
+const QUALITIES: [(&str, &str, &str); 3] = [
+    ("sharp", "Sharp", "Readable text, up to 15 frames a second"),
+    ("balanced", "Balanced", "Up to 30 frames a second"),
+    (
+        "smooth",
+        "Smooth",
+        "Up to 60 frames a second, text can blur",
+    ),
+];
 
 struct OpenMenu {
     kind: MenuKind,
@@ -182,8 +215,15 @@ pub(super) struct ScreenBar {
     hint: Option<&'static str>,
     notice: Option<SharedString>,
     menu: Option<OpenMenu>,
+    /// The screen stepped aside for the open menu (macOS), so the menu can show.
+    #[cfg(target_os = "macos")]
+    menu_covered: bool,
+    /// The viewed computer's Picture while things move, once its gxserver says (none from one
+    /// without the setting, which gets no Quality menu).
+    quality: Option<String>,
     displays_button: ButtonPlace,
     keys_button: ButtonPlace,
+    quality_button: ButtonPlace,
     _delay: Option<Task<()>>,
     _notice: Option<Task<()>>,
 }
@@ -206,8 +246,12 @@ impl ScreenBar {
             hint: None,
             notice: None,
             menu: None,
+            #[cfg(target_os = "macos")]
+            menu_covered: false,
+            quality: None,
             displays_button: ButtonPlace::default(),
             keys_button: ButtonPlace::default(),
+            quality_button: ButtonPlace::default(),
             _delay: None,
             _notice: None,
         }
@@ -281,12 +325,47 @@ impl ScreenBar {
         self.menu.is_some()
     }
 
+    /// The screen stepped aside for the open menu: the menu shows.
+    #[cfg(target_os = "macos")]
+    pub(super) fn menu_covered(&mut self, cx: &mut Context<Self>) {
+        if self.menu.is_some() && !self.menu_covered {
+            self.menu_covered = true;
+            cx.notify();
+        }
+    }
+
+    /// The viewed computer's Picture while things move, from its status.
+    pub(super) fn set_quality(&mut self, quality: Option<String>, cx: &mut Context<Self>) {
+        if self.quality != quality {
+            self.quality = quality;
+            cx.notify();
+        }
+    }
+
+    /// The Quality change did not reach the computer: the menu shows its own setting again.
+    pub(super) fn quality_failed(&mut self, quality: Option<String>, cx: &mut Context<Self>) {
+        self.quality = quality;
+        self.show_notice(ghostex_i18n::tr("Could not change the picture"), cx);
+    }
+
+    /// The menu went away: the page or the screen behind it is told.
+    fn menu_gone(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "windows")]
+        cx.emit(BarEvent::Menu(None));
+        #[cfg(target_os = "macos")]
+        {
+            self.menu_covered = false;
+            cx.emit(BarEvent::MenuShown(false));
+        }
+        #[cfg(target_os = "linux")]
+        let _ = cx;
+    }
+
     /// Closes the menu, and says whether one was open.
     pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.menu.take().is_some();
         if open {
-            #[cfg(not(target_os = "linux"))]
-            cx.emit(BarEvent::Menu(None));
+            self.menu_gone(cx);
             cx.notify();
         }
         open
@@ -295,8 +374,14 @@ impl ScreenBar {
     /// A row of the open menu was chosen.
     pub(super) fn pick(&mut self, row: usize, cx: &mut Context<Self>) {
         let Some(menu) = self.menu.take() else { return };
-        if let Some(row) = menu.rows.get(row) {
-            cx.emit(BarEvent::Command(row.command.clone()));
+        self.menu_gone(cx);
+        match menu.rows.get(row).map(|row| row.pick.clone()) {
+            Some(MenuPick::Command(command)) => cx.emit(BarEvent::Command(command)),
+            Some(MenuPick::Quality(quality)) => {
+                self.quality = Some(quality.to_string());
+                cx.emit(BarEvent::Quality(quality));
+            }
+            None => {}
         }
         cx.emit(BarEvent::Refocus);
         cx.notify();
@@ -316,7 +401,7 @@ impl ScreenBar {
                     label: name.clone().into(),
                     detail: SharedString::default(),
                     checked: *id == info.display,
-                    command: ScreenCommand::Display(*id),
+                    pick: MenuPick::Command(ScreenCommand::Display(*id)),
                 })
                 .collect(),
             MenuKind::Keys => key_rows(&info.os)
@@ -325,14 +410,28 @@ impl ScreenBar {
                     label: (*label).into(),
                     detail: (*detail).into(),
                     checked: false,
-                    command: ScreenCommand::Keys(keys),
+                    pick: MenuPick::Command(ScreenCommand::Keys(keys)),
+                })
+                .collect(),
+            MenuKind::Quality => QUALITIES
+                .iter()
+                .map(|(value, label, detail)| MenuRow {
+                    label: (*label).into(),
+                    detail: (*detail).into(),
+                    checked: self.quality.as_deref() == Some(*value),
+                    pick: MenuPick::Quality(value),
                 })
                 .collect(),
         };
         let menu = OpenMenu { kind, rows };
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "windows"))]
         let _ = window;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            self.menu_covered = false;
+            cx.emit(BarEvent::MenuShown(true));
+        }
+        #[cfg(target_os = "windows")]
         {
             let button = self.button_place(kind).get();
             let right = window.viewport_size().width - button.right();
@@ -361,6 +460,7 @@ impl ScreenBar {
         match kind {
             MenuKind::Displays => &self.displays_button,
             MenuKind::Keys => &self.keys_button,
+            MenuKind::Quality => &self.quality_button,
         }
     }
 
@@ -467,12 +567,15 @@ impl ScreenBar {
                     .absolute()
                     .size_full(),
             );
-        #[cfg(target_os = "linux")]
+        // macOS: once the screen has stepped aside, or the screen would cover the menu.
+        #[cfg(target_os = "macos")]
+        let open = open && self.menu_covered;
+        #[cfg(not(target_os = "windows"))]
         let button = button.children(open.then(|| self.render_menu(kind, cx)));
         button.into_any_element()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "windows"))]
     fn render_menu(&self, kind: MenuKind, cx: &mut Context<Self>) -> AnyElement {
         let button = self.button_place(kind).get();
         let rows = self.menu.iter().flat_map(|menu| &menu.rows).enumerate();
@@ -503,9 +606,11 @@ impl ScreenBar {
                                     return;
                                 }
                                 bar.close_menu(cx);
-                                // Closing it is all this press does on the viewed computer.
+                                // Closing it is all this press does on the viewed computer, and
+                                // the keyboard goes back to it.
                                 if event.position.y > px(TOP_BAR_HEIGHT) {
                                     cx.stop_propagation();
+                                    cx.emit(BarEvent::Refocus);
                                 }
                             },
                         ))
@@ -657,6 +762,15 @@ impl ScreenBar {
                 )
                 .into_any_element(),
             );
+            if self.quality.is_some() {
+                controls.push(self.menu_button(
+                    "remote-screen-quality",
+                    "titlebar/adjustments-horizontal.svg",
+                    "Picture while things move",
+                    MenuKind::Quality,
+                    cx,
+                ));
+            }
         }
         controls.push(
             div()

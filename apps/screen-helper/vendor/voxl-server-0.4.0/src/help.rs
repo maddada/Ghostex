@@ -29,6 +29,9 @@ Login:
 
 Video:
   --framerate                   max frames per second (default 60)
+  --motion-framerate            max frames per second while a quarter of the
+                                screen or more changes, each given the bits of
+                                the frames it replaces (default: no limit)
   --crf                         base quality (default 24)
   --max-kbps, --min-kbps        adaptive bitrate ceiling and floor
                                 (default 30000, 2000)
