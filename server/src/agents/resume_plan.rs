@@ -2102,7 +2102,10 @@ pub(crate) fn trusted_resume_title_for_input(input: &AgentResumeInput) -> Option
 
 pub(crate) fn build_rovodev_resume_command(agent_command: &str, session_reference: &str) -> String {
     let quoted = quote_shell_double_arg(session_reference);
-    let words: Vec<&str> = agent_command.split_whitespace().collect();
+    let words: Vec<&str> = agent_command
+        .split_whitespace()
+        .map(|word| word.trim_matches(['\'', '"']))
+        .collect();
     let rovo_cli = words.iter().position(|word| is_rovo_cli_word(word));
     if words.contains(&"rovodev") || rovo_cli.is_some_and(|at| words.get(at + 1) == Some(&"run")) {
         format!("{agent_command} --restore {quoted}")
@@ -2116,7 +2119,7 @@ pub(crate) fn build_rovodev_resume_command(agent_command: &str, session_referenc
 /// A command word that starts the Rovo CLI, which takes `run` directly where the Atlassian CLI
 /// takes `rovodev run`: `rovo`, a path to it, or its Windows `rovo.cmd` launcher.
 fn is_rovo_cli_word(word: &str) -> bool {
-    let word = word.trim_matches(['\'', '"']).to_ascii_lowercase();
+    let word = word.to_ascii_lowercase();
     let name = word.rsplit(['/', '\\']).next().unwrap_or(&word);
     matches!(name, "rovo" | "rovo.cmd" | "rovo.exe")
 }
@@ -2142,6 +2145,8 @@ mod rovodev_resume_tests {
             ),
             ("acli rovodev run", "acli rovodev run"),
             ("acli", "acli rovodev run"),
+            ("'rovo' 'run'", "'rovo' 'run'"),
+            ("acli \"rovodev\" run", "acli \"rovodev\" run"),
         ] {
             assert_eq!(
                 build_rovodev_resume_command(command, id),
