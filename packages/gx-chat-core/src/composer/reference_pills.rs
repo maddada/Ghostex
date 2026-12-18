@@ -126,7 +126,7 @@ pub struct ComposerReference {
 
 /// CDXC:SessionChat 2026-09-25 WHY:
 /// Markdown only escapes ASCII punctuation. Unescaping every backslash turns a Windows image path into `C:Users...`, which is rejected as a URI scheme instead of becoming a reference pill.
-fn unescape_markdown(value: &str) -> String {
+pub fn unescape_markdown(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars().peekable();
     while let Some(character) = chars.next() {

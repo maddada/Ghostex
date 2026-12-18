@@ -62,6 +62,7 @@ mod settings;
 mod setup;
 mod setup_lineup;
 mod setup_options;
+mod skill_to_thread;
 mod sleep_threads;
 mod smoke_sessions;
 mod stale_report;
@@ -167,6 +168,7 @@ pub use session_work::{
 pub use settings::*;
 pub use setup::*;
 pub use setup_options::*;
+pub(crate) use skill_to_thread::*;
 pub use sleep_threads::*;
 pub use smoke_sessions::*;
 pub use stale_report::*;

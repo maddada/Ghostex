@@ -1116,7 +1116,7 @@ fn sorted_entries(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// The value of `key` in a skill file's front matter, unquoted, when it has one.
-fn front_matter_value(skill_file: &Path, key: &str) -> Option<String> {
+pub(crate) fn front_matter_value(skill_file: &Path, key: &str) -> Option<String> {
     let text = fs::read_to_string(skill_file).ok()?;
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {

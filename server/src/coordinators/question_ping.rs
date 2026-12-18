@@ -106,7 +106,7 @@ pub(crate) const CLAUDE_V2_COORDINATOR_DISALLOWED_TOOLS: &str = "AskUserQuestion
 
 /// Claude Code bundled coding/research skills turned off on Coordinator v2 sessions via
 /// `skillOverrides` (never using `--disable-slash-commands`, which also disables `/compact`).
-const CLAUDE_V2_COORDINATOR_DISABLED_BUNDLED_SKILLS: &[&str] = &[
+pub(super) const CLAUDE_V2_COORDINATOR_DISABLED_BUNDLED_SKILLS: &[&str] = &[
     "advisor",
     "batch",
     "claude-api",
@@ -682,7 +682,8 @@ pub(crate) fn claude_v2_coordinator_md_excludes(cwd: Option<&str>) -> Vec<Value>
 
 /// `skillOverrides` map turning off installed user/agent skills and bundled coding skills on a
 /// Coordinator v2 session without touching built-in REPL commands like `/compact` or `/clear`
-/// (Q1094 `strip-unused-tools-skills`).
+/// (Q1094 `strip-unused-tools-skills`). A skill is a folder (or a link to one): a plain file beside
+/// them, such as a README, is none. What a typed `/skill` does instead: skill_to_thread.rs.
 pub(crate) fn claude_v2_coordinator_skill_overrides(home: &std::path::Path) -> Map<String, Value> {
     let mut overrides = Map::new();
     for skill in CLAUDE_V2_COORDINATOR_DISABLED_BUNDLED_SKILLS {
@@ -693,7 +694,7 @@ pub(crate) fn claude_v2_coordinator_skill_overrides(home: &std::path::Path) -> M
         home.join(crate::agent_skills::CANONICAL_AGENT_SKILLS_DIR),
     ] {
         for name in ghostex_agent_sync::fsx::child_names(&dir) {
-            if !name.is_empty() && !name.starts_with('.') {
+            if !name.is_empty() && !name.starts_with('.') && dir.join(&name).is_dir() {
                 overrides.insert(name, json!("off"));
             }
         }

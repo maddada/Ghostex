@@ -5760,6 +5760,9 @@ version of the Projects features in Cursor and Claude Code.
   "Inbox Redesign Coordinator") as soon as its first request is sent, by the
   Background model; a name you gave it is kept, and Rename in the sidebar still
   changes it.
+  A coordinator on version 2 runs no skills itself: send it `/skill-name` and
+  what you want, and it starts a thread that runs that skill. `/compact`,
+  `/clear` and the agent's other own commands work in its chat as usual.
   A project can have several coordinators, one per stream of work. In a
   coordinator's chat the effort picker offers the same Low, Medium, High and XHigh only.
   To pick from every level the agent has (Max, Ultra and the like), turn on

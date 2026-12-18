@@ -644,14 +644,22 @@ pub(crate) async fn send_session_chat_message_with_draft(
     // nor a held message intended for the next real prompt. Keep the original send source
     // for startup and queue ordering.
     let version_update = crate::coordinators::is_version_update(text);
+    // A skill typed to a v2 coordinator goes as a request to start a thread that runs it, which is
+    // a message the agent reads, not a command: it carries the notes below and counts as a request
+    // of the user's (coordinators/skill_to_thread.rs).
+    let skill_request =
+        crate::coordinators::typed_skill_request(state, project_id, session_id, text, source).await;
+    let read_as = skill_request
+        .as_ref()
+        .map_or(text, |request| request.request.as_str());
     let notes = if version_update {
         None
     } else {
-        coordinator_playbook_note(state, project_id, session_id, text, source)
+        coordinator_playbook_note(state, project_id, session_id, read_as, source)
     };
     // What `agents send --with-next` held for this session goes with this message: inside it for
     // Claude Code, as messages of their own right after it for other agents (`send_held_with_next`).
-    let held = if !version_update && carries_held_notes(text, source) {
+    let held = if !version_update && carries_held_notes(read_as, source) {
         crate::session_chat_send::take_held_with_next(state, project_id, session_id)
     } else {
         Vec::new()
@@ -680,12 +688,13 @@ pub(crate) async fn send_session_chat_message_with_draft(
         draft_version,
         interrupt,
         &riders,
+        skill_request.as_ref().map(|request| request.note.as_str()),
     )
     .await;
     if sent.is_ok() {
         // Record real user requests before `settle_work_replies` consumes `sender_mark`
         // (work-items review Card 1).
-        record_coordinator_user_request(state, project_id, session_id, text, source);
+        record_coordinator_user_request(state, project_id, session_id, text, read_as, source);
         settle_work_replies(state, project_id, session_id, text, image_paths, source);
         // Ask Ghostex AI's welcome card stops offering a prompt once it was sent.
         crate::chief::remember_asked(&state.paths, project_id, session_id, text);
@@ -797,6 +806,7 @@ async fn send_held_with_next(
             None,
             false,
             &[],
+            None,
         ))
         .await;
         if sent.is_err() {
@@ -858,6 +868,7 @@ async fn send_ghostex_notes(
         None,
         false,
         &[],
+        None,
     ))
     .await;
     match sent {
@@ -934,6 +945,7 @@ fn record_coordinator_user_request(
     project_id: &str,
     session_id: &str,
     text: &str,
+    read_as: &str,
     source: SessionChatMessageSource,
 ) {
     let from_user = matches!(
@@ -956,7 +968,7 @@ fn record_coordinator_user_request(
             return;
         }
         let key = (project_id.to_string(), session_id.to_string());
-        let _ = crate::coordinators::record_user_request(&db, &key, text);
+        let _ = crate::coordinators::record_user_request(&db, &key, read_as);
     }
 }
 
@@ -1021,6 +1033,7 @@ async fn send_session_chat_message_locked(
     draft_version: Option<&crate::session_chat_draft_versions::DraftVersion>,
     interrupt: bool,
     riders: &[String],
+    leading_note: Option<&str>,
 ) -> std::result::Result<usize, DomainStateError> {
     if let Some(version) = draft_version {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -1086,11 +1099,19 @@ async fn send_session_chat_message_locked(
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat
     // leaves out of the user's row (`takes_held_notes_inside`; CDXC:SessionChat 2026-11-20 in
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
-    let expanded = if riders.is_empty() {
-        expanded
-    } else {
-        let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
-        ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
+    // Under a typed skill's note (coordinators/skill_to_thread.rs) they all go before the message,
+    // so one that opens with `/` is read as a message and never run as a command.
+    let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    let expanded = match leading_note {
+        Some(note) => {
+            let notes: Vec<&str> = riders.into_iter().chain([note]).collect();
+            ghostex_gx_chat_core::session::appended_notes::with_leading_system_notes(
+                &expanded, &notes,
+            )
+        }
+        None => {
+            ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
+        }
     };
     let text = expanded.as_str();
     let mut params = Map::new();
