@@ -1,5 +1,4 @@
 use crate::agent_hooks::plugin_sources::yaml_double_quote;
-use crate::agent_hooks::resolution::text_contains_ghostex_owned_hook_command;
 
 /*
 CDXC:AgentHooks 2026-12-18 WHY:
@@ -101,17 +100,65 @@ fn item_key_line(lines: &[String], (start, end): Item, key: &str) -> Option<(usi
     })
 }
 
-/// A scalar value that may be quoted and folded over several lines, as Rovo Dev writes long
-/// commands: the lines are joined with a space, as YAML reads a folded scalar.
+/// The line separator of a block scalar written as `>` (folded) or `|` (literal), with optional
+/// chomping and indentation indicators.
+fn block_scalar_separator(value: &str) -> Option<&'static str> {
+    let separator = match value.chars().next()? {
+        '>' => " ",
+        '|' => "\n",
+        _ => return None,
+    };
+    value[1..]
+        .chars()
+        .all(|character| matches!(character, '-' | '+' | '1'..='9'))
+        .then_some(separator)
+}
+
+/// The end of the quoted scalar that starts `value`, so a comment after it isn't read as part of it.
+fn quoted_scalar_end(value: &str) -> Option<usize> {
+    let quote = value
+        .chars()
+        .next()
+        .filter(|&quote| quote == '"' || quote == '\'')?;
+    let mut characters = value.char_indices().skip(1).peekable();
+    while let Some((index, character)) = characters.next() {
+        if quote == '"' && character == '\\' {
+            characters.next();
+        } else if character == quote {
+            if quote == '\'' && characters.peek().is_some_and(|&(_, next)| next == '\'') {
+                characters.next();
+                continue;
+            }
+            return Some(index + 1);
+        }
+    }
+    None
+}
+
+/// A scalar value that may be quoted, a block scalar, or folded over several lines as Rovo Dev
+/// writes long commands. The lines are joined as YAML joins them: with a space, or with a line
+/// break in a `|` block. Trailing line breaks are dropped.
 fn scalar_value(lines: &[String], (index, column): (usize, usize), end: usize) -> String {
-    let mut parts = vec![inline_value(&lines[index][column..]).to_string()];
+    let first = inline_value(&lines[index][column..]);
+    let block = block_scalar_separator(first);
+    let mut parts = if block.is_some() {
+        Vec::new()
+    } else {
+        vec![first.to_string()]
+    };
     for line in &lines[index + 1..end] {
         if line.trim().is_empty() || indent_of(line) <= column {
             break;
         }
         parts.push(line.trim().to_string());
     }
-    let value = parts.join(" ");
+    if let Some(separator) = block {
+        return parts.join(separator);
+    }
+    let mut value = parts.join(" ");
+    if let Some(end) = quoted_scalar_end(&value) {
+        value.truncate(end);
+    }
     if let Some(inner) = value
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))
@@ -142,6 +189,25 @@ fn scalar_value(lines: &[String], (index, column): (usize, usize), end: usize) -
 
 fn item_name(lines: &[String], item: Item) -> Option<String> {
     item_key_line(lines, item, "name").map(|key| scalar_value(lines, key, item.1))
+}
+
+fn command_value(lines: &[String], item: Item) -> Option<String> {
+    item_key_line(lines, item, "command").map(|key| scalar_value(lines, key, item.1))
+}
+
+/// Whether a command runs Ghostex's notify script, as every Rovo Dev hook Ghostex has written
+/// does: `… agent-shell-notify.sh`, or on Windows gxserver's `agent-hook-notify-native`. A user's
+/// command that only names a Ghostex folder stays theirs.
+fn runs_ghostex_notify(command: &str) -> bool {
+    let command = command.to_ascii_lowercase();
+    command.contains("agent-shell-notify") || command.contains("agent-hook-notify-native")
+}
+
+fn text_lines(text: &str) -> Vec<String> {
+    text.replace("\r\n", "\n")
+        .split('\n')
+        .map(ToString::to_string)
+        .collect()
 }
 
 /// The top-level `eventHooks:` key Rovo Dev reads: the last one, as YAML keeps the last
@@ -187,11 +253,7 @@ fn command_items(lines: &[String], event: Item) -> Option<((usize, usize), Vec<I
 /// Whether the first entry of each of Ghostex's events, the only one Rovo Dev runs, runs
 /// `command`.
 pub(crate) fn rovodev_hooks_are_current(text: &str, command: &str) -> bool {
-    let lines = text
-        .replace("\r\n", "\n")
-        .split('\n')
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
+    let lines = text_lines(text);
     let events = event_items(&lines);
     ROVODEV_HOOK_EVENTS.iter().all(|event| {
         events
@@ -200,29 +262,53 @@ pub(crate) fn rovodev_hooks_are_current(text: &str, command: &str) -> bool {
             .and_then(|&item| command_items(&lines, item))
             .is_some_and(|(_, commands)| {
                 commands.iter().any(|&command_item| {
-                    item_key_line(&lines, command_item, "command")
-                        .is_some_and(|key| scalar_value(&lines, key, command_item.1) == command)
+                    command_value(&lines, command_item).as_deref() == Some(command)
                 })
             })
     })
 }
 
-/// Removes every command that runs a Ghostex hook from the `eventHooks.events` entries, and
-/// the entries that held nothing else. A user's own commands and entries stay as they are.
+/// Whether any `eventHooks.events` command runs Ghostex's notify script.
+pub(crate) fn rovodev_ghostex_hook_present(text: &str) -> bool {
+    let lines = text_lines(text);
+    event_items(&lines).into_iter().any(|event| {
+        command_items(&lines, event).is_some_and(|(_, commands)| {
+            commands.into_iter().any(|command| {
+                command_value(&lines, command).is_some_and(|value| runs_ghostex_notify(&value))
+            })
+        })
+    })
+}
+
+/// Removes every command that runs Ghostex's notify script from the `eventHooks.events` entries,
+/// and the entries that held nothing else. With `keep_entries`, the first entry of each of
+/// Ghostex's events stays, without commands, for install to fill again: it keeps its place and
+/// any other keys Rovo Dev wrote into it. A user's own commands and entries stay as they are.
 /// Returns whether anything was removed.
-pub(super) fn remove_rovodev_ghostex_commands(lines: &mut Vec<String>) -> bool {
+pub(super) fn remove_rovodev_ghostex_commands(lines: &mut Vec<String>, keep_entries: bool) -> bool {
     let mut removed = false;
     'scan: loop {
-        for event in event_items(lines) {
+        let events = event_items(lines);
+        for (position, &event) in events.iter().enumerate() {
             let Some((_, commands)) = command_items(lines, event) else {
                 continue;
             };
             for &(start, end) in commands.iter().rev() {
-                if !text_contains_ghostex_owned_hook_command(&lines[start..end].join("\n")) {
+                if !command_value(lines, (start, end))
+                    .is_some_and(|value| runs_ghostex_notify(&value))
+                {
                     continue;
                 }
                 removed = true;
-                if commands.len() == 1 {
+                let name = item_name(lines, event);
+                let refilled = keep_entries
+                    && name
+                        .as_deref()
+                        .is_some_and(|name| ROVODEV_HOOK_EVENTS.contains(&name))
+                    && events[..position]
+                        .iter()
+                        .all(|&other| item_name(lines, other) != name);
+                if commands.len() == 1 && !refilled {
                     lines.drain(event.0..event.1);
                 } else {
                     lines.drain(start..end);
@@ -251,7 +337,7 @@ pub(super) fn merge_rovodev_event_hooks(
     lines: &mut Vec<String>,
     command: &str,
 ) -> Result<(), &'static str> {
-    remove_rovodev_ghostex_commands(lines);
+    remove_rovodev_ghostex_commands(lines, true);
     let command_line = |indent: usize| {
         format!(
             "{}- command: {}",
@@ -316,8 +402,7 @@ pub(super) fn merge_rovodev_event_hooks(
                 if !is_empty_inline(inline_value(&lines[key_index][key_column..])) {
                     return Err("commands");
                 }
-                let prefix_end = lines[key_index].find("commands").unwrap_or(0);
-                lines[key_index] = format!("{}commands:", &lines[key_index][..prefix_end]);
+                lines[key_index] = format!("{}commands:", &lines[key_index][..key_column]);
                 let command_indent = commands
                     .first()
                     .map_or(key_column + 2, |&(start, _)| indent_of(&lines[start]));
@@ -372,7 +457,7 @@ mod tests {
 
     fn removed(text: &str) -> String {
         let mut lines = lines(text);
-        remove_rovodev_ghostex_commands(&mut lines);
+        remove_rovodev_ghostex_commands(&mut lines, false);
         lines.join("\n")
     }
 
@@ -434,7 +519,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "eventHooks:\n  logFile: /Users/me/.rovo/event_hooks.log\n  events:\n  - name: on_complete\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: afplay /System/Library/Sounds/Glass.aiff\n    - command: {command}\n  - name: on_error\n    commands:\n      - command: {command}\n  - name: on_tool_permission\n    commands:\n      - command: {command}\nsessions:\n  autoRestore: false"
+                "eventHooks:\n  logFile: /Users/me/.rovo/event_hooks.log\n  events:\n  - name: on_complete\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: afplay /System/Library/Sounds/Glass.aiff\n    - command: {command}\n  - name: on_error\n    handlesSessionTranscriptUpload: false\n    commands:\n      - command: {command}\n  - name: on_tool_permission\n    handlesSessionTranscriptUpload: false\n    commands:\n      - command: {command}\nsessions:\n  autoRestore: false"
             )
         );
         assert!(rovodev_hooks_are_current(&text, COMMAND));
@@ -493,6 +578,72 @@ mod tests {
         assert!(rovodev_hooks_are_current(&text, COMMAND));
         assert_eq!(text.matches("- name: on_complete").count(), 1);
         assert!(text.contains("afplay done.aiff"));
+    }
+
+    #[test]
+    fn a_users_command_that_mentions_a_ghostex_folder_stays_theirs() {
+        let user = "eventHooks:\n  events:\n    - name: on_complete\n      commands:\n        - command: tail -n 5 ~/.ghostexterm/log.txt\n    - name: on_session_end\n      commands:\n        - command: ls ~/.ghostex/hooks";
+        let text = merged(user);
+        assert!(text.contains("tail -n 5 ~/.ghostexterm/log.txt"), "{text}");
+        assert!(text.contains("ls ~/.ghostex/hooks"), "{text}");
+        assert_eq!(
+            removed(&text),
+            user,
+            "uninstalling keeps the user's commands"
+        );
+        assert_eq!(removed(user), user);
+        assert!(
+            !rovodev_ghostex_hook_present(user),
+            "nothing for repair to fix"
+        );
+        assert!(rovodev_ghostex_hook_present(&text));
+
+        // On Windows, Ghostex's command runs the notify script through gxserver.
+        let windows = format!(
+            r#"{user}
+        - command: powershell.exe -NoLogo -Command "& 'C:\gx\gxserver.exe' agent-hook-notify-native 'C:\gx\hooks\agent-shell-notify.sh' 'rovodev'""#
+        );
+        assert!(rovodev_ghostex_hook_present(&windows));
+        assert_eq!(removed(&windows), user);
+    }
+
+    #[test]
+    fn a_quoted_commands_key_is_written_back_as_a_plain_key() {
+        for user in [
+            "eventHooks:\n  events:\n    - name: on_complete\n      \"commands\": []",
+            "eventHooks:\n  events:\n    - name: on_complete\n      'commands':\n        - command: say done",
+        ] {
+            let text = merged(user);
+            assert!(text.contains("\n      commands:\n"), "{user:?} -> {text}");
+            assert!(!text.contains("\"commands:") && !text.contains("'commands:"), "{text}");
+            assert!(rovodev_hooks_are_current(&text, COMMAND), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_comment_after_a_quoted_command_is_not_part_of_it() {
+        let text = merged("agent:\n  modelId: auto").replace(
+            &format!("- command: {}", quoted_command()),
+            &format!("- command: {} # Ghostex", quoted_command()),
+        );
+        assert_eq!(text.matches("# Ghostex").count(), 3);
+        assert!(rovodev_hooks_are_current(&text, COMMAND), "{text}");
+    }
+
+    #[test]
+    fn block_scalar_commands_are_read() {
+        let (agent, script) = COMMAND.split_once(" /bin/bash ").expect("command");
+        let folded = format!("\n            {agent} /bin/bash\n            {script}");
+        let literal = format!("\n            {COMMAND}");
+        for block in [
+            format!(">{folded}"),
+            format!(">-{folded}"),
+            format!(">- # Ghostex{folded}"),
+            format!("|-{literal}"),
+        ] {
+            let text = merged("agent:\n  modelId: auto").replace(&quoted_command(), &block);
+            assert!(rovodev_hooks_are_current(&text, COMMAND), "{text}");
+        }
     }
 
     #[test]

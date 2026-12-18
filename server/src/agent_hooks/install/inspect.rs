@@ -122,7 +122,12 @@ pub(crate) fn inspect_agent_hook_installation(
             HookInspection {
                 current_hook_installed: current,
                 ghostex_hook_present: texts.iter().any(|text| {
-                    text.contains(&marker) || text_contains_ghostex_owned_hook_command(text)
+                    text.contains(&marker)
+                        || if definition.agent_id == "rovodev" {
+                            rovodev_ghostex_hook_present(text)
+                        } else {
+                            text_contains_ghostex_owned_hook_command(text)
+                        }
                 }),
             }
         }
