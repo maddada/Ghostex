@@ -229,6 +229,12 @@ pub fn keysym_to_evdev(ks: u32) -> Option<KeyMapping> {
 
 /// Self-contained US evdev XKB keymap uploaded to `zwp_virtual_keyboard_v1`, so virtual keyboard
 /// injection requires no external `libxkbcommon` C dependency or system XKB database path.
+///
+/// CDXC:RemoteScreen 2026-12-18 WHY: The compositor forwards this keymap to Xwayland, and Xwayland
+/// (24.1.15 and upstream master) crashes on a NULL indicator table when an X11 app then sends
+/// XkbGetIndicatorMap, which every libxkbcommon-x11 app does on a keymap change. Keep the
+/// `indicator` lines, and declare each virtual modifier in one section only (a second declaration
+/// is what xkbcomp warned about before each crash on Hyprland).
 pub const US_XKB_KEYMAP: &str = r#"xkb_keymap {
 xkb_keycodes "evdev_minimal" {
     minimum = 8;
@@ -282,7 +288,6 @@ xkb_types "basic" {
     };
 };
 xkb_compatibility "basic" {
-    virtual_modifiers Alt, Super;
     interpret Shift_L { action = SetMods(modifiers=Shift); };
     interpret Shift_R { action = SetMods(modifiers=Shift); };
     interpret Control_L { action = SetMods(modifiers=Control); };
@@ -292,6 +297,9 @@ xkb_compatibility "basic" {
     interpret Alt_R { action = SetMods(modifiers=Mod1); };
     interpret Super_L { action = SetMods(modifiers=Mod4); };
     interpret Super_R { action = SetMods(modifiers=Mod4); };
+    indicator "Caps Lock" { !allowExplicit; whichModState = Locked; modifiers = Lock; };
+    indicator "Num Lock" { !allowExplicit; whichModState = Locked; modifiers = Mod2; };
+    indicator "Scroll Lock" { whichModState = Locked; modifiers = Mod3; };
 };
 xkb_symbols "us_basic" {
     key <ESC>  { [ Escape ] };
