@@ -1236,6 +1236,17 @@ impl<F: Fn(ExtensionPermission) -> bool> Checker<'_, F> {
                     ident("newAgent.agent", agent)?;
                 }
             }
+            PanelAction::MessageCoordinator(message) => {
+                label("messageCoordinator.project", &message.project)?;
+                if message.draft.trim().is_empty() {
+                    return Err(bad("messageCoordinator.draft is empty."));
+                }
+                if message.draft.chars().count() > TEXT_MAX_CHARS {
+                    return Err(bad(format!(
+                        "messageCoordinator.draft is longer than {TEXT_MAX_CHARS} characters."
+                    )));
+                }
+            }
             PanelAction::OpenUrl(url) => open_url(url)?,
             PanelAction::OpenView(view) => ident("openView", view)?,
             PanelAction::Extension(target) => {

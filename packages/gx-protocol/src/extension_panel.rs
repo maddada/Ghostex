@@ -294,6 +294,9 @@ pub enum PanelAction {
     /// A session ref (`<projectId>:<sessionId>`).
     FocusSession(String),
     NewAgent(NewAgentAction),
+    /// Opens the project's main coordinator with text added to its chat box, not sent. A client
+    /// older than this action cannot read it and leaves the panel out (see [`ExtensionPanels`]).
+    MessageCoordinator(MessageCoordinatorAction),
     /// An `https://` (or loopback `http://`) address, opened in the browser.
     OpenUrl(String),
     /// A Ghostex view id.
@@ -305,7 +308,9 @@ impl PanelAction {
     /// The scoped permission a client checks before it runs this action.
     pub fn required_permission(&self) -> Option<&'static str> {
         match self {
-            Self::OpenProject(_) | Self::FocusSession(_) => Some("sessions.open"),
+            Self::OpenProject(_) | Self::FocusSession(_) | Self::MessageCoordinator(_) => {
+                Some("sessions.open")
+            }
             Self::NewAgent(_) => Some("agents.start"),
             Self::OpenUrl(_) | Self::OpenView(_) | Self::Extension(_) => None,
         }
@@ -322,6 +327,17 @@ pub struct NewAgentAction {
     /// An agent id (`claude`, `codex`, …); the user's default when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+}
+
+/// CDXC:Extensions 2026-12-18 DECISION:
+/// Issue #1812: a sidebar extension hands a task to the coordinator already running in a project: the tap opens that project's main coordinator and adds `draft` after what its chat box holds, unsent, so the user reviews and sends it. A project with no coordinator refuses the tap with a notice. It needs "Open projects and sessions" (`sessions.open`) because nothing is sent without the user.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageCoordinatorAction {
+    /// A project path or id.
+    pub project: String,
+    /// Text added to the coordinator's chat box, not sent.
+    pub draft: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
