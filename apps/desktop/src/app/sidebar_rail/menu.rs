@@ -86,6 +86,11 @@ fn add_separator_row(label: &str, section: RailSection) -> Value {
     })
 }
 
+/// A section's label.
+fn heading_row(label: &str) -> Value {
+    json!({ "label": label, "heading": true, "checked": false, "disabled": false })
+}
+
 fn add_link_row() -> Value {
     json!({
         "label": "Add link…",
@@ -98,7 +103,7 @@ fn add_link_row() -> Value {
 
 impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-12-13 DECISION:
-    /// The user marked only the Go to, Links and Layout headings, Add separator at bottom and Remove separators for removal from ⋯. This supersedes the 2026-11-26 bulk removal row. Keep adding at either end from the background menu.
+    /// The user marked the Layout heading (and Go to and Links, back since 2026-12-19: gx-core `RAIL_MENU_GROUPS`), Add separator at bottom and Remove separators for removal from ⋯. This supersedes the 2026-11-26 bulk removal row. Keep adding at either end from the background menu.
     pub(crate) fn sidebar_rail_more_menu(&self, cx: &gpui::App) -> Value {
         let layout = sidebar_rail_layout_now();
         let mut rows = Vec::new();
@@ -106,25 +111,25 @@ impl GhostexGpuiApp {
         // `RAIL_MENU_GROUPS`).
         for group in RAIL_MENU_GROUPS {
             self.push_sidebar_rail_menu_group(&mut rows, group, &layout, cx);
-            if group == "Go to" {
+            if group == "General" {
                 self.push_sidebar_rail_panel_rows(&mut rows);
             }
         }
         self.push_sidebar_rail_extension_rows(&mut rows, &layout);
         #[cfg(not(ghostex_web))]
         {
-            // Keep links out of a preceding Agents or Extensions group without adding a leading divider.
-            if rows.iter().any(|row| row["heading"] == true) {
+            let links: Vec<Value> = crate::app::custom_links::custom_link_menu_rows_now()
+                .into_iter()
+                .filter_map(|row| with_link_pin(row, &layout))
+                .collect();
+            if !links.is_empty() {
+                rows.push(heading_row("Links"));
+                rows.extend(links);
+            }
+            if !rows.is_empty() {
                 rows.push(json!({ "separator": true }));
             }
-            rows.extend(
-                crate::app::custom_links::custom_link_menu_rows_now()
-                    .into_iter()
-                    .filter_map(|row| with_link_pin(row, &layout)),
-            );
-            if rows.last().is_some_and(|row| row["separator"] != true) {
-                rows.push(json!({ "separator": true }));
-            }
+            rows.push(heading_row("Add"));
             rows.push(add_link_row());
             rows.push(add_separator_row("Add separator", RailSection::Top));
         }
@@ -134,16 +139,22 @@ impl GhostexGpuiApp {
     /// The app's panels (gx-core `RAIL_MENU_PANELS`), each while its Settings switch and the
     /// project offer it (titlebar/menu_panels.rs). None in the web build, which has no panels.
     fn push_sidebar_rail_panel_rows(&self, rows: &mut Vec<Value>) {
-        for (label, icon, panel) in RAIL_MENU_PANELS {
-            if self.sidebar_menu_panel_offered(panel) {
-                rows.push(json!({
-                    "label": label,
-                    "icon": icon,
-                    "command": command("panel", panel),
-                    "checked": false,
-                    "disabled": false,
-                }));
-            }
+        let offered: Vec<_> = RAIL_MENU_PANELS
+            .into_iter()
+            .filter(|(_, _, panel)| self.sidebar_menu_panel_offered(panel))
+            .collect();
+        if offered.is_empty() {
+            return;
+        }
+        rows.push(heading_row("Tools"));
+        for (label, icon, panel) in offered {
+            rows.push(json!({
+                "label": label,
+                "icon": icon,
+                "command": command("panel", panel),
+                "checked": false,
+                "disabled": false,
+            }));
         }
     }
 
@@ -160,8 +171,9 @@ impl GhostexGpuiApp {
         // User: "if i pin something pls hide it from inside the 3 dots menu for pinned items (hide the header if all are pinned please)". ⋯ lists only what is not on the rail: a pinned item (Settings, Theme and links too) leaves it, and a heading goes when every item under it is pinned. Unpinning, from the icon's right-click menu, puts the row back. An item pinned but not drawn on the rail stays listed, so it can still be reached and unpinned (Main Hub while the Unified sidebar shows its row, `sidebar_rail_main_hub_in_sidebar`). Supersedes the filled pin on pinned rows.
         let main_hub_in_sidebar = self.sidebar_rail_main_hub_in_sidebar();
         // Storage is listed, pinned or not, until it is installed (CDXC:Storage 2026-12-19 on
-        // gx-core `RAIL_ITEMS`).
-        let install_storage = crate::app::native_storage::storage_to_install_here(cx);
+        // gx-core `RAIL_ITEMS`). Not while its page is open: the row would close it.
+        let install_storage = crate::app::native_storage::storage_to_install_here(cx)
+            && !self.sidebar_rail_item_state("storage", cx).showing;
         let items: Vec<_> = RAIL_ITEMS
             .iter()
             .filter(|item| item.group == group)
@@ -178,11 +190,7 @@ impl GhostexGpuiApp {
         if items.is_empty() {
             return;
         }
-        if group != "Go to" {
-            rows.push(
-                json!({ "label": group, "heading": true, "checked": false, "disabled": false }),
-            );
-        }
+        rows.push(heading_row(group));
         for item in items {
             let pinned = layout.contains(item.key);
             let (icon, agent_icon) = menu_icon(item.key);
@@ -231,9 +239,7 @@ impl GhostexGpuiApp {
         if views.is_empty() {
             return;
         }
-        rows.push(
-            json!({ "label": "Extensions", "heading": true, "checked": false, "disabled": false }),
-        );
+        rows.push(heading_row("Extensions"));
         for view in views {
             let key = rail_extension_pin_key(&view.id);
             let mut row = json!({

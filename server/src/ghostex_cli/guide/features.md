@@ -876,10 +876,10 @@ while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
 projects. It gets a small red dot while one of those chats needs you. The rail is for agents, hubs and your own links:
-its ⋯ menu lists unpinned items: Theme first, then the others, such as Commands,
-Devices and Settings, then **Extensions**, **Dev servers** and **Resources** (each
-opens a panel beside ⋯), the agents and your saved links. **Add link…** and **Add
-separator** are at the bottom, under a line. Until Storage is installed, ⋯ also has
+its ⋯ menu lists unpinned items in labelled sections: General (Theme first, then the
+others, such as Commands, Devices and Settings), Tools (**Extensions**, **Dev servers**
+and **Resources**, each a panel beside ⋯), Agents, Extensions (app-wide ones) and Links
+(your saved links). **Add link…** and **Add separator** are at the bottom, under Add. Until Storage is installed (where this computer has a scanner to install), ⋯ also has
 **Storage** with Install beside it: click it to see what fills your disk. Theme opens the compact Floating Editor
 right beside ⋯ (beside its own
 icon when you pin Theme to the rail); drag it anywhere from there. The side panel views (Files, Changes, Browser, Project

@@ -41,10 +41,10 @@ const fn item(key: &'static str, label: &'static str, group: &'static str) -> Ra
 /// User: "please add by default settings as a button to the bottom of the left side rail of the app" and "please add theme to the 3 dots so i click on it and it shows the mini theming thingy we have", then picked from the rail-settings mockups: the gear fixed at the very bottom of the rail under the Account usage switch, on by default (Q4953 B); Theme in ⋯, opening the compact Theme editor beside ⋯ (its place: 2026-12-19 below); and both pinnable (Q4955): Theme gets a pin like every other row, so it can sit on the rail too, and Settings comes back to ⋯ (last in Go to) with its pin, so a gear that was unpinned can be pinned again. Pinned, the gear shows at the very bottom whatever its place in `sidebarRailPins` (`RAIL_FOOT_ITEM`); unpinned, it is hidden. Supersedes the 2026-11-22 removal of Settings from ⋯; Connect a Phone stays out.
 ///
 /// CDXC:Sidebar 2026-12-19 DECISION:
-/// User (screenshot of ⋯): "move the add ones under a line / and move theme up please / also let's please move the ones under "Tools" down here in the rail instead of under tools". Theme is the menu's first row, without the Appearance heading (supersedes Q4954 B of 2026-11-25); Extensions, Dev servers and Resources (`RAIL_MENU_PANELS`) left the ☰ menu's Tools submenu, which is gone, for rows after the Go to items; Add link… and Add separator end the menu under a line.
-pub const RAIL_MENU_GROUPS: [&str; 2] = ["Go to", "Agents"];
+/// User (screenshot of ⋯): "move the add ones under a line / and move theme up please / also let's please move the ones under "Tools" down here in the rail instead of under tools". Theme is the menu's first row, without the Appearance heading (supersedes Q4954 B of 2026-11-25); Extensions, Dev servers and Resources (`RAIL_MENU_PANELS`) left the ☰ menu's Tools submenu, which is gone, for rows after the General items; Add link… and Add separator end the menu under a line. Then: "please add labels for each section like you have for "Agents" there", so every section has its heading: General, Tools, Agents, Extensions, Links and Add (supersedes the 2026-12-13 removal of the Go to and Links headings).
+pub const RAIL_MENU_GROUPS: [&str; 2] = ["General", "Agents"];
 
-/// The app's panels that are rows of ⋯ after the Go to items, in order: each one's label, menu
+/// The app's panels that are rows of ⋯ after the General items, under Tools, in order: each one's label, menu
 /// icon and panel id. They open a panel beside ⋯ and are no rail items, so they have no pin: the
 /// 2026-11-21 DECISION on `RAIL_ITEMS` keeps them off the rail itself.
 pub const RAIL_MENU_PANELS: [(&str, &str, &str); 3] = [
@@ -66,7 +66,7 @@ pub const RAIL_FOOT_ITEM: &str = "settings";
 /// appears as 3rd from bottom not at top area". So Usage is pinned by default (and on saved pins
 /// once, `pin_usage_on_saved_rail_pins` in packages/settings-catalog), drawn with the line chart at
 /// the foot over the Account usage switch whatever its place in `sidebarRailPins`, never dragged,
-/// and its own menu only unpins it, like the gear. Unpinned it is hidden; ⋯ (Go to) opens the
+/// and its own menu only unpins it, like the gear. Unpinned it is hidden; ⋯ (General) opens the
 /// window and pins it again.
 pub const RAIL_USAGE_ITEM: &str = "usage";
 
@@ -79,7 +79,7 @@ pub const RAIL_USAGE_ITEM: &str = "usage";
 /// window of its own ("a popup just like settings"), so it never shows as on. Pinned by default
 /// and on saved pins once (`pin_docs_on_saved_rail_pins` in packages/settings-catalog); drawn
 /// whatever its place in `sidebarRailPins`, never dragged, and its own menu only unpins it, like
-/// Usage and the gear. Unpinned it is hidden; ⋯ (Go to) opens the window and pins it again.
+/// Usage and the gear. Unpinned it is hidden; ⋯ (General) opens the window and pins it again.
 pub const RAIL_DOCS_ITEM: &str = "docs";
 
 /// Whether `key` is drawn at the rail's foot rather than among the pins.
@@ -93,29 +93,29 @@ pub fn is_rail_foot_item(key: &str) -> bool {
 /// User: views on the rail "don't make sense", "even when I have a view open in the side panel, don't show it in the left-side rail"; the rail is for agents and hubs (Hermes, the Claude and Grok bots, Voice Call, All Automations, Main Hub, Agents Hub, Search). So the side panel views (Files, Changes, Browser, Project Board, Dev servers, Resources, Extensions) are no rail items: never an icon, not even while open, never a pin, and no Views group in ⋯ (coordinator's call; they stay in the side panel and their usual buttons). Notifications left too: the bell is in the sidebar's top bar. Saved pins of theirs are not read, and the desktop drops them from the settings file once (`drop_retired_rail_pins` in packages/settings-catalog). Supersedes the Views group and the Notifications row of the 2026-11-20 rail. Since 2026-11-26 the user's extensions' views are pinnable, app-wide ones only since 2026-12-10 (`RAIL_EXTENSION_PIN_PREFIX`); the built-in views stay off.
 pub const RAIL_ITEMS: &[RailItem] = &[
     // First in ⋯ (CDXC:Sidebar 2026-12-19 on `RAIL_MENU_GROUPS`).
-    item("theme", "Theme", "Go to"),
-    item("search", "Search", "Go to"),
+    item("theme", "Theme", "General"),
+    item("search", "Search", "General"),
     // CDXC:Sessions 2026-11-27 DECISION: Search by Prompt left the rail with its window; the
     // Sessions search finds chats by what was said in them (gx-core quick_access/sessions.rs).
     // Opens Ask Ghostex AI's chat (CDXC:Chief 2026-11-21 in server/src/chief/mod.rs); the key stays.
-    item("mainHub", "Ask Ghostex AI", "Go to"),
-    item("agentsHub", "Agents Hub", "Go to"),
-    item("allAutomations", "All Automations", "Go to"),
-    item("commands", "Commands", "Go to"),
+    item("mainHub", "Ask Ghostex AI", "General"),
+    item("agentsHub", "Agents Hub", "General"),
+    item("allAutomations", "All Automations", "General"),
+    item("commands", "Commands", "General"),
     // CDXC:RemoteMachines 2026-12-14 DECISION:
     // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
-    item("remote", "Devices", "Go to"),
+    item("remote", "Devices", "General"),
     // CDXC:RemoteScreen 2026-12-14 DECISION:
     // User (Q1567): "i want to have a "Remote screen" button in the rail when i click on it you show me a dropdown that lists the machines that have remote screen control availabe". Pinned by default and on saved pins once (`pin_remote_screen_on_saved_rail_pins` in packages/settings-catalog); drawn while another computer is saved. Its click opens a menu beside it: each connected computer with Remote screen on opens its screen; one that is off but can be switched from here offers Turn on.
-    item("remoteScreen", "Remote screen", "Go to"),
-    item("usage", "Usage", "Go to"),
+    item("remoteScreen", "Remote screen", "General"),
+    item("usage", "Usage", "General"),
     // CDXC:Storage 2026-12-16 DECISION:
     // User (Storage design page, approved): "a Storage button on the rail that opens a map of what fills each of your computers", next to Usage, "and only once the extension is installed". A hub page like Usage, so it fits the 2026-11-21 rule above. Pinned by default and on saved pins once (`pin_storage_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Storage scanner is installed on this computer (`/api/storageState`, apps/desktop/src/app/native_storage/presence.rs); a click opens the Storage page in the work area (claude_web/place.rs `TakeoverPage::Storage`).
     // CDXC:Storage 2026-12-19 DECISION:
     // User: "also I don't see the way to check storage used". Until the scanner is installed, ⋯ lists Storage with "Install" (pinned or not) wherever this computer can install it; the row opens the Storage page, whose card installs it, and the button then takes its place on the rail.
-    item("storage", "Storage", "Go to"),
-    item("docs", "Docs", "Go to"),
-    item("settings", "Settings", "Go to"),
+    item("storage", "Storage", "General"),
+    item("docs", "Docs", "General"),
+    item("settings", "Settings", "General"),
     // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
     // `pin_gbots_on_saved_rail_pins`); drawn only while GBots are on.
     item("gbots", "GBots", "Agents"),
