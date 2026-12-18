@@ -759,6 +759,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                             &own_linked_refs,
                             owed_ms,
                             since,
+                            link.report_marker.is_some(),
                         )
                         .into_iter()
                         .filter(|text| text.trim() != message.trim())
@@ -1489,9 +1490,22 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     let Some(chat) = chat else {
                         continue;
                     };
-                    let Some((msg_id, message)) = last_assistant_message(&chat) else {
+                    let Some((msg_id, mut message)) = last_assistant_message(&chat) else {
                         continue;
                     };
+                    // A marked message a newer unmarked turn followed (a background job's
+                    // hand-back) still goes; the newest message's id settles both.
+                    if let Some(marker) = link.report_marker.as_deref() {
+                        if !starts_with_marker(&message, marker) {
+                            if let Some(marked) = newest_marked_unreported(
+                                &chat,
+                                marker,
+                                link.reported_message_id.as_deref(),
+                            ) {
+                                message = marked;
+                            }
+                        }
+                    }
                     if msg_id.is_some() && msg_id == link.reported_message_id {
                         continue;
                     }
@@ -1694,4 +1708,47 @@ async fn deliver_remote(
             }
         }
     }
+}
+
+/// The newest assistant message of a remote chat that starts with `marker`, written in the current
+/// task: after the newest message someone sent (the lead's task, or the user's) and after the last
+/// reported one (`reported_id`), so a marked answer from before the link is never sent as today's.
+/// A message that also called a tool was written mid-turn, never a turn's final message.
+fn newest_marked_unreported(
+    chat: &Value,
+    marker: &str,
+    reported_id: Option<&str>,
+) -> Option<String> {
+    let messages = chat.get("messages").and_then(Value::as_array)?;
+    for message in messages.iter().rev() {
+        if reported_id.is_some() && message.get("id").and_then(Value::as_str) == reported_id {
+            return None;
+        }
+        if message.get("role").and_then(Value::as_str) == Some("user")
+            && message.get("queued").and_then(Value::as_bool) != Some(true)
+        {
+            return None;
+        }
+        let called_tool = message
+            .get("blocks")
+            .and_then(Value::as_array)
+            .is_some_and(|blocks| {
+                blocks.iter().any(|block| {
+                    block
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| kind.starts_with("tool"))
+                })
+            });
+        if called_tool {
+            continue;
+        }
+        let one = json!({ "messages": [message] });
+        if let Some((_, text)) = last_assistant_message(&one) {
+            if starts_with_marker(&text, marker) {
+                return Some(text);
+            }
+        }
+    }
+    None
 }
