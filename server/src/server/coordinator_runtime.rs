@@ -2653,10 +2653,11 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     }
                 };
                 // A page the thread published with `ghostex show` but has not reached the
-                // coordinator yet is forwarded below, and an `item done --wake` is honoured below;
-                // a held reply would leave either behind until the thread's next real report.
+                // coordinator yet is forwarded below, and an `item done` (with or without --wake)
+                // reaches its wake and waiter checks below; a held reply would leave them behind
+                // until the thread's next real report.
                 let v2_must_deliver = coordinator_is_v2
-                    && (coordinators::peek_thread_wake_requested(&report.thread.key()) || {
+                    && (coordinators::peek_thread_turn_needs_delivery(&report.thread.key()) || {
                         let (pages_state, pages_thread) = (state.clone(), report.thread.clone());
                         tokio::task::spawn_blocking(move || {
                             !unforwarded_published_page_ids(

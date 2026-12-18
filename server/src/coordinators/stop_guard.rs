@@ -824,11 +824,20 @@ fn should_auto_file_v2_answer_card(
                     || lower_name.contains("shell")
                     || lower_name.contains("exec")
                 {
-                    let cmd = input
-                        .get("command")
-                        .or_else(|| input.get("cmd"))
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    let raw = input.get("command").or_else(|| input.get("cmd"));
+                    let joined;
+                    let cmd = match raw {
+                        Some(Value::Array(parts)) => {
+                            joined = parts
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            joined.as_str()
+                        }
+                        Some(value) => value.as_str().unwrap_or_default(),
+                        None => "",
+                    };
                     // A command that only names one of these (`rg 'coordinator answer'`) posts
                     // nothing, so only a step that runs it counts.
                     if runs_ghostex_verb(
@@ -887,10 +896,28 @@ fn should_auto_file_v2_answer_card(
 /// Whether one of the shell `command`'s steps (split at `&&`, `||`, `;`, `|` and new lines) runs
 /// `ghostex <verb>` for one of `verbs`, rather than only mentioning it in an argument.
 fn runs_ghostex_verb(command: &str, verbs: &[&str]) -> bool {
+    // A step may sit inside `bash -lc "…"`, behind `VAR=value` settings, or name the binary by path.
+    let ghostex_rest = |step: &str| -> Option<String> {
+        let words: Vec<&str> = step
+            .split_whitespace()
+            .map(|word| word.trim_matches(['"', '\'', '(', ')']))
+            .collect();
+        let at = words
+            .iter()
+            .position(|word| *word == "ghostex" || word.ends_with("/ghostex"))?;
+        words[..at]
+            .iter()
+            .all(|word| {
+                word.contains('=')
+                    || matches!(*word, "env" | "command" | "exec" | "sudo" | "-c" | "-lc")
+                    || word.ends_with("sh")
+            })
+            .then(|| words[at + 1..].join(" "))
+    };
     command
         .split(['\n', ';', '|', '&'])
         .map(str::trim)
-        .filter_map(|step| step.strip_prefix("ghostex "))
+        .filter_map(ghostex_rest)
         .any(|rest| {
             let rest = rest.trim_start();
             verbs.iter().any(|verb| {

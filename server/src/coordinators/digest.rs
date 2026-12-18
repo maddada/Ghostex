@@ -882,17 +882,17 @@ pub fn peek_thread_handled_status(thread: &SessionKey) -> bool {
     })
 }
 
-/// Whether `thread`'s current turn asked to wake its coordinator (`item done --wake`), read
-/// without taking the turn's self-actions, so a held in-progress reply cannot swallow that wake.
-pub fn peek_thread_wake_requested(thread: &SessionKey) -> bool {
+/// Whether `thread`'s current turn finished an item (`item done`) or asked to wake its coordinator
+/// (`--wake`), read without taking the turn's self-actions, so a held in-progress reply cannot skip
+/// the wake or the waiters that completion unblocks.
+pub fn peek_thread_turn_needs_delivery(thread: &SessionKey) -> bool {
     let store = self_actions_store()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let now_ms = now_epoch_ms();
-    store
-        .map
-        .get(thread)
-        .is_some_and(|entry| entry.is_active(now_ms) && entry.wake_requested)
+    store.map.get(thread).is_some_and(|entry| {
+        entry.is_active(now_ms) && (entry.wake_requested || entry.item_done_ref.is_some())
+    })
 }
 
 pub fn take_thread_self_actions(thread: &SessionKey) -> Option<ThreadTurnSelfAction> {
