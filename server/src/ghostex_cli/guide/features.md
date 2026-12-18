@@ -6526,6 +6526,17 @@ version of the Projects features in Cursor and Claude Code.
   threads with fewer MCP servers. They are set each time the session's terminal starts: a
   restarted thread keeps them, an unlinked one loses them at its next start. A thread on
   another computer (`start-thread --computer`) does not get them yet.
+- **Worker threads stay out of the Codex app**: the chats of Codex threads a coordinator
+  starts are kept in a Codex history of their own, so they don't fill the Codex app's
+  sidebar or the `codex resume` list. Coordinators and the chats you start yourself still
+  show there. Workers use the same sign-in, settings, MCP servers, connectors, plugins,
+  skills, rules and instructions as your other Codex chats, on every saved account, and a
+  change you make to those reaches a worker the next time it starts. They read your Codex
+  memories but don't add to them. Everything in Ghostex still finds these chats (Search by
+  Prompt, usage, resume, forks). A thread started before this stays where it was, a chat
+  you fork from a worker stays with the workers, and when Codex keeps your login in the
+  system keychain (`cli_auth_credentials_store`), workers are saved in your normal Codex
+  history. There is no setting for it.
 - **Lean Codex workers** (Settings > Agents > Power User Flags, off by default): Codex threads a
   coordinator starts, and Codex sessions another session starts to report to it, run
   without Codex's own computer use, browser use, image generation, apps, plugins and skill

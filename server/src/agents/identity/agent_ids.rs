@@ -80,7 +80,10 @@ pub(crate) fn infer_agent_id_from_path(path: Option<&str>) -> Option<String> {
     if lower.contains("/.claude/") && lower.ends_with(".jsonl") {
         return Some("claude".to_string());
     }
-    if lower.contains("/.codex/") || lower.contains("/.codex-profiles/") {
+    if lower.contains("/.codex/")
+        || lower.contains("/.codex-profiles/")
+        || lower.contains("/codex-workers/")
+    {
         return Some("codex".to_string());
     }
     if lower.contains("/.opencode/") || lower.contains("/.config/opencode/") {

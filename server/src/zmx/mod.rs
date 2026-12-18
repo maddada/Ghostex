@@ -3,7 +3,9 @@ mod atuin_pty_proxy;
 #[cfg(not(windows))]
 mod bash_startup;
 mod codex_wrapper;
-pub(crate) use codex_wrapper::{find_real_codex_in, find_real_codex_on_path, is_codex_wrapper};
+pub(crate) use codex_wrapper::{
+    find_real_codex_in, find_real_codex_on_path, is_codex_wrapper, CODEX_VALUE_OPTIONS,
+};
 pub mod endpoint;
 pub mod env;
 #[cfg(not(windows))]

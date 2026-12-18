@@ -1458,6 +1458,7 @@ pub(crate) fn get_codex_session_index_candidate_paths(
     if !roots.iter().any(|root| root == &home_root) {
         roots.push(home_root);
     }
+    roots.extend(crate::resume_lookup::codex_worker_history());
     roots
         .into_iter()
         .map(|root| root.join("session_index.jsonl"))

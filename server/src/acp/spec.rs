@@ -1408,6 +1408,21 @@ fn xswap_real_codex_bin() -> Option<String> {
     crate::zmx::find_real_codex_on_path().map(|path| path.to_string_lossy().into_owned())
 }
 
+/// The `codex` a saved account's `xswap run` starts for a Native session: the one the user chose
+/// for xswap, else the real one on PATH.
+pub(super) fn account_codex_bin() -> Option<String> {
+    xswap_real_codex_bin().or_else(|| {
+        std::env::var("XSWAP_CODEX_BIN")
+            .ok()
+            .filter(|chosen| !chosen.trim().is_empty())
+            .or_else(|| {
+                let home = crate::accounts::launch::home().ok()?;
+                let registry = crate::accounts::launch::xswap_root(&home).join("accounts.json");
+                read_xswap_codex_bin_from_registry(&registry)
+            })
+    })
+}
+
 /// The full path of `name`'s `.cmd` or `.bat` launcher on Windows, when that is what the PATH has.
 ///
 /// CDXC:PlatformSupport 2026-11-24 WHY:

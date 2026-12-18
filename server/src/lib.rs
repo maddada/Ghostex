@@ -50,6 +50,7 @@ pub mod close_after_done;
 pub(crate) mod cloud_boxes;
 pub(crate) mod cloud_runner;
 pub(crate) mod codex_rollout_archive;
+pub mod codex_workers;
 pub(crate) mod collab_shim;
 pub(crate) mod components;
 pub(crate) mod computer_icon;

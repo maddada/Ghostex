@@ -234,8 +234,13 @@ fn discover_claude(home: &Path, out: &mut Vec<TranscriptSource>) {
 }
 
 fn discover_codex(home: &Path, out: &mut Vec<TranscriptSource>) {
-    let base = ghostex_paths::agent_homes::codex_default_home(home).join("sessions");
-    for year in read_dir_sorted(&base) {
+    let mut bases = vec![ghostex_paths::agent_homes::codex_default_home(home).join("sessions")];
+    // Coordinators' workers keep theirs in Ghostex's folder, which belongs to the user's home only.
+    if home == ghostex_paths::user_home_dir() {
+        let workers = ghostex_paths::codex_workers::CodexWorkerDirs::current();
+        bases.push(workers.history().join("sessions"));
+    }
+    for year in bases.iter().flat_map(|base| read_dir_sorted(base)) {
         for month in read_dir_sorted(&year) {
             for day in read_dir_sorted(&month) {
                 let Ok(entries) = fs::read_dir(&day) else {
