@@ -417,6 +417,7 @@ impl GhostexGpuiApp {
             ..Default::default()
         };
         let primary_id = menu_host
+            .for_group(&group_id)
             .primary_agent_at(&place)
             .map(|agent| agent.agent_id.clone());
         let mut command = json!({
