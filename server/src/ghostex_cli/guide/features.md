@@ -10723,10 +10723,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `ghostex extensions state <id> --set pinned=true`.
 - **Claude** is a built-in extension, off by default: turn it on with its switch
   in Settings > Extensions > Built-in to use claude.ai inside Ghostex.
-  It adds a Claude button to the header, directly left of the Talk to the voice agent button.
+  It adds a Claude button to the rail (the column of icons at the window's left).
   Clicking it turns Claude on: claude.ai takes the whole window, from any
   project, and the sidebar, the side panel and the Commands pane are hidden.
-  The header's Claude button stays while Claude is on so you can turn it off
+  The rail's Claude button stays lit while Claude is on so you can turn it off
   there, and the header no longer names the project and session you were in.
   Claude never gets a tab in the side panel; you can still open the side panel
   beside it (the Browser and every other view work there as usual), and bring
@@ -10735,7 +10735,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   where you were before it, like switching back to a Space and project: the
   same Space, project and session, with the sidebar, side panel and Commands
   pane as they were. Pointing at the window's left edge only peeks at the
-  sidebar and leaves Claude on; clicking the Claude button in the header turns it off.
+  sidebar and leaves Claude on; clicking the Claude button on the rail turns it off.
   Opening any session also turns it off: a sidebar click, Quick Access, a
   notification, a new agent, a session shortcut, or switching to it from the
   phone or `ghostex focus`. Turned off with the Claude button or by opening a
@@ -10777,7 +10777,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
 - **Grok Bot Embed** is a built-in extension, off by default: turn it on with its switch
   in Settings > Extensions > Built-in to use grok.com inside Ghostex. (Not Grok Bot
   Integration, which lets a bot in the Grok Bot app control your agents: see "Grok Bot".) It adds a
-  Grok Bot button to the header, left of the Claude button (both sit left of the voice button), and works like Claude:
+  Grok Bot button to the rail, and works like Claude:
   clicking it turns Grok Bot on and grok.com takes the whole window, the same way
   (the hidden panels, the header, showing the sidebar or opening a session
   turns it off). With Claude on, clicking Grok Bot switches to Grok Bot in place, and
