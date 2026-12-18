@@ -355,8 +355,9 @@ impl Client {
                         ));
                     }
                     // `/model provider/model [variant]`: a new Terminal-based chat's start model
-                    // arrives this way (`controls::start_model_line`); a coordinator's and its
-                    // threads' go as a deferred model pick (`coordinators::coordinator_model_selection`).
+                    // arrives this way (`controls::start_model_line`), and so does a coordinator
+                    // thread's on a connected computer (`coordinators::coordinator_model_line`);
+                    // on this computer they go as a deferred model pick.
                     let mut words = argument.split_whitespace();
                     let model = words.next().unwrap_or_default();
                     let variant = words.next().unwrap_or_default();

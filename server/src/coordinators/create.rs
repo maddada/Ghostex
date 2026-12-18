@@ -8,13 +8,23 @@ use super::records::{
 };
 use crate::domain::DomainStateError;
 
-/// The `/model` line a new ZCode orchestrator's chosen model goes in ahead of its first message.
+/// The `/model` line a new ZCode orchestrator's chosen model goes in ahead of its first message:
+/// `/model <model>` for ZCode, `/model <provider/model> [<variant>]` for OpenCode (its send path
+/// sets both for that session only through OpenCode's server, `session_chat_opencode::Client::send`).
 /// `coordinator start-thread` queues a ZCode thread's the same way ahead of its brief (GitHub
-/// #1698, ghostex_cli/coordinator/threads.rs). OpenCode's goes as a model pick instead
-/// ([`coordinator_model_selection`]).
+/// #1698, ghostex_cli/coordinator/threads.rs). On this computer an OpenCode orchestrator's or
+/// thread's goes as a model pick instead ([`coordinator_model_selection`]); the OpenCode line is
+/// left only for a thread started on a connected computer, whose relay does not pass model picks.
 pub fn coordinator_model_line(family: &str, params: &Map<String, Value>) -> Option<String> {
     let model = create_text(params, "agentModel")?;
-    (family == "zcode").then(|| format!("/model {model}"))
+    match family {
+        "zcode" => Some(format!("/model {model}")),
+        "opencode" => Some(match create_text(params, "agentEffort") {
+            Some(effort) => format!("/model {model} {effort}"),
+            None => format!("/model {model}"),
+        }),
+        _ => None,
+    }
 }
 
 /// The `/api/selectSessionChatModel` parameters that set a new OpenCode orchestrator's or
@@ -23,7 +33,7 @@ pub fn coordinator_model_line(family: &str, params: &Map<String, Value>) -> Opti
 ///
 /// CDXC:Coordinators 2026-12-18 WHY:
 /// GitHub #1845: a `/model provider/model variant` line queued ahead of an OpenCode thread's brief left OpenCode 2.5.1's session model unset, so every message ran on opencode.json's default while start-thread reported the chosen model. The deferred session-scoped pick (what `ghostex select-session-chat-model --scope session --defer` sends) sets it; do not go back to the `/model` line for OpenCode.
-/// SEE-ALSO: server/src/ghostex_cli/coordinator/threads.rs, server/src/server/coordinator_runtime.rs (`start_orchestrator_role`), server/src/connected_computers/relay_watch.rs (a late start on another computer).
+/// SEE-ALSO: server/src/ghostex_cli/coordinator/threads.rs, server/src/server/coordinator_runtime.rs (`start_orchestrator_role`).
 pub fn coordinator_model_selection(family: &str, params: &Map<String, Value>) -> Option<Value> {
     if family != "opencode" {
         return None;

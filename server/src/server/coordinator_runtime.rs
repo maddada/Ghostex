@@ -4248,15 +4248,14 @@ pub(crate) fn start_orchestrator_role(
     family: &str,
     params: &Map<String, Value>,
 ) -> std::result::Result<(), DomainStateError> {
-    if let Some(line) = coordinators::coordinator_model_line(family, params) {
-        queue_session_chat_prompt(state, project_id, session_id, &line, true)?;
-    }
     if let Some(Value::Object(mut selection)) =
         coordinators::coordinator_model_selection(family, params)
     {
         selection.insert("projectId".to_string(), json!(project_id));
         selection.insert("sessionId".to_string(), json!(session_id));
         crate::session_chat_model_selection::enqueue_for_caller(state, &selection, true)?;
+    } else if let Some(line) = coordinators::coordinator_model_line(family, params) {
+        queue_session_chat_prompt(state, project_id, session_id, &line, true)?;
     }
     let first_request = coordinators::coordinator_create_request(params)?
         .map(|request| request.first_request)

@@ -124,8 +124,6 @@ struct PendingStartWatch {
     task: String,
     message: Option<String>,
     model_line: Option<String>,
-    /// An OpenCode thread's `/api/selectSessionChatModel` parameters (model, effort, scope, defer).
-    model_selection: Option<Value>,
     send_request_id: String,
     read_only: bool,
 }
@@ -564,22 +562,6 @@ pub(crate) async fn handle_watch_start(
         task: text("task").unwrap_or_default(),
         message: text("message"),
         model_line: text("modelLine"),
-        model_selection: params
-            .get("modelSelection")
-            .filter(|pick| {
-                pick.get("model")
-                    .and_then(Value::as_str)
-                    .is_some_and(|model| !model.trim().is_empty())
-            })
-            .map(|pick| {
-                let field = |key: &str| pick.get(key).cloned().unwrap_or(json!(""));
-                json!({
-                    "model": field("model"),
-                    "effort": field("effort"),
-                    "scope": "session",
-                    "defer": true,
-                })
-            }),
         send_request_id: text("sendRequestId")
             .filter(|id| id.len() <= MAX_REQUEST_ID_CHARS)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
@@ -727,21 +709,6 @@ impl StartWatchRun {
             }
         }
         let mut prompts = Vec::new();
-        // An OpenCode thread's model: a deferred session-only pick the queue applies before the
-        // brief (`coordinators::coordinator_model_selection`, GitHub #1845).
-        if let Some(Value::Object(pick)) = &self.watch.model_selection {
-            let mut params = session.clone();
-            for (key, value) in pick {
-                params[key.as_str()] = value.clone();
-            }
-            if let Err(error) = self.relayed("/api/selectSessionChatModel", params).await {
-                return self
-                    .tell_coordinator(with_link_note(format!(
-                        "{thread} ({reference}) started on {computer}, but its model was not set ({error}), so its task was not sent. Resolve it with ghostex coordinator resolve {reference} and start it again."
-                    )))
-                    .await;
-            }
-        }
         if let Some(line) = &self.watch.model_line {
             prompts.push((line.clone(), None));
         }

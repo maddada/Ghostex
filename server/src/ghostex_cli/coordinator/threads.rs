@@ -322,20 +322,25 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     // An OpenCode thread's `--model`/`--effort` are set for this session only by a deferred model
     // pick the queue applies before the brief (GitHub #747 and #1845; the create below checks
     // them, agents/launch_plan.rs). A ZCode thread's `--model` goes in as a `/model <model>` line
-    // ahead of the brief (GitHub #1698).
+    // ahead of the brief (GitHub #1698), and so does an OpenCode thread's on a connected
+    // computer, whose relay does not pass model picks (connected_computers/scope.rs).
     let family = agent_rows
         .first()
         .and_then(crate::coordinators::coordinator_launcher_family);
-    let model_line = family.and_then(|family| {
-        create
-            .as_object()
-            .and_then(|create| crate::coordinators::coordinator_model_line(family, create))
-    });
-    let model_selection = family.and_then(|family| {
-        create
-            .as_object()
-            .and_then(|create| crate::coordinators::coordinator_model_selection(family, create))
-    });
+    let model_selection = family
+        .filter(|_| remote_server_id.is_none())
+        .and_then(|family| {
+            create
+                .as_object()
+                .and_then(|create| crate::coordinators::coordinator_model_selection(family, create))
+        });
+    let model_line = family
+        .filter(|_| model_selection.is_none())
+        .and_then(|family| {
+            create
+                .as_object()
+                .and_then(|create| crate::coordinators::coordinator_model_line(family, create))
+        });
     // A create on another computer that runs past the CLI's wait is finished by this computer's
     // gxserver (`created_or_late`).
     let computer_name = agents::text(&launch.pick["computer"], "name").to_owned();
@@ -352,7 +357,6 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 "task": task.trim(),
                 "message": message,
                 "modelLine": model_line,
-                "modelSelection": model_selection,
                 "sendRequestId": brief_send_id,
                 "readOnly": read_only,
             }),
