@@ -169,12 +169,21 @@ pub(crate) fn collect_edits_on_tree(
                 while let Some(offset) = text[at..].find('#') {
                     let hash = start + at + offset;
                     // Another repository's issue links where it lives, or stays text.
-                    if let Some(other) = other_issue_at(markdown, hash, markdown)
-                        .filter(|other| other.start >= start && other.end <= end)
+                    if let Some(other) =
+                        other_issue_at(markdown, hash, markdown).filter(|other| other.end <= end)
                     {
                         if let Some(url) = other.url {
-                            let words = markdown[other.start..other.end].replace(['[', ']'], "");
-                            edits.push((other.start..other.end, format!("[{words}]({url})")));
+                            // A name outside this text (`owner/repo **#12**`) leaves the link on the
+                            // `#12`; `\#12` is the same `#12` with its `#` escaped.
+                            let mut from = other.start.max(start);
+                            if from == hash
+                                && hash > start
+                                && markdown.as_bytes()[hash - 1] == b'\\'
+                            {
+                                from = hash - 1;
+                            }
+                            let words = markdown[from..other.end].replace(['[', ']', '\\'], "");
+                            edits.push((from..other.end, format!("[{words}]({url})")));
                         }
                         at = other.end - start;
                         continue;

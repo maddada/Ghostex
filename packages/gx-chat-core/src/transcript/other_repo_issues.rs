@@ -5,7 +5,8 @@
 //! User, after "xorg/xserver #1775" on an Inbox card opened maddada/Ghostex #1775: "let's please
 //! edit ghostex so #1775 link is the right link to that different repo not to ghostex repo". A
 //! `#123` links to the project's own repository only when no other repository is named with it.
-//! `owner/repo#123` (GitHub's own shorthand) links to that GitHub repository; `owner/repo #123`
+//! `owner/repo#123` (GitHub's own shorthand) links to that GitHub repository unless the same
+//! text has an address in that repository elsewhere (GitLab's `xorg/xserver`); `owner/repo #123`
 //! links only when the same text has an address in that repository (a GitLab one too), and stays
 //! plain text otherwise, since the name alone does not say where it lives; a bare `#123` next to
 //! an issue, pull request, merge request or work item address with that number links to that
@@ -55,8 +56,9 @@ pub(crate) fn number_end(bytes: &[u8], hash: usize) -> Option<usize> {
 /// spaces between): its start, its path segments and whether a space separates it from the `#`.
 pub(crate) fn repository_before(text: &str, hash: usize) -> Option<(usize, Vec<&str>, bool)> {
     let bytes = text.as_bytes();
+    // Spaces and emphasis marks may sit between the name and its `#` (`owner/repo **#12**`).
     let mut end = hash;
-    while end > 0 && bytes[end - 1] == b' ' {
+    while end > 0 && matches!(bytes[end - 1], b' ' | b'*' | b'~') {
         end -= 1;
     }
     let spaced = end < hash;
@@ -113,16 +115,14 @@ impl Address<'_> {
 
     /// The address up to `<kind>/<number>` when it points at issue or pull request `number`.
     fn item(&self, number: &str) -> Option<String> {
-        let at = self
-            .segments
-            .iter()
-            .position(|segment| *segment == number)?;
-        let kind = self.segments.get(at.checked_sub(1)?)?;
-        matches!(
-            kind.to_ascii_lowercase().as_str(),
-            "issues" | "issue" | "pull" | "pulls" | "merge_requests" | "work_items"
-        )
-        .then(|| self.url(&self.segments[..=at]))
+        let at = (1..self.segments.len()).find(|&at| {
+            self.segments[at] == number
+                && matches!(
+                    self.segments[at - 1].to_ascii_lowercase().as_str(),
+                    "issues" | "issue" | "pull" | "pulls" | "merge_requests" | "work_items"
+                )
+        })?;
+        Some(self.url(&self.segments[..=at]))
     }
 
     /// Whether the address's path starts with the repository's segments.

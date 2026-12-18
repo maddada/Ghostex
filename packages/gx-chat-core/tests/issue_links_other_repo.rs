@@ -123,3 +123,35 @@ fn unprojected_desktop_text_follows_the_same_rule() {
     );
     assert_eq!(json!(card_links(text).len()), json!(1));
 }
+
+#[test]
+fn an_escaped_number_beside_its_address_links_without_the_backslash() {
+    let text = "See \\#12 at https://github.com/acme/lib/issues/12";
+    assert!(
+        drawn(text).starts_with("See [#12](https://github.com/acme/lib/issues/12) at"),
+        "{}",
+        drawn(text)
+    );
+}
+
+#[test]
+fn emphasis_between_the_name_and_the_number_still_names_the_repository() {
+    let text = "xorg/xserver **#1775** crashes";
+    assert!(!drawn(text).contains(BASE), "{}", drawn(text));
+    let text = format!("xorg/xserver **#1775** crashes, see {GITLAB}");
+    assert!(
+        drawn(&text).contains(&format!("[#1775]({GITLAB})")),
+        "{}",
+        drawn(&text)
+    );
+}
+
+#[test]
+fn the_issue_number_is_found_after_its_kind_not_in_the_repository_name() {
+    let text = "#12 https://github.com/acme/12/issues/12";
+    assert!(
+        drawn(text).starts_with("[#12](https://github.com/acme/12/issues/12)"),
+        "{}",
+        drawn(text)
+    );
+}
