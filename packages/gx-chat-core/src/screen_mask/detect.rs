@@ -805,6 +805,7 @@ fn secret_assignments(
     // or block (between `CODE_OPEN` and `CODE_CLOSE`), and which quotes are open on its line.
     let mut scanned = 0;
     let mut context = Context::default();
+    let mut query_word: Option<QueryWord> = None;
     while index < bytes.len() {
         if !(bytes[index].is_ascii_alphabetic() || bytes[index] == b'_')
             || (index > 0 && ident(bytes[index - 1]) && !flag_start(index))
@@ -842,17 +843,28 @@ fn secret_assignments(
                 || (bytes[name_start - 1] == b'&'
                     && (name_start < 2 || bytes[name_start - 2] != b'&')));
         if query_mark {
-            let word_start = bytes[..name_start]
-                .iter()
-                .rposition(|b| {
-                    b.is_ascii_whitespace() || matches!(*b, b'"' | b'\'' | b'<' | b'(' | CODE_OPEN)
-                })
-                .map_or(0, |at| at + 1);
-            let word = &text[word_start..name_start];
-            if word
-                .find("://")
-                .is_some_and(|scheme| word[scheme..].contains(['?', '#']))
-            {
+            // The word read so far is kept, so a link with many parameters is read once instead
+            // of back to its start for each one.
+            let boundary = |b: &u8| {
+                b.is_ascii_whitespace() || matches!(*b, b'"' | b'\'' | b'<' | b'(' | CODE_OPEN)
+            };
+            let word = match query_word {
+                Some(word) if !bytes[word.read..name_start].iter().any(boundary) => word,
+                _ => {
+                    let start = bytes[..name_start]
+                        .iter()
+                        .rposition(boundary)
+                        .map_or(0, |at| at + 1);
+                    QueryWord {
+                        read: start,
+                        start,
+                        scheme: None,
+                        query: false,
+                    }
+                }
+            };
+            query_word = Some(word.read_to(bytes, name_start));
+            if query_word.is_some_and(|word| word.query) {
                 continue;
             }
         }
@@ -1039,6 +1051,40 @@ fn secret_assignments(
                 end
             };
         }
+    }
+}
+
+/// The word before a query's `?` or `&` name, read so far: whether it is a link already in its
+/// query, whose parameters the link's rules read (`url_spans`).
+#[derive(Clone, Copy)]
+struct QueryWord {
+    start: usize,
+    read: usize,
+    /// Where its first `://` starts.
+    scheme: Option<usize>,
+    /// Whether a `?` or `#` follows that `://`.
+    query: bool,
+}
+
+impl QueryWord {
+    fn read_to(mut self, bytes: &[u8], end: usize) -> Self {
+        if self.scheme.is_none() {
+            // A `://` may straddle what was read before.
+            let from = self.read.saturating_sub(2).max(self.start);
+            self.scheme = bytes[from..end]
+                .windows(3)
+                .position(|window| window == b"://")
+                .map(|at| from + at);
+        }
+        // Bytes before `read` were looked at already (and a `://` found now straddling it holds
+        // no `?` or `#`).
+        if let (Some(scheme), false) = (self.scheme, self.query) {
+            self.query = bytes[scheme.max(self.read)..end]
+                .iter()
+                .any(|b| matches!(b, b'?' | b'#'));
+        }
+        self.read = end;
+        self
     }
 }
 

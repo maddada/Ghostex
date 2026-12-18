@@ -1175,12 +1175,28 @@ impl Words {
         if region.start > kept.start || kept.end > region.end {
             return Vec::new();
         }
-        let marks: Vec<usize> = self
+        // Looked up around the region only, so a script with many quoted values reads each quote
+        // once per mask near it: the quotes opening inside it, and those around its start (which
+        // enclose the last quote opening before it).
+        let first = self
             .quotes
+            .partition_point(|(open, _, _)| *open < region.start);
+        let past = self
+            .quotes
+            .partition_point(|(open, _, _)| *open < region.end);
+        let mut marks: Vec<usize> = self.quotes[first..past]
             .iter()
             .flat_map(|&(open, _, closing)| [open, closing])
             .filter(|at| region.contains(at))
             .collect();
+        let mut outer = first.checked_sub(1);
+        while let Some(current) = outer {
+            let closing = self.quotes[current].2;
+            if region.contains(&closing) {
+                marks.push(closing);
+            }
+            outer = self.quote_parents.get(current).copied().flatten();
+        }
         let boundary = |at: usize| {
             is_operator(bytes[at])
                 || (bytes[at] == b'\\' && bytes.get(at + 1).is_some_and(|next| is_operator(*next)))
