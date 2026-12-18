@@ -137,6 +137,10 @@ pub(super) struct ChatOptionMenuPanel {
     pub(super) armed: Option<(usize, web_time::Instant)>,
     /// The (i)'s modes card is open beside this menu (`hover_switch_modes`).
     pub(super) switch_modes_open: bool,
+    /// The row whose hint card is open beside this menu, and the wait before one opens
+    /// (row_hints.rs).
+    pub(super) row_hint: Option<usize>,
+    pub(super) row_hint_wait: Option<(usize, gpui::Task<()>)>,
     was_active: bool,
     _activation: Subscription,
     _press: Subscription,
@@ -991,6 +995,8 @@ impl ChatOptionMenu {
                                 opens_animated: fade_in,
                                 armed: None,
                                 switch_modes_open: false,
+                                row_hint: None,
+                                row_hint_wait: None,
                                 was_active: window.is_window_active(),
                                 _activation: activation,
                                 _press: press,
