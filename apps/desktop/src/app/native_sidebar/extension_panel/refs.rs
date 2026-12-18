@@ -219,11 +219,31 @@ impl GhostexGpuiApp {
         };
         // A row's own action wins over opening what it names.
         let action = row.action.clone().or(open);
+        // The open session's row is filled like its row in the Projects list, so the list shows
+        // where the user is.
+        let focused = match &menu {
+            RefMenu::Session(session_id) => {
+                // The core's focus is what the web build has to go by; the desktop's own focus
+                // facts still decide there.
+                let core_focused = self
+                    .gx_store
+                    .core
+                    .focus()
+                    .focused_session
+                    .as_ref()
+                    .is_some_and(|key| key.to_sidebar_session_id() == *session_id);
+                self.gx_store_sidebar_row_focus(session_id, false, core_focused, core_focused)
+                    .0
+            }
+            _ => false,
+        };
         let missing = action.is_none();
         let click_place = place.clone();
         let click_block = block_id.to_string();
         let click_item = row.id.clone();
         let frame = row_frame(element_id, appearance)
+            .when(focused, |frame| frame.bg(appearance.session_selected))
+            .aria_selected(focused)
             .child(
                 div()
                     .w(px(status::STATUS_SLOT_WIDTH * scale))

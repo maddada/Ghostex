@@ -15,7 +15,7 @@ use ghostex_gx_protocol::extension_panel::{
     PanelDocument, SidePanelScope, SidebarSectionPlace,
 };
 
-use super::inputs::SidebarMode;
+use super::inputs::{ExtensionDock, SidebarMode};
 
 /// Narrower than this (in points), a map is drawn as an indented tree instead of group cards.
 pub const MAP_TREE_BELOW_WIDTH: f32 = 340.0;
@@ -29,7 +29,24 @@ pub struct ExtensionSidebarView {
     pub active: Option<ExtensionSurfaceView>,
     pub sections_top: Vec<ExtensionSectionView>,
     pub sections_bottom: Vec<ExtensionSectionView>,
+    /// The panel below the Projects list, while the user moved an extension there.
+    pub dock: Option<ExtensionDockView>,
 }
+
+/// The split sidebar's lower part (`ExtensionDock`): the extension it shows, a button for each
+/// extension moved there (the title's switcher), and its height and fold.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtensionDockView {
+    /// One per docked extension, in the order they were moved down; `selected` on the one shown.
+    pub buttons: Vec<ExtensionModeButton>,
+    pub active: ExtensionSurfaceView,
+    /// Points before zoom, title included.
+    pub height: f32,
+    pub folded: bool,
+}
+
+/// The panel's height before the user drags its line, in points before zoom.
+pub const EXTENSION_DOCK_DEFAULT_HEIGHT: f32 = 280.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtensionModeButton {
@@ -140,6 +157,7 @@ impl ExtensionPanelUiState {
 pub fn extension_sidebar_view(
     panels: Option<&ExtensionPanels>,
     mode: &SidebarMode,
+    dock: &ExtensionDock,
     ui: &ExtensionPanelUiState,
     width: f32,
 ) -> ExtensionSidebarView {
@@ -148,13 +166,17 @@ pub fn extension_sidebar_view(
         return view;
     };
     let mut modes = Vec::new();
+    let mut docked: Vec<ExtensionModeButton> = Vec::new();
     for (id, entry) in &panels.0 {
         let Some(sidebar) = &entry.sidebar else {
             continue;
         };
         if let Some(mode_entry) = &sidebar.mode {
-            let selected = mode.extension_id() == Some(id.as_str());
-            modes.push(ExtensionModeButton {
+            // A docked extension sits below the Projects list instead of a button at the top;
+            // never both.
+            let is_docked = dock.contains(id);
+            let selected = !is_docked && mode.extension_id() == Some(id.as_str());
+            let button = ExtensionModeButton {
                 extension_id: id.clone(),
                 title: mode_entry.title.clone(),
                 icon: mode_entry.icon.clone().or_else(|| entry.icon.clone()),
@@ -170,7 +192,12 @@ pub fn extension_sidebar_view(
                             urgent: badge.urgent(),
                         })
                     }),
-            });
+            };
+            if is_docked {
+                docked.push(button);
+            } else {
+                modes.push(button);
+            }
             if selected {
                 view.active = Some(surface_view(
                     id,
@@ -214,7 +241,59 @@ pub fn extension_sidebar_view(
     }
     modes.sort_by(|left, right| left.title.cmp(&right.title));
     view.modes = modes;
+    view.dock = dock_view(panels, dock, docked, ui, width);
     view
+}
+
+/// The panel below the Projects list, from the docked extensions that still offer a mode, in the
+/// order the user moved them down.
+fn dock_view(
+    panels: &ExtensionPanels,
+    dock: &ExtensionDock,
+    mut buttons: Vec<ExtensionModeButton>,
+    ui: &ExtensionPanelUiState,
+    width: f32,
+) -> Option<ExtensionDockView> {
+    buttons.sort_by_key(|button| dock.docked.iter().position(|id| *id == button.extension_id));
+    let active_index = dock
+        .active
+        .as_deref()
+        .and_then(|active| {
+            buttons
+                .iter()
+                .position(|button| button.extension_id == active)
+        })
+        .unwrap_or(0);
+    let shown = buttons.get_mut(active_index)?;
+    shown.selected = true;
+    // The open panel on screen is its own badge; a folded one keeps it, on its switch button or,
+    // with no switcher, on its title.
+    if !dock.folded {
+        shown.badge = None;
+    }
+    let entry = panels.0.get(&shown.extension_id)?;
+    let sidebar = entry.sidebar.as_ref()?;
+    let active = surface_view(
+        &shown.extension_id,
+        entry,
+        &shown.title,
+        shown.icon.clone(),
+        None,
+        sidebar.revision,
+        &sidebar.document,
+        ui,
+        "sidebar",
+        width,
+    );
+    Some(ExtensionDockView {
+        buttons,
+        active,
+        height: dock
+            .height
+            .map(|height| height as f32)
+            .unwrap_or(EXTENSION_DOCK_DEFAULT_HEIGHT),
+        folded: dock.folded,
+    })
 }
 
 /// Whether the saved mode is an extension's that no longer offers one (turned off, uninstalled,

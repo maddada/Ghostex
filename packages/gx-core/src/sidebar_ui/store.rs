@@ -257,6 +257,58 @@ impl SidebarUiStore {
             SidebarUiIntent::SetSidebarMode { mode } => {
                 outcome(self.set_sidebar_mode(mode), SidebarPersistSet::collapse())
             }
+            SidebarUiIntent::DockExtension { extension_id } => {
+                let before = self.state.collapse.extension_dock.clone();
+                let mut left_mode = false;
+                if self.state.collapse.sidebar_mode.extension_id() == Some(extension_id.as_str()) {
+                    left_mode = self.set_sidebar_mode(SidebarMode::Projects);
+                }
+                let dock = &mut self.state.collapse.extension_dock;
+                if !dock.contains(&extension_id) {
+                    dock.docked.push(extension_id.clone());
+                }
+                dock.active = Some(extension_id);
+                dock.folded = false;
+                let moved = left_mode || before != self.state.collapse.extension_dock;
+                outcome(moved, SidebarPersistSet::collapse())
+            }
+            SidebarUiIntent::UndockExtension { extension_id } => {
+                let dock = &mut self.state.collapse.extension_dock;
+                let moved = remove_entry(&mut dock.docked, &extension_id);
+                if dock.active.as_deref() == Some(extension_id.as_str()) {
+                    dock.active = dock.docked.first().cloned();
+                }
+                if dock.docked.is_empty() {
+                    *dock = Default::default();
+                }
+                outcome(moved, SidebarPersistSet::collapse())
+            }
+            SidebarUiIntent::SelectDockedExtension { extension_id } => {
+                let dock = &mut self.state.collapse.extension_dock;
+                if !dock.contains(&extension_id) {
+                    return outcome(false, SidebarPersistSet::collapse());
+                }
+                let moved = dock.active.as_deref() != Some(extension_id.as_str()) || dock.folded;
+                dock.active = Some(extension_id);
+                dock.folded = false;
+                outcome(moved, SidebarPersistSet::collapse())
+            }
+            SidebarUiIntent::SetExtensionDockFolded { folded } => {
+                let dock = &mut self.state.collapse.extension_dock;
+                let moved = dock.folded != folded;
+                dock.folded = folded;
+                outcome(moved, SidebarPersistSet::collapse())
+            }
+            SidebarUiIntent::SetExtensionDockHeight { height } => {
+                // Kept within what the stored state reads back, so a relaunch keeps it.
+                let range = super::persist::EXTENSION_DOCK_HEIGHT_RANGE;
+                let height = height.clamp(*range.start(), *range.end());
+                let dock = &mut self.state.collapse.extension_dock;
+                let moved = dock.height != Some(height) || dock.folded;
+                dock.height = Some(height);
+                dock.folded = false;
+                outcome(moved, SidebarPersistSet::collapse())
+            }
             SidebarUiIntent::SetSectionSpace {
                 section_key,
                 space_id,

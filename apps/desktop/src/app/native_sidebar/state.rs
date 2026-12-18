@@ -65,6 +65,12 @@ pub(crate) struct NativeSidebarState {
     pub(crate) extension_panel_timing: super::extension_panel::timing::ExtensionPanelRedrawTiming,
     /// The checklist an Add item field is open on, by `<extension>|<surface>|<block>`.
     pub(crate) extension_add_item: Option<String>,
+    /// The panel below the Projects list (extension_panel/dock.rs): its line's drag, whether the
+    /// pointer is on the line, its own scroll, and the split's bounds as last drawn.
+    pub(crate) extension_dock_drag: Option<super::extension_panel::ExtensionDockDrag>,
+    pub(crate) extension_dock_rail_hovered: bool,
+    pub(crate) extension_dock_scroll: ScrollHandle,
+    pub(crate) extension_dock_area: super::menus::MenuOwner,
     /// The side panel view's width as last drawn, which decides a map's layout there.
     pub(crate) extension_side_panel_width: f32,
     /// The hover texts of panels' project and session items (gx_store/panel_refs.rs).

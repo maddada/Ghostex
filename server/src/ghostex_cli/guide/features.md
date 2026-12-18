@@ -10497,9 +10497,17 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   **Sidebar extensions** (such as Workbench) put their own content in the
   sidebar, drawn by Ghostex with its own rows and menus. One can add a button to
   the sidebar's top row that shows its panel instead of your projects (press it
-  again, or open a project from the panel, to go back), sections above or below
-  your projects (a Today list, for example), and a view in the side panel's
-  view list. In an editable list, click an item's circle to tick it, use Add
+  again, or open a project from the panel, to go back; opening a session from it
+  keeps the panel on screen), sections above or below your projects (a Today
+  list, for example), and a view in the side panel's view list. To keep an
+  extension's panel next to your projects, right-click its button at the top and
+  choose Show Below Projects: the sidebar splits, with Projects above and the
+  panel below, each scrolling on its own. Drag the line between them to resize,
+  click the panel's title to fold it to one row (dragging it nearly shut folds it
+  too), and right-click the title and choose Move Back to the Top to undo it. With
+  more than one extension down there, the title has a button for each to switch
+  between them. The size and fold are kept between launches. The open session is
+  highlighted in an extension's list. In an editable list, click an item's circle to tick it, use Add
   item, and right-click an item to rename or delete it; the extension sees your
   changes. A project or session in a panel shows its live status and opens on a
   click. A panel can also hold a small web page of the extension's own (a chart,

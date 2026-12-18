@@ -260,9 +260,12 @@ impl GhostexGpuiApp {
     }
 
     /// Focuses a session (`<projectId>:<sessionId>`) as a click on its row does.
+    ///
+    /// CDXC:Extensions 2026-12-18 DECISION:
+    /// Issue #1809: a list of sessions waiting on the user is how they jump from one to the next, so opening a session from an extension's sidebar mode keeps that mode on screen (as the phone does) instead of going back to the Projects list; the panel below the Projects list stays too. Opening a project still shows the Projects list, where its row is.
     pub(crate) fn focus_native_panel_session(
         &mut self,
-        place: &PanelPlace,
+        _place: &PanelPlace,
         session: &str,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -276,7 +279,6 @@ impl GhostexGpuiApp {
             session_id: session_id.to_string(),
         }
         .to_sidebar_session_id();
-        self.leave_native_extension_mode(place, cx);
         self.close_sidebar_extension_view(window, cx);
         self.dispatch_native_sidebar_ui(
             json!({"type": "selectSession", "sessionId": sidebar_session_id, "mode": "focus"}),
@@ -286,12 +288,11 @@ impl GhostexGpuiApp {
         self.reveal_floating_sessions(cx);
     }
 
-    /// A tap in the sidebar's extension mode that opens a project or a session shows the
-    /// Projects list again, where that row now is. A side panel leaves the sidebar alone.
+    /// A tap in the sidebar's extension mode, or in the panel below Projects while a mode is
+    /// showing, that opens a project shows the Projects list again, where that row now is. A side
+    /// panel leaves the sidebar alone.
     fn leave_native_extension_mode(&mut self, place: &PanelPlace, cx: &mut gpui::Context<Self>) {
-        if place.surface == "sidebar"
-            && self.gx_store_sidebar_mode().extension_id() == Some(place.extension_id.as_str())
-        {
+        if place.surface == "sidebar" && self.gx_store_sidebar_mode().extension_id().is_some() {
             self.dispatch_native_sidebar_ui(
                 json!({"type": "setSidebarMode", "mode": SidebarMode::Projects.as_wire()}),
                 cx,

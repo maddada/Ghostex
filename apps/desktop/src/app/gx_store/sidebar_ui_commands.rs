@@ -82,6 +82,25 @@ impl GhostexGpuiApp {
                 mode: SidebarMode::parse(command.get("mode").and_then(Value::as_str)?)?,
             }),
             "toggleTagFilter" => Some(SidebarUiIntent::ToggleTagFilter { tag: text("tag")? }),
+            // The panel below the Projects list (native_sidebar/extension_panel/dock.rs).
+            "extensionDock" => match command.get("op").and_then(Value::as_str)? {
+                "dock" => Some(SidebarUiIntent::DockExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "undock" => Some(SidebarUiIntent::UndockExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "select" => Some(SidebarUiIntent::SelectDockedExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "fold" => Some(SidebarUiIntent::SetExtensionDockFolded {
+                    folded: command.get("folded").and_then(Value::as_bool)?,
+                }),
+                "height" => Some(SidebarUiIntent::SetExtensionDockHeight {
+                    height: u32::try_from(command.get("height").and_then(Value::as_u64)?).ok()?,
+                }),
+                _ => None,
+            },
             "projectMembership" if command.get("action") == Some(&Value::from("hide")) => {
                 let group_id = text("groupId")?;
                 Some(match self.sidebar_group_hidden(&group_id) {
