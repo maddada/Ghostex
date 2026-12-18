@@ -210,14 +210,14 @@ pub fn keysym_to_evdev(ks: u32) -> Option<KeyMapping> {
         0xff7f => any(69), // Num_Lock
 
         // Modifiers
-        0xffe1 => modifier(42, MOD_SHIFT),  // Shift_L -> KEY_LEFTSHIFT
-        0xffe2 => modifier(54, MOD_SHIFT),  // Shift_R -> KEY_RIGHTSHIFT
-        0xffe3 => modifier(29, MOD_CTRL),   // Control_L -> KEY_LEFTCTRL
-        0xffe4 => modifier(97, MOD_CTRL),   // Control_R -> KEY_RIGHTCTRL
-        0xffe5 => modifier(58, MOD_LOCK),   // Caps_Lock -> KEY_CAPSLOCK
-        0xffe9 => modifier(56, MOD_ALT),    // Alt_L -> KEY_LEFTALT
-        0xffea => modifier(100, MOD_ALT),   // Alt_R -> KEY_RIGHTALT
-        0xfe03 => modifier(100, MOD_ALT),   // ISO_Level3_Shift -> KEY_RIGHTALT
+        0xffe1 => modifier(42, MOD_SHIFT), // Shift_L -> KEY_LEFTSHIFT
+        0xffe2 => modifier(54, MOD_SHIFT), // Shift_R -> KEY_RIGHTSHIFT
+        0xffe3 => modifier(29, MOD_CTRL),  // Control_L -> KEY_LEFTCTRL
+        0xffe4 => modifier(97, MOD_CTRL),  // Control_R -> KEY_RIGHTCTRL
+        0xffe5 => modifier(58, MOD_LOCK),  // Caps_Lock -> KEY_CAPSLOCK
+        0xffe9 => modifier(56, MOD_ALT),   // Alt_L -> KEY_LEFTALT
+        0xffea => modifier(100, MOD_ALT),  // Alt_R -> KEY_RIGHTALT
+        0xfe03 => modifier(100, MOD_ALT),  // ISO_Level3_Shift -> KEY_RIGHTALT
         0xffeb => modifier(125, MOD_SUPER), // Super_L -> KEY_LEFTMETA
         0xffec => modifier(126, MOD_SUPER), // Super_R -> KEY_RIGHTMETA
         0xffe7 => modifier(125, MOD_SUPER), // Meta_L
@@ -232,9 +232,9 @@ pub fn keysym_to_evdev(ks: u32) -> Option<KeyMapping> {
 ///
 /// CDXC:RemoteScreen 2026-12-18 WHY: The compositor forwards this keymap to Xwayland, and Xwayland
 /// (24.1.15 and upstream master) crashes on a NULL indicator table when an X11 app then sends
-/// XkbGetIndicatorMap, which every libxkbcommon-x11 app does on a keymap change. Keep the
-/// `indicator` lines, and declare each virtual modifier in one section only (a second declaration
-/// is what xkbcomp warned about before each crash on Hyprland).
+/// XkbGetIndicatorMap, which every libxkbcommon-x11 app does on a keymap change. The `indicator`
+/// lines are what prevent it (tested on sway + Xwayland); the virtual modifiers are declared once
+/// only to silence xkbcomp's "multiply defined" warnings.
 pub const US_XKB_KEYMAP: &str = r#"xkb_keymap {
 xkb_keycodes "evdev_minimal" {
     minimum = 8;

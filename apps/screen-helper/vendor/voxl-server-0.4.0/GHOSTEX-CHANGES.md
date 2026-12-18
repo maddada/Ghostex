@@ -59,4 +59,4 @@ declared `Alt` and `Super` in both `xkb_types` and `xkb_compatibility`. The comp
 Xwayland, whose indicator table then ends up NULL; the next `XkbGetIndicatorMap` from any X11 app
 (every libxkbcommon-x11 app sends one on a keymap change) crashed Xwayland and closed every X11
 window. `src/linux/keysym.rs`: the keymap now has the standard Caps, Num and Scroll Lock indicators,
-and declares its virtual modifiers once.
+and declares its virtual modifiers once (only to silence xkbcomp warnings; the indicators are the fix).
