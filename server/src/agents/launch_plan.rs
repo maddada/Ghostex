@@ -1321,7 +1321,7 @@ fn apply_requested_agent_model(
         // ZCode has no launch model flag, so a coordinator create's chosen model reaches the
         // session as a `/model` line the create flow queues before the first request, and since
         // GitHub #1698 a coordinator's ZCode thread gets the same line ahead of its brief from
-        // `start-thread` (ghostex_cli/coordinator/threads.rs), as an OpenCode thread does. Other
+        // `start-thread` (ghostex_cli/coordinator/threads.rs). Other
         // creates have no such delivery and stay refused rather than silently dropped, and ZCode
         // takes no effort choice at all. Supersedes the 2026-10-04 refusal of every thread model.
         if effort.is_some() {
@@ -1344,14 +1344,15 @@ fn apply_requested_agent_model(
     if family == "opencode" {
         // CDXC:Coordinators 2026-11-02 WHY:
         // OpenCode 2's terminal app has no launch model flag, so a coordinator create's model and
-        // variant reach the session as a `/model provider/model [variant]` line the create flow
-        // queues before the first message (`start_orchestrator_role`), which the OpenCode send
-        // path applies through OpenCode's server like the chat's model pill.
+        // variant reach the session as a deferred session-only model pick the create flow queues
+        // before the first message (`start_orchestrator_role`; since GitHub #1845 instead of a
+        // `/model` line, `coordinators::coordinator_model_selection`), applied through OpenCode's
+        // server like the chat's model pill.
         // CDXC:Coordinators 2026-11-25 DECISION:
         // GitHub #747: `coordinator start-thread --agent opencode --model provider/model
         // [--effort <variant>]` was refused, so research threads started on OpenCode's saved
         // default, which any click in a model picker changes. `start-thread` now queues the same
-        // `/model` line ahead of the brief (ghostex_cli/coordinator/threads.rs), applied with
+        // model pick ahead of the brief (ghostex_cli/coordinator/threads.rs), applied with
         // scope session, so OpenCode's saved default never changes. Other creates (create-agent,
         // board start-work, automations) have no such delivery and stay refused.
         let coordinator_thread = params

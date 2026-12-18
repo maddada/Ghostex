@@ -319,19 +319,23 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     }
     // The brief's send id: its delivery watch keeps it, and the confirmation below names it.
     let brief_send_id = uuid::Uuid::new_v4().to_string();
-    // An OpenCode thread's `--model`/`--effort` reach it as a `/model provider/model [variant]`
-    // line ahead of the brief, set for this session only, as a coordinator create does (GitHub
-    // #747; the create below checks them, agents/launch_plan.rs). A ZCode thread's `--model` goes
-    // the same way as `/model <model>` (GitHub #1698).
-    let model_line = agent_rows
+    // An OpenCode thread's `--model`/`--effort` are set for this session only by a deferred model
+    // pick the queue applies before the brief (GitHub #747 and #1845; the create below checks
+    // them, agents/launch_plan.rs). A ZCode thread's `--model` goes in as a `/model <model>` line
+    // ahead of the brief (GitHub #1698).
+    let family = agent_rows
         .first()
-        .and_then(crate::coordinators::coordinator_launcher_family)
-        .filter(|family| matches!(*family, "opencode" | "zcode"))
-        .and_then(|family| {
-            create
-                .as_object()
-                .and_then(|create| crate::coordinators::coordinator_model_line(family, create))
-        });
+        .and_then(crate::coordinators::coordinator_launcher_family);
+    let model_line = family.and_then(|family| {
+        create
+            .as_object()
+            .and_then(|create| crate::coordinators::coordinator_model_line(family, create))
+    });
+    let model_selection = family.and_then(|family| {
+        create
+            .as_object()
+            .and_then(|create| crate::coordinators::coordinator_model_selection(family, create))
+    });
     // A create on another computer that runs past the CLI's wait is finished by this computer's
     // gxserver (`created_or_late`).
     let computer_name = agents::text(&launch.pick["computer"], "name").to_owned();
@@ -348,6 +352,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 "task": task.trim(),
                 "message": message,
                 "modelLine": model_line,
+                "modelSelection": model_selection,
                 "sendRequestId": brief_send_id,
                 "readOnly": read_only,
             }),
@@ -627,6 +632,16 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 )));
             }
         }
+    }
+    if let Some(mut selection) = model_selection {
+        selection["globalRef"] = json!(reference);
+        selection["projectId"] = json!(project_id);
+        selection["sessionId"] = json!(session_id);
+        call_gxserver_rpc("/api/selectSessionChatModel", &selection, &flags).map_err(|error| {
+            CliError::Other(format!(
+                "Started thread {reference}, but its model was not set ({error}), so its task was not sent. Resolve it with ghostex coordinator resolve {reference} and start it again."
+            ))
+        })?;
     }
     if let Some(line) = model_line {
         call_gxserver_rpc(

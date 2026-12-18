@@ -354,9 +354,9 @@ impl Client {
                             "Choose a model from the chat model picker, or use /model provider/model.",
                         ));
                     }
-                    // `/model provider/model [variant]`: a new coordinator's chosen model and
-                    // variant, and a coordinator's OpenCode thread's, arrive this way
-                    // (`coordinators::coordinator_model_line`).
+                    // `/model provider/model [variant]`: a new Terminal-based chat's start model
+                    // arrives this way (`controls::start_model_line`); a coordinator's and its
+                    // threads' go as a deferred model pick (`coordinators::coordinator_model_selection`).
                     let mut words = argument.split_whitespace();
                     let model = words.next().unwrap_or_default();
                     let variant = words.next().unwrap_or_default();

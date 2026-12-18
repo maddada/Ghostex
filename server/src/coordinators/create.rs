@@ -8,29 +8,42 @@ use super::records::{
 };
 use crate::domain::DomainStateError;
 
-/// The `/model` line a new ZCode or OpenCode orchestrator's chosen model goes in ahead of its first
-/// message: `/model <model>` for ZCode, `/model <provider/model> [<variant>]` for OpenCode (its send
-/// path sets both for that session only through OpenCode's server,
-/// `session_chat_opencode::Client::send`). `coordinator start-thread` queues an OpenCode or ZCode
-/// thread's the same way ahead of its brief (GitHub #747 and #1698,
-/// ghostex_cli/coordinator/threads.rs).
+/// The `/model` line a new ZCode orchestrator's chosen model goes in ahead of its first message.
+/// `coordinator start-thread` queues a ZCode thread's the same way ahead of its brief (GitHub
+/// #1698, ghostex_cli/coordinator/threads.rs). OpenCode's goes as a model pick instead
+/// ([`coordinator_model_selection`]).
 pub fn coordinator_model_line(family: &str, params: &Map<String, Value>) -> Option<String> {
-    let text = |key: &str| {
-        params
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    };
-    let model = text("agentModel")?;
-    match family {
-        "zcode" => Some(format!("/model {model}")),
-        "opencode" => Some(match text("agentEffort") {
-            Some(effort) => format!("/model {model} {effort}"),
-            None => format!("/model {model}"),
-        }),
-        _ => None,
+    let model = create_text(params, "agentModel")?;
+    (family == "zcode").then(|| format!("/model {model}"))
+}
+
+/// The `/api/selectSessionChatModel` parameters that set a new OpenCode orchestrator's or
+/// thread's chosen model and variant for that session only, queued (`defer`) so the session's
+/// queue applies it before the first message or brief.
+///
+/// CDXC:Coordinators 2026-12-18 WHY:
+/// GitHub #1845: a `/model provider/model variant` line queued ahead of an OpenCode thread's brief left OpenCode 2.5.1's session model unset, so every message ran on opencode.json's default while start-thread reported the chosen model. The deferred session-scoped pick (what `ghostex select-session-chat-model --scope session --defer` sends) sets it; do not go back to the `/model` line for OpenCode.
+/// SEE-ALSO: server/src/ghostex_cli/coordinator/threads.rs, server/src/server/coordinator_runtime.rs (`start_orchestrator_role`), server/src/connected_computers/relay_watch.rs (a late start on another computer).
+pub fn coordinator_model_selection(family: &str, params: &Map<String, Value>) -> Option<Value> {
+    if family != "opencode" {
+        return None;
     }
+    let model = create_text(params, "agentModel")?;
+    let effort = create_text(params, "agentEffort").unwrap_or_default();
+    Some(serde_json::json!({
+        "model": model,
+        "effort": effort,
+        "scope": "session",
+        "defer": true,
+    }))
+}
+
+fn create_text<'a>(params: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }
 
 /// The `coordinator` object of a create request: `{ goal?, instructions?, firstRequest? }`.
