@@ -1174,6 +1174,17 @@ pub(super) async fn route_sessions_http(
             ).await
         }
         // Settings > Coordinators' Copy from <main> (coordinators/copy_from.rs).
+        // Settings > Permissions with this computer picked on another (server/machine_settings.rs).
+        super::machine_settings::MACHINE_SETTINGS_ENDPOINT => {
+            super::machine_settings::handle_machine_settings_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         crate::coordinators::COPY_COORDINATOR_SETTINGS_ENDPOINT => {
             super::coordinator_copy::handle_copy_coordinator_settings_http(
                 &state,

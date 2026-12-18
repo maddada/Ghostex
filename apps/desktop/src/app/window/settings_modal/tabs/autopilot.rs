@@ -624,7 +624,14 @@ impl AutopilotTab {
             .as_str()
             .zip(supervisor["sessionId"].as_str())
             .map(|(project_id, session_id)| {
-                ghostex_gx_core::SessionKey::local(project_id, session_id).to_sidebar_session_id()
+                // The supervisor runs on the computer the page shows.
+                match self.machine.as_deref() {
+                    Some(machine) => {
+                        ghostex_gx_core::SessionKey::remote(machine, project_id, session_id)
+                    }
+                    None => ghostex_gx_core::SessionKey::local(project_id, session_id),
+                }
+                .to_sidebar_session_id()
             });
         rows.push(match session {
             Some(session) => {

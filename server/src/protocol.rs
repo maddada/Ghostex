@@ -703,6 +703,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Copy from <main> (coordinators/copy_from.rs): an op, and the other computer's
         // copyable setup and Playbook switches (picks, a percentage and five settings values).
         | "/api/copyCoordinatorSettings"
+        // Settings > Permissions with this computer picked on another (server/machine_settings.rs):
+        // an op and a patch of the Permissions keys, checked as every API settings write is.
+        | "/api/machineSettings"
         | "/api/tellCoordinatorReread"
         | "/api/resolveCoordinatorThread"
         // CDXC:SessionChat 2026-10-14 WHY: `ghostex agents send` hands gxserver a message it left waiting so the sender's chat card can say when it arrived (agent_message_deliveries.rs); like `linkCoordinatorThread` it carries project/session ids, a send id and the message text.

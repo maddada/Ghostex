@@ -7,6 +7,9 @@
 //!
 //! CDXC:Secrets 2026-11-02 WHY:
 //! Secrets is a Setup page beside Accounts, not an extension: agents' private secret requests work without it, and the keys other pages keep (the voice agent's) can point at it. A provider entry holds only a name and a 1Password account, so the page shows both; it never shows or asks for a secret's value.
+//!
+//! CDXC:Secrets 2026-12-19 WHY:
+//! With another computer picked at the top (machine_picker.rs, issue #1814) the page lists that computer's 1Password accounts read only, from its `/api/readSecretProviders` (names, accounts and whether each is signed in; never a value). Adding, removing and checking run `op` there, which may ask to unlock 1Password on that computer, so they stay in Settings on that computer.
 //! SEE-ALSO: server/src/secret_providers/ (the store and the `op` reads), server/src/ghostex_cli/secret.rs (`ghostex secret providers`).
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
@@ -19,7 +22,10 @@ use super::super::fields::{
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
+use super::super::store::{
+    SettingsStore, post_store_message, store_gxserver_rpc, store_machine_gxserver_rpc,
+};
+use super::machine_picker;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
@@ -83,6 +89,10 @@ pub(crate) struct SecretsTab {
     check_note: Option<(bool, String)>,
     /// Whether the reference box shows dots for Broadcast mode (`check_row`).
     reference_masked: bool,
+    /// The computer shown (`None` is this computer), its name, and its accounts when another.
+    machine: Option<String>,
+    machine_name: Option<String>,
+    remote: Option<Result<Vec<ProviderRow>, String>>,
 }
 
 impl SettingsPage for SecretsTab {
@@ -133,9 +143,113 @@ impl SecretsTab {
             check_busy: false,
             check_note: None,
             reference_masked: false,
+            machine: None,
+            machine_name: None,
+            remote: None,
         };
         tab.read(cx);
         tab
+    }
+
+    /// Follows the computer picker; another computer's accounts are read from its Ghostex.
+    fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
+        let choice = machine_picker::picked_machine_choice(&self.store, cx);
+        let machine = choice.as_ref().and_then(|choice| choice.machine_id.clone());
+        self.machine_name = choice.map(|choice| choice.name);
+        if machine == self.machine {
+            return;
+        }
+        self.machine = machine.clone();
+        self.remote = None;
+        let Some(machine) = machine else {
+            return;
+        };
+        let page = cx.entity().downgrade();
+        store_machine_gxserver_rpc(
+            &self.store,
+            Some(machine.clone().as_str()),
+            "/api/readSecretProviders",
+            json!({}),
+            READ_TIMEOUT,
+            move |result, cx| {
+                let _ = page.update(cx, |page, cx| {
+                    if page.machine.as_deref() != Some(machine.as_str()) {
+                        return;
+                    }
+                    page.remote = Some(result.map(|answer| {
+                        answer["providers"]
+                            .as_array()
+                            .map_or(&[][..], Vec::as_slice)
+                            .iter()
+                            .map(|row| ProviderRow {
+                                id: text(row, "id"),
+                                label: text(row, "label"),
+                                account: text(row, "account"),
+                                status: text(row, "status"),
+                            })
+                            .collect()
+                    }));
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+    }
+
+    /// Another computer's accounts, read only.
+    fn remote_blocks(
+        &self,
+        p: &super::super::palette::SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<PageBlock> {
+        let name = self.machine_name.clone().unwrap_or_default();
+        let mut rows = Vec::new();
+        match &self.remote {
+            None => rows.push(settings_note_row(p, "Reading its 1Password accounts…")),
+            Some(Err(error)) => rows.push(settings_note_row(p, error.clone())),
+            Some(Ok(providers)) if providers.is_empty() => rows.push(settings_note_row(
+                p,
+                format!("{name} has no 1Password accounts added."),
+            )),
+            Some(Ok(providers)) => {
+                crate::app::broadcast_known_values::contribute(
+                    "onePasswordOtherComputer",
+                    crate::app::broadcast_known_values::values(
+                        providers.iter().map(|provider| provider.account.as_str()),
+                    ),
+                );
+                for provider in providers {
+                    let status = match provider.status.as_str() {
+                        "ready" => format!("Signed in on {name}"),
+                        "" => provider.account.clone(),
+                        other => format!("{other} on {name}"),
+                    };
+                    rows.push(setting_row(
+                        p,
+                        SharedString::from(format!("secrets-remote-{}", provider.id)),
+                        RowSpec::new(provider.label.clone())
+                            .description(format!("{} · {status}", provider.account)),
+                        None,
+                        div().into_any_element(),
+                        cx,
+                    ));
+                }
+            }
+        }
+        rows.push(settings_note_row(
+            p,
+            format!("Add, remove and check accounts in Settings on {name}: 1Password may ask to unlock there. Secret values never leave a computer."),
+        ));
+        settings_section(
+            p,
+            format!("1Password on {name}"),
+            Some(ONE_PASSWORD_SUBTITLE.into()),
+            None,
+            rows,
+        )
+        .map(|section| PageBlock::section("providers", section))
+        .into_iter()
+        .collect()
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -613,7 +727,29 @@ impl Render for SecretsTab {
                 matching,
             )
         };
+        self.follow_picked_machine(cx);
         let mut blocks = Vec::new();
+        if !search.tab.is_searching
+            && let Some(picker) = machine_picker::render_machine_picker_described(
+                self,
+                &p,
+                &self.store.clone(),
+                |shown| match shown {
+                    Some(name) => format!("Showing the 1Password accounts on {name}, read only."),
+                    None => "Pick a connected computer to see its 1Password accounts.".to_string(),
+                },
+                window,
+                cx,
+            )
+        {
+            let mut block = PageBlock::section("machinePicker", picker);
+            block.margin_top += PAGE_TOP_PADDING;
+            blocks.push(block);
+        }
+        if self.machine.is_some() {
+            blocks.extend(self.remote_blocks(&p, cx));
+            return settings_page(&self.store, SettingsTabId::Secrets, &p, blocks, cx);
+        }
         // The 1Password group: its accounts, then Check a 1Password reference under them
         // (CDXC:Settings 2026-11-11 DECISION in packages/settings-catalog/src/pages/secrets.rs).
         let show_providers = search.row_visible("providers", PROVIDERS);
@@ -656,7 +792,9 @@ impl Render for SecretsTab {
                     "providers",
                     v_flex().w_full().gap(px(12.0)).child(group).children(cards),
                 );
-                block.margin_top += PAGE_TOP_PADDING;
+                if blocks.is_empty() {
+                    block.margin_top += PAGE_TOP_PADDING;
+                }
                 blocks.push(block);
             }
         }
