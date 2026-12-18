@@ -2,6 +2,10 @@
 //! the supervisor, and what it did (autopilot_log.rs). Everything here is gxserver's (`/api/autopilot`,
 //! server/src/server/autopilot_http.rs), read when the page opens, every 15 seconds while it is
 //! the open page, and after each change; a change shows at once and is saved in the background.
+//! With another computer picked at the top (machine_picker.rs) every call goes to that computer's
+//! gxserver (remote_conn/settings_rpc.rs), so its Autopilot is shown and changed.
+//!
+//! CDXC:Autopilot 2026-12-19 SEE-ALSO: the computer picker on every per-computer Settings page is the user's decision CDXC:Coordinators 2026-12-18 in tabs/coordinators.rs (issue #1814, Q1932).
 //!
 //! CDXC:Autopilot 2026-11-07 DECISION:
 //! User: "we should have settings area for autopilot specifically", with every hard limit as its own toggle ("add all those as toggles in the page in settings for autopilot please"), the auto-answer toggle with its 5/10/15-minute wait, the approval-cards toggle, the supervisor model ("Opus 5.5 medium" or "sol 6.1 high"), a sweep slider, and "Summary and log: in the autopilot page in settings pls. make that page intuitive please i trust u. it should have log there."
@@ -20,7 +24,8 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
+use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
+use super::machine_picker;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
     ParentElement as _, Render, Styled as _, Task, Window, div, px,
@@ -56,6 +61,8 @@ pub(crate) struct AutopilotTab {
     was_active: bool,
     /// The "Supervisor model" and "When it's at its limit" pickers (supervisor_picker.rs).
     pickers: supervisor_picker::SupervisorPickers,
+    /// The computer shown (`None` is this computer).
+    machine: Option<String>,
     _refresh: Option<Task<()>>,
 }
 
@@ -74,6 +81,7 @@ impl AutopilotTab {
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::Autopilot;
             if active && !page.was_active {
+                machine_picker::request_machine_states(&page.store, cx);
                 page.reload(cx);
             }
             page.was_active = active;
@@ -101,6 +109,7 @@ impl AutopilotTab {
             saving: 0,
             was_active: true,
             pickers,
+            machine: None,
             _refresh: Some(refresh),
         }
     }
@@ -126,8 +135,10 @@ impl AutopilotTab {
             self.saving += 1;
         }
         let this = cx.weak_entity();
-        store_gxserver_rpc(
+        let machine = self.machine.clone();
+        store_machine_gxserver_rpc(
             &self.store.clone(),
+            self.machine.clone().as_deref(),
             "/api/autopilot",
             params,
             CALL_TIMEOUT,
@@ -135,6 +146,10 @@ impl AutopilotTab {
                 let _ = this.update(cx, |page, cx| {
                     if !read {
                         page.saving = page.saving.saturating_sub(1);
+                    }
+                    // An answer from the computer shown before the picker changed.
+                    if page.machine != machine {
+                        return;
                     }
                     match result {
                         // A read that lands while a change is saving would undo it on screen.
@@ -183,6 +198,22 @@ impl AutopilotTab {
         }
         cx.notify();
         self.call(json!({ "op": "set", "patch": patch }), cx);
+    }
+
+    /// Follows the computer picker: a newly picked computer clears the page and reads its Autopilot.
+    fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
+        let machine = machine_picker::picked_machine_choice(&self.store, cx)
+            .and_then(|choice| choice.machine_id);
+        if machine == self.machine {
+            return;
+        }
+        self.machine = machine.clone();
+        self.view = None;
+        self.error = None;
+        for picker in self.pickers.clone() {
+            picker.update(cx, |picker, _| picker.set_machine(machine.clone()));
+        }
+        self.reload(cx);
     }
 
     fn config(&self) -> Value {
@@ -818,7 +849,27 @@ impl Render for AutopilotTab {
                 matching,
             )
         };
+        self.follow_picked_machine(cx);
         let mut blocks: Vec<PageBlock> = Vec::new();
+        if !search.tab.is_searching
+            && let Some(picker) = machine_picker::render_machine_picker_described(
+                self,
+                &p,
+                &self.store.clone(),
+                |shown| match shown {
+                    Some(name) => format!(
+                        "Showing Autopilot on {name}. Its switch, sessions and supervisor are {name}'s own."
+                    ),
+                    None => {
+                        "Pick a connected computer to see and change its Autopilot.".to_string()
+                    }
+                },
+                window,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("machinePicker", picker));
+        }
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();
             blocks.push(PageBlock::plain(render_no_matches(

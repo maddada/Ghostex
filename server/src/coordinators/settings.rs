@@ -323,7 +323,7 @@ fn save(
 /// One change from the page: `{ work: { kind, agent?, model?, effort? } }`, `{ lowUsage }`,
 /// `{ otherAgent }`, `{ weeklyCap }` (a number, or null for none) or
 /// `{ computer: { name, allowed } }`.
-fn apply_change(
+pub(super) fn apply_change(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,

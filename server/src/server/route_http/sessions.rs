@@ -1173,6 +1173,16 @@ pub(super) async fn route_sessions_http(
                 },
             ).await
         }
+        // Settings > Coordinators' Copy from <main> (coordinators/copy_from.rs).
+        crate::coordinators::COPY_COORDINATOR_SETTINGS_ENDPOINT => {
+            super::coordinator_copy::handle_copy_coordinator_settings_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         // Settings > Coordinators' Thread models pickers (server/coordinator_work_menu.rs).
         super::COORDINATOR_WORK_MENU_ENDPOINT => handle_domain_http(
             &state,

@@ -20,8 +20,37 @@ struct FollowedByPrimary {
 
 impl Global for FollowedByPrimary {}
 
+/// The main computer (Settings > Sync > Main computer): its name and whether it is this one.
+#[derive(Default, Clone)]
+pub(crate) struct MainComputer {
+    pub(crate) name: SharedString,
+    pub(crate) this_computer: bool,
+}
+
+impl Global for MainComputer {}
+
+/// The main computer, or `None` while none is set (Copy from <main>, tabs/coordinators/copy_from.rs).
+pub(crate) fn main_computer(cx: &App) -> Option<MainComputer> {
+    cx.try_global::<MainComputer>()
+        .filter(|main| !main.name.is_empty())
+        .cloned()
+}
+
 /// Keeps what a `/api/readSettingsSync` answer says follows the primary.
 pub(crate) fn remember_followed_settings(status: &Value, cx: &mut App) {
+    let main = status
+        .get("primary")
+        .map(|primary| MainComputer {
+            name: primary
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+                .into(),
+            this_computer: primary.get("thisComputer").and_then(Value::as_bool) == Some(true),
+        })
+        .unwrap_or_default();
+    cx.set_global(main);
     let followed = status
         .get("primary")
         .filter(|primary| primary.get("thisComputer").and_then(Value::as_bool) != Some(true))
