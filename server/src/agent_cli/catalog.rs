@@ -79,8 +79,6 @@ pub(crate) struct Native {
     /// The macOS installer copies an app into /Applications (Kiro).
     #[serde(default)]
     needs_applications_folder: bool,
-    /// Tooltip wording for an inline script that is not worth showing verbatim (Rovo Dev's download).
-    plan: Option<String>,
     /// The installer needs Node.js and npm already (Pi's), so Ghostex installs its own Node.js first
     /// when npm is missing.
     #[serde(default)]
@@ -267,10 +265,9 @@ pub(crate) fn methods(
                 "native",
                 "Official installer",
                 command.into(),
-                note(match &native.plan {
-                    Some(plan) => plan.clone(),
-                    None => format!("Runs the official installer: {command}. No password needed."),
-                }),
+                note(format!(
+                    "Runs the official installer: {command}. No password needed."
+                )),
             );
             if installed && definition.updates_itself() {
                 // CDXC:AgentProviders 2026-11-12 DECISION:
@@ -905,6 +902,26 @@ mod tests {
             .iter()
             .find(|definition| definition.agent_id == "dsh")
             .expect("DeepSeek Harness is in the bundled catalog")
+    }
+
+    #[test]
+    fn rovo_dev_installs_the_rovo_cli_with_atlassians_installer() {
+        let definition = CATALOG
+            .iter()
+            .find(|definition| definition.agent_id == "rovodev")
+            .expect("Rovo Dev is in the bundled catalog");
+        assert_eq!(definition.binary, "rovo");
+        let methods = methods(definition, None, &std::env::temp_dir(), None);
+        let native = methods
+            .iter()
+            .find(|method| method.id == "native")
+            .expect("official installer");
+        let expected = if cfg!(windows) {
+            "irm https://acli.atlassian.com/plugins/rovodev/install.ps1 | iex"
+        } else {
+            "curl -fsSL https://acli.atlassian.com/plugins/rovodev/install | bash"
+        };
+        assert_eq!(native.command, expected);
     }
 
     #[test]

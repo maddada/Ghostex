@@ -430,7 +430,7 @@ pub fn hint_agent(hint: &str) -> Option<String> {
 
 /// The agent a command's program is the CLI of: a name in the table a start reads commands with
 /// (`agents::agent_of_executable`, the account wrappers `cswap` and `xswap` included), or the
-/// first word of a built-in agent's own command (`acli` for Rovo Dev).
+/// first word of a built-in agent's own command (`fx`).
 fn program_agent(program: &str) -> Option<&'static str> {
     crate::agents::agent_of_executable(program)
         .or_else(|| crate::sidebar_hud::default_sidebar_agent_of_program(program))
@@ -549,7 +549,7 @@ pub fn agent_command_widens_reach(
 }
 
 /// The words after the program of any other agent Ghostex knows: the rest of that agent's own
-/// command when `program` starts it (`rovodev run` after `acli`), then only the flags Ghostex
+/// command when `program` starts it (`run` after `rovo`), then only the flags Ghostex
 /// itself writes for a model and an effort (agents/session_command.rs), each with one value.
 fn other_cli_words_allowed(agent: &str, program: &str, words: &[&str]) -> bool {
     let own_words: Vec<&str> = crate::sidebar_hud::default_sidebar_agent_command(agent)
