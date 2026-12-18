@@ -2102,12 +2102,16 @@ pub(crate) fn trusted_resume_title_for_input(input: &AgentResumeInput) -> Option
 
 pub(crate) fn build_rovodev_resume_command(agent_command: &str, session_reference: &str) -> String {
     let quoted = quote_shell_double_arg(session_reference);
-    let words: Vec<&str> = agent_command
-        .split_whitespace()
-        .map(|word| word.trim_matches(['\'', '"']))
+    let words: Vec<String> =
+        std::iter::successors(command_word(agent_command, 0), |(_, end, _)| {
+            command_word(agent_command, *end)
+        })
+        .map(|(_, _, word)| word)
         .collect();
     let rovo_cli = words.iter().position(|word| is_rovo_cli_word(word));
-    if words.contains(&"rovodev") || rovo_cli.is_some_and(|at| words.get(at + 1) == Some(&"run")) {
+    if words.iter().any(|word| word == "rovodev")
+        || rovo_cli.is_some_and(|at| words.get(at + 1).is_some_and(|word| word == "run"))
+    {
         format!("{agent_command} --restore {quoted}")
     } else if rovo_cli.is_some() {
         format!("{agent_command} run --restore {quoted}")
@@ -2139,14 +2143,15 @@ mod rovodev_resume_tests {
                 "/Users/me/.local/bin/rovo run --yolo",
                 "/Users/me/.local/bin/rovo run --yolo",
             ),
-            (
-                r"C:\Users\me\AppData\Local\Programs\rovo\bin\rovo.cmd run",
-                r"C:\Users\me\AppData\Local\Programs\rovo\bin\rovo.cmd run",
-            ),
             ("acli rovodev run", "acli rovodev run"),
             ("acli", "acli rovodev run"),
             ("'rovo' 'run'", "'rovo' 'run'"),
             ("acli \"rovodev\" run", "acli \"rovodev\" run"),
+            (
+                "\"/opt/rovo tools/rovo\" run",
+                "\"/opt/rovo tools/rovo\" run",
+            ),
+            ("'/opt/rovo tools/rovo'", "'/opt/rovo tools/rovo' run"),
         ] {
             assert_eq!(
                 build_rovodev_resume_command(command, id),
@@ -2154,6 +2159,17 @@ mod rovodev_resume_tests {
                 "{command}"
             );
         }
+    }
+
+    // A backslash is a path separator on Windows and an escape everywhere else.
+    #[cfg(windows)]
+    #[test]
+    fn rovo_cmd_launcher_restores_after_run() {
+        let command = r"C:\Users\me\AppData\Local\Programs\rovo\bin\rovo.cmd run";
+        assert_eq!(
+            build_rovodev_resume_command(command, "abc"),
+            format!("{command} --restore {}", quote_shell_double_arg("abc"))
+        );
     }
 
     #[test]
