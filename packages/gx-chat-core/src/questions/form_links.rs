@@ -219,6 +219,22 @@ pub fn word_runs(text: &str) -> Option<Value> {
         let mut at = 0;
         while let Some(found) = words[at..].find('#') {
             let start = at + found;
+            // Another repository's issue opens there (or stays words), never the project's own.
+            if let Some(other) =
+                crate::transcript::other_repo_issues::other_issue_at(words, start, text)
+                    .filter(|other| other.start >= copied)
+            {
+                if let Some(url) = other.url {
+                    if copied < other.start {
+                        runs.push(word_run(&words[copied..other.start]));
+                    }
+                    runs.push(json!({ "text": &words[other.start..other.end], "href": url }));
+                    linked = true;
+                    copied = other.end;
+                }
+                at = other.end;
+                continue;
+            }
             match issue_at(words, start) {
                 Some(end) => {
                     if copied < start {
