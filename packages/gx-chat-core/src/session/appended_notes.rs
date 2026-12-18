@@ -589,6 +589,17 @@ pub fn with_system_notes(text: &str, notes: &[&str]) -> String {
     )
 }
 
+/// `text` with `note` in a `<ghostex-system>` block before it, so an agent that runs a message
+/// opening with `/` as a command reads this one as a message. The chat drops the block like any
+/// other ([`without_system_blocks`]) and shows `text` as the user sent it.
+pub fn with_leading_system_note(text: &str, note: &str) -> String {
+    let block = with_system_notes("", &[note]);
+    if block.is_empty() {
+        return text.to_string();
+    }
+    format!("{}\n\n{}", block.trim_start(), text.trim_start())
+}
+
 /// Each message `ghostex agents send --with-next` held for a Claude Code session, inside the
 /// `<ghostex-system>` block of the message that carried it (gxserver `with_next.rs`).
 ///
