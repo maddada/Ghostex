@@ -1231,7 +1231,7 @@ fn value_pieces(bytes: &[u8], parts: &[Part]) -> Vec<Range<usize>> {
     let operator = |b: u8| matches!(b, b';' | b'&' | b'|' | b'<' | b'>' | b'\n' | b'\r');
     // A curly quote is text to a shell, but it closes the prose around a command, so it ends a
     // value (`“API_KEY=abc123”`), unless it is an apostrophe inside a word.
-    let curly = |at: usize| curly_quote_at(bytes, at);
+    let curly = |at: usize| secret_like::curly_quote_at(bytes, at);
     let split = parts.iter().any(|part| match part.kind {
         ShellKind::Sub(_) | ShellKind::Continuation => true,
         ShellKind::Param => bytes[part.range.clone()]
@@ -1867,10 +1867,13 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
                     .map_or(bytes.len(), |len| from + len)
             });
             if !unclosed[kind] {
-                if let Some(len) = bytes[from..line]
-                    .windows(close.len())
-                    .position(|window| window == close.as_bytes())
-                {
+                // An apostrophe inside the value (`‘abc’def’`) does not close it.
+                if let Some(len) = bytes[from..line].windows(close.len()).enumerate().position(
+                    |(offset, window)| {
+                        window == close.as_bytes()
+                            && secret_like::curly_quote_at(bytes, from + offset)
+                    },
+                ) {
                     return (from, from + len, from + len + close.len());
                 }
                 unclosed[kind] = true;
@@ -2020,7 +2023,7 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
                 && !(just_closed && !shell && byte.is_ascii_punctuation())
                 && !(!shell && wide_punctuation_at(bytes, cursor))
                 // A curly quote never belongs to a shell word: it closes the prose around it.
-                && !curly_quote_at(bytes, cursor) =>
+                && !secret_like::curly_quote_at(bytes, cursor) =>
             {
                 just_closed = false;
                 cursor += 1;
@@ -2044,22 +2047,6 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
     }
 }
 
-/// Whether a curly quote (`“`, `”`, `‘`, `’` and the rest of U+2018 to U+201F) starts at `at`. An
-/// apostrophe between letters or digits (`orchid’spring`) is part of the word.
-///
-/// CDXC:ScreenshotMode 2026-12-19 WHY: every curly quote ended a value, so `PASSWORD=orchid’spring` drew `’spring`, which main hid (CodeRabbit review of #1771).
-fn curly_quote_at(bytes: &[u8], at: usize) -> bool {
-    match bytes.get(at..at + 3) {
-        Some([0xE2, 0x80, 0x99]) => {
-            !(at > 0
-                && bytes[at - 1].is_ascii_alphanumeric()
-                && bytes.get(at + 3).is_some_and(u8::is_ascii_alphanumeric))
-        }
-        Some([0xE2, 0x80, 0x98..=0x9F]) => true,
-        _ => false,
-    }
-}
-
 /// Where the command substitution starting at `at` (`$(`) ends when it closes on its line and
 /// outside any code span (`markup::substitution_end`), past its `)`.
 fn prose_substitution_end(bytes: &[u8], at: usize) -> Option<usize> {
@@ -2071,7 +2058,7 @@ fn prose_substitution_end(bytes: &[u8], at: usize) -> Option<usize> {
 }
 
 /// Whether the character at `at` is wide punctuation that ends a bare address in the chat (`…`,
-/// `，`) with no ASCII letter or digit right after it (`secret_like::wide_cut`): in prose it ends
+/// `，`) that does not keep the value going (`secret_like::wide_cut`): in prose it ends
 /// a value too.
 fn wide_punctuation_at(bytes: &[u8], at: usize) -> bool {
     let len = match bytes.get(at) {
@@ -2086,7 +2073,17 @@ fn wide_punctuation_at(bytes: &[u8], at: usize) -> bool {
         .and_then(|window| window.chars().next())
         .is_some_and(|c| {
             crate::transcript::markdown_links::ends_bare_link(c)
-                && !bytes.get(at + len).is_some_and(u8::is_ascii_alphanumeric)
+                && !crate::composer::secret_like::continues_value(
+                    bytes
+                        .get(at + len..(at + len + 4).min(bytes.len()))
+                        .and_then(|rest| match std::str::from_utf8(rest) {
+                            Ok(text) => text.chars().next(),
+                            Err(error) => std::str::from_utf8(&rest[..error.valid_up_to()])
+                                .ok()
+                                .and_then(|text| text.chars().next()),
+                        }),
+                )
+                && (c != '\u{2019}' || secret_like::curly_quote_at(bytes, at))
         })
 }
 

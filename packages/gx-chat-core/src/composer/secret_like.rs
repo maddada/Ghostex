@@ -194,15 +194,59 @@ pub(crate) fn url_prefix_len_with(rest: &str, wide_cuts: bool) -> Option<usize> 
 
 /// Whether the character `c` at byte `at` of `text` is wide punctuation (`…`, `，`) that ends a
 /// link, a link's secret or, in prose, a value: one the chat's bare links end at
-/// (`transcript::markdown_links::ends_bare_link`), with no ASCII letter or digit right after it.
+/// (`transcript::markdown_links::ends_bare_link`), unless what follows keeps the value going
+/// (`continues_value`).
 ///
-/// CDXC:ScreenshotMode 2026-12-19 WHY: cutting at every wide mark drew `lavender` in `?token=orchid，lavender` and `PASSWORD=orchid…lavender`, which main hid (17 Dec review of #1771). A CJK sentence after a link (`?token=abc123，然后`) or a closing `…` still ends it, so the sentence stays readable.
+/// CDXC:ScreenshotMode 2026-12-19 WHY: cutting at every wide mark drew `lavender` in `?token=orchid，lavender`, `PASSWORD=orchid…lavender` and `?token=abc123，étoile`, which main hid (17 Dec review of #1771 and CodeRabbit). A Chinese, Japanese or Korean sentence after a link (`?token=abc123，然后`) or a closing `…` still ends it, so the sentence stays readable.
 pub(crate) fn wide_cut(text: &str, at: usize, c: char) -> bool {
     crate::transcript::markdown_links::ends_bare_link(c)
-        && !text
-            .as_bytes()
-            .get(at + c.len_utf8())
-            .is_some_and(u8::is_ascii_alphanumeric)
+        && !continues_value(text[at + c.len_utf8()..].chars().next())
+        && (c != '\u{2019}' || curly_quote_at(text.as_bytes(), at))
+}
+
+/// Whether a curly quote (`“`, `”`, `‘`, `’` and the rest of U+2018 to U+201F) starts at `at`. An
+/// apostrophe between letters or digits, of any script (`orchid’spring`, `orchid’été`), is part
+/// of the word.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: every curly quote ended a value, so `PASSWORD=orchid’spring` drew `’spring`, which main hid (CodeRabbit reviews of #1771).
+pub(crate) fn curly_quote_at(bytes: &[u8], at: usize) -> bool {
+    match bytes.get(at..at + 3) {
+        Some([0xE2, 0x80, 0x99]) => {
+            let before = (at.saturating_sub(4)..at)
+                .find_map(|start| std::str::from_utf8(&bytes[start..at]).ok())
+                .and_then(|text| text.chars().next_back());
+            let after = bytes
+                .get(at + 3..(at + 7).min(bytes.len()))
+                .and_then(|rest| match std::str::from_utf8(rest) {
+                    Ok(text) => text.chars().next(),
+                    Err(error) => std::str::from_utf8(&rest[..error.valid_up_to()])
+                        .ok()
+                        .and_then(|text| text.chars().next()),
+                });
+            !(before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric))
+        }
+        Some([0xE2, 0x80, 0x98..=0x9F]) => true,
+        _ => false,
+    }
+}
+
+/// Whether the character after wide punctuation keeps a value going: a letter or digit, unless it
+/// starts a sentence in Chinese, Japanese or Korean, which use that punctuation (`，然后`).
+pub(crate) fn continues_value(next: Option<char>) -> bool {
+    next.is_some_and(|c| {
+        c.is_alphanumeric()
+            && !matches!(c as u32,
+                0x1100..=0x11FF
+                    | 0x2E80..=0x2FDF
+                    | 0x3000..=0x31FF
+                    | 0x3400..=0x4DBF
+                    | 0x4E00..=0x9FFF
+                    | 0xA960..=0xA97F
+                    | 0xAC00..=0xD7FF
+                    | 0xF900..=0xFAFF
+                    | 0xFF66..=0xFF9F
+                    | 0x20000..=0x3FFFF)
+    })
 }
 
 /// Where the authority of the link `rest` starts with begins, just past its `scheme://`, read

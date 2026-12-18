@@ -1033,6 +1033,10 @@ impl Words {
         let mut word: Option<usize> = None;
         let mut at = 0;
         let mut next_code = 0;
+        // Per closing mark (`”`, `’`, `'`, `"`), the last search that found none on its line: where
+        // it started and the line's end. A later search on that line with no backslash or code
+        // since then finds none either, so a run of unclosed quotes reads the line once.
+        let mut unclosed: [Option<(usize, usize)>; 4] = [None; 4];
         // Past the code range starting at `at`, if one does.
         let skip_code = |at: usize, next_code: &mut usize| -> Option<usize> {
             while code
@@ -1089,22 +1093,47 @@ impl Words {
                         Some(close) => (close, at + 3),
                         None => (std::slice::from_ref(&bytes[at]), at + 1),
                     };
-                    let mut cursor = inside;
+                    let kind = match close {
+                        [0xE2, 0x80, 0x9D] => 0,
+                        [0xE2, 0x80, 0x99] => 1,
+                        b"'" => 2,
+                        _ => 3,
+                    };
+                    let known = unclosed[kind].filter(|&(from, line)| {
+                        from <= inside
+                            && inside <= line
+                            && !bytes[from..inside].contains(&b'\\')
+                            && code
+                                .get(code.partition_point(|code| code.range.start < from))
+                                .is_none_or(|code| code.range.start >= inside)
+                    });
                     let mut closed = None;
-                    let mut code_at = next_code;
-                    while cursor < bytes.len() && !matches!(bytes[cursor], b'\n' | b'\r') {
-                        if let Some(end) = skip_code(cursor, &mut code_at) {
-                            cursor = end;
-                            continue;
+                    if let Some((_, line)) = known {
+                        unclosed[kind] = Some((inside, line));
+                    } else {
+                        let mut cursor = inside;
+                        let mut code_at = next_code;
+                        while cursor < bytes.len() && !matches!(bytes[cursor], b'\n' | b'\r') {
+                            if let Some(end) = skip_code(cursor, &mut code_at) {
+                                cursor = end;
+                                continue;
+                            }
+                            // An apostrophe inside a word (`‘abc’def’`) closes nothing.
+                            if bytes[cursor..].starts_with(close)
+                                && (kind != 1
+                                    || crate::composer::secret_like::curly_quote_at(bytes, cursor))
+                            {
+                                closed = Some(cursor);
+                                break;
+                            }
+                            let escape = bytes[cursor] == b'\\'
+                                && close != b"'"
+                                && !matches!(bytes.get(cursor + 1), Some(b'\n' | b'\r'));
+                            cursor += if escape { 2 } else { 1 };
                         }
-                        if bytes[cursor..].starts_with(close) {
-                            closed = Some(cursor);
-                            break;
+                        if closed.is_none() {
+                            unclosed[kind] = Some((inside, cursor));
                         }
-                        let escape = bytes[cursor] == b'\\'
-                            && close != b"'"
-                            && !matches!(bytes.get(cursor + 1), Some(b'\n' | b'\r'));
-                        cursor += if escape { 2 } else { 1 };
                     }
                     match closed {
                         Some(closing) => {

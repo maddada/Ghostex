@@ -79,6 +79,10 @@ fn wide_punctuation_inside_a_quoted_link_does_not_cut_its_token() {
 fn wide_punctuation_with_a_letter_after_it_stays_inside_the_value() {
     hidden_everywhere("PASSWORD=orchid，lavender", &["orchid", "lavender"]);
     hidden_everywhere(
+        "https://example.org/?token=orchid，étoile",
+        &["orchid", "étoile"],
+    );
+    hidden_everywhere(
         "see https://example.org/?token=orchid…lavender then",
         &["orchid", "lavender"],
     );
@@ -222,6 +226,9 @@ fn a_single_quoted_secret_flag_value_is_masked_whole() {
 #[test]
 fn an_apostrophe_inside_a_value_stays_masked() {
     hidden_everywhere("PASSWORD=orchid’spring", &["orchid", "spring"]);
+    hidden_everywhere("PASSWORD=‘orchid’spring’", &["orchid", "spring"]);
+    hidden_everywhere("PASSWORD=orchid’été", &["orchid", "été"]);
+    hidden_everywhere("PASSWORD=orchid’日本", &["orchid", "日本"]);
     // A curly quote that closes the sentence still ends the value.
     let drawn = mask_chat_text("He said “PASSWORD=orchid” and left");
     assert!(
