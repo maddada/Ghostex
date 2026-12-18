@@ -28,7 +28,7 @@ function setup(root){
   function syncSendTip(){
     if(seen&&!exported&&!button.disabled){
       var sending=button.getAttribute("data-gx-mode")==="send";
-      button.setAttribute("data-gx-tip",sending?"Send to agent":button.hasAttribute("data-gx-tip-more")?"Mark as seen":"Seen");
+      button.setAttribute("data-gx-tip",sending?"Send to agent":button.hasAttribute("data-gx-step-keys")?"Mark as seen":"Seen");
     }
     if(tipFor===button)showTip(button);
   }
@@ -450,8 +450,8 @@ function setup(root){
   };
   window.__ghostexKit.stepKeys=function(keys){
     var pick=(keys&&keys.pick||"").trim();
-    if(pick){button.setAttribute("data-gx-tip-more","Pick");button.setAttribute("data-gx-tip-more-keys",pick);}
-    else{button.removeAttribute("data-gx-tip-more");button.removeAttribute("data-gx-tip-more-keys");}
+    /* CDXC:LivePages 2026-12-18 DECISION: User (Q1885), of the Send button's tooltip that also listed "Pick [Ctrl][Alt][Shift][Enter]": "remove it from there, the hotkeys shown there should be for the one related to sending to agent (that's the button there)". The tooltip shows only the send action and its key; the Pick key keeps working. */
+    if(pick)button.setAttribute("data-gx-step-keys","");else button.removeAttribute("data-gx-step-keys");
     syncSendTip();
   };
 }
