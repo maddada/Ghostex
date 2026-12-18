@@ -429,8 +429,14 @@ fn read_parent_record(parent: &mut Parent, record: &Value) {
         .and_then(crate::session_chat_claude_background::queued_task_notification)
     {
         // Only the background shells end here: a subagent's turn keeps the enqueue/user-row
-        // timing above, which some notices also have.
-        for part in content.split("<task-notification>").skip(1) {
+        // timing above, which some notices also have. The plain "stopped by the user" notice has
+        // no envelope and only reaches `stopped_by_user`.
+        let envelopes = content.trim_start().starts_with("<task-notification>");
+        for part in content
+            .split("<task-notification>")
+            .skip(1)
+            .filter(|_| envelopes)
+        {
             let Some((body, _)) = part.split_once("</task-notification>") else {
                 continue;
             };

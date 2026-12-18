@@ -159,7 +159,6 @@ pub(crate) fn queued_task_notification(attachment: &Value) -> Option<&str> {
     notice
         .then(|| attachment.get("prompt").and_then(Value::as_str))
         .flatten()
-        .filter(|prompt| prompt.trim_start().starts_with("<task-notification>"))
 }
 
 /// Commands the stop found no process for anywhere, by transcript: they ended without Claude
