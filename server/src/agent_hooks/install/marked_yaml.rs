@@ -6,7 +6,7 @@ use std::{
 use crate::domain::DomainStateError;
 
 use crate::agent_hooks::config::all_hook_events;
-use crate::agent_hooks::plugin_sources::{toml_basic_quote, yaml_double_quote};
+use crate::agent_hooks::plugin_sources::toml_basic_quote;
 use crate::agent_hooks::probing::{io_error, path_string, read_file_text};
 
 use super::*;
@@ -49,21 +49,13 @@ fn install_marked_yaml_hook(
         let shell_command = hermes_hook_shell_command(command);
         merge_hermes_hook_block(&mut lines, &begin_marker, &end_marker, &shell_command);
     } else {
-        lines.extend([
-            begin_marker.clone(),
-            "eventHooks:".to_string(),
-            "  events:".to_string(),
-            "    - name: on_complete".to_string(),
-            "      commands:".to_string(),
-            format!("        - command: {}", yaml_double_quote(command)),
-            "    - name: on_error".to_string(),
-            "      commands:".to_string(),
-            format!("        - command: {}", yaml_double_quote(command)),
-            "    - name: on_tool_permission".to_string(),
-            "      commands:".to_string(),
-            format!("        - command: {}", yaml_double_quote(command)),
-            end_marker,
-        ]);
+        // Rovo Dev, the remaining marked-YAML agent (CDXC:AgentHooks 2026-12-18 in rovodev.rs).
+        merge_rovodev_event_hooks(&mut lines, command).map_err(|key| {
+            DomainStateError::corrupt_state(format!(
+                "{} has `{key}` written on one line, so Ghostex left it alone. Put the list on its own lines, or start a Rovo Dev session once so Rovo Dev rewrites the file, and try again.",
+                path_string(config_path)
+            ))
+        })?;
     }
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent).map_err(io_error)?;

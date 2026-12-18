@@ -125,7 +125,10 @@ pub(crate) fn uninstall_marked_yaml_hook(
             .split('\n')
             .map(ToString::to_string)
             .collect::<Vec<_>>();
-        let next_lines = without_marked_block(&lines, &begin_marker, &end_marker);
+        let mut next_lines = without_marked_block(&lines, &begin_marker, &end_marker);
+        if definition.agent_id == "rovodev" {
+            remove_rovodev_ghostex_commands(&mut next_lines);
+        }
         let next_text = format!("{}\n", next_lines.join("\n").trim_end_matches('\n'));
         if current_text == next_text {
             continue;

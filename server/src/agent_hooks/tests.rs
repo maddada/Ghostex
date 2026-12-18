@@ -15,16 +15,18 @@ use super::config::{
 };
 use super::event_mapping::activity_for_hook_event;
 use super::install::{
-    ghostex_theme_file, inspect_agent_hook_installation, install_ghostex_opencode_theme,
-    install_notify_hook, is_notify_hook_current, json_contains_hook_command,
-    migrate_hook_session_sidecars, read_json_object, remove_json_hook,
+    ghostex_theme_file, inspect_agent_hook_installation, install_agent_hook,
+    install_ghostex_opencode_theme, install_notify_hook, is_notify_hook_current,
+    json_contains_hook_command, migrate_hook_session_sidecars, read_json_object, remove_json_hook,
     remove_retired_opencode_plugin, set_executable_permissions, uninstall_marked_yaml_hook,
     uninstall_plugin_file_hook,
 };
 use super::notify_runtime::{read_hook_state, read_state_string, run_notify_hook};
-use super::plugin_sources::{build_plugin_file_source, command_for_agent, shell_quote};
+use super::plugin_sources::{
+    build_plugin_file_source, command_for_agent, shell_quote, yaml_double_quote,
+};
 use super::probing::{command_exists, decode_base64_text, path_string, read_file_text};
-use super::resolution::provider_hook_paths;
+use super::resolution::{provider_hook_paths, text_contains_ghostex_owned_hook_command};
 use super::statusline::{install_statusline_hook, statusline_command};
 
 #[test]
@@ -887,6 +889,65 @@ fn uninstall_marked_yaml_matches_typescript_missing_end_marker_behavior() {
     assert_eq!(
         fs::read_to_string(&yaml_path).expect("yaml text"),
         "user_before: true\n"
+    );
+}
+
+#[test]
+fn rovo_dev_hooks_join_the_users_event_hooks_and_survive_rovo_dev_rewriting_the_config() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let hook_paths = HookPaths::new(temp.path().to_path_buf());
+    let rovodev = HookDefinition {
+        agent_id: "rovodev",
+        cli_command: "rovo",
+    };
+    let config = provider_hook_paths("rovodev", &hook_paths)[0].clone();
+    let config_paths = vec![config.clone()];
+    let command = command_for_agent(&rovodev, &hook_paths.notify_hook_path);
+    let entry = format!("- command: {}", yaml_double_quote(&command));
+    let user = "eventHooks:\n  logFile: ~/.rovo/event_hooks.log\n  events:\n    - name: on_complete\n      commands:\n        - command: afplay /System/Library/Sounds/Glass.aiff\n";
+    // What an earlier Ghostex wrote: a second `eventHooks:` after the user's, which YAML reads
+    // instead of theirs.
+    write_test_file(
+        &config,
+        &format!(
+            "{user}# ghostex hooks rovodev begin\neventHooks:\n  events:\n    - name: on_complete\n      commands:\n        {entry}\n# ghostex hooks rovodev end\n"
+        ),
+    );
+
+    install_agent_hook(&rovodev, &hook_paths).expect("install");
+    let text = read_file_text(&config);
+    assert_eq!(text.matches("eventHooks:").count(), 1, "{text}");
+    assert!(
+        text.contains("afplay /System/Library/Sounds/Glass.aiff"),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches(&entry).count(),
+        3,
+        "one command per event: {text}"
+    );
+    assert!(
+        inspect_agent_hook_installation(&rovodev, &hook_paths, &config_paths)
+            .current_hook_installed
+    );
+
+    // Rovo Dev's rewrite on its next start: no comments, list items at their key's indent and
+    // the command folded onto a second line.
+    let (head, tail) = command.split_at(command.rfind(' ').expect("space"));
+    let folded = format!("{head}\n        {}", tail.trim_start());
+    let rewritten = format!(
+        "eventHooks:\n  logFile: ~/.rovo/event_hooks.log\n  events:\n  - name: on_complete\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: afplay /System/Library/Sounds/Glass.aiff\n    - command: {folded}\n  - name: on_error\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: {folded}\n  - name: on_tool_permission\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: {folded}\n"
+    );
+    write_test_file(&config, &rewritten);
+    let inspection = inspect_agent_hook_installation(&rovodev, &hook_paths, &config_paths);
+    assert!(inspection.current_hook_installed && inspection.ghostex_hook_present);
+
+    uninstall_marked_yaml_hook(&rovodev, config_paths).expect("uninstall");
+    let text = read_file_text(&config);
+    assert!(!text_contains_ghostex_owned_hook_command(&text), "{text}");
+    assert_eq!(
+        text,
+        "eventHooks:\n  logFile: ~/.rovo/event_hooks.log\n  events:\n  - name: on_complete\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: afplay /System/Library/Sounds/Glass.aiff\n"
     );
 }
 
