@@ -875,10 +875,8 @@ impl VoiceAgentTab {
                 Some(name) => format!(
                     "Showing Dictation on {name}: its engine, language and API key are saved there and transcribe its sessions."
                 ),
-                None => {
-                    "Pick a connected remote machine to change its Dictation engine and language."
-                        .to_string()
-                }
+                None => "Pick a connected computer to change its Dictation engine and language."
+                    .to_string(),
             },
             window,
             cx,
@@ -933,8 +931,9 @@ impl VoiceAgentTab {
                 Some(name) => format!(
                     "Showing the voice agent on {name}: the settings below are saved there and used by calls to it."
                 ),
-                None => "Pick a connected remote machine to change its voice agent's settings."
-                    .to_string(),
+                None => {
+                    "Pick a connected computer to change its voice agent's settings.".to_string()
+                }
             },
             window,
             cx,

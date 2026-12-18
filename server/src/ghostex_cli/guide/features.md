@@ -2707,7 +2707,7 @@ mid-sentence is spaced on both sides but never before a comma), then
 Past recordings. With a remote machine saved, a Machine picker at the top
 switches Dictate's engine and language to that computer, which transcribes its
 sessions; it lists this computer and the remote machines connected right now
-("Only connected machines shown" at the bottom of its list), and goes back to this
+("Only connected computers shown" at the bottom of its list), and goes back to this
 computer when the picked one disconnects (the key row then saves that computer's
 key, which is kept there); the
 hotkey mode, the microphone and Insert with spacing belong to the computer you
@@ -6448,9 +6448,15 @@ version of the Projects features in Cursor and Claude Code.
     `<project>/.ghostex/coordinator/` (`coordinator.md`, `worker.md`,
     `extra.md`) and reloads saved edits live. Existing `coordinatorChecksByProject`
     entries remain supported for older clients.
-- **Settings > Coordinators** sets the shared defaults of the computer it is
-  open on, and says so at the top ("Settings of MacBook Air"): a coordinator
-  running on another computer uses that computer's settings. **Thread
+- **Settings > Coordinators** sets the shared defaults. A coordinator uses
+  the setup of the computer it runs on, so with another computer connected an
+  "Editing settings for" picker at the top switches Thread models, When usage
+  runs low and Where threads run to that computer's setup (its Playbook
+  settings stay in its own Settings; an older Ghostex there says to update
+  it). While Settings > Sync has a main computer, a "Use <main>'s settings"
+  row under the picker is that page's Sync switch (Coordinators, Agents,
+  Accounts and Background model have one), and followed rows say "From
+  <main>". **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level
@@ -8974,7 +8980,7 @@ agents, a connection from either side is enough.
   list then shows that machine's agent CLIs (installed or not, version, update
   available) or its Ghostex CLI, agent skills and Tools, and Install, Update and
   Uninstall run there through its own Ghostex. The dropdown lists this computer
-  and the machines connected right now ("Only connected machines shown" at the bottom of
+  and the machines connected right now ("Only connected computers shown" at the bottom of
   its list), and a picked machine that disconnects goes back to this computer;
   one whose Ghostex is too old says to update it first. On a remote Mac, Integrations also installs and updates Fast Computer Use and SpaceO, each in its own section (never on Linux or
   Windows). Their
@@ -11489,7 +11495,7 @@ Dictation use (picking a machine on one of those pages picks it on all of them
 until Settings closes). The page then shows that machine's cards, Up to date
 pills and Not installed part, with its Ghostex at the top; Update, Retry,
 Dismiss and Update automatically run on that machine. It lists this computer
-and the machines connected right now ("Only connected machines shown" at the bottom of
+and the machines connected right now ("Only connected computers shown" at the bottom of
 its list); a picked machine that disconnects goes back to this computer, and
 one whose Ghostex is too old to
 list its updates shows "Update Ghostex on <name> to see its updates" (update its

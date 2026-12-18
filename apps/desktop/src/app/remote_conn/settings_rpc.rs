@@ -1,4 +1,4 @@
-//! Settings > Agents (its CLIs and session resume hooks), Settings > Integrations, Settings > Accounts, Settings > Dictation, Settings > Voice Agent and Settings > Extensions with a remote machine
+//! Settings > Agents (its CLIs and session resume hooks), Settings > Coordinators, Settings > Integrations, Settings > Accounts, Settings > Dictation, Settings > Voice Agent and Settings > Extensions with a remote machine
 //! picked: their gxserver calls go to that machine's gxserver through its tunnel instead of this
 //! computer's.
 //!
@@ -154,8 +154,73 @@ const ACCOUNT_SWITCHES: &[&str] = &[
     "localCallback",
 ];
 
+/// Settings › Coordinators with another computer picked (tabs/coordinators.rs): that computer's
+/// coordinator setup (server/src/coordinators/settings.rs) and its Thread models pickers
+/// (server/src/server/coordinator_work_menu.rs). `flowPage` stays local: it writes a file there.
+fn coordinator_remote_params(path: &str, params: &Map<String, Value>) -> Option<Value> {
+    let keys: &[&str] = match path {
+        "/api/readCoordinatorSettings" => &[],
+        "/api/setCoordinatorSettings" => {
+            &["work", "lowUsage", "otherAgent", "weeklyCap", "computer"]
+        }
+        "/api/coordinatorWorkMenu" => &[
+            "op",
+            "kind",
+            "tab",
+            "query",
+            "legacyOpen",
+            "favorites",
+            "key",
+            "effort",
+            "trait",
+        ],
+        _ => return None,
+    };
+    let short = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|text| text.chars().count() <= 200)
+    };
+    let small_object = |value: &Value| {
+        value.as_object().is_some_and(|object| {
+            object.len() <= 8 && object.values().all(|v| short(v) || v.is_boolean())
+        })
+    };
+    let mut shaped = Map::new();
+    for (key, value) in params {
+        if !keys.contains(&key.as_str()) {
+            continue;
+        }
+        let allowed = match key.as_str() {
+            "work" | "computer" | "trait" => small_object(value),
+            "weeklyCap" => value.is_null() || value.is_number(),
+            "legacyOpen" => value.is_boolean(),
+            "tab" => value.is_null() || short(value),
+            "favorites" => value
+                .as_array()
+                .is_some_and(|items| items.len() <= 200 && items.iter().all(short)),
+            _ => short(value),
+        };
+        if !allowed {
+            return None;
+        }
+        shaped.insert(key.clone(), value.clone());
+    }
+    Some(Value::Object(shaped))
+}
+
 /// The params as they cross to the machine, or `None` when the path or a value is not allowed.
 pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value> {
+    if matches!(
+        path,
+        "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" | "/api/coordinatorWorkMenu"
+    ) {
+        let params = params.as_object()?;
+        if Value::Object(params.clone()).to_string().len() > GPUI_REMOTE_GXSERVER_PARAMS_MAX_BYTES {
+            return None;
+        }
+        return coordinator_remote_params(path, params);
+    }
     let keys = allowed_keys(path)?;
     let params = params.as_object()?;
     if Value::Object(params.clone()).to_string().len() > GPUI_REMOTE_GXSERVER_PARAMS_MAX_BYTES {

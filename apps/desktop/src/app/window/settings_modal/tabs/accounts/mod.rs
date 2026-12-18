@@ -1044,18 +1044,29 @@ impl Render for AccountsTab {
             self,
             &p,
             &store,
-            |shown| {
-                match shown {
+            |shown| match shown {
                 Some(name) => format!(
                     "Showing the accounts saved on {name}. Sign-ins run there, and their sign-in page opens here."
                 ),
-                None => "Pick a connected remote machine to see its accounts and sign them in from here.".to_string(),
-            }
+                None => "Pick a connected computer to see its accounts and sign them in from here."
+                    .to_string(),
             },
             window,
             cx,
         ) {
             blocks.push(PageBlock::section("accounts-machine", picker));
+        }
+        if self.shown_machine.is_none()
+            && !searching
+            && let Some(row) = super::follow_main::follow_main_section(
+                self,
+                &p,
+                "syncAccounts",
+                "Saved accounts and their settings",
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("accounts-follow-main", row));
         }
         // Don't allow on the sign-ins row: Ghostex reads no Claude or Codex account, so their
         // settings and accounts are left out instead of showing as empty; Cursor, Copilot and
