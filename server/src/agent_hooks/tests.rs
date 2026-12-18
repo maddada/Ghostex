@@ -896,7 +896,8 @@ fn rovo_dev_cli_config_keeps_its_hooks_and_the_notify_script() {
     let temp = tempfile::tempdir().expect("tempdir");
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     let hook_paths = HookPaths::from_paths(&paths);
-    seed_real_cli(temp.path(), "rovo");
+    // Install re-probes PATH, so the fake `rovo` must be executable to count as installed on Linux.
+    write_test_executable(&temp.path().join(".local").join("bin").join("rovo"));
     let rovo_config = temp.path().join(".rovo/config.yml");
     let acli_config = temp.path().join(".rovodev/config.yml");
     write_test_file(&acli_config, "agent:\n  modelId: auto\n");
