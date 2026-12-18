@@ -227,7 +227,21 @@ impl NativeChatView {
             .input
             .as_ref()
             .is_some_and(|input| !input.read(cx).value().is_empty());
-        if !draft_typed && self.inbox_catch_up_key_down(event, window, cx) {
+        // The transcript's find field and the chat's other fields keep their own typing.
+        let other_field_focused = self
+            .search_input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            || self
+                .answer_input
+                .iter()
+                .map(|(_, input)| input)
+                .chain(self.async_answer_input.iter().map(|(_, input)| input))
+                .chain(self.note_input.iter())
+                .chain(self.form_inputs.values().map(|entry| &entry.input))
+                .chain(self.board.topic_edit.iter().map(|(input, _)| input))
+                .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             return;

@@ -6070,8 +6070,10 @@ version of the Projects features in Cursor and Claude Code.
   left) keeps it in the Inbox, **Undo** (Z) takes back the last one, O opens
   the status's link (an issue, a pull request or a page), R replies, D shows or
   hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
-  right) opens the page in its own window. Hovering a button shows its key, and
-  every Catch up key can be changed in Settings > Hotkeys (the Catch up rows).
+  right) opens the page in its own window. Hovering a button shows its key.
+  Later, Read, Open Link, Reply, Details and Undo can be changed in Settings >
+  Hotkeys (the Catch up rows), and Snooze with the Inbox's Snooze row; Enter and
+  Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
   replies to the highlighted item, O opens its link and → marks it seen, next
   to ↑ ↓, Enter and S. After the statuses a card says

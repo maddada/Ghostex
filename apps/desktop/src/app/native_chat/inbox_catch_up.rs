@@ -240,14 +240,22 @@ impl NativeChatView {
             }
             ("pause", Some("catchUpRead")) => value["pause"]["go"]["command"].clone(),
             ("status" | "ask", Some("catchUpOpenLink")) => {
-                let Some(command) = row.and_then(super::dock_ask_modal::row_link_command) else {
-                    return false;
-                };
-                command
+                match row.and_then(super::dock_ask_modal::row_link_command) {
+                    Some(command) => command,
+                    // A page status has no row: its link is its page, as Pop out opens it.
+                    None if phase == "status" && card["open"].is_object() => {
+                        self.catch_up_pop_out(cx);
+                        return true;
+                    }
+                    None => return false,
+                }
             }
             ("status" | "ask", Some("catchUpReply")) => {
                 let row = row.cloned().unwrap_or_default();
-                if row["reply"].is_object() && self.snapshot["inboxReplyInChat"] == true {
+                if !Self::row_reply_key_open(&row) {
+                    return false;
+                }
+                if self.snapshot["inboxReplyInChat"] == true {
                     self.invoke(value["close"].clone(), cx);
                 }
                 return self.reply_to_row_from_key(&row, window, cx);
