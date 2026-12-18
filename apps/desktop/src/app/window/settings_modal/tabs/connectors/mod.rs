@@ -234,7 +234,7 @@ impl Render for ConnectorsTab {
                 page_tabs::PageTab::Rules => {
                     "Choose when agents need your approval to use a shared connection."
                 }
-                _ => "Open an app to see who can use it and how it connects. Experimental.",
+                _ => "Open an app to see who can use it and how it connects. Beta.",
             },
             false,
         );

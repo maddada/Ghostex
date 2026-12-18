@@ -287,7 +287,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // CDXC:Workspaces 2026-10-09 DECISION:
     // User: "Please make the workspaces feature as a built in extension in the app: when enabled we show the workspaces page in settings and we show the switcher and we allow enabling work mode etc." A whole-feature entry like Cloud Boxes, off by default, with a new key (`workspacesHidden`, default on = hidden) because the settings file stores every default. Off hides the workspace tile, Move to workspace and the Workspaces page; gxserver publishes no workspaces, runs no team sync and applies no workspace Claude account, so every window shows every project as before workspaces. Saved workspaces, Linear keys and team connections are kept, so turning it on restores everything. Its "we allow enabling work mode" part is superseded by the user's "Yes, no Workspaces needed" (CDXC:WorkMode 2026-10-24 below).
     // CDXC:WorkMode 2026-10-24 DECISION: User: Issues Workflow (formerly Work mode) is "On everywhere once set up", and asked whether it should still need the Workspaces extension: "Yes, no Workspaces needed". This replaces the 2026-10-09 "we allow enabling work mode" above: Link to, Create ticket, the Issues view and branch titles work with Workspaces off. Workspaces keeps what is per company: its Linear key and primary tracker (a project outside one uses the Personal workspace's), the team backend and Slack.
-    // CDXC:Workspaces 2026-11-19 DECISION: User: "move workspaces to experimental extensions so i keep working on it more". Listed in the Experimental tab like Floating Capture; its switch is still `workspacesHidden` (off by default), so whoever has Workspaces on keeps it with no migration, and while it is off nothing of it shows.
+    // CDXC:Workspaces 2026-12-18 DECISION: User (W635, Q1886): Workspaces joins Staff picks (Your team's tools) with a Beta pill, and stays on the Beta tab (formerly Experimental, where the 2026-11-19 decision "move workspaces to experimental extensions so i keep working on it more" put it). Its switch is still `workspacesHidden` (off by default), so whoever has Workspaces on keeps it with no migration, and while it is off nothing of it shows.
     // SEE-ALSO: server/src/workspaces/feature.rs (gxserver's gate), packages/gx-core/src/sidebar_view/inputs.rs (`workspaces_enabled`).
     J::Obj(&[
         ("description", J::Str("Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude account in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow.")),
@@ -343,7 +343,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("readAloud")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("readAloudHidden")),
-        // CDXC:VoiceMode 2026-10-22 DECISION: User: "it's ok to bring read aloud work into this release just make it experimental for now if not finished yet (show experimental features makes it appear in the extensions where if enabled then it actually work)". Gated by Enable Experimental Features like Connectors: its card, its Chat rows and its hotkeys show only while that is on, and the phone hears it is on (`builtInFeatures`) only then.
+        // CDXC:VoiceMode 2026-12-18 DECISION: User (W635, Q1886): Read aloud joins Staff picks (Talk to your agents) with a Beta pill and stays on the Beta tab. Supersedes the 2026-10-22 "make it experimental for now if not finished yet": its card, its Chat rows and its hotkeys show only while its own switch is on, and the phone hears it is on (`builtInFeatures`) only then.
         ("appWide", J::Bool(true)),
         ("title", J::Str("Read aloud")),
         ("settingKeys", J::Arr(&[J::Str("readAloudVoice"), J::Str("readAloudRate"), J::Str("readAloudUnavailable")])),
@@ -705,7 +705,8 @@ pub const GHOSTEX_OFFICIAL_EXTENSION_CATEGORIES: J = J::Arr(&[
     // please and main hub for now".
     J::Obj(&[
         ("id", J::Str("experimental")),
-        ("label", J::Str("Experimental")),
+        // CDXC:Extensions 2026-12-18 DECISION: User (W635): "let's rename the tab to Beta also. Let's rename experimental everywhere to Beta". Every word a user reads says Beta; the id stays `experimental`, so a saved `extensionsTab` and every reader keep working.
+        ("label", J::Str("Beta")),
         ("typeLabel", J::Str("Feature")),
     ]),
 ]);

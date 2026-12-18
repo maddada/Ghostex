@@ -14606,7 +14606,7 @@
     {
       "key": "readAloud",
       "title": "Read aloud",
-      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Experimental, off by default; your Voice and Speed are kept.",
+      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14760,7 +14760,7 @@
     {
       "key": "floatingCapture",
       "title": "Floating Capture",
-      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.",
+      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14771,7 +14771,7 @@
     {
       "key": "backgroundCompaction",
       "title": "Background compaction",
-      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Experimental, off by default.",
+      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14782,7 +14782,7 @@
     {
       "key": "allAutomations",
       "title": "All Automations",
-      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.",
+      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14793,7 +14793,7 @@
     {
       "key": "computerLoadWarnings",
       "title": "Low memory and disk warnings",
-      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Experimental, off by default.",
+      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14804,7 +14804,7 @@
     {
       "key": "terminalShaders",
       "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Experimental, off by default.",
+      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14815,7 +14815,7 @@
     {
       "key": "toolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14898,11 +14898,11 @@
     {
       "key": "workspacesHidden",
       "title": "Turn off Workspaces",
-      "subtitle": "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Experimental, off by default; your workspaces, keys and team connections are kept.",
+      "subtitle": "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Beta, off by default; your workspaces, keys and team connections are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -14910,7 +14910,7 @@
     {
       "key": "readAloudHidden",
       "title": "Turn off Read aloud",
-      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Experimental, off by default; your Voice and Speed are kept.",
+      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15066,7 +15066,7 @@
     {
       "key": "connectorsHidden",
       "title": "Turn off Connectors",
-      "subtitle": "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Experimental, off by default; your sign-ins and connected apps are kept.",
+      "subtitle": "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Beta, off by default; your sign-ins and connected apps are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15078,7 +15078,7 @@
     {
       "key": "osIntegrationHidden",
       "title": "Turn off Default Apps",
-      "subtitle": "Leave the Default Apps page out of Settings. Experimental, off by default.",
+      "subtitle": "Leave the Default Apps page out of Settings. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15090,11 +15090,11 @@
     {
       "key": "ghostexCaptureEnabled",
       "title": "Floating Capture",
-      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.",
+      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15102,11 +15102,11 @@
     {
       "key": "allAutomationsEnabled",
       "title": "All Automations",
-      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.",
+      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15114,11 +15114,11 @@
     {
       "key": "computerLoadWarningsEnabled",
       "title": "Low memory and disk warnings",
-      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Experimental, off by default.",
+      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15126,11 +15126,11 @@
     {
       "key": "backgroundCompactionEnabled",
       "title": "Background compaction",
-      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Experimental, off by default.",
+      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15138,11 +15138,11 @@
     {
       "key": "chatToolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15150,11 +15150,11 @@
     {
       "key": "terminalShadersEnabled",
       "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Experimental, off by default.",
+      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true,
