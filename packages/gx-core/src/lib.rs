@@ -244,12 +244,12 @@ pub use crate::sidebar_menu::{
     project_header_actions, unified_default_hover_buttons, unified_delete_worktree_menu,
     unified_hover_buttons, without_project_rename, workspace_menu, workspace_switch_target,
     FocusedSessionMenuAction, HeaderCommand, HoverAction, HoverSlot, HoverStrip, LauncherAgent,
-    MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary, MenuSplit,
-    SessionActions, SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON,
-    COMMANDS_ACTION, EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS,
-    MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
-    NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL, SNOOZE_PICK_TIME_ACTION,
-    UNIFIED_TOGGLE_GROUPS_ACTION,
+    MachineLauncher, MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary,
+    MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE,
+    COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS,
+    MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES,
+    NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL,
+    SNOOZE_PICK_TIME_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).

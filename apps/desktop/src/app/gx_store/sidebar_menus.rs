@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    AgentChoices, AgentboxLocation, HeaderCommand, HoverAction, LauncherAgent, MenuHost,
-    MenuOpenTarget, SidebarMenus,
+    AgentChoices, AgentboxLocation, HeaderCommand, HoverAction, LauncherAgent, MachineLauncher,
+    MenuHost, MenuOpenTarget, SidebarMenus,
 };
 use serde_json::Value;
 
@@ -67,6 +67,9 @@ pub(super) struct MenuHostCache {
     /// The ready agentbox locations, re-read from the status cache on the same clock
     /// (gx_store/agentbox.rs).
     agentbox_locations: Vec<AgentboxLocation>,
+    /// Each other computer's launcher, from the sidebar HUD last read from it (gx_store/hud/), so a
+    /// project there offers its own agents (`MenuHost::for_group`, GitHub #1839).
+    remote_launchers: BTreeMap<String, MachineLauncher>,
     /// Bumped whenever a re-read found a different value, so the install gate can see a change
     /// that neither the store nor a publish reports.
     generation: u64,
@@ -75,6 +78,21 @@ pub(super) struct MenuHostCache {
 impl MenuHostCache {
     pub(super) fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Takes another computer's newly read sidebar HUD; says whether its launcher changed.
+    pub(super) fn set_remote_launcher(&mut self, machine_id: &str, hud: &Value) -> bool {
+        let launcher = MachineLauncher {
+            agents: agents(&hud["agents"]),
+            default_agent_id: hud["defaultAgentId"].as_str().map(str::to_string),
+        };
+        if self.remote_launchers.get(machine_id) == Some(&launcher) {
+            return false;
+        }
+        self.remote_launchers
+            .insert(machine_id.to_string(), launcher);
+        self.generation += 1;
+        true
     }
 
     /// Takes what a storage read found and says whether it changed anything.
@@ -304,6 +322,7 @@ impl GhostexGpuiApp {
             default_agent_id: hud
                 .and_then(|hud| hud["defaultAgentId"].as_str())
                 .map(str::to_string),
+            remote_launchers: self.gx_store.menu_host.remote_launchers.clone(),
             agent_choices: self.gx_store.menu_host.agent_choices.clone(),
             global_commands: hud
                 .map(|hud| commands(&hud["globalCommands"]))

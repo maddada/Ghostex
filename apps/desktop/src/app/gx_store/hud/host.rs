@@ -106,6 +106,11 @@ impl HudHost {
 }
 
 impl GhostexGpuiApp {
+    /// The sidebar HUD last read from another computer, once read ([`HudHost::remote_sidebar_hud`]).
+    pub(crate) fn gx_store_remote_sidebar_hud(&self, machine_id: &str) -> Option<&Value> {
+        self.gx_store.hud.remote_sidebar_hud(machine_id)
+    }
+
     /// A HUD effect of the store (effects.rs hands them over).
     pub(in crate::app::gx_store) fn gx_store_perform_hud_effect(
         &mut self,
@@ -228,12 +233,24 @@ impl GhostexGpuiApp {
                 match hud {
                     None => this.gx_store.hud.counters.failed_reads += 1,
                     Some(hud) => {
+                        // That computer's own agents, for its projects' launchers (GitHub #1839).
+                        // A page reaches no other computer (apps/gpui-web/README.md).
+                        #[cfg(not(ghostex_web))]
+                        let launcher_changed = this
+                            .gx_store
+                            .menu_host
+                            .set_remote_launcher(&machine_id, &hud);
+                        #[cfg(ghostex_web)]
+                        let launcher_changed = false;
                         this.gx_store
                             .hud
                             .sources
                             .remote_sidebar_huds
                             .insert(machine_id.clone(), hud);
                         this.gx_store_hud_sources_changed(cx);
+                        if launcher_changed {
+                            this.gx_store_sidebar_state_changed(cx);
+                        }
                     }
                 }
                 let again = this
