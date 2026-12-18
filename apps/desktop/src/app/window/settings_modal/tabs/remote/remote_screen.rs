@@ -34,6 +34,27 @@ pub(super) const ENABLED: &str = "remoteScreenEnabled";
 const FILE_TRANSFER: &str = "remoteScreenFileTransfer";
 const SOUND: &str = "remoteScreenSound";
 const AGENT_ACCESS: &str = "remoteScreenAgentAccess";
+const QUALITY: &str = "remoteScreenQuality";
+
+/// The Picture while things move choices: the setting's value, the segment's label and what the
+/// row says it does (server/src/remote_screen/gate.rs `Quality`).
+const QUALITIES: [(&str, &str, &str); 3] = [
+    (
+        "sharp",
+        "Sharp",
+        "Text stays readable while you scroll: the picture changes up to 15 times a second while things move.",
+    ),
+    (
+        "balanced",
+        "Balanced",
+        "The picture changes up to 30 times a second while things move, and text mostly stays readable.",
+    ),
+    (
+        "smooth",
+        "Smooth",
+        "The picture changes up to 60 times a second while things move. Text can turn blocky on a slow connection.",
+    ),
+];
 
 /// What the page keeps about Remote screen on this computer.
 #[derive(Default)]
@@ -60,6 +81,28 @@ impl RemoteTab {
             .value(key)
             .as_bool()
             .unwrap_or(matches!(key, FILE_TRANSFER | SOUND))
+    }
+
+    /// The Picture while things move choice, as an index into [`QUALITIES`] (Balanced when unset).
+    fn remote_screen_quality(&self, cx: &gpui::App) -> usize {
+        let store = self.store.read(cx);
+        let value = store.value(QUALITY);
+        let value = value.as_str().unwrap_or("balanced");
+        QUALITIES
+            .iter()
+            .position(|(key, _, _)| *key == value)
+            .unwrap_or(1)
+    }
+
+    fn set_remote_screen_quality(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((value, _, _)) = QUALITIES.get(index) else {
+            return;
+        };
+        let mut patch = serde_json::Map::new();
+        patch.insert(QUALITY.to_string(), json!(value));
+        self.store.update(cx, |store, cx| {
+            store.apply_patch(patch, "settings:control", cx)
+        });
     }
 
     fn set_remote_screen_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
@@ -214,6 +257,7 @@ pub(super) fn remote_screen_rows(
         .render(&t.p)
     });
     rows.push(remote_row_with_card(capture_row(tab, t, cx), reset_card));
+    rows.push(quality_row(tab, t, cx));
     rows.push(switch_row(
         t,
         "remote-screen-sound",
@@ -328,6 +372,40 @@ fn switch_row(
                 .child(detail(t, line, true)),
         )
         .child(small_switch(&t.p, on))
+        .into_any_element()
+}
+
+/// Picture while things move: Sharp, Balanced or Smooth, with what the chosen one does under the
+/// title (CDXC:RemoteScreen 2026-12-18 in server/src/remote_screen/gate.rs).
+fn quality_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    let selected = tab.remote_screen_quality(cx);
+    let items: Vec<ModalSegmentedItem> = QUALITIES
+        .iter()
+        .map(|(_, label, _)| ModalSegmentedItem { icon: None, label })
+        .collect();
+    let picker = modal_segmented_control(
+        &t.p.modal,
+        "remote-screen-quality",
+        &items,
+        selected,
+        |tab: &mut RemoteTab, index, _window, cx| tab.set_remote_screen_quality(index, cx),
+        cx,
+    );
+    h_flex()
+        .id("remote-screen-quality-row")
+        .w_full()
+        .min_w_0()
+        .min_h(px(40.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .gap(px(12.0))
+        .items_center()
+        .child(titled(
+            t,
+            "Picture while things move",
+            QUALITIES[selected].2.to_string(),
+        ))
+        .child(div().flex_shrink_0().w(px(260.0)).child(picker))
         .into_any_element()
 }
 

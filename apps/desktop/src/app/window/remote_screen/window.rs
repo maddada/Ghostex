@@ -187,6 +187,7 @@ impl ScreenServer {
         Ok(ScreenStart {
             url: format!("{}{path}", self.origin().unwrap_or_default()),
             problems,
+            started_at_ms: result.get("startedAtMs").and_then(Value::as_u64),
         })
     }
 
@@ -201,6 +202,8 @@ impl ScreenServer {
 struct ScreenStart {
     url: String,
     problems: Vec<ScreenProblem>,
+    /// When the computer started the stream, which its status names while it runs.
+    started_at_ms: Option<u64>,
 }
 
 /// Why the screen did not open, or opened without control: the computer's own title and steps
@@ -219,6 +222,17 @@ impl ScreenProblem {
             title,
             steps: String::new(),
             fix_steps: None,
+        }
+    }
+
+    /// A problem the computer's status reports now ([`remote_screen_live_problems`]).
+    ///
+    /// [`remote_screen_live_problems`]: crate::app::remote_screen_state::remote_screen_live_problems
+    fn from_status(problem: ghostex_gx_protocol::remote_screen::RemoteScreenProblem) -> Self {
+        Self {
+            title: problem.title,
+            steps: problem.steps,
+            fix_steps: problem.fix_steps.filter(|text| !text.trim().is_empty()),
         }
     }
 
@@ -265,8 +279,8 @@ struct RemoteScreenWindowRoot {
     files: Option<(Entity<FilesPanel>, Subscription)>,
     files_open: bool,
     link: Option<ScreenLink>,
-    /// For the bar's own close button, where the system does not close the window itself.
-    #[cfg(target_os = "linux")]
+    /// For the bar's own close button, where the system does not close the window itself, and
+    /// the Quality menu's choice.
     server: ScreenServer,
     #[cfg(target_os = "linux")]
     ending: Ending,
@@ -294,8 +308,19 @@ struct RemoteScreenWindowRoot {
     error: Option<ScreenProblem>,
     /// What works only in part on the open screen, shown above it.
     partial: Option<ScreenProblem>,
+    /// When the computer started the open stream: its status then says what still works only in
+    /// part, and the strip follows it.
+    started_at_ms: Option<u64>,
     /// Copy fix steps was clicked (its label says Copied).
     copied: bool,
+    /// The viewed computer's Picture while things move as its status last said, so the bar's
+    /// own choice stands until the status moves.
+    status_quality: Option<String>,
+    /// A top-bar menu is open over the screen, which steps aside behind its picture meanwhile.
+    #[cfg(target_os = "macos")]
+    covered: bool,
+    #[cfg(target_os = "macos")]
+    picture: Option<std::sync::Arc<gpui::RenderImage>>,
 }
 
 impl Render for RemoteScreenWindowRoot {
@@ -308,6 +333,25 @@ impl Render for RemoteScreenWindowRoot {
                 .is_some_and(crate::app::remote_screen_state::remote_screen_locked);
         let full_screen = window.is_fullscreen();
         self.bar_over_screen &= full_screen;
+        // The computer says what still works only in part now: Accessibility allowed while
+        // watching takes the strip away (CDXC:RemoteScreen 2026-12-18 in
+        // server/src/remote_screen/watch.rs).
+        if let (Some(key), Some(started_at_ms)) = (self.status_key.as_deref(), self.started_at_ms)
+            && let Some(problems) =
+                crate::app::remote_screen_state::remote_screen_live_problems(key, started_at_ms)
+        {
+            self.partial = problems
+                .into_iter()
+                .find(|problem| !problem.blocking)
+                .map(ScreenProblem::from_status);
+        }
+        if let Some(key) = self.status_key.as_deref() {
+            let quality = crate::app::remote_screen_state::remote_screen_quality(key);
+            if quality != self.status_quality {
+                self.status_quality = quality.clone();
+                self.bar.update(cx, |bar, cx| bar.set_quality(quality, cx));
+            }
+        }
         let partial = self.partial.is_some() && !self.waiting && self.error.is_none();
         let strips = if locked { LOCKED_STRIP_HEIGHT } else { 0.0 }
             + if partial { PROBLEM_STRIP_HEIGHT } else { 0.0 };
@@ -343,6 +387,34 @@ impl Render for RemoteScreenWindowRoot {
                 ),
             });
         }
+        // The screen's picture where the web view was, while it steps aside for a menu.
+        #[cfg(target_os = "macos")]
+        let picture = self
+            .picture
+            .clone()
+            .filter(|_| self.covered)
+            .map(|picture| {
+                let row = if full_screen { 0.0 } else { TOP_BAR_HEIGHT };
+                let top = row + strips + (bar_over - strips).max(0.0);
+                let files = if self.files_open {
+                    FILES_PANEL_WIDTH
+                } else {
+                    0.0
+                };
+                let viewport = window.viewport_size();
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(top))
+                    .w(px((f32::from(viewport.width) - files).max(0.0)))
+                    .h(px((f32::from(viewport.height) - top).max(0.0)))
+                    .child(gpui::StyledImage::object_fit(
+                        gpui::img(picture).size_full(),
+                        gpui::ObjectFit::Fill,
+                    ))
+            });
+        #[cfg(not(target_os = "macos"))]
+        let picture: Option<gpui::Div> = None;
         let copied = self.copied;
         let on_copy = |fix_steps: String| {
             cx.listener(move |root: &mut Self, _: &gpui::ClickEvent, _, cx| {
@@ -430,6 +502,7 @@ impl Render for RemoteScreenWindowRoot {
                             }),
                     ),
             )
+            .children(picture)
             .when(self.bar_over_screen, |root| {
                 root.child(
                     div()
@@ -443,11 +516,12 @@ impl Render for RemoteScreenWindowRoot {
                         .child(self.bar.clone()),
                 )
             })
-            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape"
                     && root.bar.update(cx, |bar, cx| bar.close_menu(cx))
                 {
                     cx.stop_propagation();
+                    root.focus_screen(window, cx);
                 }
             }))
             .when(full_screen, |root| {
@@ -525,6 +599,7 @@ impl GhostexGpuiApp {
                 Some(url) => Ok(ScreenStart {
                     url,
                     problems: Vec::new(),
+                    started_at_ms: None,
                 }),
                 None => background.spawn(async move { starter.start() }).await,
             };
@@ -565,7 +640,11 @@ impl RemoteScreenWindowRoot {
                 );
                 self.error = Some(error);
             }
-            Ok(ScreenStart { url, problems }) => {
+            Ok(ScreenStart {
+                url,
+                problems,
+                started_at_ms,
+            }) => {
                 if let Some(problem) = problems.first() {
                     log::warn!(
                         "remote screen opened in part: {} {}",
@@ -574,6 +653,7 @@ impl RemoteScreenWindowRoot {
                     );
                 }
                 self.partial = problems.into_iter().next();
+                self.started_at_ms = started_at_ms;
                 let link = ScreenLink::new(&url);
                 self.link = Some(link.clone());
                 self.bar.update(cx, |bar, cx| bar.screen_opened(link, cx));
@@ -622,6 +702,9 @@ impl RemoteScreenWindowRoot {
     fn bar_event(&mut self, event: &BarEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             BarEvent::Command(command) => self.run(command.clone(), cx),
+            BarEvent::Quality(quality) => self.set_quality(quality, cx),
+            #[cfg(target_os = "macos")]
+            BarEvent::MenuShown(shown) => self.step_aside(*shown, window, cx),
             BarEvent::Files(open) => self.show_files(*open, window, cx),
             BarEvent::FullScreen => {
                 self.bar_over_screen = false;
@@ -633,7 +716,7 @@ impl RemoteScreenWindowRoot {
                 self.ending.window_closed(&self.server, cx);
                 window.remove_window();
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
             BarEvent::Menu(menu) => {
                 let mut menu = menu
                     .clone()
@@ -650,6 +733,77 @@ impl RemoteScreenWindowRoot {
             BarEvent::Refocus => self.focus_screen(window, cx),
         }
         cx.notify();
+    }
+
+    /// Picture while things move, set on the viewed computer (`remoteScreenSwitch` `quality`,
+    /// server/src/remote_screen/switch.rs); its status frame then carries it. One that did not
+    /// take it shows its own setting again, with a notice in the bar.
+    fn set_quality(&mut self, quality: &'static str, cx: &mut Context<Self>) {
+        let server = self.server.clone();
+        let bar = self.bar.downgrade();
+        let set = cx.background_executor().spawn(async move {
+            server.post(
+                "/api/remoteScreenSwitch",
+                &json!({ "action": "quality", "quality": quality }),
+                Duration::from_secs(30),
+            )
+        });
+        cx.spawn(async move |root, cx| {
+            let answer = set.await;
+            let _ = root.update(cx, |root, cx| {
+                if let Err(problem) = answer {
+                    log::warn!("remote screen: quality not set: {}", problem.title);
+                    let quality = root.status_quality.clone();
+                    let _ = bar.update(cx, |bar, cx| bar.quality_failed(quality, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A top-bar menu opened over the screen: the web view hides behind a picture of itself while
+    /// it is open, so the menu can hang from its button over the screen (CDXC:RemoteScreen
+    /// 2026-12-18 in top_bar.rs). The menu shows once the picture is in place.
+    #[cfg(target_os = "macos")]
+    fn step_aside(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.covered = shown;
+        if !shown {
+            if let Some(web_view) = &self.web_view {
+                web_view.set_covered(false);
+            }
+            if let Some(picture) = self.picture.take() {
+                window.drop_image(picture).ok();
+            }
+            return;
+        }
+        let Some(web_view) = &self.web_view else {
+            self.bar.update(cx, |bar, cx| bar.menu_covered(cx));
+            return;
+        };
+        let (taken, picture) = futures::channel::oneshot::channel();
+        web_view.take_picture(move |picture| {
+            let _ = taken.send(picture);
+        });
+        cx.spawn_in(window, async move |root, cx| {
+            let picture = picture.await.ok().flatten();
+            let _ = root.update_in(cx, |root, window, cx| {
+                if !root.covered {
+                    if let Some(picture) = picture {
+                        window.drop_image(picture).ok();
+                    }
+                    return;
+                }
+                if let Some(old) = std::mem::replace(&mut root.picture, picture) {
+                    window.drop_image(old).ok();
+                }
+                if let Some(web_view) = &root.web_view {
+                    web_view.set_covered(true);
+                }
+                root.bar.update(cx, |bar, cx| bar.menu_covered(cx));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn run(&mut self, command: ScreenCommand, cx: &mut Context<Self>) {
@@ -843,7 +997,6 @@ fn open_window(
                 files: None,
                 files_open: false,
                 link: None,
-                #[cfg(target_os = "linux")]
                 server,
                 #[cfg(target_os = "linux")]
                 ending,
@@ -863,7 +1016,13 @@ fn open_window(
                 own_screen,
                 error: None,
                 partial: None,
+                started_at_ms: None,
                 copied: false,
+                status_quality: None,
+                #[cfg(target_os = "macos")]
+                covered: false,
+                #[cfg(target_os = "macos")]
+                picture: None,
             }
         })
     });

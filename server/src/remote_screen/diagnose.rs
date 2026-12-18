@@ -26,6 +26,10 @@ pub(crate) const CONNECT_LOG_FILE: &str = "remote-screen-connect.jsonl";
 const CONNECT_LOG_MAX_BYTES: u64 = 256 * 1024;
 const CONNECT_LOG_KEEP_LINES: usize = 300;
 
+/// Accessibility is off for GhostexScreen: viewers watch but can't control (watch.rs takes it off
+/// a running stream once it is on).
+pub(crate) const NEEDS_ACCESSIBILITY: &str = "remoteScreenNeedsAccessibility";
+
 /// One reason the screen failed, or works only in part.
 #[derive(Clone, Debug)]
 pub(crate) struct Problem {
@@ -114,10 +118,10 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
         );
     } else if no_accessibility {
         push(
-            "remoteScreenNeedsAccessibility",
+            NEEDS_ACCESSIBILITY,
             false,
             format!("You can watch {name} but not control it."),
-            format!("On {name}, open System Settings > Privacy & Security > Accessibility and turn on GhostexScreen. Then open the screen again."),
+            format!("On {name}, open System Settings > Privacy & Security > Accessibility and turn on GhostexScreen."),
         );
     }
     if has("Neither WAYLAND_DISPLAY nor DISPLAY is set") || has("X connect:") {

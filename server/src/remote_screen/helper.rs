@@ -122,6 +122,17 @@ pub(crate) fn current() -> Option<ScreenSessionInfo> {
     guard.as_ref().map(|helper| helper.info.clone())
 }
 
+/// Takes the problem `code` off the running stream with this ticket; whether it had it.
+pub(crate) fn clear_problem(ticket: &str, code: &str) -> bool {
+    let mut guard = running();
+    let Some(helper) = guard.as_mut().filter(|helper| helper.info.ticket == ticket) else {
+        return false;
+    };
+    let before = helper.info.problems.len();
+    helper.info.problems.retain(|problem| problem.code != code);
+    helper.info.problems.len() != before
+}
+
 /// The helper behind `ticket`, compared in constant time.
 pub(crate) fn target_for_ticket(ticket: &str) -> Option<HelperTarget> {
     let mut guard = running();
@@ -163,6 +174,21 @@ pub(crate) fn sync_sound(paths: &GxserverPaths) {
         let on = super::gate::remote_screen_sound_enabled(paths);
         let line: &[u8] = if on { b"sound on\n" } else { b"sound off\n" };
         let _ = stdin.write_all(line).and_then(|()| stdin.flush());
+    }
+}
+
+/// Gives the running helper this computer's Remote screen quality (`remoteScreenQuality`), which
+/// it applies to the next frame (apps/screen-helper/src/main.rs `MOTION_FRAMERATE_LINE`).
+pub(crate) fn sync_quality(paths: &GxserverPaths) {
+    if let Some(stdin) = running()
+        .as_mut()
+        .and_then(|helper| helper.child.stdin.as_mut())
+    {
+        let fps = super::gate::remote_screen_quality(paths).motion_framerate();
+        let line = format!("motion-framerate {fps}\n");
+        let _ = stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| stdin.flush());
     }
 }
 
@@ -288,6 +314,12 @@ pub(crate) async fn start(
     command
         .arg(format!("--port={port}"))
         .arg("--framerate=60")
+        // CDXC:RemoteScreen 2026-12-18 in gate.rs (`Quality`): sharper motion than `ultrafast`.
+        .arg("--preset=superfast")
+        .arg(format!(
+            "--motion-framerate={}",
+            super::gate::remote_screen_quality(paths).motion_framerate()
+        ))
         .arg("--enable-resize=false")
         .arg(format!("--file-transfers={file_transfers_arg}"))
         .arg(format!("--read-only={}", options.view_only))

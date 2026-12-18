@@ -21,8 +21,9 @@ pub(super) static LAST_RUNNING: std::sync::atomic::AtomicBool =
 static LAST_LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The ticket of the session whose viewer had its sound on at the last check.
 static LAST_LISTENING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-/// The five switches at the last settings read (`None` before the first one).
-static LAST_SWITCHES: std::sync::Mutex<Option<[bool; 5]>> = std::sync::Mutex::new(None);
+/// The five switches and the quality at the last settings read (`None` before the first one).
+static LAST_SWITCHES: std::sync::Mutex<Option<([bool; 5], super::gate::Quality)>> =
+    std::sync::Mutex::new(None);
 /// The server, for the permission check that runs off the async threads when the switch turns on.
 static STATE: std::sync::OnceLock<Arc<AppState>> = std::sync::OnceLock::new();
 
@@ -50,9 +51,10 @@ pub(crate) fn note_settings_changed(state: &AppState) {
             super::gate::remote_screen_agent_access_enabled(paths),
             super::gate::remote_screen_sound_enabled(paths),
         ];
-        let moved = last.is_some_and(|last| last != switches);
-        let turned_on = enabled && last.is_some_and(|last| !last[0]);
-        *last = Some(switches);
+        let read = (switches, super::gate::remote_screen_quality(paths));
+        let moved = last.is_some_and(|last| last != read);
+        let turned_on = enabled && last.is_some_and(|(last, _)| !last[0]);
+        *last = Some(read);
         (enabled, moved, turned_on)
     };
     if turned_on {
@@ -64,6 +66,7 @@ pub(crate) fn note_settings_changed(state: &AppState) {
     }
     if moved {
         super::helper::sync_sound(paths);
+        super::helper::sync_quality(paths);
     }
     if !enabled && super::helper::stop() {
         LAST_RUNNING.store(false, Ordering::Relaxed);
@@ -71,6 +74,36 @@ pub(crate) fn note_settings_changed(state: &AppState) {
     if moved {
         super::endpoint::broadcast_state_changed(state);
     }
+}
+
+/// A stream that opened without control on a Mac where Accessibility was off for GhostexScreen:
+/// asks the Mac again, and once it is on takes the problem off the stream. Whether it did.
+///
+/// CDXC:RemoteScreen 2026-12-18 DECISION: the user, after allowing GhostexScreen under
+/// Accessibility while viewing: "i gave it access already but this notice stayed shown. it should
+/// go away if possible once we detect we gave it access already." So while a stream carries the
+/// Accessibility problem, every shared-screen check here asks the helper again (a fresh process,
+/// so the answer is never a cached one), and the status frame then carries the stream's problems
+/// without it; the viewers drop the strip on that frame. macOS applies an Accessibility switch to
+/// a running program at once (System Settings asks to quit and reopen only for Screen Recording),
+/// so the helper keeps running and control works from then on.
+/// SEE-ALSO: apps/desktop/src/app/window/remote_screen/window.rs (the desktop's strip), the phone's
+/// src/screens/RemoteScreenScreen.tsx.
+async fn accessibility_turned_on(session: &super::helper::ScreenSessionInfo) -> bool {
+    use super::diagnose::NEEDS_ACCESSIBILITY;
+    if !session
+        .problems
+        .iter()
+        .any(|problem| problem.code == NEEDS_ACCESSIBILITY)
+    {
+        return false;
+    }
+    let now = tokio::task::spawn_blocking(super::permissions::check_now)
+        .await
+        .ok()
+        .flatten();
+    now.is_some_and(|permissions| permissions.accessibility)
+        && super::helper::clear_problem(&session.ticket, NEEDS_ACCESSIBILITY)
 }
 
 pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
@@ -96,6 +129,10 @@ pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
                 false
             };
             let was_locked = LAST_LOCKED.swap(locked, Ordering::Relaxed);
+            let control_allowed = match &session {
+                Some(session) => accessibility_turned_on(session).await,
+                None => false,
+            };
             let listening = match session {
                 // No answer: what this session last said still stands.
                 Some(session) => super::helper::viewer_listening()
@@ -108,7 +145,11 @@ pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
                 &mut *LAST_LISTENING.lock().unwrap_or_else(|e| e.into_inner()),
                 listening.clone(),
             );
-            if running != was_running || locked != was_locked || listening != was_listening {
+            if running != was_running
+                || locked != was_locked
+                || listening != was_listening
+                || control_allowed
+            {
                 super::endpoint::broadcast_state_changed(&state);
             }
         }

@@ -6,7 +6,7 @@ use crate::encoder::{Encoded, Encoder, EncoderConfig, Planes};
 use crate::hub::wait_any;
 use crate::hub::{Hub, Inflight, Out};
 use bytes::Bytes;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,8 +31,18 @@ pub struct VideoConfig {
     pub adaptive_threads: bool,
 }
 
+/// The most frames a second while big areas change (`crate::set_motion_framerate`); 0 = no limit.
+pub(crate) static MOTION_FPS: AtomicU32 = AtomicU32::new(0);
+
+/// A capture is big motion when at least 1/`BIG_MOTION_SHARE` of its macroblocks changed: a
+/// scrolled page or a moved window, not typing, a cursor or a small video.
+const BIG_MOTION_SHARE: usize = 4;
+
 struct Job {
     buf: Box<I420>,
+    /// How many frame intervals this frame stands for: a big-motion frame held back to the motion
+    /// frame rate gets the bits of the frames it replaces.
+    span: u32,
     idx: usize,
     force_idr: bool,
     paintover: bool,
@@ -585,6 +595,8 @@ fn capture_loop(
     let mut had_clients = false;
     let mut full_next = true;
     let mut refiner = Refiner::new(w.div_ceil(16) * h.div_ceil(16), w.div_ceil(16));
+    // The last frame sent was big motion, so the next one waits for the motion frame rate.
+    let mut last_big = false;
     let debug_marker = std::env::var("VOXL_DEBUG_MARKER").is_ok();
 
     loop {
@@ -659,8 +671,17 @@ fn capture_loop(
             continue;
         }
         let since = last_capture.elapsed();
-        if since < min_interval {
-            let rem = min_interval - since;
+        // Ghostex: while big areas keep changing, fewer frames with more bits each: text stays
+        // readable as it scrolls, where 60 starved frames a second turned it into blocks.
+        let motion_fps = MOTION_FPS.load(Ordering::Relaxed);
+        let slowed = last_big && !want_key && motion_fps > 0 && motion_fps < cfg.fps;
+        let min_wait = if slowed {
+            Duration::from_secs_f64(1.0 / motion_fps as f64).mul_f64(0.85)
+        } else {
+            min_interval
+        };
+        if since < min_wait {
+            let rem = min_wait - since;
             wait_any(
                 &[hub.waker.waitable()],
                 (rem.as_micros() as i32 + 999) / 1000,
@@ -704,6 +725,9 @@ fn capture_loop(
             cap.take_mb_map();
             full_next = false;
         }
+        let big = mb_dirty.as_ref().is_some_and(|m| {
+            m.iter().filter(|&&changed| changed != 0).count() * BIG_MOTION_SHARE >= m.len()
+        });
         match &mb_dirty {
             Some(m) => refiner.mark(m),
             None => refiner.mark_all(),
@@ -728,6 +752,12 @@ fn capture_loop(
             _ => -1,
         };
         let is_motion = band.is_some();
+        let span = if slowed && big {
+            (cfg.fps / motion_fps).max(1)
+        } else {
+            1
+        };
+        last_big = is_motion && big;
         if !is_motion && !want_key && !paintover_due {
             // Damage was empty after all.
             continue;
@@ -821,6 +851,7 @@ fn capture_loop(
         if job_tx
             .send(Job {
                 buf,
+                span,
                 idx,
                 force_idr: want_key,
                 paintover,
@@ -1261,7 +1292,8 @@ fn encode_loop(
                 let cap = if job.paintover {
                     share.saturating_mul(2)
                 } else {
-                    share
+                    // x264 counts every frame as one interval of the configured rate.
+                    share.saturating_mul(job.span)
                 };
                 let _ = workers[i].0.send(StripeJob {
                     buf: buf_ptr,

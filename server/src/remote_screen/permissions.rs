@@ -78,6 +78,14 @@ pub(crate) fn current() -> Option<Permissions> {
     run_helper(false, CHECK_TIMEOUT)
 }
 
+/// Checks now, whatever the last check said (blocking: run off the async threads).
+pub(crate) fn check_now() -> Option<Permissions> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    run_helper(false, CHECK_TIMEOUT)
+}
+
 /// Shows macOS's prompts for what is off and answers what is on now.
 pub(crate) fn ask() -> Option<Permissions> {
     if !cfg!(target_os = "macos") {
