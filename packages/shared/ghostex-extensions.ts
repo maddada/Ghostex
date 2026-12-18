@@ -299,6 +299,8 @@ export type GhostexPanelAction =
   | { openProject: string }
   | { focusSession: string }
   | { newAgent: { project: string; draft?: string; agent?: string } }
+  /** Opens the project's main coordinator with `draft` added to its chat box, not sent; refused when it has none. */
+  | { messageCoordinator: { project: string; draft: string } }
   | { openUrl: string }
   | { openView: string }
   | { extension: string | { name: string; data?: unknown } };

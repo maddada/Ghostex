@@ -520,6 +520,31 @@ pub fn resolve_panel_project<'a>(
     by_path
 }
 
+/// The session a `messageCoordinator` action opens: `project_id`'s main coordinator on that
+/// computer (`isMainCoordinator`, server/src/coordinators/main_coordinator.rs). A gxserver older
+/// than that flag marks none, so its project's most recently active coordinator stands in.
+pub fn panel_project_coordinator<'a>(
+    project_id: &str,
+    sessions: impl IntoIterator<Item = &'a ghostex_gx_protocol::presentation::PresentationSession>,
+) -> Option<String> {
+    let coordinators: Vec<_> = sessions
+        .into_iter()
+        .filter(|session| {
+            session.project_id == project_id
+                && session.coordinator_role.as_deref() == Some("coordinator")
+        })
+        .collect();
+    coordinators
+        .iter()
+        .find(|session| session.is_main_coordinator)
+        .or_else(|| {
+            coordinators
+                .iter()
+                .max_by(|left, right| left.last_active_at.cmp(&right.last_active_at))
+        })
+        .map(|session| session.session_id.clone())
+}
+
 fn normalize_path(path: &str, home: Option<&str>) -> String {
     let expanded = match (path.strip_prefix('~'), home) {
         (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
