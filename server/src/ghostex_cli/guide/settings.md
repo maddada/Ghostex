@@ -1153,7 +1153,7 @@ How to use this file:
 - **Insert with spacing** `dictateInsertSpacing` (boolean, default true): Adds a space before or after the text when the characters next to the caret need one.
 ### Past recordings
 
-- **Dictation history** `voiceAgentDictationHistory` (Settings UI row without a settings key; use `ghostex settings open`): Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer until you delete them.
+- **Dictation history** `voiceAgentDictationHistory` (Settings UI row without a settings key; use `ghostex settings open`): Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer for 60 days, or until you delete them.
 ## Voice Agent (tab `voiceAgent`)
 
 ### Provider and voice

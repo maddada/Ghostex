@@ -19,10 +19,13 @@ use gpui::{Context, EventEmitter, Task};
 use serde_json::{Value, json};
 
 use super::recorder::{self, ActiveRecording, LocalRecording};
+use crate::app::native_chat::dictation::{card_sentence, kept_sentence};
 
 /// xAI usually answers within a few seconds; a long recording gets longer.
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(180);
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a recording that waits for Hex is looked at while its card shows.
+const FOLLOW_EVERY: Duration = Duration::from_secs(3);
 /// How often the recording pill's clock, waveform and the microphone health are looked at: the
 /// waveform takes one bar per tick, as the level meter makes one level per 50 ms.
 const TICK: Duration = Duration::from_millis(50);
@@ -122,6 +125,20 @@ impl Restorable {
     }
 }
 
+/// Where a failed dictation's audio is, as far as this app knows: what a card may promise about it
+/// (`native_chat/dictation.rs` `kept_sentence`).
+///
+/// CDXC:Dictate 2026-12-18 WHY: Every failure said "Your recording is safe in Past recordings." without asking whether the file was there. Only gxserver's own look at the file (`audioKept`), or this app's copy still on disk, earns that sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeptAudio {
+    /// gxserver has the file: Settings > Dictation > Past recordings lists it.
+    PastRecordings,
+    /// Only this app has it (gxserver couldn't take it yet).
+    ThisComputer,
+    /// Nothing was recorded, or the file is gone.
+    Nowhere,
+}
+
 /// Why a transcription failed: gxserver's `error` on the recording (`recordings.rs` `Problem`),
 /// or this app's own when gxserver never got that far.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +153,9 @@ pub(crate) struct DictateFailure {
     pub(crate) provider: Option<String>,
     /// The provider's own words, when it gave a reason.
     pub(crate) detail: Option<String>,
+    pub(crate) audio: KeptAudio,
+    /// gxserver transcribes the recording by itself once Hex is ready (`waitingForHex`).
+    pub(crate) waits_for_hex: bool,
 }
 
 impl DictateFailure {
@@ -145,11 +165,19 @@ impl DictateFailure {
             message,
             provider: None,
             detail: None,
+            audio: KeptAudio::Nowhere,
+            waits_for_hex: false,
         }
     }
 
-    /// The recording's `error` as gxserver keeps it.
-    fn from_problem(error: &Value) -> Self {
+    fn kept(mut self, audio: KeptAudio) -> Self {
+        self.audio = audio;
+        self
+    }
+
+    /// A failed recording as gxserver answers it: its `error`, and whether its audio is there.
+    fn of_dictation(dictation: &Value) -> Self {
+        let error = &dictation["error"];
         let text = |key: &str| {
             error[key]
                 .as_str()
@@ -157,11 +185,21 @@ impl DictateFailure {
                 .filter(|text| !text.is_empty())
                 .map(str::to_string)
         };
+        let code = text("code").unwrap_or_else(|| "failed".to_string());
+        let gone = dictation["audioKept"].as_bool() == Some(false) || code == "audioMissing";
+        if gone {
+            return Self::new(
+                "audioMissing",
+                "The recording's audio file is gone, so it can't be transcribed.".to_string(),
+            );
+        }
         Self {
-            code: text("code").unwrap_or_else(|| "failed".to_string()),
+            code,
             message: text("message").unwrap_or_else(|| "The transcription failed.".to_string()),
             provider: text("provider"),
             detail: text("detail"),
+            audio: KeptAudio::PastRecordings,
+            waits_for_hex: dictation["waitingForHex"] == true,
         }
     }
 }
@@ -196,6 +234,10 @@ pub(crate) struct Dictate {
     stop_when_started: bool,
     /// Ends the "Dictation cancelled" pill after [`CANCELLED_SHOWN`].
     cancelled_shown: Option<Task<()>>,
+    /// Whether the words of a recording that waited for Hex are typed in when they arrive
+    /// ([`Self::following`]).
+    follows: bool,
+    follow: Option<Task<()>>,
 }
 
 impl Drop for Dictate {
@@ -232,7 +274,18 @@ impl Dictate {
             loud_at: std::time::Instant::now(),
             stop_when_started: false,
             cancelled_shown: None,
+            follows: false,
+            follow: None,
         }
+    }
+
+    /// For a control whose failure stays on screen as a card (the chat box): when Hex wasn't ready
+    /// and gxserver transcribes the recording later, its words are typed in then, as long as the
+    /// card still shows. The terminal bar and pages show a toast, so words arriving minutes later
+    /// would come out of nowhere; theirs wait in Past recordings.
+    pub(crate) fn following(mut self) -> Self {
+        self.follows = true;
+        self
     }
 
     pub(crate) fn phase(&self) -> &DictatePhase {
@@ -611,6 +664,88 @@ impl Dictate {
         self.cancelled = Arc::new(AtomicBool::new(false));
         self.in_flight = Arc::new(Mutex::new(None));
         self.kept = Restorable::default();
+        self.follow = None;
+    }
+
+    /// Looks at recording `id`, which waits for Hex, until it has its words or stops waiting.
+    fn follow(id: String, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FOLLOW_EVERY).await;
+                let answer = cx
+                    .background_executor()
+                    .spawn({
+                        let params = json!({"id": id, "limit": 1});
+                        async move {
+                            recorder::rpc_waiting(
+                                "listDictations",
+                                params,
+                                LIST_TIMEOUT,
+                                Duration::ZERO,
+                            )
+                        }
+                    })
+                    .await;
+                let goes_on = this.update(cx, |this, cx| this.followed(&id, answer, cx));
+                if !matches!(goes_on, Ok(true)) {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// Takes one look at a followed recording. Answers whether to look again.
+    fn followed(
+        &mut self,
+        id: &str,
+        answer: Result<Value, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let DictatePhase::Failed {
+            kept: Kept::Server(shown),
+            failure,
+        } = &mut self.phase
+        else {
+            return false;
+        };
+        if shown != id {
+            return false;
+        }
+        // gxserver is busy or restarting: the next look asks again.
+        let Ok(answer) = answer else {
+            return true;
+        };
+        let Some(dictation) = answer["dictations"]
+            .as_array()
+            .and_then(|all| all.iter().find(|dictation| dictation["id"] == id))
+            .cloned()
+        else {
+            return false;
+        };
+        match dictation["status"].as_str() {
+            Some("transcribing") => true,
+            Some("failed") => {
+                let now = DictateFailure::of_dictation(&dictation);
+                let waits = now.waits_for_hex;
+                if *failure != now {
+                    *failure = now;
+                    cx.notify();
+                }
+                waits
+            }
+            Some("transcribed") => {
+                let outcome = outcome_of(
+                    Ok(json!({"dictation": dictation})),
+                    Kept::Server(id.to_string()),
+                );
+                self.finish(outcome, &AtomicBool::new(false), cx);
+                cx.background_executor()
+                    .spawn(async { refresh_previous() })
+                    .detach();
+                false
+            }
+            _ => false,
+        }
     }
 
     fn finish(&mut self, outcome: Outcome, cancelled: &AtomicBool, cx: &mut Context<Self>) {
@@ -647,12 +782,21 @@ impl Dictate {
                 });
             }
             Outcome::Failed(kept, failure) => {
-                let message = failure.message.clone();
+                let message = match kept_sentence(&failure) {
+                    Some(sentence) => format!("{} {sentence}", card_sentence(&failure.message)),
+                    None => failure.message.clone(),
+                };
+                self.follow = match &kept {
+                    Kept::Server(id) if self.follows && failure.waits_for_hex => {
+                        Some(Self::follow(id.clone(), cx))
+                    }
+                    _ => None,
+                };
                 // The phase first, so the chat box knows its card shows this.
                 self.phase = DictatePhase::Failed { kept, failure };
                 cx.emit(DictateEvent::Failure {
                     title: "Transcription failed".to_string(),
-                    message: format!("{message} Your recording is kept."),
+                    message,
                 });
             }
         }
@@ -731,15 +875,21 @@ fn save_and_transcribe(
                 },
                 Err(error) => {
                     slot.fill(Some(Kept::Local(recording.clone())));
+                    let audio = if recording.path.is_file() {
+                        KeptAudio::ThisComputer
+                    } else {
+                        KeptAudio::Nowhere
+                    };
                     return Outcome::Failed(
                         Kept::Local(recording),
                         DictateFailure::new(
                             "notSaved",
                             format!(
-                                "Ghostex's service couldn't take the recording ({}). It is kept on this computer; transcribe again.",
+                                "Ghostex's service couldn't take the recording ({}). Transcribe again.",
                                 error.trim_end_matches('.')
                             ),
-                        ),
+                        )
+                        .kept(audio),
                     );
                 }
             }
@@ -817,7 +967,11 @@ fn outcome_of(answer: Result<Value, String>, kept: Kept) -> Outcome {
     let dictation = match answer {
         Ok(answer) => answer["dictation"].clone(),
         Err(message) => {
-            return Outcome::Failed(kept, DictateFailure::new("serviceUnavailable", message));
+            // gxserver confirmed the recording before it was asked for the text.
+            return Outcome::Failed(
+                kept,
+                DictateFailure::new("serviceUnavailable", message).kept(KeptAudio::PastRecordings),
+            );
         }
     };
     match dictation["status"].as_str() {
@@ -837,7 +991,7 @@ fn outcome_of(answer: Result<Value, String>, kept: Kept) -> Outcome {
                 Outcome::Text(text)
             }
         }
-        _ => Outcome::Failed(kept, DictateFailure::from_problem(&dictation["error"])),
+        _ => Outcome::Failed(kept, DictateFailure::of_dictation(&dictation)),
     }
 }
 

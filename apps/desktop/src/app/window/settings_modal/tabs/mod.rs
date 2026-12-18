@@ -39,6 +39,7 @@ pub(crate) mod theme;
 pub(crate) mod updates;
 pub(crate) mod voice_agent;
 pub(crate) mod voice_agent_history;
+mod voice_agent_player;
 pub(crate) mod voice_dictate;
 pub(crate) mod windows_link_notice;
 pub(crate) mod workspaces;

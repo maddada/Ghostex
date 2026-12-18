@@ -24,6 +24,7 @@ mod focus;
 #[cfg(test)]
 mod focus_tests;
 mod gbot_call;
+mod hex_waiting;
 mod http;
 mod interrupted;
 mod keys;

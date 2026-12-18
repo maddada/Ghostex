@@ -3,8 +3,8 @@
 //!
 //! - `/api/readDictateSettings`, `/api/setDictateSettings` `{patch}`
 //! - `/api/readDictateEngine` `{prepare?}`: what will transcribe and whether it can, for the mic
-//!   (greyed when it can't); `prepare` (the mic was pressed) opens a closed Hex on macOS and
-//!   starts Superwhisper's service
+//!   (greyed when it can't); `prepare` (the mic was pressed) opens a closed Hex and starts
+//!   Superwhisper's service
 //! - `hex` in `/api/readDictateSettings`: where the user stands with Hex 3 (`hex.rs`)
 //! - `superwhisper` in `/api/readDictateSettings`: whether Superwhisper is installed (`superwhisper.rs`)
 //! - `/api/deleteOldSpeechModels` and `/api/skipDictationPolish` `{id}`: kept for phones at 11.2.1

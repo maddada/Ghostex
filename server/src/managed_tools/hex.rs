@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -133,35 +134,82 @@ pub(crate) fn find_mac(dirs: &[PathBuf]) -> Option<Found> {
     })
 }
 
-/// The `Hex.app` Ghostex can open itself when Dictate needs Hex and it isn't running: Hex 3 on
-/// macOS. Linux and Windows have no app bundle to open in the background, so there the user
-/// opens Hex.
+/// The Hex 3 Ghostex can open itself when Dictate needs it and it isn't running: `Hex.app` on
+/// macOS, the `hex` command on Windows and Linux.
 pub(crate) fn openable(home: &Path) -> Option<PathBuf> {
     // Hex writes `local-api.json` under the account's own home, so a gxserver with another home
     // (a test home, an isolated test server) would open a Hex it can never reach.
-    if platform::os() != Os::Mac || home != ghostex_paths::user_home_dir() {
+    if home != ghostex_paths::user_home_dir() || !has_desktop() {
         return None;
     }
     match find(home) {
-        Some(Found::Current { path, .. }) => Some(path),
+        Some(Found::Current { path, .. }) if path.exists() => Some(path),
         _ => None,
     }
 }
 
-/// Opens Hex 3 in the background (`open -g`: no window comes to the front). Answers whether macOS
-/// took the request; Hex's local API answers a moment later.
+/// Whether a desktop app can open here: a Linux computer reached over SSH may have none.
+fn has_desktop() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use crate::platform::linux_desktop_env::{desktop_display_overrides, live_display};
+        live_display(&std::env::vars().collect::<Vec<_>>()).is_some()
+            || !desktop_display_overrides().is_empty()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+/// Opens Hex 3 in the background, with no window: `open -g` on macOS, Hex's own `hex start` on
+/// Windows and Linux (which leaves a running Hex alone). Answers whether Hex was asked to open;
+/// its local API answers a moment later.
 pub(crate) fn open_in_background(home: &Path) -> bool {
-    let Some(app) = openable(home) else {
+    let Some(hex) = openable(home) else {
         return false;
     };
+    if platform::os() != Os::Mac {
+        return run_hex_start(&hex);
+    }
     crate::platform::process::background_command("/usr/bin/open")
         .arg("-g")
-        .arg(&app)
+        .arg(&hex)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+/// Runs `hex start`, which opens Hex on its own (it outlives gxserver) and ends once Hex answers,
+/// after 20 seconds at most. One at a time: the microphone's press and the transcription both ask.
+fn run_hex_start(hex: &Path) -> bool {
+    static STARTING: AtomicBool = AtomicBool::new(false);
+    if STARTING.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let mut command = crate::platform::process::background_command(hex);
+    command
+        .arg("start")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Hex keeps the environment it starts with, and gxserver may carry a Ghostex session's own.
+    for key in crate::zmx::session_identity_environment_keys() {
+        command.env_remove(key);
+    }
+    #[cfg(target_os = "linux")]
+    command.envs(crate::platform::linux_desktop_env::desktop_display_overrides());
+    let Ok(mut child) = command.spawn() else {
+        STARTING.store(false, Ordering::SeqCst);
+        return false;
+    };
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        STARTING.store(false, Ordering::SeqCst);
+    });
+    true
 }
 
 /// One key of an `Info.plist` (XML or binary), read with macOS's `plutil`.
