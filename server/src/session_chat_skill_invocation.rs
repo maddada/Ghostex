@@ -63,7 +63,8 @@ pub(crate) fn agent_skill_text<'a>(agent: Option<&str>, text: &'a str) -> Cow<'a
     }
 }
 
-/// The SKILL.md of the skill pill `text` opens with: the file the user picked.
+/// The SKILL.md of the skill pill `text` opens with, when that file exists: the one the user picked.
+/// Not a command file's pill.
 pub(crate) fn leading_skill_file(text: &str) -> Option<std::path::PathBuf> {
     let chars: Vec<char> = text.trim_start().chars().collect();
     let (name, _) = (chars.first() == Some(&'['))
@@ -71,7 +72,16 @@ pub(crate) fn leading_skill_file(text: &str) -> Option<std::path::PathBuf> {
         .flatten()?;
     // `[`, the `$` or `/`, the name, `](`.
     let (file, _) = link_destination(&chars, name.chars().count() + 4)?;
-    Some(std::path::PathBuf::from(file))
+    // The composer escapes `(`, `)` and `\` in the path; an older link holds it as it is.
+    let plain = ghostex_gx_chat_core::composer::reference_pills::unescape_markdown(&file);
+    [file, plain]
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .find(|file| {
+            file.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("SKILL.md"))
+                && file.is_file()
+        })
 }
 
 /// The skill name of a `[$name](…/SKILL.md)` or `[/name](…/SKILL.md)` link opening at `start`, and

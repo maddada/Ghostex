@@ -89,7 +89,7 @@ pub(crate) async fn typed_skill_request(
             claude_config_dir.as_deref(),
             name,
         );
-        let skill = match picked.filter(|file| file.is_file()) {
+        let skill = match picked {
             Some(file) => picked_skill(file, skill),
             None => skill?,
         };
