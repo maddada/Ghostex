@@ -6448,7 +6448,9 @@ version of the Projects features in Cursor and Claude Code.
     `<project>/.ghostex/coordinator/` (`coordinator.md`, `worker.md`,
     `extra.md`) and reloads saved edits live. Existing `coordinatorChecksByProject`
     entries remain supported for older clients.
-- **Settings > Coordinators** sets the shared defaults. **Thread
+- **Settings > Coordinators** sets the shared defaults of the computer it is
+  open on, and says so at the top ("Settings of MacBook Air"): a coordinator
+  running on another computer uses that computer's settings. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level

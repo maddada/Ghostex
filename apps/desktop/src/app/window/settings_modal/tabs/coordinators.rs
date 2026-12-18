@@ -107,6 +107,16 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// The line at the top of the page naming whose setup it edits.
+///
+/// CDXC:Coordinators 2026-12-18 DECISION:
+/// User (issue #1814, the small step): the setup belongs to one computer, so the page names it ("Settings of MacBook Air") and says a coordinator on another computer follows that computer's settings. Editing another computer's setup from here needs its own decision.
+fn computer_note(name: &str) -> String {
+    format!(
+        "Settings of {name}. A coordinator running on another computer uses that computer's settings."
+    )
+}
+
 /// "Claude" for "Claude CLI".
 fn agent_name(name: &str) -> &str {
     name.strip_suffix(" CLI").unwrap_or(name)
@@ -682,6 +692,13 @@ impl Render for CoordinatorsTab {
             )));
         }
         if self.view.is_some() {
+            if !search.tab.is_searching {
+                blocks.push(PageBlock::plain(static_note(
+                    &p,
+                    computer_note(&crate::host_name::local_computer_name()),
+                    false,
+                )));
+            }
             if shown("models") {
                 blocks.extend(self.thread_models_section(&p, cx));
             }
