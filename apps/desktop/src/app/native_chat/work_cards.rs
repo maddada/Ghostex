@@ -151,20 +151,40 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
     let mut rows = Vec::new();
     // A snoozed row's Unsnooze (gx-chat-core `dock_with`'s `snoozed`): back under Needs you now.
     if row["unsnooze"].is_object() {
-        rows.push(json!({ "label": "Unsnooze", "iconPath": "titlebar/alarm-off.svg", "command": row["unsnooze"] }));
+        rows.push(json!({
+            "label": "Unsnooze",
+            "iconPath": "titlebar/alarm-off.svg",
+            "tooltip": "Bring this back to the list now instead of waiting for the snooze to end.",
+            "command": row["unsnooze"],
+        }));
     }
     if row["showInChat"].is_object() {
-        rows.push(json!({ "label": "Show in chat", "iconPath": "titlebar/message-share.svg", "command": row["showInChat"] }));
+        rows.push(json!({
+            "label": "Show in chat",
+            "iconPath": "titlebar/message-share.svg",
+            "tooltip": "Scroll the chat to the reply where the agent asked this.",
+            "command": row["showInChat"],
+        }));
     }
     // A Recent row's Mark as unread: back where it came from, unread (gx-chat-core
     // extras/recent_answers.rs, where the user's decision lives).
     if row["markUnread"].is_object() {
-        rows.push(json!({ "label": "Mark as unread", "iconPath": "titlebar/circle-dot.svg", "command": row["markUnread"] }));
+        rows.push(json!({
+            "label": "Mark as unread",
+            "iconPath": "titlebar/circle-dot.svg",
+            "tooltip": "Put this back in the list where it came from, unread again, on every device.",
+            "command": row["markUnread"],
+        }));
     }
     // Mark answered, beside Dismiss: one answered in the chat box closes by hand
     // (gx-chat-core `questions::later::mark_answered`).
     if row["markAnswered"].is_object() {
-        rows.push(json!({ "label": "Mark answered", "iconPath": "titlebar/circle-check.svg", "command": row["markAnswered"] }));
+        rows.push(json!({
+            "label": "Mark answered",
+            "iconPath": "titlebar/circle-check.svg",
+            "tooltip": "Close this question because you already answered it in the chat in your own words. The agent gets a short message saying so.",
+            "command": row["markAnswered"],
+        }));
     }
     // Dismiss, or on a row that asks no question gx-chat-core's `dismissLabel`: Seen on a page
     // that only waits to be seen, Not needed on a to-do. None sends the agent anything now, and
@@ -181,6 +201,7 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
         rows.push(json!({
             "label": label,
             "iconPath": icon,
+            "tooltip": dismiss_tooltip(label, &row["dismiss"]),
             "command": row["dismiss"],
         }));
     }
@@ -194,11 +215,36 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
         rows.push(json!({
             "label": "Snooze",
             "iconPath": "modals/settings/moon.svg",
+            "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart.",
             "hotkeyAction": "inboxSnooze",
             "children": snooze,
         }));
     }
     rows
+}
+
+/// The hover text of a row's Dismiss, Seen or Not needed (`page_row_menu`), by what its command
+/// really does: none of them messages the agent now (server/src/session_chat_dismissed.rs tells
+/// it with its next message), and Recent's Mark as unread brings each back. An approval's notice
+/// only closes the card.
+fn dismiss_tooltip(label: &str, command: &Value) -> &'static str {
+    if command["type"] == "dismissNotice" {
+        return "Close this notice. Nothing is sent to the agent.";
+    }
+    match label {
+        "Seen" => {
+            "Mark this page as read and take it off the list. The agent hears of it with the next message it gets. Find it under Recent to mark it unread again."
+        }
+        "All seen" => {
+            "Mark every page in this group as read and take them off the list. The agent hears of it with the next message it gets."
+        }
+        "Not needed" => {
+            "Take this to-do off the list without doing it. The agent hears of it with the next message it gets. Find it under Recent to bring it back."
+        }
+        _ => {
+            "Close this question without answering it. The agent isn't messaged now; it hears of it with the next message it gets. Find it under Recent to bring it back."
+        }
+    }
 }
 
 /// What a dock row's Copy as Markdown copies, "" for a row that has none: a work item ask's or a
@@ -3683,6 +3729,7 @@ impl NativeChatView {
                 json!({
                     "label": "Copy command",
                     "iconPath": "titlebar/copy.svg",
+                    "tooltip": "Copy the command this to-do asks you to run, ready to paste in a terminal.",
                     "command": { "type": "copyText", "text": command.trim() },
                 }),
             );
@@ -3696,6 +3743,7 @@ impl NativeChatView {
             rows.push(json!({
                 "label": "Copy as Markdown",
                 "iconPath": "titlebar/markdown.svg",
+                "tooltip": "Copy this item's title, full text and answer choices as Markdown, to paste into a doc, an issue or another chat.",
                 "command": { "type": "copyText", "text": markdown },
             }));
         }
@@ -3710,6 +3758,7 @@ impl NativeChatView {
             rows.push(json!({
                 "label": "Copy reference",
                 "iconPath": "titlebar/hash.svg",
+                "tooltip": "Copy a link to this item, named by its title, to paste into any chat, including another agent's.",
                 "command": { "type": "copyText", "text": reference },
             }));
         }
@@ -3724,6 +3773,7 @@ impl NativeChatView {
             rows.push(json!({
                 "label": "Reference in chat",
                 "iconPath": "titlebar/quote.svg",
+                "tooltip": "Put a link to this item in this chat's message box where your cursor is, so your next message can talk about it. Nothing is sent yet.",
                 "command": {
                     "type": "insertBoardReference",
                     "reference": mention,

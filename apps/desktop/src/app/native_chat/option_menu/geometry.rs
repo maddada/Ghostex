@@ -59,7 +59,10 @@ impl MenuMetrics {
 
 /// The narrowest width from the sidebar menu's 178px floor, up to `max`, that shows every row of a pointer menu unclipped.
 pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, cx: &App) -> f32 {
-    if rows.iter().any(|row| row["switchModesCard"].is_object()) {
+    if rows
+        .iter()
+        .any(|row| row["switchModesCard"].is_object() || row["rowHint"].is_object())
+    {
         return max;
     }
     natural_width(rows, appearance, cx).clamp(178.0_f32.min(max), max)
@@ -205,6 +208,16 @@ pub(super) fn measure_rows(
             }
             if row["switchModesCard"].is_object() {
                 return Ok(row["switchModesCard"]["height"].as_f64().unwrap_or(0.0) as f32);
+            }
+            if let Some(hint) = row["rowHint"]["text"].as_str() {
+                return super::row_hints::row_hint_height(
+                    hint,
+                    width,
+                    m,
+                    &font,
+                    &text_system,
+                    scale,
+                );
             }
             if row["modelMenuFlyout"].is_object() {
                 return Ok(super::model_menu::flyout_height(&row["modelMenuFlyout"]));

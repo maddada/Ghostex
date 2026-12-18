@@ -581,6 +581,14 @@ impl Render for ChatOptionMenuPanel {
                 body = body.child(self.render_pill_menu(&row["pillMenu"], window, cx));
                 continue;
             }
+            if let Some(hint) = row["rowHint"]["text"].as_str() {
+                body = body.child(super::row_hints::row_hint_body(
+                    hint,
+                    gpui::Hsla::from(foreground).opacity(0.86),
+                    scale,
+                ));
+                continue;
+            }
             if row["switchModesCard"].is_object() {
                 body = body.child(super::super::native_switch_chip::switch_modes_body(
                     foreground.into(),
@@ -620,6 +628,7 @@ impl Render for ChatOptionMenuPanel {
             .to_owned();
             let description = row["description"].as_str().map(str::to_owned);
             let badge = row["badge"].as_str().map(str::to_owned);
+            let tooltip = row["tooltip"].is_string() && self.depth == 0;
             if row["heading"] == true {
                 body = body.child(
                     div()
@@ -691,7 +700,13 @@ impl Render for ChatOptionMenuPanel {
                 }))
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.activate(index, true, window, cx)),
-                );
+                )
+                // A row's `tooltip` shows in a card beside the menu (row_hints.rs).
+                .when(tooltip, |item| {
+                    item.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                        this.hover_row_hint(index, *hovered, window, cx);
+                    }))
+                });
             // A pick-several ask's box: an outline, filled with a check once ticked.
             if row["pick"] == true {
                 let ticked = row["picked"] == true;
