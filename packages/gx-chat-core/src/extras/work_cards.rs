@@ -2247,6 +2247,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
+        // The open Inbox's line where the pings were once nothing is left to answer or read
+        // (`inbox_fold::caught_up`); `null` while something is. A renderer from before it draws
+        // nothing for it.
+        "caughtUp": super::inbox_fold::caught_up(&rows, &statuses),
         // How many pings count: the header's pink number on a chat with no board, less the
         // pings marked read (`inbox_pings::unread_count`). A renderer from before it counts the
         // rows itself.

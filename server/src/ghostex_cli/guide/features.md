@@ -6057,7 +6057,10 @@ version of the Projects features in Cursor and Claude Code.
   pointer is over the open Inbox's list (a finger on it on the phone), its pings
   and statuses keep their places so a click never lands on the wrong one; ones
   that arrive meanwhile wait behind an **N new** pill over the list's top, and a
-  click on it (or moving the pointer away) shows them. **Catch up**,
+  click on it (or moving the pointer away) shows them. The Inbox folds only
+  when you fold it: something new opens a folded Inbox, and it then stays open
+  after you handle it. Once nothing is left to answer or read, the open Inbox
+  says **All caught up** above Recent. **Catch up**,
   the **▶** button with a count in the Inbox bar (there whether the Inbox is
   open or folded), goes through everything one at a time in one card of a
   fixed size centered over the window (the whole screen on the phone). Beside it a
