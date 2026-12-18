@@ -1699,15 +1699,29 @@ impl<'a> Drawn<'a> {
         }
     }
 
-    /// Where code spans and blocks and links start and end, in order.
+    /// Where code spans and blocks start and end, and where links end (and a run link starts),
+    /// in order.
+    ///
+    /// CDXC:ScreenshotMode 2026-12-19 WHY: a value cut at a link's start drew the link's label as written right after it (`Password: abc123[def456](https://…)xyz` drew `def456`, which main hid; CodeRabbit review of #1771). A value runs on into a link's label as drawn, and still ends at the link's end and at code; a run link's label is a command, so the value never runs into it.
     fn boundaries(&self) -> Vec<usize> {
+        let mut run_labels: Vec<usize> = self
+            .run_labels
+            .iter()
+            .map(|label| label.range.start)
+            .collect();
+        run_labels.sort_unstable();
         let mut at: Vec<usize> = self
             .code
             .iter()
-            .map(|code| &code.range)
-            .chain(&self.links)
-            .flat_map(|range| [range.start, range.end])
+            .flat_map(|code| [code.range.start, code.range.end])
             .collect();
+        for link in &self.links {
+            let label = run_labels.partition_point(|start| *start <= link.start);
+            if run_labels.get(label).is_some_and(|start| *start < link.end) {
+                at.push(link.start);
+            }
+            at.push(link.end);
+        }
         at.sort_unstable();
         at.dedup();
         at

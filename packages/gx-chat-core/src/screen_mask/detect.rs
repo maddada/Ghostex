@@ -1229,9 +1229,9 @@ fn shell_assignment(
 /// quote marks left drawn (`"••••••••$(date)••••••••"`, `'••••••••↵••••••••'`).
 fn value_pieces(bytes: &[u8], parts: &[Part]) -> Vec<Range<usize>> {
     let operator = |b: u8| matches!(b, b';' | b'&' | b'|' | b'<' | b'>' | b'\n' | b'\r');
-    // A curly quote is text to a shell, but it closes the prose around a command, so it always
-    // ends a value (`“API_KEY=abc123”`).
-    let curly = |at: usize| matches!(bytes.get(at..at + 3), Some([0xE2, 0x80, 0x98..=0x9F]));
+    // A curly quote is text to a shell, but it closes the prose around a command, so it ends a
+    // value (`“API_KEY=abc123”`), unless it is an apostrophe inside a word.
+    let curly = |at: usize| curly_quote_at(bytes, at);
     let split = parts.iter().any(|part| match part.kind {
         ShellKind::Sub(_) | ShellKind::Continuation => true,
         ShellKind::Param => bytes[part.range.clone()]
@@ -1848,22 +1848,37 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
         enclosing,
         multiline,
     } = word;
-    // Curly quotes around a value in prose.
-    for (open, close) in [("“", "”"), ("‘", "’")] {
-        if bytes[at..].starts_with(open.as_bytes()) {
-            let from = at + open.len();
-            let line = bytes[from..]
-                .iter()
-                .position(|b| matches!(*b, b'\n' | CODE_OPEN | CODE_CLOSE))
-                .map_or(bytes.len(), |len| from + len);
-            if let Some(len) = bytes[from..line]
-                .windows(close.len())
-                .position(|window| window == close.as_bytes())
-            {
-                return (from, from + len, from + len + close.len());
+    // Curly quotes around a value in prose. An opening quote that never closes on its line is
+    // stepped over; the line and each kind's closing quote are looked for once, so a run of them
+    // costs one pass.
+    let mut at = at;
+    let mut line = None;
+    let mut unclosed = [false; 2];
+    'quotes: loop {
+        for (kind, (open, close)) in [("“", "”"), ("‘", "’")].into_iter().enumerate() {
+            if !bytes[at..].starts_with(open.as_bytes()) {
+                continue;
             }
-            return shell_value(bytes, from, word);
+            let from = at + open.len();
+            let line = *line.get_or_insert_with(|| {
+                bytes[from..]
+                    .iter()
+                    .position(|b| matches!(*b, b'\n' | CODE_OPEN | CODE_CLOSE))
+                    .map_or(bytes.len(), |len| from + len)
+            });
+            if !unclosed[kind] {
+                if let Some(len) = bytes[from..line]
+                    .windows(close.len())
+                    .position(|window| window == close.as_bytes())
+                {
+                    return (from, from + len, from + len + close.len());
+                }
+                unclosed[kind] = true;
+            }
+            at = from;
+            continue 'quotes;
         }
+        break;
     }
     let plain_end = |byte: u8| {
         byte.is_ascii_whitespace()
@@ -2005,7 +2020,7 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
                 && !(just_closed && !shell && byte.is_ascii_punctuation())
                 && !(!shell && wide_punctuation_at(bytes, cursor))
                 // A curly quote never belongs to a shell word: it closes the prose around it.
-                && !matches!(bytes.get(cursor..cursor + 3), Some([0xE2, 0x80, 0x98..=0x9F])) =>
+                && !curly_quote_at(bytes, cursor) =>
             {
                 just_closed = false;
                 cursor += 1;
@@ -2026,6 +2041,22 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
         (at + 1, end - 1, cursor)
     } else {
         (at, end, cursor)
+    }
+}
+
+/// Whether a curly quote (`“`, `”`, `‘`, `’` and the rest of U+2018 to U+201F) starts at `at`. An
+/// apostrophe between letters or digits (`orchid’spring`) is part of the word.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: every curly quote ended a value, so `PASSWORD=orchid’spring` drew `’spring`, which main hid (CodeRabbit review of #1771).
+fn curly_quote_at(bytes: &[u8], at: usize) -> bool {
+    match bytes.get(at..at + 3) {
+        Some([0xE2, 0x80, 0x99]) => {
+            !(at > 0
+                && bytes[at - 1].is_ascii_alphanumeric()
+                && bytes.get(at + 3).is_some_and(u8::is_ascii_alphanumeric))
+        }
+        Some([0xE2, 0x80, 0x98..=0x9F]) => true,
+        _ => false,
     }
 }
 

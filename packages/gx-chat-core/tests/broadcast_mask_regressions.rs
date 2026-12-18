@@ -218,3 +218,29 @@ fn a_single_quoted_secret_flag_value_is_masked_whole() {
     let drawn = mask_command_text("ssh host 'echo $(whoami) done'");
     assert_eq!(drawn, "ssh host 'echo $(whoami) done'");
 }
+
+#[test]
+fn an_apostrophe_inside_a_value_stays_masked() {
+    hidden_everywhere("PASSWORD=orchid’spring", &["orchid", "spring"]);
+    // A curly quote that closes the sentence still ends the value.
+    let drawn = mask_chat_text("He said “PASSWORD=orchid” and left");
+    assert!(
+        !drawn.contains("orchid") && drawn.ends_with("” and left"),
+        "{drawn}"
+    );
+}
+
+#[test]
+fn a_value_running_into_a_link_label_masks_the_label() {
+    for text in [
+        "Password: orchid[meadow](https://example.org)",
+        "password=orchid[meadow](https://example.org)",
+    ] {
+        let drawn = mask_chat_text(text);
+        assert!(
+            !drawn.contains("orchid") && !drawn.contains("meadow"),
+            "{drawn}"
+        );
+        assert!(drawn.contains("](https://example.org)"), "{drawn}");
+    }
+}
