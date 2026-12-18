@@ -958,14 +958,17 @@ fn parse_status_action_link(raw: &str) -> Option<store::StatusAction> {
     if trimmed.is_empty() {
         return None;
     }
-    let (label, url) = if let Some((left, right)) = trimmed.split_once('=') {
+    let is_url = |text: &str| {
+        text.starts_with("http://") || text.starts_with("https://") || text.starts_with('/')
+    };
+    // A plain URL may carry `=` in its query (`?return=/dashboard`): only a label that is not
+    // itself a URL is split off.
+    let (label, url) = if is_url(trimmed) {
+        (String::new(), trimmed.to_string())
+    } else if let Some((left, right)) = trimmed.split_once('=') {
         let left = left.trim();
         let right = right.trim();
-        if !left.is_empty()
-            && (right.starts_with("http://")
-                || right.starts_with("https://")
-                || right.starts_with('/'))
-        {
+        if !left.is_empty() && is_url(right) {
             (left.to_string(), right.to_string())
         } else {
             (String::new(), trimmed.to_string())
@@ -973,7 +976,7 @@ fn parse_status_action_link(raw: &str) -> Option<store::StatusAction> {
     } else {
         (String::new(), trimmed.to_string())
     };
-    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with('/')) {
+    if !is_url(&url) {
         return None;
     }
     let label = if !label.is_empty() {
@@ -1008,6 +1011,10 @@ pub(crate) struct StatusNoteExtras {
     /// When true, records the status already marked seen so it appears dimmed in Inbox > Recent
     /// with zero unread Finished card and no Seen click required (Q1091-Q1092).
     pub(crate) pre_seen: bool,
+    /// When true, posts even if an earlier card has the same title: each automatic answer card is
+    /// a different reply (its caller dedupes by reply), and answers that open with the same
+    /// sentence get the same title.
+    pub(crate) allow_same_title: bool,
 }
 
 /// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
@@ -1087,10 +1094,11 @@ pub(crate) fn add_auto_status_note_with_extras(
     let session = session_of(repository, project_id, session_id).ok()?;
     let mut record = NeedsYouRecord::of(&session);
     let wanted = clipped_title.to_ascii_lowercase();
-    if record
-        .statuses
-        .iter()
-        .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
+    if !extras.allow_same_title
+        && record
+            .statuses
+            .iter()
+            .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
     {
         return None;
     }

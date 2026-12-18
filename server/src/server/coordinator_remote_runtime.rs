@@ -1574,7 +1574,7 @@ async fn deliver(
                         && !remote_earlier_has_real
                         && !excerpt.trim().is_empty()
                         && (crate::coordinators::should_hold_finished_text(&excerpt)
-                            || crate::coordinators::reply_still_working(&excerpt))
+                            || crate::coordinators::still_working_text_holds(&excerpt))
                     {
                         let headline = crate::coordinators::report_headline(&excerpt, 140);
                         Some(format!(

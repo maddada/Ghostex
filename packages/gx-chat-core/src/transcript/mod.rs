@@ -34,6 +34,7 @@ pub mod hook_blocked;
 pub mod image_markers;
 pub mod images;
 pub mod inline_answers;
+pub mod internal_wake;
 pub mod issue_links;
 pub mod item_references;
 pub mod items;

@@ -604,17 +604,23 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
                 if let Some(card_title) = derive_v2_answer_card_title(&reply, session_title) {
                     let body = strip_v2_echo_footer(&reply);
                     if !body.is_empty() {
-                        let posted = crate::session_needs_you::add_auto_status_note(
+                        let (detail, details) = split_v2_answer_for_card(&body);
+                        let posted = crate::session_needs_you::add_auto_status_note_with_extras(
                             state,
                             &db,
                             &repository,
                             project_id,
                             session_id,
                             &card_title,
-                            &body,
+                            &detail,
                             "",
                             "status",
                             "",
+                            crate::session_needs_you::StatusNoteExtras {
+                                details,
+                                allow_same_title: true,
+                                ..Default::default()
+                            },
                         );
                         if let Some(tag) = posted {
                             record_converted_identity(&db, project_id, session_id, &identity);
@@ -907,20 +913,78 @@ fn derive_v2_answer_card_title(reply: &str, session_title: &str) -> Option<Strin
     Some(title)
 }
 
-/// Strips trailing `Needs you:` / `Blocked:` echo footers before storing an auto-filed answer card.
+/// Characters of an automatic answer that go in the card's body, and again in its collapsed
+/// Details: under the 3,800 each holds, with room for the picture markup it escapes.
+const V2_ANSWER_CARD_PART_CHARS: usize = 3_600;
+
+/// Splits an automatic answer into the card's body and its collapsed Details at line breaks, so a
+/// long answer is not cut off silently: what fits in neither ends with a line saying the rest is in
+/// the chat, where the whole reply stays.
+fn split_v2_answer_for_card(body: &str) -> (String, String) {
+    fn take_lines(text: &str, budget: usize) -> (String, &str) {
+        if text.chars().count() <= budget {
+            return (text.trim().to_string(), "");
+        }
+        let cut = text
+            .char_indices()
+            .nth(budget)
+            .map_or(text.len(), |(at, _)| at);
+        let at = text[..cut].rfind('\n').filter(|at| *at > 0).unwrap_or(cut);
+        (text[..at].trim_end().to_string(), text[at..].trim_start())
+    }
+    let (detail, rest) = take_lines(body, V2_ANSWER_CARD_PART_CHARS);
+    if rest.is_empty() {
+        return (detail, String::new());
+    }
+    let note = "The rest of this answer is in the chat.";
+    let (mut details, left) = take_lines(rest, V2_ANSWER_CARD_PART_CHARS - note.len() - 2);
+    if !left.is_empty() {
+        details.push_str("\n\n");
+        details.push_str(note);
+    }
+    (detail, details)
+}
+
+/// Strips a trailing `Needs you:` echo footer before storing an auto-filed answer card.
+///
+/// Only a footer at the end counts: the last `Needs you:` line outside fenced code, followed by
+/// nothing but its own list items, so an example inside a code block or a `Needs you:` section in
+/// the middle of an answer stays in the card.
 fn strip_v2_echo_footer(reply: &str) -> String {
-    let mut kept = Vec::new();
-    for line in reply.lines() {
-        let lower = line
-            .trim()
+    let lines: Vec<&str> = reply.lines().collect();
+    let mut in_fence = false;
+    let mut footer_at = None;
+    for (at, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let lower = trimmed
             .trim_start_matches(['#', '*', ' '])
             .to_ascii_lowercase();
         if lower.starts_with("needs you:") || lower.starts_with("needs you**") {
-            break;
+            footer_at = Some(at);
         }
-        kept.push(line);
     }
-    kept.join("\n").trim().to_string()
+    let is_footer_line = |line: &&str| {
+        let trimmed = line.trim();
+        trimmed.is_empty()
+            || line.starts_with([' ', '\t'])
+            || trimmed.starts_with(['-', '*', '+'])
+            || trimmed.split_once(". ").is_some_and(|(number, _)| {
+                !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+            })
+    };
+    match footer_at {
+        Some(at) if lines[at + 1..].iter().all(is_footer_line) => {
+            lines[..at].join("\n").trim().to_string()
+        }
+        _ => reply.trim().to_string(),
+    }
 }
 
 /// `tables_count`: a multi-row Markdown table makes a reply long on Ghostex's own limits only;

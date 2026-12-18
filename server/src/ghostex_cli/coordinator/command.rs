@@ -1169,6 +1169,9 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
             params.insert(key.into(), json!(value));
         }
     }
+    if parsed.flags.truthy("checkpoint") {
+        params.insert("checkpoint".into(), json!(true));
+    }
     let picture_warning = ["title", "detail", "details"]
         .iter()
         .filter_map(|key| params.get(*key).and_then(Value::as_str))
@@ -1180,6 +1183,13 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
     )?;
     if parsed.flags.truthy("json") {
         print_json(&reply);
+    } else if reply["heldMidstep"] == true {
+        // Same wording as `needs-you status` (needs_you.rs `print_answer`): no card was made.
+        println!(
+            "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
+            agents::text(&reply, "title"),
+            agents::text(&reply, "reason"),
+        );
     } else {
         println!(
             "{} posted to Inbox > Finished: \"{}\".",

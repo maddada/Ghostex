@@ -86,7 +86,7 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                     params.insert(key.into(), json!(value));
                 }
             }
-            if subcommand == "status" && parsed.flags.truthy("checkpoint") {
+            if matches!(subcommand, "status" | "answer") && parsed.flags.truthy("checkpoint") {
                 params.insert("checkpoint".into(), json!(true));
             }
         }

@@ -932,15 +932,7 @@ fn is_internal_coordinator_wake(row: &Value, inputs: &Inputs) -> bool {
     let Some(raw) = row["text"].as_str() else {
         return false;
     };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    trimmed.starts_with("Ghostex thread report:")
-        || trimmed.starts_with("Ghostex thread note:")
-        || trimmed.starts_with("Ghostex active pipeline check:")
-        || trimmed.starts_with("Ghostex: ")
-        || trimmed.starts_with("<ghostex-system>")
+    super::internal_wake::is_internal_coordinator_wake_text(raw)
 }
 
 /// Short internal acknowledgement text a coordinator emits when a wake needs no chat reply

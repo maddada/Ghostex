@@ -165,19 +165,10 @@ pub(crate) fn is_quiet_ack_text(text: &str) -> bool {
 }
 
 /// Shared classifier for an internal wake/report prompt sent into a coordinator (not typed by the
-/// user). Matches thread reports/notes, peer agent messages, active pipeline checks, and Ghostex
-/// system prompts.
+/// user): the chat core's list of Ghostex-written notices, plus peer agent messages.
 pub(crate) fn is_internal_coordinator_wake_text(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    trimmed.starts_with("Ghostex thread report:")
-        || trimmed.starts_with("Ghostex thread note:")
-        || trimmed.starts_with("Ghostex active pipeline check:")
-        || trimmed.starts_with("Ghostex: ")
-        || trimmed.starts_with("<ghostex-system>")
-        || trimmed
+    ghostex_gx_chat_core::transcript::internal_wake::is_internal_coordinator_wake_text(text)
+        || text
             .lines()
             .any(|line| line.trim() == super::AGENT_MESSAGE_OPENER)
 }
@@ -200,21 +191,23 @@ fn is_quiet_internal_ack_turn(session: &Value) -> bool {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let Some(reply_idx) = messages.iter().rposition(|msg| {
-        msg.role == SessionChatRole::Assistant && !msg.queued && !join_text(msg).is_empty()
-    }) else {
-        return false;
-    };
-    let reply_text = join_text(&messages[reply_idx]);
-    if !is_quiet_ack_text(&reply_text) {
-        return false;
-    }
-    let Some(prompt_idx) = messages[..reply_idx].iter().rposition(|msg| {
+    // The newest prompt decides whose turn this was: a user's turn that ended without text must
+    // not borrow an older internal wake's `ok` and be marked seen.
+    let Some(prompt_idx) = messages.iter().rposition(|msg| {
         msg.role == SessionChatRole::User && !msg.queued && !join_text(msg).is_empty()
     }) else {
         return false;
     };
-    is_internal_coordinator_wake_text(&join_text(&messages[prompt_idx]))
+    if !is_internal_coordinator_wake_text(&join_text(&messages[prompt_idx])) {
+        return false;
+    }
+    messages[prompt_idx + 1..]
+        .iter()
+        .rev()
+        .find(|msg| {
+            msg.role == SessionChatRole::Assistant && !msg.queued && !join_text(msg).is_empty()
+        })
+        .is_some_and(|reply| is_quiet_ack_text(&join_text(reply)))
 }
 
 /// Whether any open thread of the coordinator is working: one here as the sidebar classifies it

@@ -2633,6 +2633,23 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         coordinators::should_hold_finished_report(text, &report.thread)
                     }
                 };
+                // A page the thread published with `ghostex show` but has not reached the
+                // coordinator yet is forwarded below; a held reply would leave it behind until the
+                // thread's next real report.
+                let has_unforwarded_pages = coordinator_is_v2 && {
+                    let (pages_state, pages_thread) = (state.clone(), report.thread.clone());
+                    tokio::task::spawn_blocking(move || {
+                        !unforwarded_published_page_ids(
+                            &pages_state,
+                            &pages_thread.project_id,
+                            &pages_thread.session_id,
+                        )
+                        .is_empty()
+                    })
+                    .await
+                    .unwrap_or(false)
+                };
+                let hold_check = |text: &str| !has_unforwarded_pages && hold_check(text);
                 let earlier_for_hold =
                     earlier_queued_replies(&saved_queued_replies, message.as_deref());
                 let has_real_earlier = earlier_for_hold.iter().any(|text| !hold_check(text));
@@ -2772,35 +2789,11 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     tokio::task::spawn_blocking(move || {
                         let text = original.as_deref().unwrap_or_default();
                         let thread_key = format!("{thread_project}:{thread_session}");
-                        let extra_ids: Vec<String> =
-                            crate::storage::open_gxserver_database(&forward_state.paths)
-                                .ok()
-                                .map(|db| {
-                                    let already = crate::visual_pages::read_forwarded_thread_pages(
-                                        &db,
-                                        &thread_key,
-                                    );
-                                    crate::session_chat_open_questions::read_published_page_ids(
-                                        &db,
-                                        &thread_project,
-                                        &thread_session,
-                                    )
-                                    .into_iter()
-                                    .filter(|id| !already.contains(&id.to_ascii_lowercase()))
-                                    .filter(|id| {
-                                        crate::visual_pages::published_page_summary(
-                                            &forward_state.paths.root_dir,
-                                            id,
-                                            &thread_project,
-                                            &thread_session,
-                                        )
-                                        .is_some_and(
-                                            |summary| !summary.retired && !summary.answered,
-                                        )
-                                    })
-                                    .collect()
-                                })
-                                .unwrap_or_default();
+                        let extra_ids = unforwarded_published_page_ids(
+                            &forward_state,
+                            &thread_project,
+                            &thread_session,
+                        );
                         if !crate::visual_pages::has_page_blocks(text) && extra_ids.is_empty() {
                             return (original, None);
                         }
@@ -4923,6 +4916,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                         details: card.details,
                                         action: card.action,
                                         pre_seen,
+                                        allow_same_title: false,
                                     },
                                 )
                             {
@@ -5005,6 +4999,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                         details: String::new(),
                         action: None,
                         pre_seen: true,
+                        allow_same_title: false,
                     },
                 );
             }
@@ -6479,6 +6474,39 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
 /// v2 workers are instructed to write plain headings (`Blocked`, `## Blocked`) without decorative
 /// emojis (`brief.rs`). Recognize plain `Blocked` / `## Blocked` headings alongside bold/emoji
 /// forms so real blockers always wake the coordinator.
+/// Pages `thread` published with `ghostex show` that are not yet forwarded to its coordinator and
+/// still wait on the user (not retired or answered).
+fn unforwarded_published_page_ids(
+    state: &AppState,
+    thread_project: &str,
+    thread_session: &str,
+) -> Vec<String> {
+    let thread_key = format!("{thread_project}:{thread_session}");
+    crate::storage::open_gxserver_database(&state.paths)
+        .ok()
+        .map(|db| {
+            let already = crate::visual_pages::read_forwarded_thread_pages(&db, &thread_key);
+            crate::session_chat_open_questions::read_published_page_ids(
+                &db,
+                thread_project,
+                thread_session,
+            )
+            .into_iter()
+            .filter(|id| !already.contains(&id.to_ascii_lowercase()))
+            .filter(|id| {
+                crate::visual_pages::published_page_summary(
+                    &state.paths.root_dir,
+                    id,
+                    thread_project,
+                    thread_session,
+                )
+                .is_some_and(|summary| !summary.retired && !summary.answered)
+            })
+            .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn reply_needs_coordinator_attention(
     reply: &str,
     already_opened_holding_ask: bool,
