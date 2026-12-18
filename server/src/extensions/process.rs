@@ -32,6 +32,8 @@ pub(crate) struct ExtensionRuntime {
     api_url: String,
     /// The servers it started, on disk for the next gxserver (server_record.rs).
     records: super::server_record::ServerRecords,
+    /// Bumped whenever an extension's server has stopped, for whatever reason.
+    stops: tokio::sync::watch::Sender<u64>,
 }
 
 struct ExtensionRuntimeInner {
@@ -79,7 +81,12 @@ impl ExtensionRuntime {
             })),
             api_url,
             records,
+            stops: tokio::sync::watch::Sender::new(0),
         }
+    }
+
+    pub(crate) fn subscribe_stops(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.stops.subscribe()
     }
 
     pub(crate) fn api_url(&self) -> &str {
@@ -342,7 +349,7 @@ impl ExtensionRuntime {
             .map(|entry| entry.extension_id.clone())
     }
 
-    fn is_running(&self, id: &str) -> ExtensionResult<bool> {
+    pub(crate) fn is_running(&self, id: &str) -> ExtensionResult<bool> {
         Ok(self.lock()?.processes.contains_key(id))
     }
 
@@ -386,10 +393,14 @@ impl ExtensionRuntime {
             }) {
                 return;
             }
-            inner.processes.remove(id);
+            let was_running = inner.processes.remove(id).is_some();
             inner.tokens.remove(id);
             inner.badges.remove(id);
             inner.statuses.insert(id.to_string(), status);
+            drop(inner);
+            if was_running {
+                self.stops.send_modify(|stops| *stops += 1);
+            }
         }
     }
 
