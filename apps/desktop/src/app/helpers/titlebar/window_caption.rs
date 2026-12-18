@@ -48,9 +48,9 @@ pub(crate) fn window_minimize_available(window: &gpui::Window) -> bool {
 /// Hyprland address is learned each time it becomes active (until known), and any window moving
 /// or workspace changing layout redraws it.
 #[cfg(target_os = "linux")]
-pub(crate) fn follow_window_minimize_place(
+pub(crate) fn follow_window_minimize_place<V: 'static>(
     window: &mut gpui::Window,
-    cx: &mut gpui::Context<crate::GhostexGpuiApp>,
+    cx: &mut gpui::Context<V>,
 ) {
     use futures::StreamExt as _;
     if !crate::linux_hyprland::running_on_hyprland() {

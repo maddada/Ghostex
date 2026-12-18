@@ -32,6 +32,14 @@ fn is_retired_briefs_mode(id: &str) -> bool {
     id == crate::coordinators::WORK_ITEMS_EXTENSION
 }
 
+/// Whether gxserver runs a process for this extension.
+pub(crate) fn runs_command_server(manifest: &ExtensionManifest) -> bool {
+    manifest
+        .server
+        .as_ref()
+        .is_some_and(|server| server.command.is_some())
+}
+
 /// An installed sidebar extension, as a panel call sees it.
 pub(crate) struct SidebarExtension {
     pub(crate) manifest: ExtensionManifest,
@@ -115,10 +123,14 @@ impl ExtensionRegistry {
         let icon_url = |icon: &str| format!("/ext/{id}/{icon}");
         let sidebar = match &manifest.sidebar {
             Some(sidebar) => {
-                let record = self
+                let mut record = self
                     .panels
                     .read(manifest, payload_dir, &PanelSurface::Sidebar)
                     .ok()?;
+                // Nothing keeps a badge true once the server that counts for it has stopped.
+                if runs_command_server(manifest) && !self.runtime.is_running(id).unwrap_or(false) {
+                    record.document.badge = None;
+                }
                 // CDXC:Extensions 2026-11-14 WHY:
                 // The coordinator's phase 2 brief: Settings > Extensions turns a sidebar extension's mode and its sections on or off. They are left out here, where every client reads them, so the desktop and the phone agree.
                 Some(ExtensionSidebarPanel {
@@ -290,6 +302,11 @@ impl ExtensionRegistry {
         }
     }
 
+    /// Changes whenever an extension's server stops (ext_api.rs `watch_extension_stops`).
+    pub(crate) fn subscribe_server_stops(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.runtime.subscribe_stops()
+    }
+
     /// Hands a tap on an `extension` action to the extension's own server as well as to its event
     /// stream: `POST <server>/ghostex/panel-action` with the event as the body and the
     /// extension's own token, so the server knows it is gxserver calling. Best effort, off the
@@ -319,11 +336,10 @@ impl ExtensionRegistry {
         manifest: &ExtensionManifest,
         state: &ExtensionStoreEntry,
     ) {
-        let runs_command = manifest
-            .server
-            .as_ref()
-            .is_some_and(|server| server.command.is_some());
-        if manifest.kind != Some(ExtensionKind::Sidebar) || !state.enabled || !runs_command {
+        if manifest.kind != Some(ExtensionKind::Sidebar)
+            || !state.enabled
+            || !runs_command_server(manifest)
+        {
             return;
         }
         let registry = self.clone();

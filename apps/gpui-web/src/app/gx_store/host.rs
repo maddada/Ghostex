@@ -137,6 +137,11 @@ impl GhostexGpuiApp {
             .clone()
     }
 
+    /// The desktop's accessor of the same name (gx_store/sidebar_ui.rs), over the page's store.
+    pub(crate) fn gx_store_extension_dock(&self) -> &ghostex_gx_core::ExtensionDock {
+        &self.gx_store.sidebar_ui.state().collapse.extension_dock
+    }
+
     /// Reads `/api/agentbox` status once the daemon is known; a gxserver without the endpoint
     /// leaves the launcher without its Run in a Box page.
     fn web_read_agentbox_locations(&mut self, cx: &mut gpui::Context<Self>) {
@@ -476,6 +481,8 @@ impl GhostexGpuiApp {
         store.menu_host = MenuHost {
             agents: super::menu_host_lifted::launcher_agents(&hud["agents"]),
             default_agent_id: hud["defaultAgentId"].as_str().map(str::to_string),
+            // A page draws only this computer's projects (README "Remote machines are not drawn").
+            remote_launchers: Default::default(),
             agent_choices: super::read_agent_choices(),
             global_commands: super::menu_host_lifted::header_commands(&hud["globalCommands"]),
             project_commands: super::menu_host_lifted::header_commands_by_project(

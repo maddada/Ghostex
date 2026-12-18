@@ -404,11 +404,18 @@ fn scan_roots(
         let Ok(root) = fs::canonicalize(root) else {
             continue;
         };
-        if !visited.insert((agent, root.clone())) {
+        if !visited.insert((agent, root.clone()))
+            || crate::accounts::test_server_home::outside_test_copy(&root)
+        {
             continue;
         }
         let mut files = Vec::new();
         let mut titles = HashMap::new();
+        // Account folders often link these to the default agent folder, so each is checked too.
+        let readable = |name: &str| {
+            Some(root.join(name))
+                .filter(|folder| !crate::accounts::test_server_home::outside_test_copy(folder))
+        };
         if agent == "codex" {
             let index = root.join("session_index.jsonl");
             titles = cache
@@ -417,13 +424,16 @@ fn scan_roots(
         }
         if agent == "claude" {
             for base in ["projects", "projects2"] {
-                for project in directories(&root.join(base)) {
+                for project in readable(base).iter().flat_map(|base| directories(base)) {
                     collect_files(&project, 0, &mut files);
                 }
             }
         } else {
-            collect_files(&root.join("sessions"), 3, &mut files);
-            collect_files(&root.join("archived_sessions"), 3, &mut files);
+            for folder in ["sessions", "archived_sessions"] {
+                if let Some(folder) = readable(folder) {
+                    collect_files(&folder, 3, &mut files);
+                }
+            }
         }
         for path in files {
             if let Some(mut conversation) = cache.read(&path, || {

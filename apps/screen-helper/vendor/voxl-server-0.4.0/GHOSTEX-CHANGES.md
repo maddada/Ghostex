@@ -1,7 +1,7 @@
 # Ghostex changes to voxl-server 0.4.0
 
-This is the published voxl-server 0.4.0 crate (MIT, https://github.com/tembo/voxl), with one change
-for Ghostex's remote screen helper. It is meant to go upstream; drop this copy once a release has it.
+This is the published voxl-server 0.4.0 crate (MIT, https://github.com/tembo/voxl), with the changes below
+for Ghostex's remote screen helper. They are meant to go upstream; drop this copy once a release has them.
 
 ## Windows: `--max-capture-pixels`
 
@@ -22,3 +22,56 @@ stream (level 5.2), which many phones decode slowly or refuse. The same option n
 - `build.rs`: clears `OPUS_NO_PKG_CONFIG` before probing Opus. The Ghostex repository's `.cargo/config.toml` sets it for another crate (audiopus_sys), and cargo passes it to this build script too, where it made the pkg-config lookup of Opus abort.
 
 `.cargo-ok` was removed (a registry marker); nothing else differs from the crate.
+
+## Sound a viewer asks for, and a sound button in the page
+
+Published voxl captures sound for every viewer whose browser decodes Opus, starts it on the first
+click and has no control for it. Here nothing is captured until a viewer turns sound on:
+
+- `web/`: the toolbar has a speaker button and a volume slider (`#snd`, `src/client/audio.ts`). Sound
+  starts off; the choice is kept in the `ghostex_screen_sound` cookie. `?sound=off` hides it.
+- A viewer sends `au,0|1|2` (off, Opus, PCM). PCM (message `0x05`, 16-bit stereo, 48 kHz) is for
+  web views without WebCodecs audio. `/stats` says which each viewer has on.
+- `src/audio_out.rs`: what the three systems' captures share (encoding, silence, who wants what);
+  `src/{audio,mac/audio,win/audio}.rs` only capture.
+- At most 200 ms of sound waits for one viewer (`Client::send_audio`), so a slow connection drops sound
+  instead of delaying the picture and the messages behind it.
+- `src/audio.rs`: Linux opens `libpulse-simple.so.0` when it needs it, so the helper starts on a
+  computer without it, and captures `@DEFAULT_MONITOR@`.
+- `allow_audio()` in `src/lib.rs`: the embedding program can refuse sound while viewers watch; they
+  are told with `{"t":"audio","on":false}`.
+
+## The viewing window's own bar
+
+Ghostex's desktop window draws the controls in its top bar, so nothing covers the desktop:
+
+- `web/src/client/host.ts`: with `?bar=1` and a message channel (`webkit.messageHandlers.voxlHost` or
+  `window.ipc`) the page hides its toolbar, takes commands from `window.voxlHost(command)` (sound, view
+  only, actual size, display, keys, a menu to draw, the room a bar takes over the page) and says what the
+  server offers. Without both, the page is as before.
+- `web/src/client/{zoom,video,pointer}.ts`: actual size, one desktop pixel per screen pixel; the mouse near
+  the window's edge moves the view.
+
+## Linux: a virtual keyboard keymap Xwayland can take
+
+The built-in US keymap uploaded to `zwp_virtual_keyboard_v1` had no `indicator` entries and
+declared `Alt` and `Super` in both `xkb_types` and `xkb_compatibility`. The compositor forwards it to
+Xwayland, whose indicator table then ends up NULL; the next `XkbGetIndicatorMap` from any X11 app
+(every libxkbcommon-x11 app sends one on a keymap change) crashed Xwayland and closed every X11
+window. `src/linux/keysym.rs`: the keymap now has the standard Caps, Num and Scroll Lock indicators,
+and declares its virtual modifiers once (only to silence xkbcomp warnings; the indicators are the fix).
+
+## Fewer, sharper frames while the screen moves
+
+Published voxl encodes every changed frame at the full frame rate, so scrolling a page of text at 60
+frames a second on a few megabits leaves each frame too few bits and the text turns to blocks until
+the paint-over settles it:
+
+- `--motion-framerate=N` and `set_motion_framerate(N)` in `src/lib.rs` (0, the default, is no limit):
+  after a frame where at least a quarter of the macroblocks changed (`BIG_MOTION_SHARE` in
+  `src/video.rs`), the next frame waits for 1/N of a second, and such a frame may use the bits of the
+  frames it stands for (its VBV cap times `fps / N`). Typing and small changes still go out at once.
+- Ghostex passes `--preset=superfast` (sharper motion than `ultrafast` for about a quarter more CPU,
+  measured on a scrolled page of text) and the computer's Picture while things move as
+  `--motion-framerate`, and changes it on a running helper with a `motion-framerate N` line on stdin
+  (`apps/screen-helper/src/main.rs`).

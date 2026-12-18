@@ -317,8 +317,13 @@ impl GhostexGpuiApp {
             )
             .await;
             let failed = |message: String| NoticeComputerPairing::Failed(message);
-            let (pending_id, words, computer) = match started {
+            let (pending_id, pin, words, computer) = match started {
                 Ok(value) => {
+                    let pin = value["pin"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|pin| !pin.is_empty())
+                        .map(str::to_string);
                     let words: Vec<String> = value["words"]
                         .as_array()
                         .into_iter()
@@ -326,8 +331,9 @@ impl GhostexGpuiApp {
                         .filter_map(|word| word.as_str().map(str::to_string))
                         .collect();
                     match value["pendingId"].as_str() {
-                        Some(pending_id) if words.len() == 3 => (
+                        Some(pending_id) if pin.is_some() || words.len() == 3 => (
                             pending_id.to_string(),
+                            pin,
                             words,
                             value["computerName"]
                                 .as_str()
@@ -359,6 +365,7 @@ impl GhostexGpuiApp {
                 app.set_security_notice_computer_pairing(
                     &machine_id,
                     NoticeComputerPairing::Waiting {
+                        pin,
                         words,
                         computer: computer.clone(),
                     },

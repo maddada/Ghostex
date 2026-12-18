@@ -123,6 +123,59 @@ impl GhostexGpuiApp {
         if let GpuiTitlebarPopupContent::Jobs(panel) = &content {
             self.background_jobs.panel = Some(panel.downgrade());
         }
+        // With Windowless web views on, the dropdown draws inside this window (in_window_popup.rs).
+        if self.open_titlebar_popup_in_window(kind, &content, popup_bounds, window, cx) {
+            crate::crash_report::note_ui_open("titlebarPopup", &format!("{kind:?}"));
+        } else if let Some(popup_window) =
+            self.open_titlebar_popup_window(kind, content, popup_bounds, main_app, window, cx)
+        {
+            self.titlebar_popup_window = Some(popup_window);
+        } else {
+            return;
+        }
+        self.titlebar_popup_menu = Some(GpuiTitlebarPopupState {
+            kind,
+            trigger_bounds,
+        });
+        if kind == GpuiTitlebarPopupKind::Notifications {
+            /*
+            CDXC:Notifications 2026-11-24 DECISION:
+            Opening the bell panel clears the unread count badge right away by marking unseen rows
+            seen (`markAllSeen`), while rows keep their unread highlight until marked read or until
+            the panel closes (`markShownRead`).
+            */
+            self.notifications_panel_kept_unread.clear();
+            self.notifications_panel_seen_attempted.clear();
+            let mut seen_rows: Vec<(ghostex_gx_core::MachineId, String, &'static str)> = Vec::new();
+            for item in &self.notification_feed_state.items {
+                if !item.read {
+                    if !item.seen {
+                        self.notifications_panel_seen_attempted.insert(item.key());
+                    }
+                    seen_rows.push((item.machine.clone(), item.id.clone(), item.kind.wire_name()));
+                }
+            }
+            for (machine, id, kind) in seen_rows {
+                self.gx_store_mark_notification_item_seen(&machine, id, kind);
+            }
+            self.notification_feed_state.mark_all_seen_optimistically();
+            self.apply_app_icon_badge();
+            self.mark_all_notifications_seen(cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens dropdown `kind` in a pop-up window of its own at `popup_bounds` (screen
+    /// coordinates). `None` when the window could not open.
+    fn open_titlebar_popup_window(
+        &mut self,
+        kind: GpuiTitlebarPopupKind,
+        content: GpuiTitlebarPopupContent,
+        popup_bounds: Bounds<Pixels>,
+        main_app: gpui::WeakEntity<Self>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::WindowHandle<GpuiTitlebarPopupWindow>> {
         // `popup_bounds` is measured from this window's frame.
         let display_id = crate::app::window::popup_frame::PopupOwner::of(window, cx)
             .display_for(popup_bounds, cx);
@@ -175,7 +228,7 @@ impl GhostexGpuiApp {
         let owner_window = self
             .main_window_handle
             .unwrap_or_else(|| gpui::Window::window_handle(window));
-        let popup_window = match cx.open_window(options, {
+        match cx.open_window(options, {
             let content = content.clone();
             move |popup_window, cx| {
                 // Every dropdown, the Share and Jobs popovers included, is rounded like the
@@ -201,7 +254,7 @@ impl GhostexGpuiApp {
                 )
             }
         }) {
-            Ok(popup_window) => popup_window,
+            Ok(popup_window) => Some(popup_window),
             Err(error) => {
                 support_logs::append(
                     support_logs::GpuiSupportLog::HostLifecycle,
@@ -211,40 +264,9 @@ impl GhostexGpuiApp {
                         "kind": kind.diagnostic_label(),
                     }),
                 );
-                return;
+                None
             }
-        };
-        self.titlebar_popup_menu = Some(GpuiTitlebarPopupState {
-            kind,
-            trigger_bounds,
-        });
-        self.titlebar_popup_window = Some(popup_window);
-        if kind == GpuiTitlebarPopupKind::Notifications {
-            /*
-            CDXC:Notifications 2026-11-24 DECISION:
-            Opening the bell panel clears the unread count badge right away by marking unseen rows
-            seen (`markAllSeen`), while rows keep their unread highlight until marked read or until
-            the panel closes (`markShownRead`).
-            */
-            self.notifications_panel_kept_unread.clear();
-            self.notifications_panel_seen_attempted.clear();
-            let mut seen_rows: Vec<(ghostex_gx_core::MachineId, String, &'static str)> = Vec::new();
-            for item in &self.notification_feed_state.items {
-                if !item.read {
-                    if !item.seen {
-                        self.notifications_panel_seen_attempted.insert(item.key());
-                    }
-                    seen_rows.push((item.machine.clone(), item.id.clone(), item.kind.wire_name()));
-                }
-            }
-            for (machine, id, kind) in seen_rows {
-                self.gx_store_mark_notification_item_seen(&machine, id, kind);
-            }
-            self.notification_feed_state.mark_all_seen_optimistically();
-            self.apply_app_icon_badge();
-            self.mark_all_notifications_seen(cx);
         }
-        cx.notify();
     }
 
     /// Marks unseen rows seen on every online computer when the bell's panel opens.
@@ -309,6 +331,9 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        if self.reveal_titlebar_popup_in_window(kind, cx) {
+            return;
+        }
         let (Some(popup), Some(main)) = (self.titlebar_popup_window, self.main_window_handle)
         else {
             return;
@@ -334,6 +359,11 @@ impl GhostexGpuiApp {
                     popup.dismiss_account_reset_menu(window, cx)
                 })
                 .unwrap_or(false)
+        {
+            return;
+        }
+        if let Some(view) = self.in_window_popup_view()
+            && view.update(cx, |popup, cx| popup.dismiss_account_reset_menu(window, cx))
         {
             return;
         }
@@ -401,8 +431,16 @@ impl GhostexGpuiApp {
         {
             self.mark_shown_notifications_read(cx);
         }
+        let closing_resources = self
+            .titlebar_popup_menu
+            .as_ref()
+            .is_some_and(|state| state.kind == GpuiTitlebarPopupKind::Resources);
         self.context_menu = None;
         self.titlebar_popup_menu = None;
+        self.close_titlebar_popup_in_window(window, cx);
+        if closing_resources {
+            self.resources_popup_machine_id = None;
+        }
         if let Some(popup_window) = self.titlebar_popup_window.take() {
             let popup_window = gpui::AnyWindowHandle::from(popup_window);
             let _ = popup_window.update(cx, |_, popup_window, _| {
@@ -440,7 +478,13 @@ impl GhostexGpuiApp {
             self.context_menu = None;
             self.titlebar_popup_menu = None;
             self.titlebar_popup_window = None;
+            if kind == GpuiTitlebarPopupKind::Resources {
+                self.resources_popup_machine_id = None;
+            }
             self.titlebar_dropdown_previous_focus_handle = None;
+            // A dropdown drawn inside the window that closed itself gave the keyboard back on its
+            // own way out (`close_titlebar_popup_window`); one a panel's row closed goes here.
+            self.drop_titlebar_popup_in_window(cx);
             if kind == GpuiTitlebarPopupKind::Notifications {
                 self.apply_app_icon_badge();
             }
@@ -450,36 +494,28 @@ impl GhostexGpuiApp {
 
     /// CDXC:Git 2026-09-23 WHY:
     /// The Git dropdown is a separate native window. Notifying the main window leaves its menu frozen at the loading snapshot until it is reopened.
-    pub(crate) fn refresh_open_git_popup(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn refresh_open_git_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Git) {
             return;
         }
-        let Some(popup) = self.titlebar_popup_window else {
-            return;
-        };
         let content_height = self.titlebar_git_popup_content_height()
             + self.header_menu_unpin_rows_height(GpuiTitlebarPopupKind::Git);
-        let bottom_limit = window.bounds().bottom() - px(8.0);
-        let _ = popup.update(cx, |popup, window, cx| {
-            let bounds = window.bounds();
-            let height = px(content_height.min(TITLEBAR_POPUP_MENU_MAX_HEIGHT))
-                .min((bottom_limit - bounds.top()).max(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT)));
-            let width = (bounds.size.width.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let max_height = (height.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let menu = PopupMenu::build(window, cx, |menu, _, _| {
-                self.header_menu_unpin_rows(
+        self.rebuild_open_titlebar_menu(
+            content_height,
+            true,
+            |app, menu, width, max_height, scrollable| {
+                app.header_menu_unpin_rows(
                     GpuiTitlebarPopupKind::Git,
-                    self.build_gpui_titlebar_git_popup_menu(
-                        menu,
-                        width,
-                        max_height,
-                        content_height > height.as_f32(),
-                    ),
+                    app.build_gpui_titlebar_git_popup_menu(menu, width, max_height, scrollable),
                 )
-            });
-            window.resize(size(bounds.size.width, height));
-            popup.replace_menu(menu, window, cx);
-        });
+            },
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn build_gpui_titlebar_popup_content(
@@ -650,10 +686,16 @@ impl GhostexGpuiApp {
                 }))
             }
             GpuiTitlebarPopupKind::Resources => {
-                let snapshot = self.gpui_native_resources_snapshot(cx);
-                GpuiTitlebarPopupContent::Reading(
-                    cx.new(|_| GpuiTitlebarReadingPanel::resources(main_app, snapshot)),
-                )
+                let (machine_id, computer_name, target) = self.resolve_resources_popup_target();
+                GpuiTitlebarPopupContent::Reading(cx.new(|cx| {
+                    GpuiTitlebarReadingPanel::resources(
+                        main_app,
+                        machine_id,
+                        computer_name,
+                        target,
+                        cx,
+                    )
+                }))
             }
             GpuiTitlebarPopupKind::Notifications => {
                 let feed = self.notification_feed_for_panel(self.notification_feed_state.clone());

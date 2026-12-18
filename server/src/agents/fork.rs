@@ -951,6 +951,16 @@ pub(crate) fn create_agent_fork_session_params(
                     crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                     json!(level),
                 );
+                // A copy keeps a level the source's own start would keep, and otherwise follows
+                // the level settings as the source does (acp/approval.rs `saved_level_counts`).
+                for key in [
+                    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+                    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+                ] {
+                    if let Some(mark) = source_session.pointer(&format!("/runtimeSettings/{key}")) {
+                        runtime.insert(key.to_string(), mark.clone());
+                    }
+                }
             }
             if plan.get("acpReadOnly").and_then(Value::as_bool) == Some(true)
                 || crate::coordinators::is_read_only_thread(

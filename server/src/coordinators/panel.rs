@@ -10,7 +10,7 @@
 //! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_threads.rs (the panel and the read), packages/gx-core/src/sidebar_view/threads.rs (`RECENT_THREAD_MS`, the sidebar's same two hours).
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -484,6 +484,9 @@ fn row_is_stable(thread: &ThreadRecord, session: Option<&Value>) -> bool {
         .as_deref()
         == Some("pending")
     {
+        return false;
+    }
+    if crate::secret_requests::has_pending_for_session(&thread.project_id, &thread.session_id) {
         return false;
     }
     thread.is_resolved() || effective_lifecycle_state(session) != "running"
@@ -975,6 +978,11 @@ fn build_lead_row(
     if state == ThreadState::Waiting && session.is_some_and(thread_needs_user_approval) {
         row["needsApproval"] = json!(true);
     }
+    if state == ThreadState::Waiting {
+        if let Some(card) = session.and_then(super::relay::relay_card) {
+            row["relay"] = card;
+        }
+    }
     if let Some(pull_request) = session.and_then(pull_request_of) {
         row["pullRequest"] = pull_request;
     }
@@ -1186,6 +1194,11 @@ pub fn refresh_coordinator_panels_tick(
 ) -> Vec<SessionKey> {
     let mut sessions = TickSessionCache::new(db, repository);
     refresh_coordinator_panels_tick_with_sessions(db, repository, None, &mut sessions)
+}
+
+/// Marks coordinator panels dirty so the next supervisor tick rebuilds instead of skipping.
+pub fn mark_coordinator_panels_dirty() {
+    PANEL_DIRTY_GEN.fetch_add(1, Ordering::AcqRel);
 }
 
 /// Supervisor-tick entry point sharing the tick's coordinator list and [`TickSessionCache`].
@@ -1764,25 +1777,40 @@ fn rebuild_coordinator_panels(
             },
         );
     }
-    // Lead sessions (lead_links, migration 0084): build a Workers list (`lead: true`) for each
-    // ordinary session that leads linked sessions, so its chat shows the Workers pill and popover
-    // without taking on coordinator-only chat chrome.
+    // Lead sessions (lead_links, migration 0084, plus remote lead workers in leadRemoteLinks.v1):
+    // build a Workers list (`lead: true`) and relayed approval cards for each ordinary session
+    // that leads linked workers, without taking on coordinator-only Inbox/board chrome.
     let lead_links = crate::agents::lead_links::list_lead_links(db).unwrap_or_default();
+    let remote_lead_links = crate::agents::lead_links::list_remote_lead_links(db);
     let mut links_by_lead: HashMap<SessionKey, Vec<&crate::agents::lead_links::LeadLink>> =
         HashMap::new();
+    let mut remote_by_lead: HashMap<SessionKey, Vec<&crate::agents::lead_links::RemoteLeadLink>> =
+        HashMap::new();
+    let mut lead_keys: HashSet<SessionKey> = HashSet::new();
     for link in &lead_links {
         let lead_key = link.lead_key();
         if next.contains_key(&lead_key) || kept.contains(&lead_key) {
             continue;
         }
+        lead_keys.insert(lead_key.clone());
         links_by_lead.entry(lead_key).or_default().push(link);
     }
-    for (lead_key, links) in links_by_lead {
+    for link in &remote_lead_links {
+        let lead_key = link.lead_key();
+        if next.contains_key(&lead_key) || kept.contains(&lead_key) {
+            continue;
+        }
+        lead_keys.insert(lead_key.clone());
+        remote_by_lead.entry(lead_key).or_default().push(link);
+    }
+    for lead_key in lead_keys {
         if !sessions.exists(&lead_key) {
             continue;
         }
-        let mut lead_rows = Vec::with_capacity(links.len());
-        for link in links {
+        let local_links = links_by_lead.remove(&lead_key).unwrap_or_default();
+        let remote_links = remote_by_lead.remove(&lead_key).unwrap_or_default();
+        let mut lead_rows = Vec::with_capacity(local_links.len() + remote_links.len());
+        for link in local_links {
             let link_key = link.key();
             let session = sessions.get(&link_key);
             lead_rows.push(build_lead_row(
@@ -1793,11 +1821,43 @@ fn rebuild_coordinator_panels(
                 now,
             ));
         }
+        for link in remote_links {
+            let computer = crate::connected_computers::find(&link.server_id)
+                .map(|c| c.name)
+                .unwrap_or_default();
+            let title = if link.title.trim().is_empty() {
+                link.session_id.clone()
+            } else {
+                link.title.clone()
+            };
+            let active_at = link
+                .reported_at
+                .as_deref()
+                .or(link.owed_since.as_deref())
+                .unwrap_or(link.created_at.as_str());
+            let mut row = json!({
+                "serverId": link.server_id,
+                "computer": computer,
+                "remote": true,
+                "projectId": link.project_id,
+                "sessionId": link.session_id,
+                "title": title,
+                "state": link.state(),
+                "detail": "",
+                "activeAt": active_at,
+                "globalRef": crate::ids::create_global_session_ref(&link.server_id, &link.project_id, &link.session_id),
+            });
+            if is_recent(active_at, now) {
+                row["recent"] = json!(true);
+            }
+            lead_rows.push(row);
+        }
+        let lead_approvals = super::relay::track_approvals(&mut lead_rows);
         let panel = cached_panel(
             lead_rows,
             Value::Null,
             Value::Null,
-            json!([]),
+            lead_approvals,
             true,
             Value::Null,
             panels.get(&lead_key),
@@ -1839,7 +1899,9 @@ fn rebuild_coordinator_panels(
     let has_working = next_fresh
         .values()
         .any(|(_, row)| row["state"] == "working")
+        || crate::secret_requests::has_any_pending()
         || !lead_links.is_empty()
+        || !remote_lead_links.is_empty()
         || remote_threads
             .iter()
             .any(|thread| thread.resolved_at.is_none());

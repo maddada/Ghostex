@@ -6,10 +6,14 @@
 //!
 //! CDXC:AgentProviders 2026-10-27 DECISION:
 //! GitHub #325: with Superset installed, Ghostex's wrapper ran Superset's `codex` wrapper, which runs the first `codex` outside its own folder: Ghostex's wrapper again. The two called each other until macOS refused to fork. Every pass now records the `codex` it ran in `GHOSTEX_CODEX_WRAPPER_TRIED` and a re-entered wrapper skips those, so the chain reaches each other wrapper once (Superset keeps its hooks) and then the real Codex, whatever the other wrapper is called. When every `codex` on PATH was tried, the last one runs again: that is the real Codex when a Codex agent runs `codex exec` itself. `GHOSTEX_CODEX_WRAPPER_DEPTH` stops a chain after `MAX_DEPTH` passes, for wrappers that loop with no real Codex behind them. Each session's setup clears both, so a gxserver started from inside a Codex does not hand its chain to new sessions.
+//!
+//! A worker's session, and one that opens a worker's chat, carries `GHOSTEX_CODEX_HISTORY`: the wrapper then starts Ghostex in place of the Codex it found, which runs that Codex on the workers' history (codex_workers/exec.rs).
 //! SEE-ALSO: server/src/agents/codex_daemon.rs (`with_codex_no_daemon`, the same flag on Ghostex's launches); server/src/zmx/session_bin.rs (the folder, its `zmx` entry and PATH); server/src/zmx/zsh_startup.rs, fish_startup.rs and bash_startup.rs (the folder back in front after the user's config); server/src/zmx/scripts_windows.rs (`start`).
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+
+use ghostex_paths::codex_workers::{EXEC_ENV, HISTORY_ENV};
 
 /// First-line marker every wrapper copy carries, so a wrapper never resolves another Ghostex copy's wrapper as the real `codex`.
 const MARKER: &str = "ghostex-codex-wrapper";
@@ -71,7 +75,7 @@ const MAX_DEPTH: u32 = 8;
 const NON_TUI_SUBCOMMANDS: &str = "exec e review login logout mcp mcp-server plugin app-server remote-control app completion update doctor sandbox debug apply a queue archive delete migrate-rollouts unarchive cloud exec-server features help agents";
 
 /// Codex options that take their value as the next argument (`codex --help`, 0.163).
-const VALUE_OPTIONS: &str = "-c --config --enable --disable --remote-auth-token-env -i --image -m --model --local-provider -p --profile -s --sandbox -C --cd --add-dir -a --ask-for-approval";
+pub(crate) const CODEX_VALUE_OPTIONS: &str = "-c --config --enable --disable --remote-auth-token-env -i --image -m --model --local-provider -p --profile -s --sandbox -C --cd --add-dir -a --ask-for-approval";
 
 #[cfg(not(windows))]
 fn posix_wrapper() -> String {
@@ -122,7 +126,7 @@ if [ "$ghostex_add" = 1 ]; then
   ghostex_skip=0
   for ghostex_arg in "$@"; do
     if [ "$ghostex_skip" = 1 ]; then ghostex_skip=0; continue; fi
-    case " {VALUE_OPTIONS} " in
+    case " {CODEX_VALUE_OPTIONS} " in
       *" $ghostex_arg "*) ghostex_skip=1; continue ;;
     esac
     case "$ghostex_arg" in
@@ -135,8 +139,10 @@ if [ "$ghostex_add" = 1 ]; then
     break
   done
 fi
-if [ "$ghostex_add" = 1 ]; then
-  exec "$ghostex_real" --no-daemon "$@"
+[ "$ghostex_add" = 0 ] || set -- --no-daemon "$@"
+if [ -n "${{{HISTORY_ENV}:-}}" ] && [ -x "${{GHOSTEX_CLI_EXECUTABLE:-}}" ]; then
+  export {EXEC_ENV}="$ghostex_real"
+  exec "$GHOSTEX_CLI_EXECUTABLE" "$@"
 fi
 exec "$ghostex_real" "$@"
 "#
@@ -167,7 +173,7 @@ if chmod 755 "$ghostex_session_bin_dir/codex.$$" 2>/dev/null && mv -f "$ghostex_
 
 #[cfg(windows)]
 fn powershell_wrapper() -> String {
-    let value_options = VALUE_OPTIONS
+    let value_options = CODEX_VALUE_OPTIONS
         .split_whitespace()
         .map(|option| format!("'{option}'"))
         .collect::<Vec<_>>()
@@ -223,12 +229,17 @@ if ($ghostexAdd) {{
 }}
 $env:{TRIED_VARIABLE} = $ghostexTried -join ';'
 $env:{DEPTH_VARIABLE} = "$($ghostexDepth + 1)"
+if ($env:{HISTORY_ENV} -and $env:GHOSTEX_CLI_EXECUTABLE -and (Test-Path -LiteralPath $env:GHOSTEX_CLI_EXECUTABLE -PathType Leaf) -and -not $ghostexReal.EndsWith('.ps1')) {{
+  $env:{EXEC_ENV} = $ghostexReal
+  $ghostexReal = $env:GHOSTEX_CLI_EXECUTABLE
+}}
 # The session's `codex` function runs in the session's own shell, so the chain's variables go back to what they were afterwards.
 try {{
   if ($ghostexAdd) {{ & $ghostexReal --no-daemon @args }} else {{ & $ghostexReal @args }}
 }} finally {{
   $env:{TRIED_VARIABLE} = $ghostexSavedTried
   $env:{DEPTH_VARIABLE} = $ghostexSavedDepth
+  $env:{EXEC_ENV} = $null
 }}
 # The session's `codex` function runs this text in the shell itself, where `exit` would close the shell.
 if (-not $ghostexCodexFunction) {{ exit $LASTEXITCODE }}

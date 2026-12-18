@@ -51,6 +51,8 @@ pub(crate) struct GxStoreCounters {
 pub(super) struct PumpOutcome {
     /// The drain found the client's channel closed: its thread is gone and must be replaced.
     pub(super) thread_ended: bool,
+    /// True when at least one store event was drained and applied to `core`.
+    pub(super) applied: bool,
     pub(super) tab_lists_changed: bool,
     /// The daemon's copy of the workspace session groups document landed. The guard decides what
     /// that means, one level up, where there is a `cx` to write storage and book a push with.
@@ -61,6 +63,8 @@ pub(super) struct PumpOutcome {
     pub(super) spaces_changed: bool,
     /// One or more sidebar / side-panel extension documents changed (`extensionPanelsChanged`).
     pub(super) extension_panels_changed: bool,
+    /// Script extensions' chat actions or slots changed (`chatExtensionsChanged`).
+    pub(super) chat_extensions_changed: bool,
     /// A full snapshot replaced this computer's machine.
     ///
     /// CDXC:Sessions 2026-09-21 WHY:
@@ -271,20 +275,30 @@ impl GxStoreHost {
                 }
             }
         }
+        if events.is_empty() {
+            return PumpOutcome {
+                thread_ended,
+                ..PumpOutcome::default()
+            };
+        }
         self.counters.pumps += 1;
         self.counters.events += events.len() as u64;
         self.counters.largest_burst = self.counters.largest_burst.max(events.len());
         let output = self.core.handle_batch(events, now_ms());
         // The sidebar list derives from these; it applies them when it next updates.
         // CDXC:Extensions 2026-12-07 WHY:
-        // `SidebarViewModel` and `SidebarHud` do not read `extension_panels`: native extension
-        // panels read `side_state().extension_panels` directly in `render()`. Stripping
-        // `extension_panels` here avoids rebuilding `SidebarInputs`, `SidebarViewModel`, and the
-        // HUD JSON on every panel PUT while `gx_store_pump` still notifies the window directly
-        // via `outcome.extension_panels_changed` (GitHub #1344).
+        // `SidebarViewModel` and `SidebarHud` do not read `extension_panels` or
+        // `chat_extensions`: native extension panels read `side_state().extension_panels` directly
+        // in `render()`, and `gx_chat::chat_extensions::publish` handles `chat_extensions`.
+        // Stripping both here avoids rebuilding `SidebarInputs`, `SidebarViewModel`, and the HUD
+        // JSON on every panel PUT while `gx_store_pump` still notifies the window directly via
+        // `outcome.extension_panels_changed` (GitHub #1344).
         let mut sidebar_changes = output.changes.clone();
         sidebar_changes.side_state.extension_panels = false;
-        self.sidebar_list.note_changes(&sidebar_changes);
+        sidebar_changes.side_state.chat_extensions = false;
+        if !sidebar_changes.is_empty() {
+            self.sidebar_list.note_changes(&sidebar_changes);
+        }
         // Never the revision of rows seeded from the last run's copy (local_last_seen.rs): the
         // daemon never told this client that revision, so it must not be quoted on a subscribe.
         if let Some(loaded) = self.core.presentation().loaded_live(&MachineId::Local) {
@@ -307,11 +321,13 @@ impl GxStoreHost {
         }
         let outcome = PumpOutcome {
             thread_ended,
+            applied: true,
             tab_lists_changed: output.changes.tab_lists_changed(),
             workspace_groups_changed: output.changes.side_state.workspace_groups,
             project_collections_changed: output.changes.side_state.project_collections,
             spaces_changed: output.changes.side_state.spaces,
             extension_panels_changed: output.changes.side_state.extension_panels,
+            chat_extensions_changed: output.changes.side_state.chat_extensions,
             local_reloaded: output
                 .changes
                 .machines_reloaded
@@ -480,6 +496,7 @@ impl GhostexGpuiApp {
         }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
+                while wakes.try_recv().is_ok() {}
                 let alive = this.update(cx, |this, cx| {
                     if this.gx_store_pump(cx) {
                         this.gx_store_client_thread_ended(generation, cx);
@@ -535,16 +552,22 @@ impl GhostexGpuiApp {
     /// Returns `true` when the client's thread is gone.
     fn gx_store_pump(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         let outcome = self.gx_store.pump();
+        let renderer_commands = std::mem::take(&mut self.gx_store.pending_renderer_commands);
+        if !renderer_commands.is_empty() {
+            self.gx_store_take_renderer_commands(renderer_commands, cx);
+        }
+        if !outcome.applied {
+            return outcome.thread_ended;
+        }
+        if outcome.chat_extensions_changed {
+            crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
+        }
         if outcome.local_reloaded || outcome.local_snapshot {
             self.gx_store_presentation_ready(cx);
         }
         // This computer's rows are also the copy the next launch draws its first frame from
         // (local_last_seen.rs, which debounces the rebuild).
         self.gx_store_note_local_last_seen_change(cx);
-        let renderer_commands = std::mem::take(&mut self.gx_store.pending_renderer_commands);
-        if !renderer_commands.is_empty() {
-            self.gx_store_take_renderer_commands(renderer_commands, cx);
-        }
         // NOT `workspace_groups_changed` alone. This host seeds the core's side state with the
         // stored document itself, so on an ordinary launch the reducer compares the daemon's copy
         // against what this host just put there, agrees, and reports no change: the guard was then

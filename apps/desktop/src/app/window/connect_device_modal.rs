@@ -101,13 +101,15 @@ pub(crate) struct ConnectCode {
     pub(crate) text: String,
 }
 
-/// A phone or computer that used the code and waits for Approve, with its three words.
+/// A phone or computer that used the code and waits for Approve, with its 4-char PIN (or legacy words).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaitingDevice {
+    pub(crate) pending_id: String,
     pub(crate) name: String,
     /// "iPhone", "Android" or "computer": what the device says it is, in the user's words.
     pub(crate) kind_label: String,
     pub(crate) phone: bool,
+    pub(crate) pin: Option<String>,
     pub(crate) words: Vec<String>,
     pub(crate) approval_id: String,
     /// Approving also turns SSH on here in one Windows administrator prompt (`setsUpSsh`).
@@ -1374,8 +1376,16 @@ impl GpuiConnectDeviceWindow {
                     .child(device.name.clone())
                     .child(self.muted(format!("· {}", device.kind_label))),
             )
-            .child(pairing_words(&p, &device.words, false))
-            .child(self.muted(pairing_words_sentence(device.phone)))
+            .child(pairing_code_boxes(
+                &p,
+                device.pin.as_deref(),
+                &device.words,
+                false,
+            ))
+            .child(self.muted(pairing_check_sentence(
+                device.phone,
+                device.pin.as_deref().is_some_and(|pin| !pin.trim().is_empty()),
+            )))
             .when(device.sets_up_ssh, |this| {
                 this.child(self.muted(
                     "SSH is off here, so Approve also installs and starts OpenSSH Server, allows it in the firewall and adds the phone's key, after one Windows admin prompt. The first install can take a few minutes.",
@@ -1422,7 +1432,12 @@ impl GpuiConnectDeviceWindow {
         v_flex()
             .w_full()
             .gap(px(16.0))
-            .child(pairing_words(&self.palette, &device.words, false))
+            .child(pairing_code_boxes(
+                &self.palette,
+                device.pin.as_deref(),
+                &device.words,
+                false,
+            ))
             .child(self.spinner_line(format!(
                 "Approved. Waiting for {} to finish connecting…",
                 device.name

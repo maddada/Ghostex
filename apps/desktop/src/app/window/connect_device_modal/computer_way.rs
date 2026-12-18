@@ -97,9 +97,10 @@ pub(crate) struct JoinFailure {
 pub(crate) enum JoinStep {
     /// Asking the other computer to let this one in.
     Asking,
-    /// The three words; waiting for Approve there.
+    /// The 4-character PIN (or legacy three words); waiting for Approve there.
     Waiting {
         pending_id: String,
+        pin: Option<String>,
         words: Vec<String>,
     },
     /// Approved: saved here and signing in.
@@ -216,10 +217,10 @@ impl ComputerInputs {
 impl GpuiConnectDeviceWindow {
     // ---- the host's answers ----------------------------------------------------------------------
 
-    /// `/api/pairComputer` answered: the words, or why it didn't start.
+    /// `/api/pairComputer` answered: the PIN/words, or why it didn't start.
     pub(crate) fn join_started(
         &mut self,
-        result: Result<(String, Vec<String>, JoinTarget), String>,
+        result: Result<(String, Option<String>, Vec<String>, JoinTarget), String>,
         cx: &mut Context<Self>,
     ) {
         let Some(flow) = self.join.as_mut() else {
@@ -229,10 +230,14 @@ impl GpuiConnectDeviceWindow {
             return;
         }
         match result {
-            Ok((pending_id, words, target)) => {
+            Ok((pending_id, pin, words, target)) => {
                 flow.computer_name = target.name.clone();
                 flow.target = Some(target);
-                flow.step = JoinStep::Waiting { pending_id, words };
+                flow.step = JoinStep::Waiting {
+                    pending_id,
+                    pin,
+                    words,
+                };
                 self.start_join_polling(cx);
             }
             Err(message) => {
@@ -714,7 +719,7 @@ impl GpuiConnectDeviceWindow {
         let help = if on {
             "Let the other computer open chats and terminals here too. Each side may ask for approval. New computers normally have Agent access on."
         } else {
-            "Only open the other computer from here. Add the return later in Settings → Remote. Existing access stays as it is."
+            "Only open the other computer from here. Add the return later in Settings → Devices. Existing access stays as it is."
         };
         // Keep the direction visible on the action even with Advanced closed.
         use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
@@ -876,7 +881,13 @@ impl GpuiConnectDeviceWindow {
         let name = &flow.computer_name;
         Some(match &flow.step {
             JoinStep::Asking | JoinStep::SigningIn { .. } => format!("Connecting to {name}"),
-            JoinStep::Waiting { .. } => "Check the words".to_string(),
+            JoinStep::Waiting { pin, .. } => {
+                if pin.as_deref().is_some_and(|pin| !pin.trim().is_empty()) {
+                    "Check the PIN".to_string()
+                } else {
+                    "Check the words".to_string()
+                }
+            }
             JoinStep::NeedsPassword { .. } => format!("Sign in to {name}"),
             JoinStep::Connected { .. } => format!("{name} is connected"),
             JoinStep::ConnectingBack { .. } => "Connecting both ways".to_string(),
@@ -1086,7 +1097,7 @@ impl GpuiConnectDeviceWindow {
                         ),
                 )
                 .child(
-                    self.muted("Works once, for five minutes.")
+                    self.muted("Works once, for three minutes.")
                         .text_size(px(12.0)),
                 )
                 .into_any_element()
@@ -1213,7 +1224,7 @@ impl GpuiConnectDeviceWindow {
             .child(self.both_ways_control(cx))
             .child(self.numbered_step(
                 4,
-                "Compare the three words on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
+                "Compare the 4-character PIN on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
             ))
             .into_any_element()
     }
@@ -1291,37 +1302,41 @@ impl GpuiConnectDeviceWindow {
                     (opens, None),
                 ]))
                 .into_any_element(),
-            JoinStep::Waiting { words, .. } => v_flex()
-                .w_full()
-                .gap(px(16.0))
-                .child(
-                    h_flex()
-                        .gap(px(8.0))
-                        .items_center()
-                        .child(modal_icon(ICON_COMPUTER, 16.0, p.foreground))
-                        .child(name.clone()),
-                )
-                .child(pairing_words(&p, &words, false))
-                // CDXC:Security 2026-11-17 at `approvers_here` in server/src/server/security_http.rs:
-                // the Approve is wherever {name}'s owners are, not necessarily on its screen.
-                .child(self.muted(format!(
-                    "Approve in Ghostex on a computer or phone that owns {name}. It asks \"Let {this_computer} connect to {name}?\" with these words. If you ran ghostex computer-code on {name}, its terminal says where, or asks you to type y there."
-                )))
-                .child(self.progress_list(vec![
-                    ("Waiting for you to approve".to_string(), Some(false)),
-                    (opens, None),
-                ]))
-                .child(modal_footer(vec![modal_action_button(
-                    &p,
-                    "connect-computer-cancel",
-                    "Cancel",
-                    None,
-                    ModalButtonTone::Neutral,
-                    false,
-                    |this: &mut Self, window, cx| this.cancel_join(window, cx),
-                    cx,
-                )]))
-                .into_any_element(),
+            JoinStep::Waiting { pin, words, .. } => {
+                let has_pin = pin.as_deref().is_some_and(|pin| !pin.trim().is_empty());
+                let code_phrase = if has_pin { "this PIN" } else { "these words" };
+                v_flex()
+                    .w_full()
+                    .gap(px(16.0))
+                    .child(
+                        h_flex()
+                            .gap(px(8.0))
+                            .items_center()
+                            .child(modal_icon(ICON_COMPUTER, 16.0, p.foreground))
+                            .child(name.clone()),
+                    )
+                    .child(pairing_code_boxes(&p, pin.as_deref(), &words, false))
+                    // CDXC:Security 2026-11-17 at `approvers_here` in server/src/server/security_http.rs:
+                    // the Approve is wherever {name}'s owners are, not necessarily on its screen.
+                    .child(self.muted(format!(
+                        "Approve in Ghostex on a computer or phone that owns {name}. It asks \"Let {this_computer} connect to {name}?\" with {code_phrase}. If you ran ghostex computer-code on {name}, its terminal says where, or asks you to type y there."
+                    )))
+                    .child(self.progress_list(vec![
+                        ("Waiting for you to approve".to_string(), Some(false)),
+                        (opens, None),
+                    ]))
+                    .child(modal_footer(vec![modal_action_button(
+                        &p,
+                        "connect-computer-cancel",
+                        "Cancel",
+                        None,
+                        ModalButtonTone::Neutral,
+                        false,
+                        |this: &mut Self, window, cx| this.cancel_join(window, cx),
+                        cx,
+                    )]))
+                    .into_any_element()
+            }
             JoinStep::SigningIn { .. } => v_flex()
                 .w_full()
                 .gap(px(16.0))
@@ -1412,18 +1427,33 @@ impl GpuiConnectDeviceWindow {
                             ),
                         })
                         .into_any_element(),
-                    words => v_flex()
-                        .w_full()
-                        .gap(px(8.0))
-                        .child(self.muted(format!(
-                            "{name}'s terminal asks \"Let {this_computer} manage {name}?\". Type y there if it shows these words:"
-                        )))
-                        .child(pairing_words(
-                            &p,
-                            &words.split_whitespace().map(str::to_string).collect::<Vec<_>>(),
-                            false,
-                        ))
-                        .into_any_element(),
+                    code => {
+                        let trimmed = code.trim();
+                        let is_pin = trimmed.len() == ghostex_gx_protocol::pairing::PAIRING_PIN_LENGTH
+                            && trimmed
+                                .chars()
+                                .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit());
+                        v_flex()
+                            .w_full()
+                            .gap(px(8.0))
+                            .child(self.muted(format!(
+                                "{name}'s terminal asks \"Let {this_computer} manage {name}?\". Type y there if it shows {}:",
+                                if is_pin { "this PIN" } else { "these words" }
+                            )))
+                            .child(if is_pin {
+                                pairing_pin(&p, trimmed, false)
+                            } else {
+                                pairing_words(
+                                    &p,
+                                    &trimmed
+                                        .split_whitespace()
+                                        .map(str::to_string)
+                                        .collect::<Vec<_>>(),
+                                    false,
+                                )
+                            })
+                            .into_any_element()
+                    }
                 }))
                 // Connect both ways has the other computer connect to this one, which needs SSH
                 // access here: while it is off, the window says so and offers Turn on SSH first
@@ -1613,9 +1643,12 @@ fn new_code_hint(name: &str) -> String {
 
 /// Why `/api/pairComputer` didn't start, in the window's words.
 fn start_failure(name: &str, message: &str) -> JoinFailure {
-    if message.contains("different words") {
+    if message.contains("different PIN")
+        || message.contains("different verification code")
+        || message.contains("different words")
+    {
         return JoinFailure {
-            title: "The words didn't match".to_string(),
+            title: "The PIN didn't match".to_string(),
             message: format!(
                 "Pairing stopped to keep this computer safe. {}",
                 new_code_hint(name)
@@ -1631,7 +1664,7 @@ fn start_failure(name: &str, message: &str) -> JoinFailure {
         return JoinFailure {
             title: "That code ran out".to_string(),
             message: format!(
-                "A code works once, for five minutes. {}",
+                "A code works once, for three minutes. {}",
                 new_code_hint(name)
             ),
             fix: JoinFix::NewCode,

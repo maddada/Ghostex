@@ -3,9 +3,8 @@
 When the user asks for an app, a dashboard, a tracker, a timer or a
 presentation they will come back to, build a **Ghostex App**: one
 self-contained HTML file published with `ghostex app show app.html`. It opens
-like a Live page, keeps its own data, and the user can install it as its own
-app with its own icon. Use a Live page (`ghostex show`) instead for one-off
-reports, mockups and questions.
+like a Live page and keeps its own data. Use a Live page (`ghostex show`)
+instead for one-off reports, mockups and questions.
 
 Ghostex Apps is a Beta extension; these commands answer only while the user
 has it on in Settings > Extensions.

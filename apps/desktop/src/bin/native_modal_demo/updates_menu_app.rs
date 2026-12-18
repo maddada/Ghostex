@@ -752,6 +752,13 @@ pub(crate) mod titlebar {
             ))
         }
     }
+
+    /// app/titlebar/in_window_popup.rs: the preview's usage pop-up is always its own window.
+    pub(crate) mod in_window_popup {
+        pub(crate) fn titlebar_popup_viewport_height(window: &gpui::Window) -> gpui::Pixels {
+            window.viewport_size().height
+        }
+    }
 }
 
 /// The link menu (app/link_menu.rs), which the previews leave out.
@@ -1018,6 +1025,12 @@ pub(crate) mod remote_conn {
     }
 }
 
+/// Low-memory/disk notice refresh (app/computer_load_warning.rs): no-op in the standalone preview.
+#[allow(dead_code)]
+pub(crate) mod computer_load_warning {
+    pub(crate) fn refresh_soon() {}
+}
+
 /// Broadcast mode (app/screenshot_mode.rs): the preview reads no settings, so it is always off.
 #[allow(dead_code)]
 pub(crate) mod screenshot_mode {
@@ -1080,5 +1093,19 @@ pub(crate) mod broadcast_cover {
         _on_show: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
     ) -> gpui::AnyElement {
         gpui::IntoElement::into_any_element(gpui::div())
+    }
+}
+
+/// Settings › Remote's Open screen row asks what the computer still has to allow
+/// (app/remote_screen_state.rs); the preview reaches no gxserver, so only its
+/// `remote-screen-machine-permission` state has something missing.
+pub(crate) mod remote_screen_state {
+    pub(crate) fn remote_screen_permission_hint(_machine_id: &str, name: &str) -> Option<String> {
+        let state = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_STATE").unwrap_or_default();
+        ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
+            screen_recording: true,
+            accessibility: state != "remote-screen-machine-permission",
+        }
+        .hint(name)
     }
 }

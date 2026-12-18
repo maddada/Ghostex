@@ -521,18 +521,20 @@ pub(crate) fn thread_wait_needs_user(thread: &Value) -> bool {
         return true;
     }
     match text(thread, "waitKind") {
-        "approval" | "signIn" => true,
+        "approval" | "secret" | "signIn" => true,
         "usageLimit" | "agentExited" | "question" => false,
         "" => text(thread, "state") == "waiting",
         _ => false,
     }
 }
 
-/// The highest-priority attached thread on `item` that genuinely needs the user: approvals first,
-/// then sign-in, then exhausted usage limits, then any other user-blocking wait.
+/// The highest-priority attached thread on `item` that genuinely needs the user: approvals and
+/// secret cards first, then sign-in, then exhausted usage limits, then any other user-blocking wait.
 pub(crate) fn waiting_user_thread(item: &Value) -> Option<&Value> {
     let priority = |thread: &Value| -> u8 {
-        if thread["needsApproval"] == true || text(thread, "waitKind") == "approval" {
+        if matches!(text(thread, "waitKind"), "secret" | "approval")
+            || thread["needsApproval"] == true
+        {
             0
         } else if text(thread, "waitKind") == "signIn" {
             1
@@ -637,17 +639,17 @@ pub(crate) fn thread_wait_copy(
     now_ms: i64,
 ) -> (String, String, &'static str, &'static str) {
     let thread_title = text(thread, "title").trim();
-    let is_approval = text(thread, "waitKind") == "approval" || thread["needsApproval"] == true;
-    let wait_kind = if is_approval {
-        "approval"
-    } else {
-        match text(thread, "waitKind") {
-            "signIn" => "signIn",
-            "usageLimit" => "usageLimit",
-            _ => "other",
-        }
+    let wait_kind = match text(thread, "waitKind") {
+        "secret" => "secret",
+        "approval" => "approval",
+        "signIn" => "signIn",
+        "usageLimit" => "usageLimit",
+        _ if thread["needsApproval"] == true => "approval",
+        _ => "other",
     };
     let title = match wait_kind {
+        "secret" if !thread_title.is_empty() => format!("Secret needed in {thread_title}"),
+        "secret" => "Secret needed".to_string(),
         "approval" if !thread_title.is_empty() => format!("Approval needed in {thread_title}"),
         "approval" => "Approval needed".to_string(),
         "signIn" if !thread_title.is_empty() => format!("Sign in required in {thread_title}"),
@@ -665,6 +667,7 @@ pub(crate) fn thread_wait_copy(
         raw_summary.to_string()
     } else {
         match wait_kind {
+            "secret" => "Waiting for a secret".to_string(),
             "approval" => "Waiting for your approval".to_string(),
             "signIn" => "Account login expired".to_string(),
             "usageLimit" => match format_reset_countdown(text(thread, "waitResetsAt"), now_ms) {
@@ -682,10 +685,10 @@ pub(crate) fn thread_wait_copy(
         Some(reference) => format!("{reference} \u{b7} {detail}"),
         None => detail,
     };
-    let open_label = if wait_kind == "approval" {
-        "Open approval"
-    } else {
-        "Open thread"
+    let open_label = match wait_kind {
+        "secret" => "Open secret card",
+        "approval" => "Open approval",
+        _ => "Open thread",
     };
     (title, subtitle, wait_kind, open_label)
 }
@@ -1908,6 +1911,18 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let Some(thread) = waiting_user_thread(item) else {
             continue;
         };
+        // A local worker's secret card is already forwarded straight above the chat box
+        // (extras/secret_requests.rs): skip adding a redundant "Open thread" row in the Inbox dock.
+        if text(thread, "waitKind") == "secret"
+            && text(thread, "serverId").is_empty()
+            && crate::extras::secret_requests::has_open_forwarded_from(
+                state,
+                text(thread, "projectId"),
+                text(thread, "sessionId"),
+            )
+        {
+            continue;
+        }
         let at = at_ms(text(item, "at")).unwrap_or(now_ms);
         let row = thread_wait_dock_row(item, thread, turns, now_ms);
         needs.push((now_ms - at > DAY_MS, at, row));
@@ -2232,6 +2247,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
+        // The open Inbox's line where the pings were once nothing is left to answer or read
+        // (`inbox_fold::caught_up`); `null` while something is. A renderer from before it draws
+        // nothing for it.
+        "caughtUp": super::inbox_fold::caught_up(&rows, &statuses),
         // How many pings count: the header's pink number on a chat with no board, less the
         // pings marked read (`inbox_pings::unread_count`). A renderer from before it counts the
         // rows itself.
@@ -4010,6 +4029,7 @@ pub struct DockInputs {
     settled_approval: Option<Value>,
     terminal_notice: Option<Value>,
     prompt: Option<Value>,
+    secret_requests: Option<Value>,
     agent: Option<String>,
     autopilot: Option<Value>,
     relayed_approvals: crate::extras::relayed_approvals::RelayedApprovalsState,
@@ -4077,6 +4097,7 @@ impl DockInputs {
             settled_approval: state.questions.settled_approval.clone(),
             terminal_notice: state.session.terminal_notice.clone(),
             prompt: state.session.prompt.clone(),
+            secret_requests: state.session.secret_requests.clone(),
             agent: state.session.agent.clone(),
             autopilot: state.session.autopilot.clone(),
             relayed_approvals: state.extras.relayed_approvals.clone(),
@@ -4131,6 +4152,7 @@ impl DockInputs {
             settled_approval,
             terminal_notice,
             prompt,
+            secret_requests,
             agent,
             autopilot,
             relayed_approvals,
@@ -4184,6 +4206,7 @@ impl DockInputs {
             && *settled_approval == state.questions.settled_approval
             && *terminal_notice == state.session.terminal_notice
             && *prompt == state.session.prompt
+            && *secret_requests == state.session.secret_requests
             && *agent == state.session.agent
             && *autopilot == state.session.autopilot
             && *relayed_approvals == state.extras.relayed_approvals

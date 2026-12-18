@@ -106,6 +106,8 @@ pub enum LinkState {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReverseAsk {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     #[serde(default)]
     pub words: Vec<String>,
     #[serde(default)]
@@ -161,6 +163,8 @@ pub struct OutgoingLink {
     pub state: LinkState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     #[serde(default)]
     pub words: Vec<String>,
     /// Started by `ghostex computers add` here: once linked, ask that computer to pair back.
@@ -340,7 +344,7 @@ User (pairing a fresh headless Linux server, Warchief, with their Mac took about
 /// what to do: connect it from `other`'s app with `no_owner`'s code.
 pub fn no_owner_refusal(no_owner: &str, other: &str) -> String {
     format!(
-        "{no_owner} has no owner yet, so a server link can't be approved there: only Ghostex on a computer or phone that owns {no_owner} can approve one, and {no_owner}'s terminal (or an app that reaches it over SSH) counts as a terminal. Connect {no_owner} from {other}'s Settings › Devices › Connect a Computer instead: paste {no_owner}'s code there (ghostex computer-code on {no_owner} prints it) and type y in that terminal on {no_owner} when the words match. If {other} has no Ghostex app, pair your phone with {no_owner} first so it has an owner, then run ghostex computers add again."
+        "{no_owner} has no owner yet, so a server link can't be approved there: only Ghostex on a computer or phone that owns {no_owner} can approve one, and {no_owner}'s terminal (or an app that reaches it over SSH) counts as a terminal. Connect {no_owner} from {other}'s Settings › Devices › Connect a Computer instead: paste {no_owner}'s code there (ghostex computer-code on {no_owner} prints it) and type y in that terminal on {no_owner} when the PIN matches. If {other} has no Ghostex app, pair your phone with {no_owner} first so it has an owner, then run ghostex computers add again."
     )
 }
 

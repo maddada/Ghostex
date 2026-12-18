@@ -884,6 +884,14 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // The pill strip's Remote screen button (native_chat/remote_screen_pill.rs): the rail menu's
+        // own open, whose window says why a screen can't open.
+        if action == "openRemoteScreen" {
+            if let Some(machine_id) = message.get("machineId").and_then(serde_json::Value::as_str) {
+                self.remote_screen_open(machine_id.to_string(), cx);
+            }
+            return;
+        }
         if action == "locateFile" {
             let Some(path) = message.get("path").and_then(serde_json::Value::as_str) else {
                 return;
@@ -1032,6 +1040,13 @@ impl GhostexGpuiApp {
                 return;
             };
             let _ = self.dispatch_gpui_workspace_terminal_switch_account(session_id, agent_id, cx);
+            return;
+        }
+        // Another agent's model picked in Ghostex AI's chat (native_sidebar/chief_agents.rs).
+        if action == "changeChiefAgent" {
+            if let Some(session) = self.workspace_terminal_session_key(session_id) {
+                self.change_chief_agent_from_chat(&session, &message, cx);
+            }
             return;
         }
         if action == "handoffToModel" {

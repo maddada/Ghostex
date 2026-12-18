@@ -275,7 +275,7 @@ jobs:
   # inputs.arch = x64.
   windows_x64:
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
       KACHE_STORE_SET: windows-x64-1
       CARGO_INCREMENTAL: '0'
@@ -378,7 +378,7 @@ jobs:
   # inputs.arch = arm64.
   windows_arm64:
     runs-on: windows-11-vs2026-arm
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
       KACHE_STORE_SET: windows-arm64-1
       CARGO_INCREMENTAL: '0'

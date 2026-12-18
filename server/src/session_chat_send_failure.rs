@@ -143,8 +143,8 @@ fn heal_reason_sentence(reason: &str) -> Option<String> {
         "the agent has no conversation to resume" => {
             "This session has no saved conversation to resume, so Ghostex could not restart the agent."
         }
-        "the agent was already restarted automatically a few minutes ago" => {
-            "Ghostex already restarted the agent a few minutes ago, and it is still not taking messages."
+        crate::session_chat_queue_runtime::RESTART_TOO_SOON => {
+            "Ghostex already restarted the agent once in the last ten minutes, and it is still not taking messages."
         }
         "the agent coordinates threads, and a restart would end its background work" => {
             "Ghostex did not restart the agent because it coordinates threads, and a restart would end its background work."

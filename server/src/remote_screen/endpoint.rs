@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::{
     approvals::{self, ApprovalDecision},
-    gate, helper, lock,
+    diagnose, gate, helper, lock, permissions,
     proxy::REMOTE_SCREEN_PROXY_PREFIX,
 };
 use crate::{
@@ -32,6 +32,8 @@ pub(crate) const REMOTE_SCREEN_APPROVE_ENDPOINT: &str = "/api/remoteScreenApprov
 pub(crate) const REMOTE_SCREEN_REVOKE_ENDPOINT: &str = "/api/remoteScreenRevoke";
 pub(crate) const REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT: &str =
     "/api/remoteScreenResetPortalToken";
+/// Shows macOS's prompts for GhostexScreen's permissions on this Mac (its own Settings asks).
+pub(crate) const REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT: &str = "/api/remoteScreenAskPermissions";
 pub(crate) const REMOTE_SCREEN_DISPLAYS_ENDPOINT: &str = "/api/remoteScreenDisplays";
 pub(crate) const REMOTE_SCREEN_SCREENSHOT_ENDPOINT: &str = "/api/remoteScreenScreenshot";
 pub(crate) const REMOTE_SCREEN_WAIT_ENDPOINT: &str = "/api/remoteScreenWait";
@@ -48,6 +50,7 @@ pub(crate) const REMOTE_SCREEN_ENDPOINTS: &[&str] = &[
     REMOTE_SCREEN_APPROVE_ENDPOINT,
     REMOTE_SCREEN_REVOKE_ENDPOINT,
     REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT,
+    REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT,
     REMOTE_SCREEN_DISPLAYS_ENDPOINT,
     REMOTE_SCREEN_SCREENSHOT_ENDPOINT,
     REMOTE_SCREEN_WAIT_ENDPOINT,
@@ -124,6 +127,7 @@ async fn ensure_helper_for_agent(
     let options = helper::StartOptions {
         view_only: false,
         file_transfers: gate::remote_screen_file_transfer_enabled(&state.paths),
+        sound: gate::remote_screen_sound_enabled(&state.paths),
         display: None,
         max_pixels: None,
         viewer_device_id: None,
@@ -148,7 +152,58 @@ async fn ensure_helper_for_agent(
             "remoteScreenFailed",
             message,
         )),
+        Err(helper::StartError::Diagnosed(problems)) => {
+            diagnose::record(&state.paths, Some("Agent"), &problems);
+            recheck_permissions(state, &problems).await;
+            let problem = first_blocking(problems);
+            Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                problem.code,
+                problem.message(),
+            ))
+        }
     }
+}
+
+/// A start that a Mac's permissions stopped: checks them again, so Settings on that Mac and the
+/// "still needs" line on your other devices say what is off now, not what an older check said.
+async fn recheck_permissions(state: &AppState, problems: &[diagnose::Problem]) {
+    if problems
+        .iter()
+        .any(|problem| problem.code == diagnose::NEEDS_SCREEN_RECORDING)
+    {
+        let _ = tokio::task::spawn_blocking(permissions::check_now).await;
+        broadcast_state_changed(state);
+    }
+}
+
+/// The problem a failed start answers with: the first that blocks the screen.
+fn first_blocking(problems: Vec<diagnose::Problem>) -> diagnose::Problem {
+    problems
+        .into_iter()
+        .find(|problem| problem.blocking)
+        .unwrap_or_else(|| diagnose::unexplained(""))
+}
+
+/// An error answer for a start that failed, with the problem's `title`, `steps` and `fixSteps`
+/// beside the usual `error` and `message`.
+fn problem_response(
+    endpoint_path: String,
+    request_id: String,
+    status: StatusCode,
+    problem: &diagnose::Problem,
+) -> RoutedResponse {
+    let mut body =
+        serde_json::to_value(rpc_error(problem.code, problem.message(), Some(request_id)))
+            .unwrap_or_else(|_| json!({}));
+    if let (Some(object), Value::Object(extra)) = (body.as_object_mut(), problem.json()) {
+        for (key, value) in extra {
+            if key != "code" {
+                object.insert(key, value);
+            }
+        }
+    }
+    routed_json(Some(endpoint_path), status, body)
 }
 
 pub(crate) async fn handle_remote_screen_http(
@@ -193,7 +248,22 @@ pub(crate) async fn handle_remote_screen_http(
         Err(error) => return fail(StatusCode::BAD_REQUEST, "badRequest", error.message),
     };
     let result = match endpoint_path.as_str() {
-        REMOTE_SCREEN_STATUS_ENDPOINT => status_json(state, enabled),
+        REMOTE_SCREEN_STATUS_ENDPOINT => {
+            let _ = tokio::task::spawn_blocking(permissions::current).await;
+            status_json(state, enabled)
+        }
+        REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT => {
+            if !may_manage_screen(caller) {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Only this computer can ask for its own permissions.".to_string(),
+                );
+            }
+            let _ = tokio::task::spawn_blocking(permissions::ask).await;
+            broadcast_state_changed(state);
+            status_json(state, enabled)
+        }
         REMOTE_SCREEN_STOP_ENDPOINT => {
             let stopped = helper::stop();
             if stopped {
@@ -583,6 +653,7 @@ pub(crate) async fn handle_remote_screen_http(
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 file_transfers: gate::remote_screen_file_transfer_enabled(&state.paths),
+                sound: gate::remote_screen_sound_enabled(&state.paths),
                 display: params
                     .get("display")
                     .and_then(|value| match value {
@@ -605,26 +676,39 @@ pub(crate) async fn handle_remote_screen_http(
                 viewer_device_id,
                 viewer_name,
             };
-            match helper::start(&state.paths, options).await {
+            let viewer = options.viewer_name.clone();
+            let (status, problem) = match helper::start(&state.paths, options).await {
                 Ok(info) => {
+                    diagnose::record(&state.paths, viewer.as_deref(), &info.problems);
+                    // The screen showed, so a check that still says Screen Recording is off is old.
+                    if permissions::cached().is_some_and(|now| !now.screen_recording) {
+                        let _ = tokio::task::spawn_blocking(permissions::check_now).await;
+                    }
                     broadcast_state_changed(state);
-                    session_json(&info)
+                    return routed_json(
+                        Some(endpoint_path),
+                        StatusCode::OK,
+                        rpc_success(request_id, session_json(&info)),
+                    );
                 }
                 Err(helper::StartError::HelperMissing) => {
-                    return fail(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "remoteScreenHelperMissing",
-                        "This computer's Ghostex has no screen helper.".to_string(),
-                    )
+                    (StatusCode::SERVICE_UNAVAILABLE, diagnose::helper_missing())
                 }
-                Err(helper::StartError::Failed(message)) => {
-                    return fail(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "remoteScreenFailed",
-                        message,
-                    )
+                Err(helper::StartError::Failed(message)) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    diagnose::unexplained(&message),
+                ),
+                Err(helper::StartError::Diagnosed(problems)) => {
+                    recheck_permissions(state, &problems).await;
+                    (StatusCode::SERVICE_UNAVAILABLE, first_blocking(problems))
                 }
-            }
+            };
+            diagnose::record(
+                &state.paths,
+                viewer.as_deref(),
+                std::slice::from_ref(&problem),
+            );
+            return problem_response(endpoint_path, request_id, status, &problem);
         }
         _ => {
             return fail(
@@ -651,6 +735,8 @@ fn session_json(info: &helper::ScreenSessionInfo) -> Value {
         "maxPixels": info.max_pixels,
         "viewerDeviceId": info.viewer_device_id,
         "viewerName": info.viewer_name,
+        // What works only in part (watch without control); older viewers ignore it.
+        "problems": info.problems.iter().map(diagnose::Problem::json).collect::<Vec<_>>(),
     })
 }
 
@@ -665,10 +751,24 @@ pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
         "startedAtMs": session.as_ref().map(|info| info.started_at_ms),
         "viewerDeviceId": session.as_ref().and_then(|info| info.viewer_device_id.clone()),
         "viewerName": session.as_ref().and_then(|info| info.viewer_name.clone()),
+        // What works only in part on the running stream now (watch.rs takes a problem off once it
+        // is fixed); a viewer that opened it with one drops it when it leaves this list.
+        "problems": session.as_ref().map(|info| {
+            info.problems.iter().map(diagnose::Problem::json).collect::<Vec<_>>()
+        }),
         "platform": gate::platform_label(),
+        // macOS only: whether GhostexScreen may record the screen and use Accessibility.
+        "permissions": permissions::cached().map(permissions::Permissions::json),
         "portalTokenSaved": gate::portal_token_saved(&state.paths),
         "askOnce": gate::remote_screen_ask_once(&state.paths),
         "fileTransferEnabled": gate::remote_screen_file_transfer_enabled(&state.paths),
+        // Viewers may hear this computer, and one of them has its sound on now.
+        "soundEnabled": gate::remote_screen_sound_enabled(&state.paths),
+        // `sharp`, `balanced` or `smooth` (gate.rs `Quality`); the viewer's top bar shows it.
+        "quality": gate::remote_screen_quality(&state.paths).as_str(),
+        "listening": session
+            .as_ref()
+            .is_some_and(|info| super::watch::listening(&info.ticket)),
         "agentAccessEnabled": gate::remote_screen_agent_access_enabled(&state.paths),
         "approvedDevices": approvals::list_approved(&state.paths),
         "pendingApprovals": approvals::list_pending(),

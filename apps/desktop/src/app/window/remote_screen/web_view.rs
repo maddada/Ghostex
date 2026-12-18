@@ -1,7 +1,10 @@
 //! The system web view that shows a computer's screen in the remote screen window: WKWebView
 //! through native/macos/GpuiRemoteScreenWebView.m, WebView2 through wry on Windows. It is a child
 //! view of the window placed at the bounds the window lays out, and it is removed when this value
-//! drops. Linux has none yet (`SUPPORTED` is false).
+//! drops. Linux draws the screen itself (native_viewer.rs).
+//!
+//! The page has no toolbar here: the window's top bar tells it what to do through `tell`, and it
+//! answers through `heard` (the vendored page's web/src/client/host.ts).
 //!
 //! CDXC:RemoteScreen 2026-11-27 WHY: not CEF. The viewer decodes H.264 with WebCodecs and
 //! Ghostex's CEF has no H.264 (VideoDecoder.isConfigSupported false for every avc1 profile in a
@@ -18,12 +21,44 @@ pub(crate) struct RemoteScreenWebView {
 impl RemoteScreenWebView {
     pub(crate) const SUPPORTED: bool = backend::SUPPORTED;
 
-    /// Starts loading `url` (gxserver's viewer address), hidden until the first `place`.
-    pub(crate) fn new(window: &Window, url: &str) -> Result<Self, String> {
+    /// Starts loading `url` (gxserver's viewer address), hidden until the first `place`. `heard`
+    /// gets each message the page posts, on the main thread.
+    pub(crate) fn new(
+        window: &Window,
+        url: &str,
+        heard: Box<dyn Fn(String)>,
+    ) -> Result<Self, String> {
         Ok(Self {
-            backend: backend::Backend::new(window, url)?,
+            backend: backend::Backend::new(window, url, heard)?,
             frame: Cell::new(None),
         })
+    }
+
+    /// Gives the page a command. One whose computer has an older page ignores it.
+    pub(crate) fn tell(&self, command: &serde_json::Value) {
+        self.backend
+            .evaluate(&format!("window.voxlHost&&window.voxlHost({command})"));
+    }
+
+    /// The keyboard goes to the page.
+    pub(crate) fn focus(&self) {
+        self.backend.focus();
+    }
+
+    /// A picture of what the page shows now, for the window to draw while the page steps aside for
+    /// a menu (none when WebKit could not take one). `done` runs once, on the main thread.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn take_picture(
+        &self,
+        done: impl FnOnce(Option<std::sync::Arc<gpui::RenderImage>>) + 'static,
+    ) {
+        self.backend.take_picture(Box::new(done));
+    }
+
+    /// Hides the page while the window draws over it (a menu, over its picture), or shows it again.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_covered(&self, covered: bool) {
+        self.backend.set_covered(covered);
     }
 
     /// Moves the view onto `bounds` (window coordinates, logical pixels); unchanged bounds cost nothing.
@@ -52,7 +87,11 @@ mod backend {
         fn GhostexGpuiRemoteScreenWebViewCreate(
             parent_view: *mut c_void,
             url: *const c_char,
+            heard: extern "C" fn(*mut c_void, *const c_char),
+            context: *mut c_void,
         ) -> *mut c_void;
+        fn GhostexGpuiRemoteScreenWebViewEvaluate(handle: *mut c_void, script: *const c_char);
+        fn GhostexGpuiRemoteScreenWebViewFocus(handle: *mut c_void);
         fn GhostexGpuiRemoteScreenWebViewSetFrame(
             handle: *mut c_void,
             x: f64,
@@ -61,14 +100,72 @@ mod backend {
             height: f64,
         );
         fn GhostexGpuiRemoteScreenWebViewDestroy(handle: *mut c_void);
+        fn GhostexGpuiRemoteScreenWebViewTakePicture(
+            handle: *mut c_void,
+            done: extern "C" fn(*mut c_void, *const u8, usize, usize, usize),
+            context: *mut c_void,
+        );
+        fn GhostexGpuiRemoteScreenWebViewSetCovered(handle: *mut c_void, covered: bool);
+    }
+
+    type Heard = Box<dyn Fn(String)>;
+    type PictureDone = Box<dyn FnOnce(Option<std::sync::Arc<gpui::RenderImage>>)>;
+
+    extern "C" fn picture_taken(
+        context: *mut c_void,
+        bgra: *const u8,
+        width: usize,
+        height: usize,
+        bytes_per_row: usize,
+    ) {
+        if context.is_null() {
+            return;
+        }
+        // The shim calls this once for each `take_picture`, on the main thread, with the box that
+        // call let go of.
+        let done = unsafe { Box::from_raw(context.cast::<PictureDone>()) };
+        done(picture(bgra, width, height, bytes_per_row));
+    }
+
+    /// The shim's BGRA rows as the picture GPUI draws (its atlas takes BGRA too).
+    fn picture(
+        bgra: *const u8,
+        width: usize,
+        height: usize,
+        bytes_per_row: usize,
+    ) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        if bgra.is_null() || width == 0 || height == 0 || bytes_per_row < width * 4 {
+            return None;
+        }
+        let rows = unsafe { std::slice::from_raw_parts(bgra, bytes_per_row * height) };
+        let mut pixels = Vec::with_capacity(width * height * 4);
+        for row in rows.chunks_exact(bytes_per_row) {
+            pixels.extend_from_slice(&row[..width * 4]);
+        }
+        let frame = image::RgbaImage::from_raw(width as u32, height as u32, pixels)?;
+        Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
+            image::Frame::new(frame),
+        ])))
+    }
+
+    extern "C" fn page_said(context: *mut c_void, message: *const c_char) {
+        if context.is_null() || message.is_null() {
+            return;
+        }
+        // Both outlive the call: the shim calls only between create and destroy, on the main
+        // thread, with the box the `Backend` owns.
+        let heard = unsafe { &*context.cast::<Heard>() };
+        let message = unsafe { std::ffi::CStr::from_ptr(message) };
+        heard(message.to_string_lossy().into_owned());
     }
 
     pub(super) struct Backend {
         handle: *mut c_void,
+        heard: *mut Heard,
     }
 
     impl Backend {
-        pub(super) fn new(window: &gpui::Window, url: &str) -> Result<Self, String> {
+        pub(super) fn new(window: &gpui::Window, url: &str, heard: Heard) -> Result<Self, String> {
             // gpui's own `Window::window_handle` is its app-level handle, so the trait is named.
             let parent = match HasWindowHandle::window_handle(window)
                 .map_err(|error| error.to_string())?
@@ -78,21 +175,53 @@ mod backend {
                 _ => return Err("the window has no AppKit view".to_string()),
             };
             let url = CString::new(url).map_err(|error| error.to_string())?;
-            let handle = unsafe { GhostexGpuiRemoteScreenWebViewCreate(parent, url.as_ptr()) };
+            let heard = Box::into_raw(Box::new(heard));
+            let handle = unsafe {
+                GhostexGpuiRemoteScreenWebViewCreate(parent, url.as_ptr(), page_said, heard.cast())
+            };
             if handle.is_null() {
+                drop(unsafe { Box::from_raw(heard) });
                 return Err("WKWebView could not be created".to_string());
             }
-            Ok(Self { handle })
+            Ok(Self { handle, heard })
+        }
+
+        pub(super) fn evaluate(&self, script: &str) {
+            if let Ok(script) = CString::new(script) {
+                unsafe { GhostexGpuiRemoteScreenWebViewEvaluate(self.handle, script.as_ptr()) };
+            }
+        }
+
+        pub(super) fn focus(&self) {
+            unsafe { GhostexGpuiRemoteScreenWebViewFocus(self.handle) };
         }
 
         pub(super) fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
             unsafe { GhostexGpuiRemoteScreenWebViewSetFrame(self.handle, x, y, width, height) };
         }
+
+        pub(super) fn take_picture(&self, done: PictureDone) {
+            let context = Box::into_raw(Box::new(done));
+            unsafe {
+                GhostexGpuiRemoteScreenWebViewTakePicture(
+                    self.handle,
+                    picture_taken,
+                    context.cast(),
+                )
+            };
+        }
+
+        pub(super) fn set_covered(&self, covered: bool) {
+            unsafe { GhostexGpuiRemoteScreenWebViewSetCovered(self.handle, covered) };
+        }
     }
 
     impl Drop for Backend {
         fn drop(&mut self) {
-            unsafe { GhostexGpuiRemoteScreenWebViewDestroy(self.handle) };
+            unsafe {
+                GhostexGpuiRemoteScreenWebViewDestroy(self.handle);
+                drop(Box::from_raw(self.heard));
+            }
         }
     }
 }
@@ -118,7 +247,11 @@ mod backend {
     }
 
     impl Backend {
-        pub(super) fn new(window: &gpui::Window, url: &str) -> Result<Self, String> {
+        pub(super) fn new(
+            window: &gpui::Window,
+            url: &str,
+            heard: Box<dyn Fn(String)>,
+        ) -> Result<Self, String> {
             let allowed = url.to_string();
             let mut web_context = wry::WebContext::new(Some(data_directory()));
             let web_view = wry::WebViewBuilder::new_with_web_context(&mut web_context)
@@ -130,12 +263,21 @@ mod backend {
                 // The viewer's own address only; nothing opens a window.
                 .with_navigation_handler(move |next| next.starts_with(&allowed))
                 .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
+                .with_ipc_handler(move |message| heard(message.into_body()))
                 .build_as_child(window)
                 .map_err(|error| error.to_string())?;
             Ok(Self {
                 web_view,
                 _web_context: web_context,
             })
+        }
+
+        pub(super) fn evaluate(&self, script: &str) {
+            let _ = self.web_view.evaluate_script(script);
+        }
+
+        pub(super) fn focus(&self) {
+            let _ = self.web_view.focus();
         }
 
         pub(super) fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
@@ -156,9 +298,17 @@ mod backend {
     pub(super) struct Backend;
 
     impl Backend {
-        pub(super) fn new(_window: &gpui::Window, _url: &str) -> Result<Self, String> {
+        pub(super) fn new(
+            _window: &gpui::Window,
+            _url: &str,
+            _heard: Box<dyn Fn(String)>,
+        ) -> Result<Self, String> {
             Err("this platform has no system web view for the remote screen yet".to_string())
         }
+
+        pub(super) fn evaluate(&self, _script: &str) {}
+
+        pub(super) fn focus(&self) {}
 
         pub(super) fn set_frame(&self, _x: f64, _y: f64, _width: f64, _height: f64) {}
     }

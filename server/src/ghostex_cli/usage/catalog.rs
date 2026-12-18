@@ -276,7 +276,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "computer-code [--once] [--json] [--copy]",
-            "Print this computer's pairing code (the one Connect a Computer shows) to paste into Connect a Computer on another computer; a computer that uses it waits for your Approve in Ghostex on a computer or phone that owns this one, which this command names; on a computer with no owner yet, or whose only owner is its own Ghostex app, approve it here when its three words match; --copy also puts the code on the clipboard; works on a server without the app; run it in your own terminal, not in a Ghostex session",
+            "Print this computer's pairing code (the one Connect a Computer shows) to paste into Connect a Computer on another computer; a computer that uses it waits for your Approve in Ghostex on a computer or phone that owns this one, which this command names; on a computer with no owner yet, or whose only owner is its own Ghostex app, approve it here when its PIN matches; --copy also puts the code on the clipboard; works on a server without the app; run it in your own terminal, not in a Ghostex session",
         ),
         format_help_command(
             "computers [--json]",
@@ -317,6 +317,10 @@ pub fn usage() -> String {
         format_help_command(
             "secret guide",
             "How to ask the user for a secret and use it without printing it (a sudo password, 1Password)",
+        ),
+        format_help_command(
+            "image peek <path> [--size auto|small|medium|large|native] [--max-edge px] [--region name] [--crop x,y,w,h] [--text-only] [--no-ocr] [--no-trim] [--format auto|webp|jpeg|png] [--json]",
+            "Create a cached, readable token-budgeted copy of a local screenshot or image (plus OCR text, source guess, and token estimate) so a coordinator or agent can inspect and route without reading full-Retina pixels",
         ),
         format_help_command(
             "secret request --label text --reason text [--placeholder text] [--timeout-minutes N]",
@@ -560,6 +564,10 @@ pub fn usage() -> String {
             "Print the built-in Ghostex guide, or one chapter of it",
         ),
         format_help_command("guide --help", "Show Ghostex Help: the built-in guide's chapters"),
+        format_help_command(
+            "docs [search <words>|read <page>[#section]|open [<page>[#section]]]",
+            "List, search and read the Ghostex docs (ghostex.dev/docs), or open a page in the Docs window",
+        ),
         format_help_command(
             "agent-guide",
             "Print what an agent running in Ghostex can do: Live pages, Ghostex forms and visuals in the chat, the browser, other agents, secrets, and the guide to read for each job",
@@ -863,6 +871,10 @@ pub fn usage() -> String {
         format_help_command(
             "coordinator --help",
             "Run a coordinator: one agent you talk to that starts, supervises, and reports on thread sessions",
+        ),
+        format_help_command(
+            "lead --help",
+            "Run a hands-on area lead with linked worker agents (unlocked via the *Lead Boost or explicit request)",
         ),
         format_help_command(
             "role --help",

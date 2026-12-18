@@ -8,6 +8,7 @@ HELPER_DIR="$REPO_ROOT/apps/screen-helper"
 TARGET_TRIPLE=""
 DEST_BIN_DIR=""
 PROFILE="release"
+STATIC_LIBS=0
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -23,18 +24,28 @@ while [[ $# -gt 0 ]]; do
 		PROFILE="debug"
 		shift
 		;;
+	--static-libs)
+		STATIC_LIBS=1
+		shift
+		;;
 	-h | --help)
 		cat <<'EOF'
-Usage: tooling/build-screen-helper.sh [--target <triple>] [--dest <dir>] [--debug]
+Usage: tooling/build-screen-helper.sh [--target <triple>] [--dest <dir>] [--debug] [--static-libs]
 
 Builds apps/screen-helper (`ghostex-screen`), the standalone GPL-2.0-or-later
 remote screen helper, and copies it (plus LICENSE.ghostex-screen and
-LICENSE.voxl, and LICENSE.opus on macOS) into --dest when provided.
+LICENSE.voxl, and LICENSE.opus when Opus is linked statically) into --dest when
+provided. SOURCES.ghostex-screen records the exact library versions in it.
 
 On macOS x264 and Opus come from pkg-config (Homebrew: `brew install x264 opus
 pkg-config`) and are linked statically, so the helper runs on a computer
 without Homebrew; the build fails if it would load any library outside the
 system's own.
+
+On Linux x264 and Opus come from pkg-config as shared libraries, which suits a
+local build. --static-libs (release packages) links their static archives
+instead (Debian and Ubuntu: libx264-dev libopus-dev) and fails if the helper
+would load anything but the C library.
 EOF
 		exit 0
 		;;
@@ -80,13 +91,47 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 	fi
 fi
 
+# CDXC:RemoteScreen 2026-12-17 WHY: no Linux release shipped the helper, and one that loads the
+# build runner's libx264.so.163 starts on almost no other distribution (the number changes with
+# every x264 release), so release packages link x264 and Opus statically. The pkg-config crate
+# never links a library in /usr statically, so it is given copies of the archives in a folder of
+# their own.
+if [[ "$STATIC_LIBS" == "1" && "$(uname -s)" == "Linux" ]]; then
+	STATIC_DIR="$(mktemp -d)"
+	trap 'rm -rf "$STATIC_DIR"' EXIT
+	for library in x264 opus; do
+		archive="$(pkg-config --variable=libdir "$library" || true)/lib$library.a"
+		if [[ ! -f "$archive" ]]; then
+			echo "The static $library library is missing; a release helper needs it (Debian and Ubuntu: libx264-dev libopus-dev)." >&2
+			exit 1
+		fi
+		cp "$archive" "$STATIC_DIR/"
+		cat >"$STATIC_DIR/$library.pc" <<-EOF
+			includedir=$(pkg-config --variable=includedir "$library")
+			Name: $library
+			Description: static $library for ghostex-screen
+			Version: $(pkg-config --modversion "$library")
+			Libs: -L$STATIC_DIR -l$library
+			Libs.private: -lpthread -lm -ldl
+			Cflags: $(pkg-config --cflags "$library")
+		EOF
+	done
+	export X264_STATIC=1 OPUS_STATIC=1
+	export PKG_CONFIG_PATH="$STATIC_DIR${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+
 # From inside the crate, so its rust-toolchain.toml picks the compiler.
 (cd "$HELPER_DIR" && "${CARGO:-cargo}" "${CARGO_ARGS[@]}")
 
+# Cargo writes to CARGO_TARGET_DIR when it is set (a relative one counts from the crate).
+TARGET_ROOT="${CARGO_TARGET_DIR:-$HELPER_DIR/target}"
+if [[ "$TARGET_ROOT" != /* ]]; then
+	TARGET_ROOT="$HELPER_DIR/$TARGET_ROOT"
+fi
 if [[ -n "$TARGET_TRIPLE" ]]; then
-	BUILT_BIN="$HELPER_DIR/target/$TARGET_TRIPLE/$PROFILE/ghostex-screen"
+	BUILT_BIN="$TARGET_ROOT/$TARGET_TRIPLE/$PROFILE/ghostex-screen"
 else
-	BUILT_BIN="$HELPER_DIR/target/$PROFILE/ghostex-screen"
+	BUILT_BIN="$TARGET_ROOT/$PROFILE/ghostex-screen"
 fi
 
 if [[ ! -x "$BUILT_BIN" ]]; then
@@ -112,6 +157,48 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 	fi
 fi
 
+if [[ "$STATIC_LIBS" == "1" && "$(uname -s)" == "Linux" ]]; then
+	dynamic_section="$(readelf -d "$BUILT_BIN")"
+	foreign_libraries="$(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' <<<"$dynamic_section" |
+		grep -v -E '^(libc|libm|libdl|libpthread|librt|libgcc_s|ld-linux[^/]*)\.so\.[0-9]+$' || true)"
+	if [[ -n "$foreign_libraries" ]]; then
+		echo "ghostex-screen would load libraries a customer's Linux may not have:" >&2
+		echo "$foreign_libraries" >&2
+		exit 1
+	fi
+fi
+
+# The GPL asks for the source of exactly what ships, and x264 and Opus come from whatever version
+# the build computer has, so each copy carries a record of them (LICENSE.ghostex-screen points here).
+write_sources() {
+	local commit config pointver opus library package
+	commit="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+	config="$(pkg-config --variable=includedir x264)/x264_config.h"
+	# Ends in the commit x264 was built from: "0.165.3222 b35605a".
+	pointver="$(sed -n 's/^#define X264_POINTVER "\(.* .*\)"$/\1/p' "$config")"
+	opus="$(pkg-config --modversion opus)"
+	if [[ -z "$pointver" ]]; then
+		echo "$config does not say which x264 this is." >&2
+		return 1
+	fi
+	cat >"$1" <<-EOF
+		This copy of ghostex-screen was built from:
+		ghostex-screen: https://github.com/maddada/Ghostex/tree/$commit/apps/screen-helper
+		Rust crates: the versions in Cargo.lock there, from https://crates.io
+		x264 ${pointver% *}: https://code.videolan.org/videolan/x264/-/tree/${pointver##* }
+		Opus $opus: https://github.com/xiph/opus/tree/v$opus
+	EOF
+	for library in x264 opus; do
+		if [[ "$(uname -s)" == "Darwin" ]]; then
+			echo "$library was built by Homebrew: https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/${library:0:1}/$library.rb" >>"$1"
+		elif [[ "$STATIC_LIBS" == "1" ]]; then
+			# shellcheck disable=SC2016 # dpkg-query's own placeholders
+			package="$(dpkg-query -W -f='${source:Package}/${source:Version}' "lib$library-dev")"
+			echo "$library was built by the distribution, with its changes: https://launchpad.net/ubuntu/+source/$package" >>"$1"
+		fi
+	done
+}
+
 if [[ -n "$DEST_BIN_DIR" ]]; then
 	mkdir -p "$DEST_BIN_DIR"
 	install -p -m 755 "$BUILT_BIN" "$DEST_BIN_DIR/ghostex-screen"
@@ -120,7 +207,10 @@ if [[ -n "$DEST_BIN_DIR" ]]; then
 	if [[ "$(uname -s)" == "Darwin" ]]; then
 		# Opus (BSD) is linked into the macOS helper, so its notice ships with it.
 		install -p -m 644 "$(pkg-config --variable=prefix opus)/COPYING" "$DEST_BIN_DIR/LICENSE.opus"
+	elif [[ "$STATIC_LIBS" == "1" ]]; then
+		install -p -m 644 /usr/share/doc/libopus-dev/copyright "$DEST_BIN_DIR/LICENSE.opus"
 	fi
+	write_sources "$DEST_BIN_DIR/SOURCES.ghostex-screen"
 	echo "Staged ghostex-screen at $DEST_BIN_DIR/ghostex-screen"
 else
 	echo "$BUILT_BIN"

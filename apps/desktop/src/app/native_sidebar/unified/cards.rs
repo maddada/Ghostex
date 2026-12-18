@@ -521,6 +521,10 @@ impl GhostexGpuiApp {
         User: "the dot that indicates working/status is shifted to the left a bit and not center aligned with the icon below it". The agent icon sits in the status dot's own slot (`status::STATUS_SLOT_WIDTH`, centred), so the card's right column has one fixed width and every dot, a question's overlapped pair included, is centred over the agent icon, whatever the timer to its left says. Since 2026-11-11 a coordinator card's hat sits at the card's start (CDXC:Sidebar 2026-11-11 in gx-core unified_sidebar/tree.rs), so its slot shows the agent's own logo, like every other card.
         */
         let coordinator = crate::app::native_sidebar::threads::is_coordinator(session);
+        let lead_fold = (!coordinator)
+            .then(|| crate::app::native_sidebar::threads::coordinator_fold_state(session))
+            .flatten();
+        let has_identity = coordinator || lead_fold.is_some();
         let agent = || {
             div()
                 .w(px(status::STATUS_SLOT_WIDTH * scale))
@@ -609,21 +613,25 @@ impl GhostexGpuiApp {
                 h_flex()
                     .h(px(CARD_TITLE_LINE * scale))
                     .gap(px(6.0 * scale))
-                    // The Project sidebar's hat, at the card's start: it turns into the fold
-                    // chevron on hover (CDXC:Coordinators 2026-10-06 in decorations.rs).
-                    .when(coordinator, |line| {
-                        line.child(self.render_native_session_identity(
-                            session,
+                    // The Project sidebar's hat for coordinators (turns into the fold chevron on
+                    // hover), or the fold chevron for a Lead with linked workers (no crown, and no
+                    // duplicate agent icon on multi-line cards).
+                    .when(has_identity, |line| {
+                        let base_icon = if let Some(collapsed) = lead_fold.filter(|_| !one_line) {
+                            crate::app::native_sidebar::threads::coordinator_fold_chevron(
+                                collapsed, appearance,
+                            )
+                        } else {
                             crate::app::native_sidebar::icons::session_icon(
                                 session, hud, appearance, false, hovered,
-                            ),
-                            hovered,
-                            appearance,
-                            cx,
+                            )
+                        };
+                        line.child(self.render_native_session_identity(
+                            session, base_icon, hovered, appearance, cx,
                         ))
                     })
                     // A one-line card's agent icon leads its title, as the Settings preview draws it.
-                    .when(one_line && !coordinator, |line| {
+                    .when(one_line && !has_identity, |line| {
                         line.child(div().flex_shrink_0().opacity(0.75).child(
                             crate::app::native_sidebar::icons::session_icon(
                                 session, hud, appearance, false, hovered,

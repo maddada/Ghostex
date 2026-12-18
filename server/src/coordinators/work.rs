@@ -1436,7 +1436,7 @@ pub(super) fn thread_wait_needs_user(row: &Value) -> bool {
         return true;
     }
     match row.get("waitKind").and_then(Value::as_str) {
-        Some("approval" | "signIn") => true,
+        Some("approval" | "secret" | "signIn") => true,
         Some("usageLimit" | "agentExited" | "question") => false,
         None => row["state"] == "waiting",
         Some(_) => false,

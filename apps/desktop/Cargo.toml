@@ -178,9 +178,9 @@ instant = "0.1"
 # positions/maps/focuses CEF child X11 windows through x11rb, pinned to the same
 # major as gpui's own X11 backend dependency so both speak the protocol from one
 # crate lineage; x11rb needs no libX11/libxcb at link time.
-# CDXC:Notifications 2026-10-20 WHY: completion and copy sounds play in-process on Linux and Windows (app/helpers/os_cli/native_event_queue.rs; macOS uses afplay). rodio 0.23 plays through cpal 0.18; on Linux it needs the ALSA headers (libasound2-dev), which the release and remote-build Linux jobs already install, and libasound2/alsa-lib, which every Linux package already declares. Only the MP3 decoder is enabled.
+# CDXC:Notifications 2026-10-20 WHY: completion and copy sounds play in-process on Linux and Windows (app/helpers/os_cli/native_event_queue.rs; macOS uses afplay). rodio 0.23 plays through cpal 0.18; on Linux it needs the ALSA headers (libasound2-dev), which the release and remote-build Linux jobs already install, and libasound2/alsa-lib, which every Linux package already declares. The MP4 (AAC) and WAV decoders play Dictate's recordings in Settings (settings_modal/tabs/voice_agent_player.rs).
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
-rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-mp3"] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-mp3", "mp4", "wav"] }
 # CDXC:VoiceMode 2026-10-20 WHY: the voice conversation and Dictate on Windows and Linux (app/voice_agent/audio_cpal.rs) capture and play through the same cpal 0.18 rodio sits on, and cancel the agent's echo with Sonora, a pure-Rust port of WebRTC's audio processing (AEC3, noise suppression; BSD-3-Clause, about 0.5 MB, plain cargo build on every target). The system cancellers were rejected: Windows' communications mode depends on the driver, PipeWire's echo-cancel module needs the user to load it, and the C++ WebRTC builds need meson or a prebuilt download. Sonora is young, so it is pinned exactly; bump it on purpose and re-run the voice audio lab (docs/2026-10-20/voice-mode/windows-linux-phase1.md).
 cpal = "0.18"
 sonora = "=0.3.0"
@@ -208,7 +208,10 @@ objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["
 # Windowless browser frames stay on the GPU: CEF's dmabufs are imported into GPUI's own wgpu
 # device (cef/shell/offscreen/gpu_frames/linux.rs). Already in the graph through gpui_platform.
 gpui_wgpu = { path = "../../.dependencies/zed/crates/gpui_wgpu" }
-x11rb = { version = "0.14", features = ["xinput", "shape", "randr"] }
+x11rb = { version = "0.14", features = ["xinput", "shape", "randr", "screensaver"] }
+# The compositor's idle notice (app/gx_store/computer_presence.rs); both already in the graph through gpui_platform.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 # CDXC:Notifications 2026-11-28 WHY: emits the com.canonical.Unity.LauncherEntry Update D-Bus
 # signal for the Linux app icon unread badge (app_icon_badge.rs); zbus 5 is already in the graph
@@ -222,6 +225,8 @@ cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = fals
 # zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# CDXC:RemoteScreen 2026-12-17 WHY: the same viewer decodes the remote computer's sound (app/window/remote_screen/native_sound.rs) with libopus (BSD-3-Clause), built from the crate's own source and linked in, so no Linux package needs a new dependency. Not audiopus_sys, which packages/video-convert uses: it is unmaintained (RUSTSEC-2026-0150) and the dependency check covers this crate.
+opusic-sys = "0.7"
 
 # CDXC:CefRuntime 2026-07-04: the Windows CEF adapter (src/cef/windows.rs)
 # drives a message-only pump HWND and child-HWND frame/visibility/focus through
@@ -264,6 +269,8 @@ windows-sys = { version = "0.61", features = [
     # The attach control pipe of a Windows terminal viewer (terminal_model/zmx_control.rs).
     "Win32_System_Pipes",
     "Win32_System_Registry",
+    # Whether the screen is locked (app/gx_store/computer_presence.rs).
+    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     # The native Settings colour swatch opens the system colour dialog (ChooseColorW), as the React `<input type="color">` did through CEF.

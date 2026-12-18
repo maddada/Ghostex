@@ -6,7 +6,7 @@
 //! User: "we must have versions for what we do here please so we can have different releases to the client / so we need coordinator 2.1 2.2 etc when we do updates and sometimes we have breaking change we do 3.0 3.1 etc. / this is so we track on posthog which coordinator ppl are using". Picked on the options page: versions are major.minor and set by us, written here next to the instructions they number. A minor (2.1, 2.2) is new or changed instructions or behaviour a running coordinator can pick up as it is; a major (3.0) is anything it can't (a new way of keeping memory or work items) and needs a fresh coordinator, as v1 to v2 did (since 2026-12-07 without an import page: the user asks the new one to bring back what they want, v2_rollout.rs). v2 starts at 2.0 and v1 at 1.0. `cargo xtask typecheck` fails when a generation's playbook or chapters change without a new release here (tooling/xtask/src/coordinator_versions.rs).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
-//! User: "we need to be better about updating older coordinators to newer instructions/behavior, i feel it's very bad previously". Picked: minors land by themselves, majors ask. When the app brings 2.2 and a coordinator is on 2.1, Ghostex sends it the "What changed in 2.2" note written below at its next idle moment (only the changes, never the whole guide) and marks it 2.2 (version_upgrades.rs). A major shows the Upgrade button instead (v2_rollout.rs). v1 gets minors too: it is what new coordinators start on while "Use Coordinator v2" is off, the default for everyone, so a fix to `playbook_v1.md` ships as 1.1 instead of waiting for a move to v2.
+//! User: "we need to be better about updating older coordinators to newer instructions/behavior, i feel it's very bad previously". Picked: minors land by themselves, majors ask. When the app brings 2.2 and a coordinator is on 2.1, Ghostex sends it the "What changed in 2.2" note written below at its next idle moment (only the changes, never the whole guide) and marks it 2.2 (version_upgrades.rs). A major shows the Upgrade button instead (v2_rollout.rs). (v1 originally got minors too, until the 2026-12-16 decision below froze v1 at 1.4 and stopped waking v1 sessions for updates.)
 //! SEE-ALSO: server/src/coordinators/v2_rollout.rs (each coordinator's recorded version), server/src/coordinators/version_upgrades.rs (the note at idle), server/src/telemetry/taxonomy.rs (`coordinator.started`, `coordinator.upgraded`, `coordinator.daily`), tooling/xtask/src/coordinator_versions.rs (the check).
 
 use std::fmt;
@@ -30,6 +30,13 @@ pub struct CoordinatorRelease {
 }
 
 /// Coordinators v1 (`playbook_v1.md`, `playbook_chapters_v1.md`), oldest first.
+///
+/// CDXC:Coordinators 2026-12-16 DECISION:
+/// User: "let's please not wake these coordinator v1 sessions again in next updates. I want to
+/// stop updating coordinator v1 fully and act as if they are deprecated for now. We only keep
+/// code about migrating from them to coordinator v2, nothing else".
+/// Frozen at 1.4: do not add new v1 releases or edit `playbook_v1.md` / `playbook_chapters_v1.md`;
+/// `version_upgrades.rs` and `playbook.rs` no longer wake or push instruction updates to v1.
 pub const V1_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "1.0",
@@ -224,6 +231,16 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         version: "2.32",
         instructions: "c62d86076c4f2f73",
         changes: "- **Overrides reach v2 coordinators again:** rules for every coordinator go in the overrides (`ghostex coordinator playbook --add-override \"<rule>\"`), the same text as the Control Panel's All projects Extra rules, and the guide prints them under \"The user's overrides\". This replaces the 2.28 note that global overrides apply to v1 coordinators only.",
+    },
+    CoordinatorRelease {
+        version: "2.33",
+        instructions: "89002c37dcac966f",
+        changes: "- **Worker secret cards forward to your main chat:** when a worker thread runs `ghostex secret request` for a password, API key, or token, Ghostex now forwards the private secret card directly above the user's chat box here in your chat (desktop, web, and phone) and accepts the user's answer here without opening the worker thread. Never tell the user to open a worker thread from the sidebar to type a password or answer a forwarded card; wait silently (your passive digest notes it) while the worker receives the secret and continues.",
+    },
+    CoordinatorRelease {
+        version: "2.34",
+        instructions: "ce2f46d90d8cae7c",
+        changes: "- **Peeking at screenshots (`ghostex image peek`):** you still never call `Read` on raw screenshot files, and still pass original paths into worker briefs. When a user message with a screenshot is ambiguous without seeing it, you may run `ghostex image peek <path>` once to route: route from its OCR words alone when clear (or use `--text-only`), otherwise `Read` only the returned cached peek copy (smartly sized at 1904 px for wide high-DPI desktops and 1568 px for windows/panels/phones; zoom a detail with `--region` or `--crop`).",
     },
 ];
 

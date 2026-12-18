@@ -32,13 +32,20 @@ impl GhostexGpuiApp {
             _ => icon,
         };
         // CDXC:Coordinators 2026-11-25 WHY: the crown is what names a coordinator, and a user who did not know it could not tell the coordinator from its workers, so it says so in the sidebar's tooltip (a gold one says main coordinator, CDXC:Coordinators 2026-11-12), plus what a click does while it folds threads. Chief of Staff's crown and a clock keep their own meaning.
-        let crown_tooltip = (super::threads::is_coordinator(session)
-            && !session.is_chief
+        let is_coord = super::threads::is_coordinator(session);
+        let crown_tooltip = (((is_coord && !session.is_chief) || (!is_coord && fold.is_some()))
             && !(delayed || closing)
             && self.native_sidebar.pointer_inside
             && self.native_sidebar.menu.is_none()
             && !cx.has_active_drag())
         .then(|| {
+            if !is_coord {
+                return match fold {
+                    Some(true) => "Lead: click to show its workers".to_string(),
+                    Some(false) => "Lead: click to hide its workers".to_string(),
+                    None => "Lead".to_string(),
+                };
+            }
             let role = if super::threads::is_main_coordinator(session) {
                 "Main coordinator"
             } else {
@@ -82,7 +89,12 @@ impl GhostexGpuiApp {
                         })
                     })
                     .role(gpui::Role::Button)
-                    .aria_label(if collapsed { "Show threads" } else { "Hide threads" })
+                    .aria_label(match (is_coord, collapsed) {
+                        (true, true) => "Show threads",
+                        (true, false) => "Hide threads",
+                        (false, true) => "Show workers",
+                        (false, false) => "Hide workers",
+                    })
                     .cursor_pointer()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |app, _, window, cx| {

@@ -48,6 +48,7 @@ pub(crate) fn screen_wants_redraw(
     // 2026-09-22 DECISION in presentation/session_attributes.rs), and its "· 1 shell still running"
     // line stays on an idle coordinator's screen for as long as the shell runs.
     detection.notice.is_none()
+        && !detection.agent_gone
         && (detection.activity.is_none()
             || crate::session_chat_terminal_activity::is_session_chat_background_work_activity(
                 detection.activity.as_ref(),
@@ -222,6 +223,9 @@ pub(crate) fn redraw_held_claude_if_due(
         },
     );
     drop(clocks);
+    if crate::session_chat_start_failure::no_agent_to_repaint(&session, agent) {
+        return;
+    }
     crate::session_chat_send_diagnostics::record_send_recovery(
         state,
         "sessionChatQueueRedrewClaude",

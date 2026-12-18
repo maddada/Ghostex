@@ -2,10 +2,9 @@
 //! play, no driver needed) -> Opus (10 ms frames) -> clients, while any client wants
 //! audio.
 
-use crate::hub::{Hub, Out};
-use bytes::Bytes;
-use std::ffi::{c_int, c_void};
-use std::sync::atomic::Ordering;
+use crate::audio_out::{to_i16, wanted, AudioOut, RATE};
+use crate::hub::Hub;
+use std::ffi::c_void;
 use std::sync::Arc;
 use std::time::Duration;
 use windows::core::PCWSTR;
@@ -20,72 +19,8 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
 };
 
-// build.rs links the static Opus from vcpkg (a #[link] would ask for a DLL).
-extern "C" {
-    fn opus_encoder_create(
-        fs: i32,
-        channels: c_int,
-        application: c_int,
-        error: *mut c_int,
-    ) -> *mut c_void;
-    fn opus_encoder_ctl(st: *mut c_void, request: c_int, ...) -> c_int;
-    fn opus_encode(
-        st: *mut c_void,
-        pcm: *const i16,
-        frame_size: c_int,
-        data: *mut u8,
-        max: i32,
-    ) -> i32;
-}
-
-const RATE: u32 = 48000;
-const FRAME: usize = 480;
 const WAVE_FORMAT_PCM: u16 = 1;
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
-
-struct Encoder {
-    enc: *mut c_void,
-    /// Interleaved stereo samples waiting for a whole frame.
-    pending: Vec<i16>,
-    out: Vec<u8>,
-}
-
-impl Encoder {
-    fn push(&mut self, hub: &Hub, stereo: &[f32]) {
-        self.pending.extend(
-            stereo
-                .iter()
-                .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16),
-        );
-        while self.pending.len() >= FRAME * 2 {
-            let pcm: Vec<i16> = self.pending.drain(..FRAME * 2).collect();
-            if pcm.iter().all(|&s| s == 0) {
-                continue;
-            }
-            let n = unsafe {
-                opus_encode(
-                    self.enc,
-                    pcm.as_ptr(),
-                    FRAME as c_int,
-                    self.out.as_mut_ptr(),
-                    self.out.len() as i32,
-                )
-            };
-            if n <= 0 {
-                continue;
-            }
-            let mut m = Vec::with_capacity(n as usize + 1);
-            m.push(0x02);
-            m.extend_from_slice(&self.out[..n as usize]);
-            let b = Bytes::from(m);
-            for c in hub.clients.lock().iter() {
-                if c.audio.load(Ordering::Relaxed) {
-                    c.send(Out::Bin(b.clone()));
-                }
-            }
-        }
-    }
-}
 
 /// Starts COM on this thread (multithreaded apartment), once.
 pub fn com_init() {
@@ -164,12 +99,7 @@ pub fn wave_format(channels: u16, float: bool) -> WAVEFORMATEX {
 }
 
 /// Captures what `dev` plays until nobody wants audio or the device goes away.
-fn capture(
-    dev: &IMMDevice,
-    enc: &mut Encoder,
-    hub: &Hub,
-    want: &dyn Fn() -> bool,
-) -> Result<(), String> {
+fn capture(dev: &IMMDevice, out: &mut AudioOut, hub: &Hub) -> Result<(), String> {
     let e = |e: windows::core::Error| e.to_string();
     unsafe {
         let client: IAudioClient = dev.Activate(CLSCTX_ALL, None).map_err(e)?;
@@ -191,7 +121,7 @@ fn capture(
         client.Start().map_err(e)?;
         log::info!("audio capture started");
         let res = loop {
-            if !want() {
+            if !wanted(hub) {
                 break Ok(());
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -212,9 +142,10 @@ fn capture(
                 }
                 let n = frames as usize * 2;
                 if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                    enc.push(hub, &vec![0.0; n]);
+                    out.push(hub, std::iter::repeat_n(0, n));
                 } else {
-                    enc.push(hub, std::slice::from_raw_parts(data as *const f32, n));
+                    let stereo = std::slice::from_raw_parts(data as *const f32, n);
+                    out.push(hub, stereo.iter().map(|&s| to_i16(s)));
                 }
                 let _ = cap.ReleaseBuffer(frames);
             }
@@ -235,28 +166,13 @@ pub fn spawn(device_name: String, bitrate: i32, hub: Arc<Hub>) {
         .name("audio".into())
         .spawn(move || {
             com_init();
-            let mut err = 0;
-            let enc = unsafe { opus_encoder_create(RATE as i32, 2, 2051, &mut err) };
-            if enc.is_null() {
-                log::error!("opus init failed: {err}");
+            let Some(mut out) = AudioOut::new(bitrate) else {
                 return;
-            }
-            unsafe { opus_encoder_ctl(enc, 4002, bitrate as c_int) };
-            let mut encoder = Encoder {
-                enc,
-                pending: Vec::with_capacity(FRAME * 4),
-                out: vec![0u8; 4000],
-            };
-            let want = || {
-                hub.clients
-                    .lock()
-                    .iter()
-                    .any(|c| c.audio.load(Ordering::Relaxed))
             };
             let named =
                 (device_name != "output.monitor" && !device_name.is_empty()).then_some(device_name);
             loop {
-                if !want() {
+                if !wanted(&hub) {
                     std::thread::sleep(Duration::from_millis(200));
                     continue;
                 }
@@ -272,8 +188,8 @@ pub fn spawn(device_name: String, bitrate: i32, hub: Arc<Hub>) {
                     }
                     found
                 });
-                let r = device(id.as_deref()).and_then(|d| capture(&d, &mut encoder, &hub, &want));
-                encoder.pending.clear();
+                let r = device(id.as_deref()).and_then(|d| capture(&d, &mut out, &hub));
+                out.reset();
                 if let Err(e) = r {
                     log::warn!("audio capture failed ({e}); retrying");
                     std::thread::sleep(Duration::from_secs(2));

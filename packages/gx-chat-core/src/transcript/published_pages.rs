@@ -68,10 +68,11 @@ impl PublishedPagesKey {
 /// and by `source` (newest publish wins per file), ordered oldest first.
 pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
     let view = state.session.resource_index.view();
-    let records = view.records();
-    if records.is_empty() {
+    let indices = view.direct_published_page_indices();
+    if indices.is_empty() {
         return Vec::new();
     }
+    let records = view.records();
     let retired: HashSet<String> = state
         .session
         .retired_page_ids
@@ -80,14 +81,8 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
         .collect();
     let mut candidates: Vec<(usize, PublishedPageMark)> = Vec::new();
     let mut seen_ids: HashMap<String, usize> = HashMap::new();
-    for (idx, entry) in records.iter().enumerate() {
-        if entry.kind != "page"
-            || entry.linked_from.as_deref() != Some("published")
-            || entry.thread.is_some()
-            || !matches!(entry.status.as_str(), "waiting" | "answered")
-        {
-            continue;
-        }
+    for &idx in indices {
+        let entry = &records[idx];
         let Some(from_thread) = entry.from_thread.as_ref() else {
             continue;
         };

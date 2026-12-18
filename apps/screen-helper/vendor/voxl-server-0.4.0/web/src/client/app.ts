@@ -17,6 +17,10 @@ export interface App {
 	remoteMac: boolean;
 	/** The server only shows the desktop (--read-only), from the server's hello. */
 	readOnly: boolean;
+	/** The person chose to only watch (host.ts): nothing they do reaches the desktop. */
+	viewOnly: boolean;
+	/** CSS px the window around the page covers at its top (host.ts). */
+	inset: number;
 	inIframe: boolean;
 	/** Desktop size in pixels; 0 until the server says hello. */
 	desk: { w: number; h: number };

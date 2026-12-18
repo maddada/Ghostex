@@ -87,8 +87,10 @@ pub(crate) struct NoticeModalPairing {
     /// "iPhone", "Android", "phone" or "computer".
     pub(crate) kind_label: String,
     pub(crate) phone: bool,
+    /// 4-character verification PIN (replaces word codes); `None` only for older peers.
+    pub(crate) pin: Option<String>,
     pub(crate) words: Vec<String>,
-    /// The one line under the words: "Approve only if m7-arch shows the same words."
+    /// The one line under the PIN/words: "Approve only if m7-arch shows the same PIN."
     pub(crate) check: String,
 }
 
@@ -396,14 +398,18 @@ impl GpuiNoticeModalWindow {
             .into_any_element()
     }
 
-    /// The words to check, big in boxes, and the one line on how (CDXC:Security 2026-11-17
-    /// DECISION in packages/gx-protocol/src/plain_ask.rs: Q3721 "Big boxes"). The question above
-    /// already names who asks, so no device row.
+    /// The PIN (or legacy words) to check, big in boxes, and the one line on how (CDXC:Security
+    /// 2026-11-17 DECISION in packages/gx-protocol/src/plain_ask.rs: Q3721 "Big boxes"). The
+    /// question above already names who asks, so no device row.
     fn pairing(&self, item: &NoticeModalItem) -> Option<AnyElement> {
         let pairing = item.pairing.as_ref()?;
         let p = self.palette;
+        let has_pin = pairing
+            .pin
+            .as_deref()
+            .is_some_and(|pin| !pin.trim().is_empty());
         let check = if pairing.check.is_empty() {
-            pairing_words_sentence(pairing.phone)
+            pairing_check_sentence(pairing.phone, has_pin)
         } else {
             pairing.check.clone()
         };
@@ -411,7 +417,12 @@ impl GpuiNoticeModalWindow {
             v_flex()
                 .w_full()
                 .gap(px(NOTICE_CONTENT_GAP))
-                .child(pairing_words(&p, &pairing.words, false))
+                .child(pairing_code_boxes(
+                    &p,
+                    pairing.pin.as_deref(),
+                    &pairing.words,
+                    false,
+                ))
                 .child(Self::text(13.0, 19.0, p.muted, check))
                 .into_any_element(),
         )
@@ -799,8 +810,9 @@ mod tests {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: false,
-                words: vec!["harbor".into(), "koala".into(), "angle".into()],
-                check: "Approve only if m7-arch shows the same words.".to_string(),
+                pin: Some("K7M4".to_string()),
+                words: Vec::new(),
+                check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),
         }
     }

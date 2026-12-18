@@ -68,9 +68,9 @@ fn in_flight() -> &'static Mutex<HashSet<SessionKey>> {
     IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// The notes due now: every open regular coordinator (not the Chief of Staff, a GBot's chat or a
-/// converted v1 backup) on an older minor of its generation that is running, idle, has no pending
-/// queued prompt, and is started (its First message sent). BLOCKING (SQLite reads).
+/// The notes due now: every open regular Coordinator v2 session (not Coordinator v1, the Chief of
+/// Staff, a GBot's chat or a converted v1 backup) on an older minor of v2 that is running, idle,
+/// has no pending queued prompt, and is started (its First message sent). BLOCKING (SQLite reads).
 pub fn due_version_notes(db: &Connection, repository: &DomainRepository<'_>) -> Vec<VersionNote> {
     let mut sessions = TickSessionCache::new(db, repository);
     due_version_notes_with_sessions(db, None, &mut sessions)
@@ -112,6 +112,15 @@ pub fn due_version_notes_with_sessions(
             continue;
         }
         let generation = version_in(&store, key);
+        // CDXC:Coordinators 2026-12-16 DECISION:
+        // User: "let's please not wake these coordinator v1 sessions again in next updates. I want
+        // to stop updating coordinator v1 fully and act as if they are deprecated for now. We only
+        // keep code about migrating from them to coordinator v2, nothing else".
+        // Supersedes the 2026-12-07 v1 minor-update rollout: only Coordinator v2 receives
+        // automatic minor-version notes; deprecated v1 sessions are never woken for updates.
+        if generation == super::v2_rollout::CoordinatorVersion::V1 {
+            continue;
+        }
         let from = release_in(&store, key);
         let to = latest_release(generation);
         let key_str = format!("{}:{}", key.0, key.1);

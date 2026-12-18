@@ -106,7 +106,11 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
             .into_iter()
             .map(|answers| answers.page_id)
             .collect(),
-        resource_index_stamp: state.session.resource_index.stamp(),
+        resource_index_digest: if state.session.resource_index.is_empty() {
+            0
+        } else {
+            state.session.resource_index.view().projection_digest()
+        },
         answered_page_ids: state.extras.panels.answered_page_ids.clone(),
         line_breaks: presentation::line_breaks(state),
         live_side_question: crate::transcript::side_question::live_side_question(state),

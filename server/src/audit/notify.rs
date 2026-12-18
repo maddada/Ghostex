@@ -361,7 +361,7 @@ pub(super) fn announce(entry: &StoredEntry) {
         Some(request) => (
             door_request_title(request, &here),
             "Check this was you".to_string(),
-            "Waiting for your approval. Compare its three words in Approvals before you approve."
+            "Waiting for your approval. Compare the verification code in Approvals before you approve."
                 .to_string(),
         ),
         None => notification_text(entry),

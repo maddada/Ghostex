@@ -57,7 +57,7 @@ impl PageTab {
             PageTab::PanelsMenus => "Panels & menus",
             PageTab::Installed => "Installed",
             PageTab::Community => "Community",
-            PageTab::Experimental => "Experimental",
+            PageTab::Experimental => "Beta",
         }
     }
 

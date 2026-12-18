@@ -28,7 +28,8 @@ use super::host::{
     LIVE_STREAM_MAX_CHARS, POLL_RETRY_DELAY,
 };
 use super::spec::{
-    build_acp_server_argv, is_allowed_connector_env_key, transcript_path_for_session, AcpAgentSpec,
+    account_codex_bin, build_acp_server_argv, is_allowed_connector_env_key,
+    transcript_path_for_session, AcpAgentSpec,
 };
 
 const CODEX_RPC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -3588,7 +3589,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let gx_paths = crate::paths::get_gxserver_paths(None);
     let signal_guard = TerminationSignalGuard::install();
 
-    let Some((acp_envs, prog, mut argv)) =
+    let Some((mut acp_envs, prog, mut argv)) =
         build_acp_server_argv(spec, parsed.cli_command.as_deref(), &parsed.profile)
     else {
         let msg = "Invalid Codex Native command.";
@@ -3643,7 +3644,31 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             }
         }
     }
+    if super::driver_claude::background_compaction_enabled() {
+        let codex_home = acp_envs
+            .iter()
+            .find(|(k, _)| k == "CODEX_HOME")
+            .map(|(_, v)| PathBuf::from(v))
+            .or_else(|| {
+                std::env::var_os("CODEX_HOME")
+                    .filter(|home| !home.is_empty())
+                    .map(PathBuf::from)
+            });
+        argv.extend(
+            crate::agents::codex_lean::codex_background_compaction_flags(codex_home.as_deref()),
+        );
+    }
     argv.extend(crate::connectors::native_connector_tool_args("codex"));
+    // Last, so what is read from the normal Codex folder above is, and the flags win.
+    let chat = parsed.resume_session_id.as_deref();
+    if argv.first().is_some_and(|word| word == "run") {
+        for (key, value) in crate::codex_workers::through_account(chat, account_codex_bin()) {
+            acp_envs.retain(|(name, _)| *name != key);
+            acp_envs.push((key, value));
+        }
+    } else {
+        crate::codex_workers::apply(&mut acp_envs, &prog, &mut argv, chat);
+    }
 
     let use_cli_default = parsed.approval_level.is_none() && !parsed.read_only;
     let initial_approval_level = if parsed.read_only {

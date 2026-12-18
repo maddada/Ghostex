@@ -41,6 +41,9 @@ use crate::app::helpers::gpui_remote_project_reference_from_project_id;
 #[derive(Default)]
 pub(crate) struct HudHost {
     sources: HudSources,
+    /// The saved settings JSON string `sources.settings` was last parsed from, so unchanged
+    /// settings are not re-parsed on every HUD composition.
+    parsed_settings_json: Option<String>,
     /// The Global Actions payload last handed to the tab strip.
     posted_global_actions: Option<String>,
     pub(crate) counters: HudCounters,
@@ -103,6 +106,11 @@ impl HudHost {
 }
 
 impl GhostexGpuiApp {
+    /// The sidebar HUD last read from another computer, once read ([`HudHost::remote_sidebar_hud`]).
+    pub(crate) fn gx_store_remote_sidebar_hud(&self, machine_id: &str) -> Option<&Value> {
+        self.gx_store.hud.remote_sidebar_hud(machine_id)
+    }
+
     /// A HUD effect of the store (effects.rs hands them over).
     pub(in crate::app::gx_store) fn gx_store_perform_hud_effect(
         &mut self,
@@ -225,12 +233,24 @@ impl GhostexGpuiApp {
                 match hud {
                     None => this.gx_store.hud.counters.failed_reads += 1,
                     Some(hud) => {
+                        // That computer's own agents, for its projects' launchers (GitHub #1839).
+                        // A page reaches no other computer (apps/gpui-web/README.md).
+                        #[cfg(not(ghostex_web))]
+                        let launcher_changed = this
+                            .gx_store
+                            .menu_host
+                            .set_remote_launcher(&machine_id, &hud);
+                        #[cfg(ghostex_web)]
+                        let launcher_changed = false;
                         this.gx_store
                             .hud
                             .sources
                             .remote_sidebar_huds
                             .insert(machine_id.clone(), hud);
                         this.gx_store_hud_sources_changed(cx);
+                        if launcher_changed {
+                            this.gx_store_sidebar_state_changed(cx);
+                        }
                     }
                 }
                 let again = this
@@ -298,6 +318,34 @@ impl GhostexGpuiApp {
             .active_project
             .as_ref()
             .map(|project| project.to_workspace_project_id());
+        let parked_remote_session_changed = !self
+            .gx_store
+            .runtime_facts
+            .remote_recent_projects
+            .is_empty()
+            && changes
+                .sessions_changed
+                .iter()
+                .chain(&changes.sessions_removed)
+                .any(|session| {
+                    let Some(machine_id) = session.machine.remote_id() else {
+                        return false;
+                    };
+                    self.gx_store
+                        .runtime_facts
+                        .remote_recent_projects
+                        .iter()
+                        .any(|(parked_machine, projects)| {
+                            parked_machine == machine_id
+                                && projects.iter().any(|project| {
+                                    project
+                                        .get("projectId")
+                                        .and_then(Value::as_str)
+                                        .map(str::trim)
+                                        == Some(session.project_id.as_str())
+                                })
+                        })
+                });
         let relevant = self.gx_store.hud.sources.active_project_id != focused_project_id
             || !changes.machines_reloaded.is_empty()
             || !changes.projects_changed.is_empty()
@@ -307,14 +355,9 @@ impl GhostexGpuiApp {
             || changes.side_state.workspace_groups
             || changes.side_state.project_collections
             || changes.side_state.spaces
-            || changes.side_state.custom_session_tags
-            || changes.focus_changed
-            // A parked remote project counts that machine's sessions.
-            || changes
-                .sessions_changed
-                .iter()
-                .chain(&changes.sessions_removed)
-                .any(|session| !session.machine.is_local());
+            // A parked remote project counts that machine's sessions; active remote projects do
+            // not affect any HUD field.
+            || parked_remote_session_changed;
         if relevant {
             self.gx_store_compose_hud(cx);
         }
@@ -325,11 +368,20 @@ impl GhostexGpuiApp {
     pub(crate) fn gx_store_compose_hud(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         let runtime_settings = &self.sidebar_runtime_settings_snapshot;
         let hud_host = &mut self.gx_store.hud;
-        hud_host.sources.settings = serde_json::from_str(&runtime_settings.saved_settings_json)
-            .unwrap_or_else(|_| json!({}));
+        if hud_host.parsed_settings_json.as_deref()
+            != Some(runtime_settings.saved_settings_json.as_str())
+        {
+            hud_host.sources.settings = serde_json::from_str(&runtime_settings.saved_settings_json)
+                .unwrap_or_else(|_| json!({}));
+            hud_host.parsed_settings_json = Some(runtime_settings.saved_settings_json.clone());
+        }
         hud_host.sources.debugging_mode = runtime_settings.debugging_mode;
-        hud_host.sources.remote_recent_projects =
-            self.gx_store.runtime_facts.remote_recent_projects.clone();
+        if hud_host.sources.remote_recent_projects
+            != self.gx_store.runtime_facts.remote_recent_projects
+        {
+            hud_host.sources.remote_recent_projects =
+                self.gx_store.runtime_facts.remote_recent_projects.clone();
+        }
         hud_host.sources.active_project_id = self
             .gx_store
             .core

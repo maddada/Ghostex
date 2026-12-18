@@ -137,6 +137,10 @@ pub(crate) fn manifest_is_linux_desktop_release() -> bool {
 /// are the release's own (download tag, size, SHA-256 and Ghostex's signature), so the download is
 /// checked exactly as a release build checks it. A release build never carries the file and reads
 /// its sealed manifest first.
+///
+/// CDXC:Storage 2026-12-19 WHY: the user could not find Storage on a local build: with no sealed
+/// scanner, Settings and the rail had nothing to install. The file carries the released `storage`
+/// scanner too, and apps/desktop/scripts/build-linux-app.sh stages it in Linux local builds.
 fn released_manifest_path() -> Option<PathBuf> {
     find_above_executable("released-components.json")
 }

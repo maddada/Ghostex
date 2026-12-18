@@ -66,6 +66,7 @@ mod client_storage_init;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
+mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
@@ -190,7 +191,7 @@ pub(crate) use agentbox::{
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
-pub(crate) use computer_icons::COMPUTER_ICON_SETTINGS_SOURCE;
+pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, computer_icon_facts};
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
 pub(crate) use primary_launcher::{

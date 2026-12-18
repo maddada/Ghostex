@@ -97,7 +97,7 @@ pub use gbots::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
 pub use inputs::{
-    project_machine_key, CloseAfterDoneInput, DelayedSendInput, MachineTabInput,
+    project_machine_key, CloseAfterDoneInput, DelayedSendInput, ExtensionDock, MachineTabInput,
     PinnedSessionOrder, ProjectDiffStats, ProjectSessionOrder, SectionCollapse, SectionId,
     SessionSortMode, SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs, SidebarInputs,
     SidebarMode, SidebarSettings, SidebarUiState, UnavailableState, UnifiedSessionOrder,

@@ -606,11 +606,7 @@ pub fn page_settled_at(state: &ChatState, id: &str, now_ms: i64) -> Option<i64> 
         .session
         .resource_index
         .view()
-        .records()
-        .iter()
-        .filter(|entry| entry.id.eq_ignore_ascii_case(&lower))
-        .filter_map(|entry| entry.settled_at_ms)
-        .max()
+        .max_settled_at_ms_lower(&lower)
 }
 
 /// Opening a page that waits only to be looked at marks it opened (`pageOpened`, kept by gxserver

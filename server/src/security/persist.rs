@@ -56,6 +56,11 @@ pub struct PersistedSecurity {
     /// gxserver as it starts it): never retired. Older gxservers ignore it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub app_owner_keys: Vec<String>,
+    /// Door-only owner keys enrolled headlessly via a paired computer's `managerProof`, mapped
+    /// `key_id -> paired_device_id`, so removing that paired computer also retires its derived
+    /// door keys and drops their sessions. Older gxservers ignore it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub trusted_manager_keys: std::collections::BTreeMap<String, String>,
     // 11.1.1 and 11.1.2 also saved `approvedProjectReach` (the retired "reach another project"
     // approvals); an old file still loads, the field is ignored, and the next save drops it.
 }

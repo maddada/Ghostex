@@ -84,6 +84,9 @@ impl GhostexGpuiApp {
             input: input.clone(),
             _subscription: subscription,
         });
+        // CDXC:FocusRouting 2026-12-17 WHY:
+        // Issue #1699 (macOS): a Project Group's Rename opened its name field, but every key played the error sound and nothing was typed. GPUI focus moved to the field while AppKit's first responder stayed on the child view that had the keyboard before (a Ghostty terminal or a Chromium page other than a browser tab), which is the native chat composer's case (CDXC:FocusRouting 2026-09-17 in chrome_input_focus.rs). The field takes the window's keyboard back the same way, whatever held it.
+        self.reclaim_gpui_root_for_native_chat_composer(window);
         input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.set_selected_range(0..title.len(), cx);

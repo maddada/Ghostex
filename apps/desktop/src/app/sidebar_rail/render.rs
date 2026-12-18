@@ -15,7 +15,8 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_USAGE_ITEM, RailSection, is_rail_foot_item, rail_item,
+    RAIL_DOCS_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_USAGE_ITEM, RailSection, is_rail_foot_item,
+    rail_item,
 };
 
 use super::model::*;
@@ -516,6 +517,25 @@ impl GhostexGpuiApp {
                     cx,
                 )
             });
+        // CDXC:GhostexDocs 2026-12-18 DECISION in gx-core `RAIL_DOCS_ITEM`: while pinned, the
+        // Docs button sits right above Usage at the foot.
+        let docs_window = layout
+            .contains(RAIL_DOCS_ITEM)
+            .then(|| self.sidebar_rail_item_state(RAIL_DOCS_ITEM, cx))
+            .filter(|state| state.available)
+            .map(|_| {
+                self.render_sidebar_rail_button(
+                    RAIL_DOCS_ITEM.to_string(),
+                    rail_item_face(RAIL_DOCS_ITEM),
+                    RailButtonLook {
+                        on: false,
+                        temporary: false,
+                    },
+                    None,
+                    &appearance,
+                    cx,
+                )
+            });
         // CDXC:Sidebar 2026-11-25 DECISION in gx-core `RAIL_MENU_GROUPS`: while pinned, the
         // Settings gear is the rail's very last button, under the usage switch; it neither drags
         // nor takes drops, and its own menu only unpins it.
@@ -536,8 +556,10 @@ impl GhostexGpuiApp {
                     cx,
                 )
             });
-        // The foot's last button is in a slot with its own bottom pad (the gear, or Usage alone).
-        let has_gear = gear.is_some() || (usage.is_none() && usage_window.is_some());
+        // The foot's last button is in a slot with its own bottom pad (the gear, or Usage or Docs
+        // alone).
+        let has_gear = gear.is_some()
+            || (usage.is_none() && (usage_window.is_some() || docs_window.is_some()));
         let has_foot = usage.is_some() || has_gear;
         let foot_drop_target = RailDropTarget {
             section: RailSection::Bottom,
@@ -547,9 +569,10 @@ impl GhostexGpuiApp {
             // Usage and the gear come in their slots (`rail_drop_slot`), whose pads and line make
             // up part of the rail's gap; the Account usage switch has none. Each space between two
             // buttons is what is left of the rail's gap once their slots' share is taken.
-            let parts: Vec<(AnyElement, bool)> = usage_window
+            let parts: Vec<(AnyElement, bool)> = docs_window
                 .map(|button| (button, true))
                 .into_iter()
+                .chain(usage_window.map(|button| (button, true)))
                 .chain(usage.map(|button| (button, false)))
                 .chain(gear.map(|button| (button, true)))
                 .collect();

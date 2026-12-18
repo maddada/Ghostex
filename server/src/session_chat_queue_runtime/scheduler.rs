@@ -865,6 +865,9 @@ impl SessionChatQueueRuntime {
         {
             (self.waker)(project_id, session_id, &head.id);
         }
+        // CDXC:SessionChat 2026-11-11 WHY: an agent killed at its approval leaves the session in attention for good (no hook ends it; seen live on a throwaway server, the two queued rows still held a minute later). Nothing on screen can take the row's Return as an answer once the agent is confirmed gone, so the row goes to the send path, which restarts the agent first (`restart_exited_agent_before_send` in send_heal.rs).
+        let agent_gone =
+            crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id);
         // A panel the send closes itself (Claude's rating survey, an Escape-safe offer) holds a
         // startup send no longer than an ordinary row: it goes on to the gates below, and out as
         // soon as the input box is back (mid-turn too, GitHub #591 below).
@@ -886,6 +889,19 @@ impl SessionChatQueueRuntime {
                 (self.notice_reader)(project_id, session_id).and_then(|n| startup_notice_wait(&n))
             {
                 return hold(head, reason);
+            }
+            // No input box comes back to a shell, so this is not the input-box ladder's: the wake
+            // check above restarts the agent as soon as it may, and until then its card does.
+            if agent_gone {
+                let spent = automatic_restart_spent(project_id, session_id);
+                return hold(
+                    head,
+                    if spent {
+                        WaitReason::AgentExited
+                    } else {
+                        WaitReason::Starting
+                    },
+                );
             }
             if draft
                 || composer.screen_tail.is_empty()
@@ -953,9 +969,6 @@ impl SessionChatQueueRuntime {
         let approval_waits =
             crate::session_approval::session_awaits_approval(&session, generated_at);
         let prompt_waits = question_waits || approval_waits;
-        // CDXC:SessionChat 2026-11-11 WHY: an agent killed at its approval leaves the session in attention for good (no hook ends it; seen live on a throwaway server, the two queued rows still held a minute later). Nothing on screen can take the row's Return as an answer once the agent is confirmed gone, so the row goes to the send path, which restarts the agent first (`restart_exited_agent_before_send` in send_heal.rs).
-        let agent_gone =
-            crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id);
         let startup_composer_ready = awaiting_startup && composer_ready;
         /*
         CDXC:SessionChat 2026-11-13 DECISION:
@@ -1043,7 +1056,19 @@ impl SessionChatQueueRuntime {
         is one keypress from continuing, which says nothing about whether a
         prompt sent meanwhile survives.
         */
-        if let Some(notice) = (self.notice_reader)(project_id, session_id) {
+        let notice = (self.notice_reader)(project_id, session_id);
+        // An agent that exited again while its automatic restart is spent: the row waits behind the
+        // card's Restart, and goes to the send path's own restart once the window has passed.
+        if (agent_gone || notice.as_ref().is_some_and(|notice| notice.exited_again()))
+            && automatic_restart_spent(project_id, session_id)
+        {
+            self.reset_gate(key);
+            if self.composer_holds.screen_read_due(key, &head.id, now) {
+                (self.compacting_refresher)(project_id, session_id, composer_agent.as_deref());
+            }
+            return hold(head, WaitReason::AgentExited);
+        }
+        if let Some(notice) = notice {
             if let Some(reason) = sign_in_wait(repository, &session, &notice) {
                 self.reset_gate(key);
                 return hold(head, reason);
@@ -1369,6 +1394,8 @@ fn startup_notice_wait(
         Some(WaitReason::MissingLogin)
     } else if notice.start_failed() {
         Some(WaitReason::StartFailed)
+    } else if notice.exited_again() {
+        Some(WaitReason::AgentExited)
     } else if notice.blocks_input() && (notice.passes_keys_through() || notice.is_answerable()) {
         Some(WaitReason::Answer)
     } else {

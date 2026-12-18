@@ -7,7 +7,7 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, Stdio},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -20,8 +20,12 @@ use crate::paths::GxserverPaths;
 const HELPER_STEM: &str = "ghostex-screen";
 /// Overrides where the helper is, for a test build.
 const HELPER_PATH_VARIABLE: &str = "GHOSTEX_SCREEN_HELPER";
+/// The helper's log in gxserver's logs folder (`ghostex logs --file <it>`): what the helper writes,
+/// and gxserver's own [`trail`] lines.
+pub(crate) const HELPER_LOG_FILE: &str = "remote-screen-helper.log";
 /// How long a starting helper has to answer its health check.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+const STATS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What a viewer needs to reach the running helper through gxserver.
 #[derive(Clone, Debug)]
@@ -33,6 +37,8 @@ pub(crate) struct ScreenSessionInfo {
     pub(crate) max_pixels: Option<u64>,
     pub(crate) viewer_device_id: Option<String>,
     pub(crate) viewer_name: Option<String>,
+    /// What works only in part on this stream (watch without control), for every viewer joining it.
+    pub(crate) problems: Vec<super::diagnose::Problem>,
 }
 
 /// Where the proxy sends a request that carried the right ticket.
@@ -49,6 +55,8 @@ struct RunningHelper {
 }
 
 static RUNNING: Mutex<Option<RunningHelper>> = Mutex::new(None);
+/// gxserver's logs folder, for [`trail`] (set as gxserver starts, watch.rs).
+static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// One start at a time, so two viewers asking together share one helper.
 static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -56,17 +64,52 @@ static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) enum StartError {
     HelperMissing,
     Failed(String),
+    /// The helper stopped, and its log says why.
+    Diagnosed(Vec<super::diagnose::Problem>),
 }
 
 pub(crate) struct StartOptions {
     pub(crate) view_only: bool,
     pub(crate) file_transfers: bool,
+    /// Viewers may hear this computer; changed while the helper runs with [`sync_sound`].
+    pub(crate) sound: bool,
     pub(crate) display: Option<String>,
     /// Stream a smaller copy of a display with more pixels than this (a phone asks for about
     /// 1080p); `None` streams the display's own size.
     pub(crate) max_pixels: Option<u64>,
     pub(crate) viewer_device_id: Option<String>,
     pub(crate) viewer_name: Option<String>,
+}
+
+/// Where [`trail`] writes: gxserver's logs folder.
+pub(crate) fn use_logs_dir(paths: &GxserverPaths) {
+    let _ = LOG_DIR.set(paths.logs_dir.clone());
+}
+
+/// Adds one line of gxserver's own to the helper's log: each start, each permission check that
+/// changed its answer and each time macOS was asked.
+///
+/// CDXC:RemoteScreen 2026-12-18 WHY: on a Mac that refused Screen Recording (#1840) the helper's
+/// log held only the first start's lines, and the permission checks and prompts, which run the
+/// helper without a log, left nothing at all, so neither the user's agent nor a bug report could
+/// tell whether Ghostex tried again after a grant. These lines say when Ghostex started the helper
+/// or asked macOS and what it answered. They never hold the words diagnose.rs looks for.
+pub(crate) fn trail(line: &str) {
+    let Some(dir) = LOG_DIR.get() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(dir);
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(HELPER_LOG_FILE))
+    {
+        let _ = writeln!(
+            file,
+            "[{} INFO  ghostex] {line}",
+            chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ")
+        );
+    }
 }
 
 fn running() -> std::sync::MutexGuard<'static, Option<RunningHelper>> {
@@ -115,6 +158,17 @@ pub(crate) fn current() -> Option<ScreenSessionInfo> {
     guard.as_ref().map(|helper| helper.info.clone())
 }
 
+/// Takes the problem `code` off the running stream with this ticket; whether it had it.
+pub(crate) fn clear_problem(ticket: &str, code: &str) -> bool {
+    let mut guard = running();
+    let Some(helper) = guard.as_mut().filter(|helper| helper.info.ticket == ticket) else {
+        return false;
+    };
+    let before = helper.info.problems.len();
+    helper.info.problems.retain(|problem| problem.code != code);
+    helper.info.problems.len() != before
+}
+
 /// The helper behind `ticket`, compared in constant time.
 pub(crate) fn target_for_ticket(ticket: &str) -> Option<HelperTarget> {
     let mut guard = running();
@@ -138,6 +192,57 @@ pub(crate) fn active_target() -> Option<HelperTarget> {
         return None;
     }
     Some(helper.target.clone())
+}
+
+/// Lets the running helper's viewers hear this computer, or stops their sound at once.
+///
+/// CDXC:RemoteScreen 2026-12-17 WHY: a line on the helper's stdin, not one of its HTTP routes: the
+/// viewer reaches those through the ticket proxy (proxy.rs), and whoever is watching must not be
+/// able to turn the sound back on.
+/// SEE-ALSO: apps/screen-helper/src/main.rs (`SOUND_FLAG`).
+pub(crate) fn sync_sound(paths: &GxserverPaths) {
+    if let Some(stdin) = running()
+        .as_mut()
+        .and_then(|helper| helper.child.stdin.as_mut())
+    {
+        // Read under the same lock as the write: two callers at once must not leave the helper with
+        // the older choice.
+        let on = super::gate::remote_screen_sound_enabled(paths);
+        let line: &[u8] = if on { b"sound on\n" } else { b"sound off\n" };
+        let _ = stdin.write_all(line).and_then(|()| stdin.flush());
+    }
+}
+
+/// Gives the running helper this computer's Remote screen quality (`remoteScreenQuality`), which
+/// it applies to the next frame (apps/screen-helper/src/main.rs `MOTION_FRAMERATE_LINE`).
+pub(crate) fn sync_quality(paths: &GxserverPaths) {
+    if let Some(stdin) = running()
+        .as_mut()
+        .and_then(|helper| helper.child.stdin.as_mut())
+    {
+        let fps = super::gate::remote_screen_quality(paths).motion_framerate();
+        let line = format!("motion-framerate {fps}\n");
+        let _ = stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| stdin.flush());
+    }
+}
+
+/// Whether a viewer of the running helper has its sound on now; `None` when the helper does not
+/// answer within `STATS_TIMEOUT`.
+pub(crate) async fn viewer_listening() -> Option<bool> {
+    let target = active_target()?;
+    let stats = request_helper(&target, axum::http::Method::GET, "/stats", None);
+    let Ok(Ok((200, _, body))) = tokio::time::timeout(STATS_TIMEOUT, stats).await else {
+        return None;
+    };
+    let stats: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    Some(stats.get("clients")?.as_array()?.iter().any(|client| {
+        client
+            .get("audio")
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|mode| mode != 0)
+    }))
 }
 
 /// Sends an authenticated HTTP request to the running loopback helper.
@@ -221,17 +326,29 @@ pub(crate) async fn start(
         }
         stop();
     }
-    let binary = helper_binary().ok_or(StartError::HelperMissing)?;
+    use_logs_dir(paths);
+    let Some(binary) = helper_binary() else {
+        trail("start refused: this Ghostex has no screen helper");
+        return Err(StartError::HelperMissing);
+    };
+    trail(&format!(
+        "starting the screen helper for {} ({}{})",
+        options.viewer_name.as_deref().unwrap_or("a viewer"),
+        binary.display(),
+        if options.view_only { ", view only" } else { "" }
+    ));
     let port = free_loopback_port().map_err(|error| StartError::Failed(error.to_string()))?;
     let password = random_hex(32);
     let ticket = random_hex(32);
-    let log_path = paths.logs_dir.join("remote-screen-helper.log");
+    let log_path = paths.logs_dir.join(HELPER_LOG_FILE);
     let _ = std::fs::create_dir_all(&paths.logs_dir);
     let log = OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)
         .map_err(|error| StartError::Failed(format!("Could not open the helper log: {error}")))?;
+    // Where this start's lines begin, so only they are read for problems.
+    let log_start = log.metadata().map(|meta| meta.len()).unwrap_or(0);
     let file_transfers_arg = if !options.file_transfers {
         "none"
     } else if options.view_only {
@@ -243,9 +360,16 @@ pub(crate) async fn start(
     command
         .arg(format!("--port={port}"))
         .arg("--framerate=60")
+        // CDXC:RemoteScreen 2026-12-18 in gate.rs (`Quality`): sharper motion than `ultrafast`.
+        .arg("--preset=superfast")
+        .arg(format!(
+            "--motion-framerate={}",
+            super::gate::remote_screen_quality(paths).motion_framerate()
+        ))
         .arg("--enable-resize=false")
         .arg(format!("--file-transfers={file_transfers_arg}"))
         .arg(format!("--read-only={}", options.view_only))
+        .arg(format!("--ghostex-sound={}", options.sound))
         .env("VOXL_PASSWORD", &password)
         .env("GHOSTEX_SCREEN_EXIT_ON_STDIN_EOF", "1")
         .stdin(Stdio::piped())
@@ -259,6 +383,7 @@ pub(crate) async fn start(
     }
     #[cfg(target_os = "linux")]
     {
+        command.envs(crate::platform::linux_desktop_env::desktop_display_overrides());
         let token_path = super::gate::portal_token_path(paths);
         command.arg(format!("--portal-token-file={}", token_path.display()));
     }
@@ -291,12 +416,22 @@ pub(crate) async fn start(
         Err((mut child, message)) => {
             let _ = child.kill();
             let _ = child.wait();
+            trail(&format!("start failed: {message}"));
+            let problems = super::diagnose::from_helper_log(&log_since(&log_path, log_start));
+            if problems.iter().any(|problem| problem.blocking) {
+                return Err(StartError::Diagnosed(problems));
+            }
             return Err(StartError::Failed(format!(
                 "{message} {}",
                 log_tail(&log_path)
             )));
         }
     };
+    trail("the screen helper is ready");
+    let problems: Vec<_> = super::diagnose::from_helper_log(&log_since(&log_path, log_start))
+        .into_iter()
+        .filter(|problem| !problem.blocking)
+        .collect();
     let info = ScreenSessionInfo {
         ticket,
         view_only: options.view_only,
@@ -308,12 +443,15 @@ pub(crate) async fn start(
         max_pixels: options.max_pixels,
         viewer_device_id: options.viewer_device_id,
         viewer_name: options.viewer_name,
+        problems,
     };
     *running() = Some(RunningHelper {
         child,
         target: HelperTarget { port, password },
         info: info.clone(),
     });
+    // The switch may have moved while the helper started.
+    sync_sound(paths);
     Ok(info)
 }
 
@@ -346,6 +484,13 @@ fn health_ok(port: u16) -> bool {
     }
     let mut answer = [0u8; 16];
     matches!(stream.read(&mut answer), Ok(count) if count >= 12 && &answer[9..12] == b"200")
+}
+
+/// The helper log from byte `start` on (this start's lines).
+fn log_since(path: &std::path::Path, start: u64) -> String {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let start = usize::try_from(start).unwrap_or(0).min(bytes.len());
+    String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
 fn log_tail(path: &std::path::Path) -> String {

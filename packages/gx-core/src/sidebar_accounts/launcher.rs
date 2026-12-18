@@ -114,8 +114,10 @@ impl LauncherAccounts {
             }
             _ => {}
         }
+        // A project on another computer launches that computer's agents (`MenuHost::for_group`).
         let agent = command.agent_id.as_deref().and_then(|agent_id| {
-            host.agents
+            host.for_group(&command.group_id)
+                .agents
                 .iter()
                 .find(|agent| agent.agent_id == agent_id)
                 .cloned()

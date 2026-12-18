@@ -304,6 +304,10 @@ const ENDPOINT_CAPABILITIES: [&str; 26] = [
 /// `--no-token` leaves the main token out: a paired phone that holds its own token asks this way, so
 /// the main token never reaches it (CDXC:RemotePairing 2026-10-25 in `auth.rs`).
 fn print_endpoint(without_token: bool) -> Result<()> {
+    // Said here, every phone shows it: a failed `endpoint` reaches the phone with its words.
+    if let Some(copy) = ghostex_paths::port_conflict::other_copy(read_selected_local_api_port()?) {
+        return Err(anyhow!(copy.to_string()));
+    }
     let paths = get_gxserver_paths(None);
     let metadata =
         read_runtime_metadata(&paths)?.ok_or_else(|| anyhow!("gxserver is not running."))?;
@@ -338,6 +342,9 @@ fn endpoint_capabilities() -> Vec<&'static str> {
     capabilities
 }
 
+/// `StatusResponse::state` while another copy of Ghostex has the port; its message names it.
+const PORT_TAKEN_STATE: &str = "portTaken";
+
 pub async fn get_gxserver_status(_build_identity: &str, _version: &str) -> Result<StatusResponse> {
     let paths = get_gxserver_paths(None);
     let metadata = read_runtime_metadata(&paths)?;
@@ -361,6 +368,17 @@ pub async fn get_gxserver_status(_build_identity: &str, _version: &str) -> Resul
             ok: true,
             product: GXSERVER_PRODUCT.to_string(),
             state: "starting".to_string(),
+        });
+    }
+    // Another copy of Ghostex refuses this one's token, so it reads as no answer above.
+    if let Some(copy) = ghostex_paths::port_conflict::other_copy(read_selected_local_api_port()?) {
+        return Ok(StatusResponse {
+            health: None,
+            message: copy.to_string(),
+            metadata: None,
+            ok: false,
+            product: GXSERVER_PRODUCT.to_string(),
+            state: PORT_TAKEN_STATE.to_string(),
         });
     }
     if let Some(metadata) = metadata.clone() {
@@ -415,6 +433,9 @@ pub(crate) async fn start_gxserver_background(
         }
     }
     let before = get_gxserver_status(build_identity, version).await?;
+    if before.state == PORT_TAKEN_STATE {
+        return Ok(before);
+    }
     if before.state == "running" {
         if reusable(&before) {
             return Ok(before);
@@ -478,16 +499,22 @@ pub(crate) async fn start_gxserver_background(
         return Ok(StatusResponse {
             health: None,
             metadata: None,
-            message: format!(
+            message: start_failed_message(format!(
                 "gxserver start launched {launched} but health did not become ready on {GXSERVER_LOCAL_API_HOST}:{}.",
                 read_selected_local_api_port()?
-            ),
+            ))?,
             ok: false,
             product: GXSERVER_PRODUCT.to_string(),
             state: "starting".to_string(),
         });
     }
     Ok(status)
+}
+
+/// Who has the port, when that is why a gxserver just launched does not answer; else `otherwise`.
+fn start_failed_message(otherwise: String) -> Result<String> {
+    let conflict = ghostex_paths::port_conflict::port_conflict(read_selected_local_api_port()?);
+    Ok(conflict.map_or(otherwise, |conflict| conflict.to_string()))
 }
 
 /// What `gxserver start` does on a Mac whose Ghostex app has its own gxserver job running another program.
@@ -526,6 +553,9 @@ async fn start_through_app_job(
     version: &str,
 ) -> Result<StatusResponse> {
     let mut before = get_gxserver_status(build_identity, version).await?;
+    if before.state == PORT_TAKEN_STATE {
+        return Ok(before);
+    }
     if before.state == "starting" {
         before = wait_for_status(build_identity, version, APP_JOB_START_PATIENCE, |status| {
             status.state != "starting"
@@ -584,11 +614,11 @@ async fn start_through_app_job(
         return Ok(StatusResponse {
             health: None,
             metadata: None,
-            message: format!(
+            message: start_failed_message(format!(
                 "gxserver start launched the Ghostex app's launchd job {} but health did not become ready on {GXSERVER_LOCAL_API_HOST}:{}.",
                 job.label,
                 read_selected_local_api_port()?
-            ),
+            ))?,
             ok: false,
             product: GXSERVER_PRODUCT.to_string(),
             state: "starting".to_string(),

@@ -5,7 +5,7 @@ GitHub, Linear and more). Ghostex is the hub: a service connected in Settings �
 Connectors reaches every agent in that workspace (Claude and Codex chats and
 terminals, and Antigravity, Grok Build and OpenCode in Native chats). Each
 workspace has its own connections, so work apps stay in Work. Connectors is
-experimental: it is on when Settings › Extensions › Experimental › Connectors
+in beta: it is on when Settings › Extensions › Beta › Connectors
 is on (`ghostex settings set connectorsHidden false`; ask the user first).
 
 An agent can set a connection up for you, but the sign-in itself is always
@@ -105,7 +105,7 @@ These stay yours, in Settings › Connectors (an agent opens it for you with
 - Adding a server by its address (By app › Add app › Custom MCP server).
 - The Ask / Allow / Never rules for what agents may change (Rules).
 - Removing a connection, disconnecting an app or signing out.
-- Adding a service to a Claude login (Map), and claude.ai's own pages.
+- Adding a service to a Claude login (By app), and claude.ai's own pages.
 - A self-hosted Executor, This computer and installing Executor directly.
 
 ### Local or hosted Executor from chat

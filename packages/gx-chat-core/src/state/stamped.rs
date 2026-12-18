@@ -56,6 +56,12 @@ impl<T: PartialEq> Stamped<T> {
         }
     }
 
+    /// Mutates the held value without moving its stamp. Callers must preserve logical equality
+    /// (for example swapping an equal backing `Arc` while keeping derived caches intact).
+    pub fn share_with<R>(&mut self, update: impl FnOnce(&mut T) -> R) -> R {
+        update(&mut self.value)
+    }
+
     /// Replaces the value only when `value` differs, so an unchanged write keeps the stamp.
     pub fn set_if_changed(&mut self, value: T) {
         if self.value != value {

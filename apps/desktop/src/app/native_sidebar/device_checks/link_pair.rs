@@ -33,7 +33,7 @@ pub(super) struct LinkJob {
     /// The pair under review, as `Checks::pair` holds it.
     pub(super) pair: (String, String),
     /// "<computer> and <computer>", for another pair's panel while this one runs.
-    names: String,
+    pub(super) names: String,
     pub(super) line: String,
     pub(super) failed: bool,
     pub(super) done: bool,
@@ -56,7 +56,7 @@ impl GhostexGpuiApp {
         self.gpui_remote_gxserver_request_target(id).map(Some)
     }
 
-    /// Whether this panel shows a link this page started for the pair `from` → `to`.
+    /// Whether `a` and `b` match `job`'s pair in either order.
     pub(super) fn has_link_job(c: &Checks, from: &str, to: &str) -> bool {
         c.link
             .as_ref()
@@ -77,6 +77,21 @@ impl GhostexGpuiApp {
         one_way: bool,
         cx: &mut Context<Self>,
     ) {
+        self.start_link_pair_directions(pair, a, b, true, !one_way, cx);
+    }
+
+    /// Adds the missing direction(s) between `a` and `b`:
+    /// - `add_ab`: `a` adds `b` (`b` gives its code, `a` connects to `b`).
+    /// - `add_ba`: `b` adds `a` (`a` gives its code, `b` connects to `a`).
+    pub(super) fn start_link_pair_directions(
+        &mut self,
+        pair: (String, String),
+        a: Computer,
+        b: Computer,
+        add_ab: bool,
+        add_ba: bool,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(target_a), Some(target_b)) =
             (self.link_pair_target(&a.id), self.link_pair_target(&b.id))
         else {
@@ -90,11 +105,18 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        if !add_ab && !add_ba {
+            return;
+        }
         let run = NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let first_host = if add_ab { &b.name } else { &a.name };
         checks.link = Some(LinkJob {
             pair,
             names: format!("{} and {}", a.name, b.name),
-            line: format!("Asking {} for its code…", b.name),
+            line: format!(
+                "Connecting {} and {}… (preparing {first_host})",
+                a.name, b.name
+            ),
             run,
             ..Default::default()
         });
@@ -114,23 +136,21 @@ impl GhostexGpuiApp {
                 target: target_b,
             };
             // (host, joiner): the joiner adds the host.
-            let mut ways = vec![(b.clone(), a.clone())];
-            if !one_way {
+            let mut ways = Vec::new();
+            if add_ab {
+                ways.push((b.clone(), a.clone()));
+            }
+            if add_ba {
                 ways.push((a.clone(), b.clone()));
             }
             for (host, joiner) in ways {
-                set_line(
-                    &this,
-                    run,
-                    format!("Asking {} for its code…", host.name),
-                    cx,
-                );
+                set_line(&this, run, format!("Preparing {}…", host.name), cx);
                 let added: Result<(), String> = async {
-                    let code = link::code_of(&host).await?;
+                    let code = link::code_of(&host, &background).await?;
                     set_line(
                         &this,
                         run,
-                        format!("Asking {} to connect to {}…", joiner.name, host.name),
+                        format!("Connecting {} to {}…", joiner.name, host.name),
                         cx,
                     );
                     let asked = link::ask_to_connect(&joiner, code).await?;
@@ -145,7 +165,7 @@ impl GhostexGpuiApp {
                     set_line(
                         &this,
                         run,
-                        format!("Waiting for {} to add {}…", joiner.name, host.name),
+                        format!("Saving {} on {}…", host.name, joiner.name),
                         cx,
                     );
                     link::wait_added(&joiner, &host.name, &pending_id, &background).await
@@ -156,20 +176,20 @@ impl GhostexGpuiApp {
                     return;
                 }
             }
-            finish(
-                &this,
-                run,
-                format!(
-                    "{} and {} can open each other now. Recheck to see it on the graph.",
+            let saved_message = match (add_ab, add_ba) {
+                (true, true) => format!(
+                    "Saved connections between {} and {}. Checking status…",
                     a.name, b.name
                 ),
-                false,
-                cx,
-            );
+                (true, false) => format!("Saved {} on {}. Checking status…", b.name, a.name),
+                (false, true) => format!("Saved {} on {}. Checking status…", a.name, b.name),
+                (false, false) => return,
+            };
+            finish(&this, run, saved_message, false, cx);
         })
         .detach();
         #[cfg(ghostex_web)]
-        let _ = (target_a, target_b, one_way);
+        let _ = (target_a, target_b, add_ab, add_ba);
     }
 
     fn link_job(&mut self, run: u64) -> Option<&mut LinkJob> {
@@ -263,6 +283,10 @@ impl GhostexGpuiApp {
     }
 }
 
+pub(super) fn is_pair(job: &LinkJob, a: &str, b: &str) -> bool {
+    same_pair(&job.pair, a, b)
+}
+
 /// The panel shows a pair either way round, depending on which direction its checks saw saved.
 fn same_pair(pair: &(String, String), a: &str, b: &str) -> bool {
     (pair.0 == a && pair.1 == b) || (pair.0 == b && pair.1 == a)
@@ -296,10 +320,16 @@ fn finish(
             job.line = line;
             job.failed = failed;
             job.done = !failed;
-            // The graph still shows the old links: it asks for a recheck rather than running one,
-            // which would close this pair and its line.
             if !failed {
                 app.native_sidebar.checks.stale = true;
+                if app.native_sidebar.checks.open {
+                    if app.native_sidebar.checks.busy || app.native_sidebar.checks.running.is_some()
+                    {
+                        app.native_sidebar.checks.pending_refresh = true;
+                    } else {
+                        app.request_device_checks(true, cx);
+                    }
+                }
             }
             cx.notify();
         }

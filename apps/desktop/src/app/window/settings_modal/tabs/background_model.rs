@@ -935,6 +935,17 @@ impl Render for BackgroundModelTab {
                 },
             )));
         }
+        if !search.tab.is_searching
+            && let Some(row) = super::follow_main::follow_main_section(
+                self,
+                &p,
+                "syncAgentDefaults",
+                "The background model and the other agent defaults",
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", row));
+        }
         self.row_tier = Some(RowTier::Everyday);
         if should_show_section(&search.section(SECTION_MODEL), None)
             && let Some(section) = self.render_model_card(&p, &search, window, cx)

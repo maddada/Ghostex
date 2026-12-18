@@ -350,6 +350,7 @@ impl Drop for TerminationSignalGuard {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct HostArgs {
     pub(super) family: String,
     pub(super) cli_command: Option<String>,
@@ -2532,7 +2533,7 @@ pub(super) fn exec_interactive_cli(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> i32 {
-    let (envs, program, args) = build_cli_switch_argv_with_options(
+    let (mut envs, program, mut args) = build_cli_switch_argv_with_options(
         spec,
         cli_command,
         native_session_id,
@@ -2543,6 +2544,9 @@ pub(super) fn exec_interactive_cli(
         model,
         effort,
     );
+    if spec.family == "codex" {
+        crate::codex_workers::apply(&mut envs, &program, &mut args, native_session_id);
+    }
     println!(
         "\r\nSwitching to interactive {} terminal...",
         spec.display_name

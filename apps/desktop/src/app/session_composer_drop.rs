@@ -104,3 +104,35 @@ impl GhostexGpuiApp {
         }
     }
 }
+
+impl GhostexGpuiApp {
+    /// A sidebar row released on `chat`'s chat box band (`native_chat/composer_drop.rs`): the same
+    /// as a release on its pane, which the band covers.
+    pub(crate) fn drop_sidebar_rows_on_chat_box(
+        &mut self,
+        chat: &gpui::Entity<crate::app::native_chat::state::NativeChatView>,
+        drag: &SidebarDrag,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let placed = self
+            .native_chat_views
+            .iter()
+            .find(|(_, view)| view == &chat)
+            .map(|(session_id, _)| *session_id)
+            .and_then(|session_id| {
+                self.agents_workspace
+                    .pane_id_for_session(session_id)
+                    .map(|pane_id| (pane_id, session_id))
+            });
+        let Some((pane_id, session_id)) = placed else {
+            self.finish_workspace_tab_drag_state(cx);
+            cx.notify();
+            return;
+        };
+        if self.handle_sidebar_session_composer_drop(pane_id, session_id, drag, window, cx) {
+            return;
+        }
+        self.handle_sidebar_session_pane_body_drop(pane_id, drag, window, cx);
+    }
+}

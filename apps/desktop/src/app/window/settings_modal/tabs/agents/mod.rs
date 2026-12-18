@@ -568,6 +568,18 @@ impl Render for AgentsTab {
         ) {
             blocks.push(PageBlock::section("machinePicker", picker));
         }
+        if self.shown_machine.is_none()
+            && !search.tab.is_searching
+            && let Some(row) = super::follow_main::follow_main_section(
+                self,
+                &p,
+                "syncAgents",
+                "The agents you added and their settings",
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", row));
+        }
         // A remote machine's own CLI answers say its platform; this computer's is the build's. The
         // notice waits for the machine's answers, which say when it can already make symbolic
         // links (Developer Mode on), so it never flashes before hiding; when this computer's list

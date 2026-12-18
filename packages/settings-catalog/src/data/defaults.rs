@@ -260,6 +260,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("osIntegrationHidden", J::Bool(true)),
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user sees it in Settings > Power & Sleep and the sidebar menu; `keepAwakeEnabled` is retired and ignored.
     ("allAutomationsEnabled", J::Bool(false)),
+    ("computerLoadWarningsEnabled", J::Bool(false)),
     ("debuggingHidden", J::Bool(false)),
     // CDXC:VoiceMode 2026-10-25 DECISION: the voice agent is a built-in extension, on by default (official_extensions.rs).
     ("voiceAgentHidden", J::Bool(false)),
@@ -601,6 +602,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("grok"),
             J::Str("remote"),
             J::Str("storage"),
+            J::Str("docs"),
             J::Str("usage"),
             J::Str("settings"),
         ]),
@@ -701,6 +703,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatEnterSends", J::Bool(true)),
     // CDXC:CatchMeUp 2026-10-11 DECISION: User: "disable this feature by default. add a toggle to enable it under chat". The composer's Catch me up button shows only while this is on.
     ("chatCatchMeUp", J::Bool(false)),
+    // CDXC:AgentProviders 2026-12-17 SEE-ALSO: Background compaction, off by default (packages/settings-catalog/src/data/official_extensions.rs, where the user's decision is).
+    ("backgroundCompactionEnabled", J::Bool(false)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
     ("newChatTips", J::Bool(true)),
     ("sessionDetailsClaudeTaskTools", J::Bool(true)),
@@ -1270,6 +1274,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteTailscaleEnabled", J::Bool(true)),
     // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
     ("remoteScreenEnabled", J::Bool(false)),
+    ("remoteScreenSound", J::Bool(true)),
+    // CDXC:RemoteScreen 2026-12-18: big moves at up to 30 frames a second (server/src/remote_screen/gate.rs `Quality`).
+    ("remoteScreenQuality", J::Str("balanced")),
     ("remoteScreenFileTransfer", J::Bool(true)),
     ("remoteScreenAgentAccess", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),

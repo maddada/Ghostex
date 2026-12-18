@@ -4,10 +4,12 @@
 //! through the link the viewer already has.
 
 pub(crate) mod approvals;
+mod diagnose;
 mod endpoint;
 mod gate;
 mod helper;
 mod lock;
+mod permissions;
 mod proxy;
 mod switch;
 mod watch;

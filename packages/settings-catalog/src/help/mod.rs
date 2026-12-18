@@ -144,6 +144,14 @@ pub struct Catalog {
 /// through gxserver's API or `ghostex settings set`.
 pub const AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING: &str = "agentPagesOpenWithoutAsking";
 
+/// The Windowless web views switch (`windowlessWebViews`), on Settings > Browser > Pages
+/// (general/browser.rs).
+///
+/// CDXC:CefRuntime 2026-12-17 DECISION:
+/// User, on the "Windowless web views on by default?" page: Q1773 picked "A. Settings row: it moves out of Experimental, next to the other web page settings. Title "Draw web pages in the window"" with this subtitle and a Restart now button, and Q1785 "Move next to web page settings". It is off by default until the user turns it on for everyone (Q1772 "Not yet"). Supersedes the 2026-12-10 decision that put it in Settings > Extensions > Experimental, called "Windowless web views", for testing; read once at start, so it takes effect after a restart (apps/desktop/src/cef/windowless_pages.rs).
+pub const WINDOWLESS_WEB_VIEWS_SETTING: &str = "windowlessWebViews";
+pub const WINDOWLESS_WEB_VIEWS_SUBTITLE: &str = "Menus and popups show over web pages. Turn this off if a page looks wrong or stops responding. Applies after Ghostex restarts.";
+
 /// What the voice agent reads out (Settings > Voice Agent > Read-out): the six keys
 /// server/src/voice_agent/read_out.rs reads.
 ///

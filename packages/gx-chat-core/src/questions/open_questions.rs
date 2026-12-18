@@ -425,11 +425,6 @@ fn status_of(
     }
 }
 
-/// The session's resource index (gxserver's, `resource_index.rs`) as records.
-pub(crate) fn indexed(state: &ChatState) -> Vec<ResourceEntry> {
-    indexed_entries(state).as_ref().clone()
-}
-
 /// The session's resource index as records, read once per index rather than once per use.
 ///
 /// CDXC:SessionChat 2026-11-04 WHY:
@@ -981,8 +976,31 @@ impl ListInputs {
     }
 }
 
-/// A kept unlabelled list and the inputs it was built from.
-pub type KeptList = (ListInputs, std::sync::Arc<Vec<QuestionListSection>>);
+/// Summary counts derived purely from [`ListInputs`] so [`project_with`] skips rescanning
+/// `resource_index` and `all` on cache hits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeptOpenSummary {
+    /// Loaded unanswered questions plus older index-only waiting questions (before `asks`).
+    pub form_page_count: usize,
+    /// `?` pill count (older waiting entries that are neither `"form"` nor `"page"`).
+    pub pill_count: u32,
+    /// Newest waiting form or page (`(at_ms, id)`), matching `open.last()` fallback to
+    /// `older_entries.max_by_key`.
+    pub newest_form: Option<(Option<i64>, String)>,
+    /// Total rows across all sections.
+    pub total: u32,
+    /// Number of rows with `status == "later"`.
+    pub later_count: usize,
+    /// Counts matching [`FILTERS`]: `[all, html, qa, charts]`.
+    pub filter_counts: [u32; 4],
+}
+
+/// A kept unlabelled list, its derived summary, and the inputs they were built from.
+pub type KeptList = (
+    ListInputs,
+    std::sync::Arc<Vec<QuestionListSection>>,
+    KeptOpenSummary,
+);
 
 /// The document's `openQuestions`.
 pub fn project(state: &ChatState, context: &ChatContext) -> OpenQuestions {
@@ -1002,45 +1020,82 @@ pub fn project_with(
     asks: &[crate::extras::work_cards::OpenAsk],
 ) -> OpenQuestions {
     let now_ms = context.now_millis();
-    let open = unanswered_at(state, now_ms);
-    // The loaded rows' unanswered questions, plus the ones older than what the chat has loaded,
-    // plus the coordinator's open asks.
-    let entries = indexed_entries(state);
-    let older_entries = indexed_waiting_at(state, &entries, now_ms);
-    let older = older_entries.len();
-    let count = (open.len() + older + asks.len()) as u32;
-    // Every unanswered form and page (loaded or older than the loaded rows) and every coordinator
-    // open ask waits in the dock above the chat box (`extras::work_cards::dock`), so the ? pill
-    // counts only anything the dock cannot show (none for forms and pages), and nothing is counted
-    // in two places (the user's "This is a mess man ... wtf is this?", 2026-11-10).
-    let pill_count = older_entries
-        .iter()
-        .filter(|entry| !matches!(entry.kind.as_str(), "form" | "page"))
-        .count() as u32;
     let filter = state.questions.open_questions.filter.as_str();
     /*
     CDXC:SessionChat 2026-11-04 WHY:
     This runs on every chat event (each streamed token) to learn whether the document changed, and it listed every form, page and chart with its time labels and copied each row twice to keep the first page: on a coordinator chat with hundreds of them that was the chat worker's main cost while a visible chat streamed (issues-1027/macos-perf). Rows are listed without their time fields, moved rather than copied, and only the rows on the page get their time fields (`label_row`), which reads them exactly as listing them would.
     */
-    let reused = kept.as_mut().and_then(|(inputs, all)| {
+    let reused = kept.as_mut().and_then(|(inputs, all, summary)| {
         inputs
             .matches(state, now_ms)
-            .then(|| std::sync::Arc::clone(all))
+            .then(|| (std::sync::Arc::clone(all), summary.clone()))
     });
-    let all = match reused {
-        Some(all) => all,
+    let (all, summary_data) = match reused {
+        Some(pair) => pair,
         None => {
+            let open = unanswered_at(state, now_ms);
+            // The loaded rows' unanswered questions, plus the ones older than what the chat has
+            // loaded, plus the coordinator's open asks.
+            let entries = indexed_entries(state);
+            let older_entries = indexed_waiting_at(state, &entries, now_ms);
+            let form_page_count = open.len() + older_entries.len();
+            // Every unanswered form and page (loaded or older than the loaded rows) and every
+            // coordinator open ask waits in the dock above the chat box (`extras::work_cards::dock`),
+            // so the ? pill counts only anything the dock cannot show (none for forms and pages),
+            // and nothing is counted in two places (the user's "This is a mess man ... wtf is this?",
+            // 2026-11-10).
+            let pill_count = older_entries
+                .iter()
+                .filter(|entry| !matches!(entry.kind.as_str(), "form" | "page"))
+                .count() as u32;
+            let newest_form = open
+                .last()
+                .map(|asker| (asker.at, asker.id.clone()))
+                .or_else(|| {
+                    older_entries
+                        .iter()
+                        .max_by_key(|entry| entry.at_ms.unwrap_or(i64::MIN))
+                        .map(|entry| (entry.at_ms, entry.id.clone()))
+                });
             let all = std::sync::Arc::new(list_rows(state, context, false));
-            *kept = Some((ListInputs::of(state, now_ms), std::sync::Arc::clone(&all)));
-            all
+            let mut total = 0u32;
+            let mut later_count = 0usize;
+            let mut filter_counts = [0u32; 4];
+            for section in all.iter() {
+                total += section.count;
+                for row in &section.rows {
+                    if row.status == "later" {
+                        later_count += 1;
+                    }
+                    filter_counts[0] += 1;
+                    match row.kind.as_str() {
+                        "page" => filter_counts[1] += 1,
+                        "form" => filter_counts[2] += 1,
+                        "chart" => filter_counts[3] += 1,
+                        _ => {}
+                    }
+                }
+            }
+            let summary_data = KeptOpenSummary {
+                form_page_count,
+                pill_count,
+                newest_form,
+                total,
+                later_count,
+                filter_counts,
+            };
+            *kept = Some((
+                ListInputs::of(state, now_ms),
+                std::sync::Arc::clone(&all),
+                summary_data.clone(),
+            ));
+            (all, summary_data)
         }
     };
-    let total = all.iter().map(|section| section.count).sum();
-    let later = all
-        .iter()
-        .flat_map(|section| &section.rows)
-        .filter(|row| row.status == "later")
-        .count();
+    let count = (summary_data.form_page_count + asks.len()) as u32;
+    let pill_count = summary_data.pill_count;
+    let total = summary_data.total;
+    let later = summary_data.later_count;
     let summary = [
         Some(format!("{count} unanswered")),
         (later > 0).then(|| format!("{later} for later")),
@@ -1070,49 +1125,66 @@ pub fn project_with(
         .map(|(id, label)| QuestionListFilter {
             id: id.to_string(),
             label: label.to_string(),
-            count: if *id == STARRED_FILTER.0 {
-                starred_count as u32
-            } else {
-                all.iter()
-                    .flat_map(|section| &section.rows)
-                    .filter(|row| filter_shows(id, &row.kind, false))
-                    .count() as u32
+            count: match *id {
+                "starred" => starred_count as u32,
+                "all" => summary_data.filter_counts[0],
+                "html" => summary_data.filter_counts[1],
+                "qa" => summary_data.filter_counts[2],
+                "charts" => summary_data.filter_counts[3],
+                _ => 0,
             },
         })
         .collect();
     // `page_sections` over the filtered sections, copying only the rows the page keeps.
     let budget = (state.questions.open_questions.pages as usize + 1) * LIST_PAGE;
+    let is_all_filter = !matches!(filter, "starred" | "html" | "qa" | "charts");
     let mut remaining = 0u32;
     let mut sections: Vec<QuestionListSection> = all
         .iter()
         .filter_map(|section| {
-            let shown = || {
-                section
-                    .rows
+            let whole = always_whole(&section.id);
+            let (count, rows) = if is_all_filter {
+                let count = section.rows.len();
+                if count == 0 {
+                    return None;
+                }
+                let keep = if whole { count } else { count.min(budget) };
+                let rows = section.rows[..keep]
                     .iter()
-                    .filter(|row| filter_shows(filter, &row.kind, starred(row)))
-            };
-            let count = shown().count();
-            if count == 0 {
-                return None;
-            }
-            let keep = if always_whole(&section.id) {
-                count
+                    .map(|row| QuestionListRow {
+                        starred: starred(row),
+                        ..row.clone()
+                    })
+                    .collect();
+                (count, rows)
             } else {
-                count.min(budget)
+                let mut count = 0usize;
+                let mut rows = Vec::new();
+                for row in &section.rows {
+                    let is_starred = starred(row);
+                    if !filter_shows(filter, &row.kind, is_starred) {
+                        continue;
+                    }
+                    count += 1;
+                    if whole || rows.len() < budget {
+                        rows.push(QuestionListRow {
+                            starred: is_starred,
+                            ..row.clone()
+                        });
+                    }
+                }
+                if count == 0 {
+                    return None;
+                }
+                (count, rows)
             };
+            let keep = rows.len();
             remaining += (count - keep) as u32;
             Some(QuestionListSection {
                 id: section.id.clone(),
                 title: section.title.clone(),
                 count: count as u32,
-                rows: shown()
-                    .take(keep)
-                    .map(|row| QuestionListRow {
-                        starred: starred(row),
-                        ..row.clone()
-                    })
-                    .collect(),
+                rows,
                 remaining: (count - keep) as u32,
             })
         })
@@ -1139,15 +1211,10 @@ pub fn project_with(
             _ => format!("{count} unanswered questions: go to the previous one"),
         },
         newest: {
-            let form = open
-                .last()
-                .map(|asker| (asker.at, asker.id.as_str()))
-                .or_else(|| {
-                    older_entries
-                        .iter()
-                        .max_by_key(|entry| entry.at_ms.unwrap_or(i64::MIN))
-                        .map(|entry| (entry.at_ms, entry.id.as_str()))
-                });
+            let form = summary_data
+                .newest_form
+                .as_ref()
+                .map(|(at, id)| (*at, id.as_str()));
             let ask = asks.last();
             match (form, ask) {
                 (Some((at, id)), Some(ask)) if at.is_some_and(|at| at > ask.at) => {
@@ -1289,15 +1356,21 @@ pub(crate) fn page_url(state: &ChatState, id: &str) -> Option<String> {
     if found.is_some() {
         return found;
     }
-    let entry = indexed(state).into_iter().find(|entry| entry.id == id)?;
+    let entry = state
+        .session
+        .resource_index
+        .view()
+        .records()
+        .iter()
+        .find(|entry| entry.id == id)?;
     if entry.kind != "page" {
         return None;
     }
-    let url = entry.url?;
+    let url = entry.url.as_deref()?;
     Some(if entry.thread.is_some() {
-        read_only_url(&url)
+        read_only_url(url)
     } else {
-        url
+        url.to_string()
     })
 }
 

@@ -524,7 +524,7 @@ async fn clear_native(
     kind: ConversationCommand,
     state: &AppState,
     caller: &Principal,
-    result: Value,
+    mut result: Value,
     session: Value,
 ) -> Result<Value, DomainStateError> {
     let (project_id, session_id, command) = (
@@ -596,11 +596,14 @@ async fn clear_native(
     if marked && !matches!(sent, Ok(_) | Err(ChannelError::NoAnswer)) {
         crate::agents::idle_compaction::write_turn_mark(&state.paths, project_id, session_id, None);
     }
+    let mut done = false;
     match sent {
         Ok(answer) if kind == ConversationCommand::Clear => {
             adopt_cleared_thread(state, &result, &answer)
         }
-        Ok(_) => {}
+        // Background compaction: the chat is on its prepared summary already, so there is no turn
+        // left for the CLI to watch.
+        Ok(answer) => done = answer["compacted"] == json!(true),
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_BUSY" => {
             return Err(refused(
                 "agentBusy",
@@ -633,6 +636,9 @@ async fn clear_native(
         project_id, session_id, command,
     );
     record_clear(kind, state, caller, project_id, session_id, command);
+    if done {
+        result["compacted"] = json!(true);
+    }
     Ok(result)
 }
 

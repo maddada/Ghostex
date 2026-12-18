@@ -2,7 +2,7 @@
 // Open Updates… one click away. A row runs its own update and the list stays open on its spinner
 // (rows drawn by updates_menu_rows.rs).
 
-use gpui::{Window, px, size};
+use gpui::Window;
 use gpui_component::menu::PopupMenu;
 use serde_json::{Value, json};
 
@@ -223,23 +223,15 @@ impl GhostexGpuiApp {
         if *SHOWN_ITEMS.lock().unwrap_or_else(|e| e.into_inner()) == items {
             return;
         }
-        let Some(popup) = self.titlebar_popup_window else {
-            return;
-        };
         let content_height = titlebar_updates_popup_content_height(items.len());
-        let bottom_limit = window.bounds().bottom() - px(8.0);
-        let _ = popup.update(cx, |popup, window, cx| {
-            let bounds = window.bounds();
-            let height = px(content_height.min(TITLEBAR_POPUP_MENU_MAX_HEIGHT))
-                .min((bottom_limit - bounds.top()).max(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT)));
-            let width = (bounds.size.width.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let max_height = (height.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let scrollable = content_height > height.as_f32();
-            let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+        self.rebuild_open_titlebar_menu(
+            content_height,
+            true,
+            move |_, menu, width, max_height, scrollable| {
                 build_gpui_titlebar_updates_popup_menu(menu, &items, width, max_height, scrollable)
-            });
-            window.resize(size(bounds.size.width, height));
-            popup.replace_menu(menu, window, cx);
-        });
+            },
+            window,
+            cx,
+        );
     }
 }

@@ -337,18 +337,31 @@ fn pending_device_row(
                     false,
                 )),
         )
-        .child(pairing_words(&t.p.modal, &device.words, true))
+        .child(pairing_code_boxes(
+            &t.p.modal,
+            device.pin.as_deref(),
+            &device.words,
+            true,
+        ))
         .child(
             h_flex()
                 .w_full()
                 .min_w_0()
                 .items_center()
                 .gap(px(12.0))
-                .child(div().flex_1().min_w_0().child(detail(
-                    t,
-                    pairing_words_sentence(phone),
-                    true,
-                )))
+                .child(
+                    div().flex_1().min_w_0().child(detail(
+                        t,
+                        pairing_check_sentence(
+                            phone,
+                            device
+                                .pin
+                                .as_deref()
+                                .is_some_and(|pin| !pin.trim().is_empty()),
+                        ),
+                        true,
+                    )),
+                )
                 .child(
                     h_flex()
                         .flex_shrink_0()

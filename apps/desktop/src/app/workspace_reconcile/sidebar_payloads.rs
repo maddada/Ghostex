@@ -137,7 +137,7 @@ impl GhostexGpuiApp {
         if let Some(machine_id) = session_id.strip_prefix(
             crate::notification_feed::computer_load_banners::COMPUTER_LOAD_BANNER_PREFIX,
         ) {
-            self.fix_computer_load(machine_id, cx);
+            self.open_computer_load_notification(machine_id, cx);
             return;
         }
         // The same switch, focus and reveal a click in the notification feed makes, so the

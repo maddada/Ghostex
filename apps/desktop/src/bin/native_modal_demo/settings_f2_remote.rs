@@ -24,7 +24,10 @@
 //! `remote-machine-failed-sheet` (Macbook's sheet with the status panel, Reinstall included),
 //! `remote-screen` (the Remote screen row open with it on, shared with a phone, two always allowed
 //! devices and a saved desktop permission), `remote-screen-off` (the same row with the switch off)
-//! and `remote-screen-machine` (the connected machine's dialog with Open screen). The page reads the other
+//! and `remote-screen-machine` (the connected machine's dialog with Open screen),
+//! `remote-screen-mac` / `remote-screen-mac-control` (a Mac where GhostexScreen has neither
+//! permission / only Screen Recording) and `remote-screen-machine-permission` (the dialog of a Mac
+//! that still needs Accessibility). The page reads the other
 //! states from `preview_state` (settings_modal/tabs/remote/mod.rs `apply_preview_state`).
 //! Since the 2026-11-10 redesign (no tabs) the page draws the same states without picking a tab:
 //! `remote-this-computer`, `remote-ssh-off` and `remote-ssh-popover` open This computer, the
@@ -116,7 +119,18 @@ fn fixture_for(state: &str) -> RemoteFixture {
             "locked": false,
             "viewerDeviceId": "dev-1",
             "viewerName": "Pixel 9 Pro",
-            "platform": "linux-wayland-portal",
+            "platform": if state.starts_with("remote-screen-mac-") || state == "remote-screen-mac" {
+                "macos"
+            } else {
+                "linux-wayland-portal"
+            },
+            "permissions": match state {
+                "remote-screen-mac" => json!({ "screenRecording": false, "accessibility": false }),
+                "remote-screen-mac-control" => {
+                    json!({ "screenRecording": true, "accessibility": false })
+                }
+                _ => Value::Null,
+            },
             "portalTokenSaved": true,
             "fileTransferEnabled": true,
             "agentAccessEnabled": false,
@@ -231,6 +245,8 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             // the whole row.
             | "remote-screen"
             | "remote-screen-off"
+            | "remote-screen-mac"
+            | "remote-screen-mac-control"
     ) {
         settings.insert(
             "remoteMachines".into(),
@@ -259,6 +275,7 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
         "remote-machine-failed-sheet" => message["initialRemoteMachineId"] = json!("remote-2"),
         "remote-screen-machine"
         | "remote-screen-machine-off"
+        | "remote-screen-machine-permission"
         | "remote-screen-machine-turning-on" => {
             message["initialRemoteMachineId"] = json!("remote-1")
         }
@@ -451,7 +468,9 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
         // Remote screen off on the connected machine: its dialog offers Turn on (Q1513), or
         // Turning on while the switch is on its way.
         let state = STATE.with(|state| state.borrow().clone());
-        if state.starts_with("remote-screen-machine-") {
+        if state.starts_with("remote-screen-machine-")
+            && state != "remote-screen-machine-permission"
+        {
             let turning_on = state == "remote-screen-machine-turning-on";
             return vec![json!({
                 "type": "remoteMachineConnectStates",

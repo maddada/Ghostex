@@ -340,7 +340,8 @@ impl RemoteSitesPanel {
                 if let Some(group) = panel.groups.iter_mut().find(|group| group.id == id) {
                     group.loading = false;
                     group.error = Some(
-                        "Connection is not ready. Check this machine in Settings → Remote.".into(),
+                        "Connection is not ready. Check this computer in Settings → Devices."
+                            .into(),
                     );
                 }
                 cx.notify();
@@ -355,7 +356,10 @@ impl RemoteSitesPanel {
         let _ = self.main_app.update(cx, |app, cx| {
             app.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::RemoteSites, cx)
         });
-        window.remove_window();
+        // Drawn inside the main window it has no window of its own (titlebar/in_window_popup.rs).
+        if !crate::app::titlebar::in_window_popup::drawn_in_main_window(window) {
+            window.remove_window();
+        }
     }
 
     fn render_group(&self, group: &MachineGroup, cx: &mut gpui::Context<Self>) -> AnyElement {

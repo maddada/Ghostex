@@ -200,3 +200,48 @@ fn a_long_lead_turn_is_found_and_notices_stop_once_the_user_types() {
     assert!(turn.user_after);
     assert_eq!(turn.reply.as_deref(), Some("step 499"));
 }
+
+/// GitHub #1834: with a report marker, a marked final message followed within seconds by a
+/// background job's hand-back turn (unmarked) is still listed, so the marker filter reports it.
+/// Without a marker a hand-back stays inside the turn (#1529).
+#[test]
+fn a_marked_reply_before_a_hand_back_turn_is_still_listed() {
+    use crate::agents::lead_links::{earlier_lead_turn_replies, starts_with_marker, TurnRow};
+    use crate::coordinators::{agent_message, MessageSender};
+    let lead_ref = "S1:P1:GA";
+    let lead_message = agent_message(
+        &MessageSender {
+            agent_name: "Claude".into(),
+            title: "Lead".into(),
+            session_id: "GA".into(),
+            agent_id: "claude".into(),
+            agent_session_id: "x".into(),
+            global_ref: lead_ref.into(),
+        },
+        "Start the job, report DONE.",
+    );
+    let row = |user: bool, text: &str, at: i64| TurnRow {
+        user,
+        text: text.to_string(),
+        at: Some(at),
+        hand_back: false,
+        wake_up: false,
+        work: false,
+    };
+    let mut started = row(false, "", 10_800);
+    started.work = true;
+    let mut hand_back = row(false, "", 14_000);
+    hand_back.hand_back = true;
+    let rows = vec![
+        row(true, &lead_message, 10_500),
+        started,
+        row(false, "DONE first result", 11_000),
+        hand_back,
+        row(false, "nothing more to do", 15_000),
+    ];
+    let marked = earlier_lead_turn_replies(&rows, lead_ref, &[], 10_000, None, true);
+    assert_eq!(marked, vec!["DONE first result".to_string()]);
+    assert!(starts_with_marker(&marked[0], "DONE"));
+    let unmarked = earlier_lead_turn_replies(&rows, lead_ref, &[], 10_000, None, false);
+    assert!(unmarked.is_empty());
+}

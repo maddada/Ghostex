@@ -58,7 +58,7 @@ pub use header::{
     agent_launcher_items, agent_launcher_items_with_accounts, project_header_actions,
     NEW_ORCHESTRATOR_BENEFITS,
 };
-pub use host::{HeaderCommand, LauncherAgent, MenuHost, MenuOpenTarget};
+pub use host::{HeaderCommand, LauncherAgent, MachineLauncher, MenuHost, MenuOpenTarget};
 pub use hover::{
     hover_slots, hover_strip, unified_default_hover_buttons, unified_hover_buttons, HoverAction,
     HoverSlot, HoverStrip,

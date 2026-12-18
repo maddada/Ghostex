@@ -98,6 +98,7 @@ impl GhostexGpuiApp {
                 .is_some_and(|state| state.kind == GpuiTitlebarPopupKind::Jobs)
         {
             self.titlebar_popup_menu = None;
+            self.drop_titlebar_popup_in_window(cx);
             if let Some(popup_window) = self.titlebar_popup_window.take() {
                 let _ = popup_window.update(cx, |_, popup_window, _| popup_window.remove_window());
             }

@@ -409,7 +409,13 @@ pub(crate) fn open_workspace_window(
                 if !window.is_window_active() {
                     app.voice_agent_window_deactivated(cx);
                     app.dictate_hotkey_window_deactivated(window, cx);
-                    app.close_gpui_titlebar_popup(None, window, cx);
+                    // CDXC:Resources 2026-12-17 WHY:
+                    // Keep the Resources popup open across brief OS focus shifts (such as Hyprland /
+                    // macOS screenshot tools or inspecting a PID in a terminal); clicking back in
+                    // the main Ghostex window or pressing Escape still closes it.
+                    if !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+                        app.close_gpui_titlebar_popup(None, window, cx);
+                    }
                     // A sidebar tooltip and the Main Hub card beside the sidebar go with the
                     // window's focus, so neither is left up while the user is in another app
                     // (CDXC:Chief 2026-12-06 in window/main_hub_card.rs).

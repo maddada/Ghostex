@@ -24,4 +24,27 @@ impl GhostexGpuiApp {
         }
         false
     }
+
+    pub(crate) fn close_resources_remote_session(
+        &mut self,
+        machine_id: &str,
+        project_id: &str,
+        session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let combined = ghostex_gx_core::SessionKey::remote(machine_id, project_id, session_id)
+            .to_sidebar_session_id();
+        self.gx_store.close_source = Some("runningSessions");
+        let close = serde_json::json!({
+            "type": "command",
+            "message": {
+                "type": "closeSession",
+                "sessionId": combined,
+                "closeSource": "runningSessions",
+            }
+        });
+        let _ = self.gx_store_ask_before_sidebar_close(&close, cx)
+            || self.gx_store_run_sidebar_close(&close, cx);
+        self.gx_store.close_source = None;
+    }
 }

@@ -13,7 +13,7 @@
 //! SEE-ALSO: packages/settings-catalog/src/general/browser.rs (its search rows), model.rs
 //! (`SettingsTabId::Browser`).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, setting_row, settings_button, settings_section,
+    ButtonVariant, RowSpec, setting_row, settings_button, settings_section, toggle_field,
 };
 use super::super::super::page::PageBlock;
 use super::super::super::store::post_store_message;
@@ -150,8 +150,77 @@ fn pages_section(
         window,
         cx,
     ));
+    #[cfg(not(ghostex_web))]
+    windowless_rows(page, g, s, &mut rows, cx);
     settings_section(&g.p, g.section_title(s, "Pages"), None, None, rows)
         .map(|section| PageBlock::section(s, section))
+}
+
+/// Draw web pages in the window (`windowlessWebViews`, CDXC:CefRuntime 2026-12-17 in
+/// packages/settings-catalog/src/help/mod.rs) and, while the saved choice waits for a restart, a
+/// Restart Now row under it. On a computer without graphics acceleration the switch's line says why
+/// it is not used there. The browser build draws its pages in the browser, so it has no such row.
+#[cfg(not(ghostex_web))]
+fn windowless_rows(
+    page: &mut GeneralTab,
+    g: &GeneralCx,
+    s: &str,
+    rows: &mut Vec<AnyElement>,
+    cx: &mut Context<GeneralTab>,
+) {
+    use ghostex_settings_catalog::help::{
+        WINDOWLESS_WEB_VIEWS_SETTING, WINDOWLESS_WEB_VIEWS_SUBTITLE,
+    };
+    if !g.visible(s, WINDOWLESS_WEB_VIEWS_SETTING) {
+        return;
+    }
+    let saved_on = g.values.bool(WINDOWLESS_WEB_VIEWS_SETTING);
+    let mut spec = g.spec(
+        WINDOWLESS_WEB_VIEWS_SETTING,
+        "Draw web pages in the window",
+        WINDOWLESS_WEB_VIEWS_SUBTITLE,
+    );
+    if saved_on
+        && crate::cef::windowed_reason() == Some(crate::cef::WindowedReason::SoftwareGraphics)
+    {
+        spec = spec.hint(
+            "Not used on this computer: it has no graphics acceleration, so web pages are drawn the older way.",
+        );
+    }
+    rows.push(toggle_field(
+        page,
+        &g.p,
+        WINDOWLESS_WEB_VIEWS_SETTING,
+        spec,
+        saved_on,
+        cx,
+    ));
+    if saved_on != crate::cef::windowless_saved_at_start() {
+        rows.push(setting_row(
+            &g.p,
+            "windowlessWebViewsRestart",
+            RowSpec::new("Restart to switch")
+                .description("Ghostex restarts and opens your pages again."),
+            None,
+            settings_button(
+                &g.p,
+                "windowless-web-views-restart",
+                "Restart Now",
+                None,
+                ButtonVariant::Outline,
+                false,
+                None,
+                |_: &mut GeneralTab, _window, cx| {
+                    // WHY: App::dispatch_action updates the active window, which is this
+                    // Settings window, already borrowed during the click, so the restart was
+                    // dropped. Deferred, it runs once the click returns.
+                    cx.defer(|cx| cx.dispatch_action(&crate::RestartGhostexGpui));
+                },
+                cx,
+            ),
+            cx,
+        ));
+    }
 }
 
 /// The runtime lives on this computer; the row and its status are web_runtime.rs.

@@ -377,15 +377,13 @@ pub(crate) fn thread_row(
     }
     // What the user can do about a thread that waits on them.
     if super::work::thread_wait_needs_user(row) {
-        out["waiting"] = json!(if row["needsApproval"] == true {
-            "approval"
-        } else {
-            match row.get("waitKind").and_then(Value::as_str) {
-                Some("approval") => "approval",
-                Some("signIn") => "signIn",
-                Some("usageLimit") => "usageLimit",
-                _ => "question",
-            }
+        out["waiting"] = json!(match row.get("waitKind").and_then(Value::as_str) {
+            Some("secret") => "secret",
+            Some("approval") => "approval",
+            Some("signIn") => "signIn",
+            Some("usageLimit") => "usageLimit",
+            _ if row["needsApproval"] == true => "approval",
+            _ => "question",
         });
     }
     for key in ["waitKind", "waitSummary", "waitResetsAt"] {

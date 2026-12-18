@@ -769,34 +769,26 @@ pub(super) fn dialog_overlay<V: 'static>(
     .into_any_element()
 }
 
-/// How much of the ink an open fold's header band takes, and the tint of the rows it holds.
-const FOLD_HEADER_BAND_ALPHA: f32 = 0.07;
-const FOLD_BODY_TINT_ALPHA: f32 = 0.022;
-/// How far the rows an open fold holds are set in from its header's text.
-const FOLD_BODY_INDENT: f32 = 16.0;
+/// How much of the ink a section's header band takes, and the tint of the rows under it.
+const SECTION_HEADER_BAND_ALPHA: f32 = 0.07;
+const SECTION_BODY_TINT_ALPHA: f32 = 0.022;
 
-/// One of the page's bottom rows (This computer, Tailscale, Advanced): its title, one line under it
-/// and a chevron; the whole row opens or closes what it holds in place ([`fold_group`]).
+/// The header of one of the page's sections (This computer, Tailscale, Remote screen, Advanced):
+/// its icon, its title and one line under it.
 ///
-/// CDXC:Settings 2026-11-10 DECISION:
-/// User, of the opened This computer fold, whose header looked exactly like the Name, Short name and SSH access rows under it: "please make it clear which of these is a header and which are settings under that header here". A fold's title is semibold, and while it is open its header sits on its own quiet band of the ink (`FOLD_HEADER_BAND_ALPHA`); the rows it holds are set in by `FOLD_BODY_INDENT` on a fainter tint (`FOLD_BODY_TINT_ALPHA`), their hairlines starting at that indent, so they read as belonging to it. Ink washes only: no dark fills on glass and no coloured borders.
-pub(super) fn fold_row<V: 'static>(
+/// CDXC:Settings 2026-12-17 DECISION: the user, of Remote screen: "Please fix the gap on the left side
+/// of the options under remote screen, also please remove the collapsibility of the top bar of this
+/// feature in settings", then picked the same for the page's other sections. Their rows always show,
+/// flush with the header. Supersedes the 2026-11-10 fold and inset; its other half stays (user:
+/// "please make it clear which of these is a header and which are settings under that header"): the
+/// title is semibold on its own quiet band of the ink, the rows sit on a fainter tint.
+pub(super) fn section_header(
     t: &RemoteTokens,
-    id: &'static str,
-    title: impl Into<SharedString>,
+    title: SharedString,
     line: String,
     leading: Option<AnyElement>,
-    open: bool,
-    on_press: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-    cx: &mut Context<V>,
 ) -> AnyElement {
-    let wash = switch_row_wash(t.foreground);
-    let title: SharedString = title.into();
     h_flex()
-        .id(SharedString::from(format!("remote-fold-{id}")))
-        .role(gpui::Role::Button)
-        .aria_label(title.clone())
-        .aria_expanded(open)
         .w_full()
         .min_w_0()
         .min_h(px(52.0))
@@ -804,15 +796,10 @@ pub(super) fn fold_row<V: 'static>(
         .py(px(8.0))
         .gap(px(12.0))
         .items_center()
-        .cursor_pointer()
-        .when(open, |this| {
-            this.bg(hsla(Rgba {
-                a: FOLD_HEADER_BAND_ALPHA,
-                ..t.foreground
-            }))
-        })
-        .hover(move |this| this.bg(hsla(wash)))
-        .on_press(cx, on_press)
+        .bg(hsla(Rgba {
+            a: SECTION_HEADER_BAND_ALPHA,
+            ..t.foreground
+        }))
         .children(leading)
         .child(
             v_flex()
@@ -829,55 +816,38 @@ pub(super) fn fold_row<V: 'static>(
                 )
                 .child(detail(t, line, false)),
         )
-        .child(settings_icon(
-            if open {
-                ICON_FOLD_OPEN
-            } else {
-                ICON_FOLD_CLOSED
-            },
-            16.0,
-            t.muted,
-        ))
         .into_any_element()
 }
 
-/// A fold of the page's bottom frame: its header ([`fold_row`]) and, while open, the rows it holds,
-/// set in on their own tint under a hairline, each after the first under a hairline that starts at
-/// the indent.
-pub(super) fn fold_group(
+/// A section: its header ([`section_header`]) and its rows under hairlines.
+pub(super) fn section_group(
     t: &RemoteTokens,
     header: AnyElement,
     body: Vec<AnyElement>,
 ) -> AnyElement {
     let divider = t.edge(0.70);
-    let body = (!body.is_empty()).then(|| {
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .border_t_1()
-            .border_color(hsla(divider))
-            .bg(hsla(Rgba {
-                a: FOLD_BODY_TINT_ALPHA,
-                ..t.foreground
-            }))
-            .pl(px(FOLD_BODY_INDENT))
-            .children(body.into_iter().enumerate().map(|(index, row)| {
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .when(index > 0, |this| {
-                        this.border_t_1().border_color(hsla(divider))
-                    })
-                    .child(row)
-            }))
-    });
+    let body = v_flex()
+        .w_full()
+        .min_w_0()
+        .border_t_1()
+        .border_color(hsla(divider))
+        .bg(hsla(Rgba {
+            a: SECTION_BODY_TINT_ALPHA,
+            ..t.foreground
+        }))
+        .children(body.into_iter().enumerate().map(|(index, row)| {
+            div()
+                .w_full()
+                .min_w_0()
+                .when(index > 0, |this| {
+                    this.border_t_1().border_color(hsla(divider))
+                })
+                .child(row)
+        }));
     v_flex()
         .w_full()
         .min_w_0()
         .child(header)
-        .children(body)
+        .child(body)
         .into_any_element()
 }
-
-const ICON_FOLD_CLOSED: &str = "modals/settings/chevron-right.svg";
-const ICON_FOLD_OPEN: &str = "modals/settings/chevron-down.svg";

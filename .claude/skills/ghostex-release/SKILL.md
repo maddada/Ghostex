@@ -558,13 +558,30 @@ while any other exit `0` means only that a job changed state.
   and `*.nupkg` assets on the GitHub release (`windows-update-feed.mjs`).
 - **Android**: `ghostex-android.apk` on the GitHub release, built from the
   `apps/mobile/app` submodule at the dispatched commit.
-- **Google Play (not automatic)**: the Play build is a separate workflow,
-  "Release mobile Android to Google Play" (`release-mobile-android-play.yml`),
-  which builds `ghostex-android-play.aab` without the self-updater and uploads it
-  to a Play track. Skip it while `gh secret list` shows no
-  `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`. Otherwise ask the user which track, then
-  `gh workflow run release-mobile-android-play.yml --ref vX.Y.Z -f version=X.Y.Z -f track=internal -f release_status=completed`
-  (`draft` until the app's first production release is live).
+- **Google Play: only when the Android native side changed** (user decision
+  2026-12-17: "we shouldn't release all apk versions to play store, only when
+  we have a change on the native side that needs new release on play store
+  (since we do RN"). Play users get JavaScript changes over the air like every
+  other phone, so a new Play build is needed only when the Android runtime
+  changed. The Play build is a separate workflow, "Release mobile Android to
+  Google Play" (`release-mobile-android-play.yml`), which builds
+  `ghostex-android-play.aab` without the self-updater. After every stable
+  release, compare the release's Android runtime
+  (`node apps/mobile/app/scripts/ota-runtime-version.js android` in the
+  released checkout) with `androidRuntime` in
+  `tooling/release-mobile/play-store/production.json`, the last build on
+  Play's production track:
+  - **Same runtime**: skip Play and say so in the report in one line ("Play:
+    no native change, stays on X.Y.Z").
+  - **Different runtime**: upload to production without asking:
+    `gh workflow run release-mobile-android-play.yml --ref vX.Y.Z -f version=X.Y.Z -f track=production -f release_status=completed`,
+    watch the run (its log ends "Committed: X.Y.Z is on the production track"),
+    then commit `production.json` with the new version and runtime. Google then
+    reviews it (Play Console > Publishing overview shows "Changes in review";
+    managed publishing is off, so it goes live by itself once approved).
+  Never send a stable release to the `internal` track only: until 17 Dec 2026
+  every upload went there, so Play users stayed on 11.8.0 for weeks. Skip
+  Play while `gh secret list` shows no `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`.
 - **Homebrew**: the official cask is updated by Homebrew's autobump bot, which
   opens the `ghostex X.Y.Z` PR on Homebrew/homebrew-cask (e.g. #291473 for 10.9.1)
   within about half an hour of the release; our workflow no longer opens one (user

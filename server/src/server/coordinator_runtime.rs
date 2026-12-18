@@ -1014,6 +1014,14 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             screen_keys.push(key);
         }
     }
+    if let Ok(lead_links) = crate::agents::lead_links::list_lead_links(&db) {
+        for link in lead_links {
+            let key = link.key();
+            if !screen_keys.contains(&key) {
+                screen_keys.push(key);
+            }
+        }
+    }
     refresh_thread_screen_waits(state, &mut sessions, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
     // The relayed account cards list the saved logins from the registry as last read
@@ -1472,17 +1480,58 @@ fn supervise(
             ThreadState::Waiting => {
                 memory.not_working_since.remove(&key);
                 let (prompt_key, mut summary) = waiting_report_prompt(&session);
-                // A card the coordinator's chat relays is the user's to answer there
-                // (coordinators/relay.rs), an approval or any other screen the thread waits on.
-                if coordinators::relay_card(&session).is_some() {
-                    summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
-                }
-                (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
-                    ReportKind::Waiting {
-                        key: prompt_key,
-                        summary,
-                    },
+                let pending_secret = crate::secret_requests::pending_for_session(
+                    &thread.project_id,
+                    &thread.session_id,
                 )
+                .into_iter()
+                .next();
+                if let Some(secret) = pending_secret {
+                    if thread.reported_prompt_key.as_deref() == Some(prompt_key.as_str()) {
+                        None
+                    } else if coordinators::is_coordinator_v2(db, &coordinator_key) {
+                        // A worker thread's secret card is forwarded straight above the user's
+                        // chat box on the coordinator chat (CDXC:Secrets 2026-12-16): record a
+                        // passive digest line instead of waking the v2 coordinator.
+                        let thread_title = coordinators::session_title_of(&session);
+                        let _ = coordinators::record_thread_report(
+                            db,
+                            &thread.project_id,
+                            &thread.session_id,
+                            None,
+                            Some(&prompt_key),
+                        );
+                        coordinators::record_coordinator_digest(
+                            db,
+                            &coordinator_key,
+                            &format!(
+                                "Thread \"{thread_title}\" opened a secret request card (\"{}\") directly in your chat (the user answers it here; never tell them to open the worker thread)",
+                                secret.label
+                            ),
+                        );
+                        None
+                    } else {
+                        summary = format!(
+                            "{summary}\n\nThis secret card is also open directly above the user's chat box here in your chat. Never ask for the secret in chat or tell the user to open the worker thread to type it."
+                        );
+                        Some(ReportKind::Waiting {
+                            key: prompt_key,
+                            summary,
+                        })
+                    }
+                } else {
+                    // A card the coordinator's chat relays is the user's to answer there
+                    // (coordinators/relay.rs), an approval or any other screen the thread waits on.
+                    if coordinators::relay_card(&session).is_some() {
+                        summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
+                    }
+                    (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
+                        ReportKind::Waiting {
+                            key: prompt_key,
+                            summary,
+                        },
+                    )
+                }
             }
             ThreadState::Finished | ThreadState::Sleeping if thread.observed_working => {
                 let since = *memory.not_working_since.entry(key.clone()).or_insert(now);
@@ -4188,9 +4237,10 @@ pub(crate) fn prepare_coordinator_create_params(
 /// Hands a just-created orchestrator its role: installs the `ghostex-coordinator` skill for its
 /// agent and queues its first message (the skill line, then the create's first request) as a
 /// startup send, or, when the create asked to hold it (`coordinator.holdFirstMessage`), keeps it
-/// typed in the agent's box until the user starts it (session_chat_first_message.rs). A ZCode or OpenCode orchestrator's chosen model goes first as a `/model` line
-/// (OpenCode's with the chosen variant after it), because neither has a launch model flag and the
-/// first message must run on the model the user picked.
+/// typed in the agent's box until the user starts it (session_chat_first_message.rs). A ZCode
+/// orchestrator's chosen model goes first as a `/model` line and an OpenCode one's as a deferred
+/// session-only model pick with its variant (GitHub #1845), because neither has a launch model flag
+/// and the first message must run on the model the user picked.
 pub(crate) fn start_orchestrator_role(
     state: &AppState,
     project_id: &str,
@@ -4198,7 +4248,13 @@ pub(crate) fn start_orchestrator_role(
     family: &str,
     params: &Map<String, Value>,
 ) -> std::result::Result<(), DomainStateError> {
-    if let Some(line) = coordinators::coordinator_model_line(family, params) {
+    if let Some(Value::Object(mut selection)) =
+        coordinators::coordinator_model_selection(family, params)
+    {
+        selection.insert("projectId".to_string(), json!(project_id));
+        selection.insert("sessionId".to_string(), json!(session_id));
+        crate::session_chat_model_selection::enqueue_for_caller(state, &selection, true)?;
+    } else if let Some(line) = coordinators::coordinator_model_line(family, params) {
         queue_session_chat_prompt(state, project_id, session_id, &line, true)?;
     }
     let first_request = coordinators::coordinator_create_request(params)?

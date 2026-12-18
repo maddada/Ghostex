@@ -67,7 +67,36 @@ pub(crate) async fn run_worktree_action(
         }
     }
     let command = build_worktree_command(&action, params, context)?;
+    let mutates_worktree = matches!(
+        action.as_str(),
+        "create" | "move" | "remove" | "renameBranch" | "switch" | "prune"
+    );
+    // Capture the repository layout before mutating so moving or removing `context.cwd`'s
+    // enclosing worktree still advances the shared `common_dir` invalidation generation afterward.
+    let pre_layout = if mutates_worktree {
+        let cwd = context.cwd.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::session_git_status::git_stamp::resolve_repo_layout(Path::new(&cwd))
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
     let output = run_process_command(&command, context).await?;
+    if mutates_worktree {
+        let cwd = context.cwd.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(layout) = &pre_layout {
+                crate::session_git_status::git_stamp::invalidate_git_caches_for_layout(
+                    layout, true,
+                );
+            }
+            crate::session_git_status::invalidate_git_caches_for_path(&cwd, true);
+        })
+        .await;
+    }
     let mut result = typed_result(&action, &command, output);
     if action == "list" && result.get("exitCode").and_then(Value::as_i64) == Some(0) {
         let stdout = result

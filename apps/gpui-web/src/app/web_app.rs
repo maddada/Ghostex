@@ -385,6 +385,8 @@ impl GhostexGpuiApp {
         false
     }
     pub(crate) fn reclaim_gpui_root_for_chrome_input_focus(&mut self) {}
+    /// The page is one canvas: there is no native child view to take the keyboard back from.
+    pub(crate) fn reclaim_gpui_root_for_native_chat_composer(&mut self, _window: &gpui::Window) {}
     pub(crate) fn drop_pending_browser_keyboard_handoff(&mut self) {}
     pub(crate) fn persist_shell_layout_state(&self) {}
     /// Session rows cannot be dragged onto panes here, so there is no pane drag to finish.

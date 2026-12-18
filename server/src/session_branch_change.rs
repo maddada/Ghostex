@@ -355,14 +355,17 @@ fn record_turn_end(state: &AppState, project_id: &str, session_id: &str) -> bool
         return false;
     };
     let previous = LastTurnBranch::of(&session);
-    let next = session_folder(&repository, &session).and_then(|folder| {
-        head_branch(&folder).map(|branch| LastTurnBranch {
+    let folder = session_folder(&repository, &session);
+    if let Some(folder) = folder.as_deref() {
+        crate::session_git_status::note_turn_ended_for_path(folder);
+    }
+    let next = folder.as_deref().and_then(|folder| {
+        head_branch(folder).map(|branch| LastTurnBranch {
             branch,
-            folder,
+            folder: folder.to_string(),
             dismissed_on: None,
         })
     });
-    let folder = session_folder(&repository, &session);
     if previous == next {
         remember(project_id, session_id, next, folder);
         return false;
@@ -389,6 +392,7 @@ pub(crate) fn note_switched(state: &AppState, project_id: &str, session_id: &str
     let Some(mut record) = LastTurnBranch::of(&session) else {
         return;
     };
+    crate::session_git_status::invalidate_git_caches_for_path(&record.folder, true);
     record.dismissed_on = head_branch(&record.folder);
     if write(&repository, &session, Some(&record)).is_ok() {
         remember(project_id, session_id, Some(record), None);

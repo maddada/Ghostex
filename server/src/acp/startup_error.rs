@@ -155,6 +155,13 @@ pub(crate) fn note_host_launch(project_id: &str, session_id: &str, family: &str)
     }
 }
 
+/// How long ago a Native session's host was last told to run, while its start is still watched.
+pub(crate) fn launched_ago(project_id: &str, session_id: &str) -> Option<Duration> {
+    let launches = HOST_LAUNCHES.lock().ok()?;
+    let (at, _) = launches.get(&(project_id.to_string(), session_id.to_string()))?;
+    Some(at.elapsed())
+}
+
 /// The failed start of a Native session whose host never ran, recorded once its launch is
 /// `NEVER_STARTED_AFTER` old. The caller has checked that no `acp-host` runs in its terminal.
 pub(crate) fn never_started(project_id: &str, session_id: &str) -> Option<AcpStartupError> {
@@ -278,6 +285,9 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
         || lower.contains("sign in")
         || lower.contains("not logged in")
         || lower.contains("login expired")
+        // Claude Code's "Failed to authenticate: OAuth session expired and could not be refreshed".
+        || lower.contains("failed to authenticate")
+        || lower.contains("oauth session expired")
         || lower.contains("access token could not be refreshed")
         || lower.contains("token could not be refreshed")
         || lower.contains("refresh_token_reused")

@@ -16,7 +16,7 @@ use std::{
 };
 
 use super::markup::{elements, find_ignoring_case, rendered_markup, Element};
-use super::store::{is_page_id, read_record, visual_pages_dir};
+use super::store::{is_page_id, read_record_shared, visual_pages_dir};
 
 /// One choice of a page question.
 #[derive(Clone, Debug, PartialEq)]
@@ -131,7 +131,7 @@ pub(crate) fn stored_page_questions(
 
 /// The title on a page's record ("Live page" when it has none), without reading its HTML.
 pub(crate) fn page_title(gxserver_state_dir: &Path, id: &str) -> Option<String> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = read_record_shared(gxserver_state_dir, id)?;
     Some(record_title(&record))
 }
 
@@ -148,7 +148,7 @@ pub(crate) fn page_questions(
     gxserver_state_dir: &Path,
     id: &str,
 ) -> Option<(String, Vec<PageQuestion>)> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = read_record_shared(gxserver_state_dir, id)?;
     let questions = stored_page_questions(gxserver_state_dir, id)?;
     Some((record_title(&record), questions.as_ref().clone()))
 }
@@ -234,7 +234,7 @@ fn draft_kit(record: &serde_json::Value) -> Option<&serde_json::Value> {
 /// User, of a page row in the dock: "also show (10/16 answered) or (14 questions) next to the
 /// page name to know how many i need to answer" (gx-chat-core work_cards.rs `page_count`).
 pub(crate) fn page_question_counts(gxserver_state_dir: &Path, id: &str) -> Option<(usize, usize)> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = read_record_shared(gxserver_state_dir, id)?;
     let questions = stored_page_questions(gxserver_state_dir, id)?;
     question_counts_in(&record, &questions)
 }
@@ -266,7 +266,7 @@ pub(crate) fn question_counts_in(
 
 /// Whether the page's answers were already sent (they may still wait in the session's queue).
 pub(crate) fn page_answered(gxserver_state_dir: &Path, id: &str) -> bool {
-    read_record(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
+    read_record_shared(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
 }
 
 /// [`page_answered`] of a record already read.
@@ -290,7 +290,7 @@ pub(crate) struct PageOverview {
 
 /// The [`PageOverview`] of a page gxserver published; `None` for one it does not have.
 pub(crate) fn page_overview(gxserver_state_dir: &Path, id: &str) -> Option<PageOverview> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = read_record_shared(gxserver_state_dir, id)?;
     let text = |key: &str| {
         record
             .get(key)

@@ -1,9 +1,11 @@
 //! What a tap on a panel does: Ghostex's built-in actions (open a project, focus a session, start
-//! an agent, open a link or a view), checked against the permissions the user granted; an
-//! extension's own action, sent to gxserver, which tells the extension; and an editable
-//! checklist's edits, which gxserver applies (`/api/extensionPanelAction`).
+//! an agent, give a coordinator a task, open a link or a view), checked against the permissions
+//! the user granted; an extension's own action, sent to gxserver, which tells the extension; and
+//! an editable checklist's edits, which gxserver applies (`/api/extensionPanelAction`).
 
-use ghostex_gx_core::extension_panel::{panel_action_allowed, resolve_panel_project};
+use ghostex_gx_core::extension_panel::{
+    panel_action_allowed, panel_project_coordinator, resolve_panel_project,
+};
 use ghostex_gx_core::{MachineId, ProjectKey, SessionKey, SidebarMode};
 use ghostex_gx_protocol::extension_panel::{PanelAction, PanelMenuItem};
 use gpui::{AppContext as _, Window};
@@ -128,6 +130,13 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            PanelAction::MessageCoordinator(message) => self.message_native_panel_coordinator(
+                place,
+                &message.project,
+                &message.draft,
+                window,
+                cx,
+            ),
             PanelAction::OpenUrl(url) => cx.open_url(url),
             PanelAction::OpenView(view) => self.open_native_panel_view(view, window, cx),
             PanelAction::Extension(target) => {
@@ -260,9 +269,12 @@ impl GhostexGpuiApp {
     }
 
     /// Focuses a session (`<projectId>:<sessionId>`) as a click on its row does.
+    ///
+    /// CDXC:Extensions 2026-12-18 DECISION:
+    /// Issue #1809: a list of sessions waiting on the user is how they jump from one to the next, so opening a session from an extension's sidebar mode keeps that mode on screen (as the phone does) instead of going back to the Projects list; the panel below the Projects list stays too. Opening a project still shows the Projects list, where its row is.
     pub(crate) fn focus_native_panel_session(
         &mut self,
-        place: &PanelPlace,
+        _place: &PanelPlace,
         session: &str,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -276,7 +288,6 @@ impl GhostexGpuiApp {
             session_id: session_id.to_string(),
         }
         .to_sidebar_session_id();
-        self.leave_native_extension_mode(place, cx);
         self.close_sidebar_extension_view(window, cx);
         self.dispatch_native_sidebar_ui(
             json!({"type": "selectSession", "sessionId": sidebar_session_id, "mode": "focus"}),
@@ -286,12 +297,77 @@ impl GhostexGpuiApp {
         self.reveal_floating_sessions(cx);
     }
 
-    /// A tap in the sidebar's extension mode that opens a project or a session shows the
-    /// Projects list again, where that row now is. A side panel leaves the sidebar alone.
+    /// `messageCoordinator`: the project's main coordinator opens with `draft` after what its chat
+    /// box holds, unsent. Text for a chat box that is not open and ready yet waits for it.
+    fn message_native_panel_coordinator(
+        &mut self,
+        place: &PanelPlace,
+        reference: &str,
+        draft: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(project_id) = self.native_panel_project_id(reference) else {
+            self.native_panel_missing_project(reference, cx);
+            return;
+        };
+        let coordinator = self
+            .gx_store
+            .core
+            .presentation()
+            .loaded_live(&MachineId::Local)
+            .and_then(|loaded| panel_project_coordinator(&project_id, loaded.server_sessions()));
+        let Some(session_id) = coordinator else {
+            self.dispatch_gpui_app_modal_toast(
+                "warning",
+                "No coordinator here",
+                &format!("{reference} has no coordinator. Start one in that project first."),
+                cx,
+            );
+            return;
+        };
+        self.add_to_native_panel_coordinator_draft(&project_id, &session_id, draft, cx);
+        self.focus_native_panel_session(place, &format!("{project_id}:{session_id}"), window, cx);
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn add_to_native_panel_coordinator_draft(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        draft: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use crate::app::model::GpuiLocalWorkspaceSessionKey;
+        let key = GpuiLocalWorkspaceSessionKey {
+            project_id: project_id.to_string(),
+            session_id: session_id.to_string(),
+        };
+        match self.local_workspace_session_mappings.get(&key).copied() {
+            Some(shell_session) => self.append_to_session_chat_composer(shell_session, draft, cx),
+            None => self.hold_for_chat_composer_of(
+                crate::app::helpers::GpuiWorkspaceTerminalSessionKey::Local(key),
+                draft,
+            ),
+        }
+    }
+
+    /// The web build draws no extension panels (CDXC:Extensions 2026-11-14), so no tap gets here.
+    #[cfg(ghostex_web)]
+    fn add_to_native_panel_coordinator_draft(
+        &mut self,
+        _project_id: &str,
+        _session_id: &str,
+        _draft: &str,
+        _cx: &mut gpui::Context<Self>,
+    ) {
+    }
+
+    /// A tap in the sidebar's extension mode, or in the panel below Projects while a mode is
+    /// showing, that opens a project shows the Projects list again, where that row now is. A side
+    /// panel leaves the sidebar alone.
     fn leave_native_extension_mode(&mut self, place: &PanelPlace, cx: &mut gpui::Context<Self>) {
-        if place.surface == "sidebar"
-            && self.gx_store_sidebar_mode().extension_id() == Some(place.extension_id.as_str())
-        {
+        if place.surface == "sidebar" && self.gx_store_sidebar_mode().extension_id().is_some() {
             self.dispatch_native_sidebar_ui(
                 json!({"type": "setSidebarMode", "mode": SidebarMode::Projects.as_wire()}),
                 cx,

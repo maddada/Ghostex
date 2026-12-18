@@ -58,9 +58,14 @@ pub(crate) fn is_unknown_route(message: &str) -> bool {
         || lower.contains("404")
 }
 
-/// `host`'s one-time code, as the connect routes take it.
-pub(crate) async fn code_of(host: &LinkEnd) -> Result<Value, String> {
-    let answer = gx_rpc_with_timeout(
+/// `host`'s one-time code, as the connect routes take it. When Easy Connect is off on a computer
+/// this app manages, turns it on automatically and polls briefly for startup so headless linking
+/// needs no trip there (W593, Q1836).
+pub(crate) async fn code_of(
+    host: &LinkEnd,
+    background: &BackgroundExecutor,
+) -> Result<Value, String> {
+    let mut answer = gx_rpc_with_timeout(
         host.target.clone(),
         "/api/remotePairingCode",
         json!({ "openTunnel": true }),
@@ -68,6 +73,56 @@ pub(crate) async fn code_of(host: &LinkEnd) -> Result<Value, String> {
     )
     .await
     .map_err(|error| error.message)?;
+    if answer
+        .get("easyConnect")
+        .filter(|entry| !entry.is_null())
+        .is_none()
+    {
+        let enable_result = gx_rpc_with_timeout(
+            host.target.clone(),
+            "/api/updateTailcatState",
+            json!({ "kind": "setEnabled", "enabled": true }),
+            ASK_TIMEOUT,
+        )
+        .await;
+        if enable_result.is_ok() {
+            let started = Instant::now();
+            let startup_wait = Duration::from_secs(8);
+            loop {
+                let last_rpc_error = match gx_rpc_with_timeout(
+                    host.target.clone(),
+                    "/api/remotePairingCode",
+                    json!({ "openTunnel": true }),
+                    ASK_TIMEOUT,
+                )
+                .await
+                {
+                    Ok(retried) => {
+                        if retried
+                            .get("easyConnect")
+                            .filter(|entry| !entry.is_null())
+                            .is_some()
+                        {
+                            answer = retried;
+                            break;
+                        }
+                        None
+                    }
+                    Err(error) => Some(error.message),
+                };
+                if started.elapsed() >= startup_wait {
+                    if let Some(error) = last_rpc_error {
+                        return Err(error);
+                    }
+                    return Err(format!(
+                        "Easy Connect was turned on on {} but is still starting. Wait a moment and try again.",
+                        host.name
+                    ));
+                }
+                background.timer(Duration::from_millis(500)).await;
+            }
+        }
+    }
     let Some(entry) = answer.get("easyConnect").filter(|entry| !entry.is_null()) else {
         return Err(format!(
             "Easy Connect is off on {}. Turn it on there in Settings › Devices, then try again.",

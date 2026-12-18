@@ -74,6 +74,7 @@ pub fn project_header_actions(
     host: &MenuHost,
 ) -> Vec<MenuItem> {
     let group_id = group.group_id;
+    let host = &*host.for_group(group_id);
     let Some(project) = group.project else {
         return vec![MenuItem::row(
             "Create a Terminal",
@@ -361,6 +362,7 @@ pub fn agent_launcher_items_with_accounts(
     host: &MenuHost,
     accounts: Option<&AccountsState>,
 ) -> Vec<MenuItem> {
+    let host = &*host.for_group(group_id);
     let primary_id = host
         .primary_agent_at(place)
         .map(|agent| agent.agent_id.as_str());

@@ -451,7 +451,14 @@ impl GhostexGpuiApp {
             let spawn_binary = binary.clone();
             let spawn_result = cx
                 .background_executor()
-                .spawn(async move { gpui_spawn_local_gxserver_daemon(&spawn_binary) })
+                .spawn(async move {
+                    // A start only fails while another copy of Ghostex has the port, and the loop
+                    // below says so at once and keeps trying.
+                    match gpui_other_ghostex_copy_message() {
+                        Some(message) => Err(message),
+                        None => gpui_spawn_local_gxserver_daemon(&spawn_binary),
+                    }
+                })
                 .await;
             let launch_steps = match spawn_result {
                 Ok(steps) => Some(steps),
@@ -466,7 +473,11 @@ impl GhostexGpuiApp {
                         .spawn(async { gpui_probe_local_gxserver_health_with_diagnostics() })
                         .await;
                     startup_diagnostics.push(format!("+{}ms probe after the launcher error: {detail}", startup_started.elapsed().as_millis()));
-                    if gpui_gxserver_launch_error_is_final(&health) {
+                    let other_copy = cx
+                        .background_executor()
+                        .spawn(async { gpui_other_ghostex_copy_message() })
+                        .await;
+                    if gpui_gxserver_launch_error_is_final(&health) && other_copy.is_none() {
                         let report = cx
                             .background_executor()
                             .spawn(async move { gpui_gxserver_startup_failure_report(&startup_diagnostics) })
@@ -553,7 +564,10 @@ impl GhostexGpuiApp {
                     && !matches!(health, GpuiLocalGxserverHealthState::Healthy { .. })
                     && let Some(failure) = cx
                         .background_executor()
-                        .spawn(async { gpui_gxserver_start_failure() })
+                        .spawn(async {
+                            gpui_other_ghostex_copy_start_failure()
+                                .or_else(gpui_gxserver_start_failure)
+                        })
                         .await
                 {
                     failure_shown = true;

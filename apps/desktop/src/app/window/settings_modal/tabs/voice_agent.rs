@@ -270,6 +270,7 @@ impl VoiceAgentTab {
         if dictation {
             tab.read_dictate(cx);
             tab.apply_hex_preview_state(cx);
+            tab.open_hex_install_if_asked(window, cx);
         }
         // Dictate's Add key / Check key lands with the caret in that key's field.
         let focus = match store_request_key(&tab.store, cx).as_deref() {
@@ -875,10 +876,8 @@ impl VoiceAgentTab {
                 Some(name) => format!(
                     "Showing Dictation on {name}: its engine, language and API key are saved there and transcribe its sessions."
                 ),
-                None => {
-                    "Pick a connected remote machine to change its Dictation engine and language."
-                        .to_string()
-                }
+                None => "Pick a connected computer to change its Dictation engine and language."
+                    .to_string(),
             },
             window,
             cx,
@@ -933,8 +932,9 @@ impl VoiceAgentTab {
                 Some(name) => format!(
                     "Showing the voice agent on {name}: the settings below are saved there and used by calls to it."
                 ),
-                None => "Pick a connected remote machine to change its voice agent's settings."
-                    .to_string(),
+                None => {
+                    "Pick a connected computer to change its voice agent's settings.".to_string()
+                }
             },
             window,
             cx,

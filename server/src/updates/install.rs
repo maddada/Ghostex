@@ -163,16 +163,23 @@ async fn update_agent(state: &AppState, id: &str, agent: &str) -> Result<(), Out
     Ok(())
 }
 
-/// Every running session of `agent` restarts into the same chat once idle (Q1363).
+/// Every session of `agent` whose agent is running now restarts into the same chat once idle
+/// (Q1363), a few at a time (`restart_when_idle`'s slots); see `Usage::live_sessions`.
 async fn restart_sessions(state: &AppState, agent: &str, name: &str) {
-    for (project_id, session_id) in usage(state).await.running_sessions(agent) {
+    let reader = state.clone();
+    let agent = agent.to_string();
+    let live =
+        tokio::task::spawn_blocking(move || Usage::read(&reader).live_sessions(&reader, &agent))
+            .await
+            .unwrap_or_default();
+    for session in live {
         let state = state.clone();
         let name = name.to_string();
         tokio::spawn(async move {
             if let Err(reason) = crate::session_chat_agent_restart::restart_when_idle(
                 &state,
-                &project_id,
-                &session_id,
+                &session.project_id,
+                &session.session_id,
                 &name,
                 "updatesRestart",
             )

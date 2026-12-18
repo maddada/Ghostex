@@ -77,6 +77,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "terminalFontSize"
         | "linuxDisplayScale" => INTERFACE_SCALE,
         "secretReferenceCheck" => &["check a reference"],
+        // Its name until 2026-12-17 (CDXC:CefRuntime 2026-12-17 in help/mod.rs) and the menu row.
+        "windowlessWebViews" => &[
+            "windowless",
+            "windowless web views",
+            "page looks wrong",
+            "web view",
+            "cef",
+        ],
         "agentboxBoxes" => &["your boxes"],
         // The log was the security log until 2026-12-08 (CDXC:Security in pages/security.rs).
         "securityLog" | "securityLogCheck" => &["security", "security log", "audit log"],

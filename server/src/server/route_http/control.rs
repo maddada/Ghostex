@@ -298,6 +298,7 @@ pub(super) async fn route_control_http(
         | "/api/computerPairingStatus"
         | "/api/cancelComputerPairing"
         | crate::remote_access::connect_back::SIGN_CONNECT_BACK_ENDPOINT
+        | "/api/signManagerEnroll"
         | crate::remote_access::connect_back::CONNECT_BACK_ENDPOINT
         | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT
         | "/api/pairedDeviceSeen"
@@ -355,6 +356,9 @@ pub(super) async fn route_control_http(
                 &body_json,
             )
             .await
+        }
+        crate::docs_site::DOCS_ENDPOINT => {
+            crate::docs_site::handle_http(&state.paths, endpoint.path, request_id, &body_json).await
         }
         crate::boosts::BOOSTS_ENDPOINT => {
             super::handle_boosts_http(&state, endpoint.path, request_id, &body_json).await

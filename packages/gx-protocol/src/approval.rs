@@ -310,6 +310,10 @@ pub struct ApprovalRequest {
     /// An app that sent nothing showed gxserver's older wording.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decided_understanding: Vec<String>,
+    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837). Optional on
+    /// the wire so older phones (11.2.1+) ignore it cleanly and sign the same payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it
@@ -520,8 +524,54 @@ pub struct OpenOwnerSessionParams {
 /// server/src/security/policy.rs). A key enrolled with it opens only such sessions.
 pub const OWNER_SCOPE_DOOR: &str = "door";
 
-/// First line of what [`owner_key_words`] hashes.
+/// First line of what [`owner_key_words`] hashes (legacy pre-PIN apps).
 pub const OWNER_KEY_WORDS_DOMAIN: &str = "ghostex-owner-key-words-v1";
+/// First line of what [`owner_key_pin`] hashes (CDXC:Security 2026-12-17, Q1837).
+pub const OWNER_KEY_PIN_DOMAIN: &str = "ghostex-owner-key-pin-v1";
+
+/// What an "act as you" request's 4-character PIN comes from: the request's own `nonce` and the
+/// key's `keyId`. Hash with SHA-256 and pass the digest to [`owner_key_pin`].
+pub fn owner_key_pin_input(request_nonce: &str, key_id: &str) -> Vec<u8> {
+    format!("{OWNER_KEY_PIN_DOMAIN}\n{request_nonce}\n{key_id}").into_bytes()
+}
+
+/// The 4-character PIN of an "act as you" request, from the SHA-256 digest of
+/// [`owner_key_pin_input`].
+pub fn owner_key_pin(digest: &[u8]) -> String {
+    crate::pairing::pairing_match_pin(digest)
+}
+
+/// First line of the payload a trusted paired computer signs with its pairing device key to enroll
+/// its own door-only manager key headlessly on a computer it is already paired with
+/// (CDXC:Security 2026-12-17 DECISION, W593 Q1836).
+pub const MANAGER_ENROLL_SIGNING_DOMAIN: &str = "ghostex-manager-enroll-v1";
+
+/// The exact bytes a paired computer signs with its pairing device key to enroll `new_key_id` for
+/// door-only sessions on gxserver `server_id`:
+/// `ghostex-manager-enroll-v1\n<server id>\n<new key id>\n<timestampMs>\ndoor`.
+pub fn manager_enroll_signing_payload(
+    server_id: &str,
+    new_key_id: &str,
+    timestamp_ms: u64,
+) -> Result<Vec<u8>, SigningPayloadError> {
+    let ts = timestamp_ms.to_string();
+    let fields: [(&'static str, &str); 3] = [
+        ("serverId", server_id),
+        ("newKeyId", new_key_id),
+        ("timestampMs", &ts),
+    ];
+    let mut payload = String::from(MANAGER_ENROLL_SIGNING_DOMAIN);
+    for (field, value) in fields {
+        if value.is_empty() || value.contains(['\n', '\r']) {
+            return Err(SigningPayloadError { field });
+        }
+        payload.push('\n');
+        payload.push_str(value);
+    }
+    payload.push('\n');
+    payload.push_str(OWNER_SCOPE_DOOR);
+    Ok(payload.into_bytes())
+}
 
 /// What the "act as you" card's words come from: the request's own `nonce` (random, made
 /// by gxserver for that request) and the key's `keyId`. Hash it with SHA-256 and pass the digest

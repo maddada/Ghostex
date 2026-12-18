@@ -1,5 +1,6 @@
-// The app's own panels that open from the sidebar's menu: Ask Ghostex, Resources, Dev servers
-// and Extensions. Each is a native child window hung from the sidebar's menu button,
+// The app's own panels that open from a menu: Ask Ghostex from the sidebar's menu; Extensions, Dev
+// servers and Resources from the rail's ⋯ (CDXC:Sidebar 2026-12-19 on gx-core's
+// `RAIL_MENU_GROUPS`). Each is a native child window hung from its menu's button,
 // and each is offered only while its Settings switch (and, for the last two, the project's scope)
 // says so.
 
@@ -15,7 +16,7 @@ use crate::app::native_sidebar::navigation::{
 use crate::*;
 
 /// CDXC:Titlebar 2026-11-11 DECISION:
-/// User (main menu page, Q2500 B): "we have this one but i think should be merged and remove the 3 dots from above chat". The header's trailing ⋯ button and its menu are gone; Ask Ghostex AI is a row of the sidebar menu (it sat in a Help submenu until 2026-11-12), and Extensions, Dev servers and Resources rows of its Tools submenu (packages/gx-core/src/sidebar_menu/navigation.rs). Each row opens the same panel as before, hung from the sidebar's menu button. This supersedes the 2026-09-20 ruling that gave them one trailing ⋯ menu in the header and the 2026-09-21 Customize row (Q2501 C: no row of its own; Settings, the sidebar menu's last row, and the Extensions panel's "Browse extensions…" open that page).
+/// User (main menu page, Q2500 B): "we have this one but i think should be merged and remove the 3 dots from above chat". The header's trailing ⋯ button and its menu are gone; Ask Ghostex AI is a row of the sidebar menu (it sat in a Help submenu until 2026-11-12), and Extensions, Dev servers and Resources were rows of its Tools submenu until 2026-12-19, when they moved to the rail's ⋯ menu (packages/gx-core/src/sidebar_rail.rs `RAIL_MENU_PANELS`). Each row opens the same panel as before, hung from the button of the menu it is in. This supersedes the 2026-09-20 ruling that gave them one trailing ⋯ menu in the header and the 2026-09-21 Customize row (Q2501 C: no row of its own; Settings, the sidebar menu's last row, and the Extensions panel's "Browse extensions…" open that page).
 /// Tips & Tricks left the (since removed) Help submenu on 2026-11-11 (CDXC:Onboarding DECISION in packages/gx-core/src/sidebar_menu/navigation.rs); its tips are a card on new chats.
 /// What stands from 2026-09-21: every row opens its overlay rather than a view tab ("i dont like that they are opening as full tabs in the right side view panel"), a blank Browser tab does not list the dev servers, an item switched off in Settings or scoped away from this project is not listed at all, and Ask Ghostex and Resources stay app-wide: a Settings switch each, never scoped away from a project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,15 +117,74 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let trigger_bounds = self.sidebar_menu_panel_trigger_bounds();
+        self.open_menu_panel_at(panel_id, trigger_bounds, window, cx);
+    }
+
+    /// The same for a row of the rail's ⋯ menu: the panel opens beside ⋯, level with it, where the
+    /// menu was.
+    pub(crate) fn open_rail_menu_panel(
+        &mut self,
+        panel_id: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let trigger_bounds = match self.sidebar_rail.more_bounds.get() {
+            Some(more) => Bounds {
+                origin: gpui::point(more.right() + px(HEADER_MENU_TRIGGER_GAP), more.top()),
+                // No height: the panel starts level with ⋯ rather than below it.
+                size: gpui::size(px(0.0), px(0.0)),
+            },
+            None => self.sidebar_menu_panel_trigger_bounds(),
+        };
+        self.open_menu_panel_at(panel_id, trigger_bounds, window, cx);
+    }
+
+    fn open_menu_panel_at(
+        &mut self,
+        panel_id: &str,
+        trigger_bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(panel) = AppMenuPanel::from_id(panel_id) else {
             return;
         };
         if !self.sidebar_menu_panel_shown(panel) {
             return;
         }
-        let trigger_bounds = self.sidebar_menu_panel_trigger_bounds();
+        if panel == AppMenuPanel::Resources {
+            self.resources_popup_machine_id = None;
+        }
         self.set_gpui_titlebar_popup_open(
             panel.popup_kind(),
+            true,
+            Some(trigger_bounds),
+            window,
+            cx,
+        );
+    }
+
+    /// Opens the Resources popup targeting `machine_id` (this computer or a connected remote
+    /// computer), used when clicking a "Memory low on <computer>" notice (W582, Q1778).
+    pub(crate) fn open_resources_panel_for_machine(
+        &mut self,
+        machine_id: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let wanted =
+            (machine_id != ghostex_gx_core::LOCAL_MACHINE_ID).then(|| machine_id.to_string());
+        if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+            if self.resources_popup_machine_id == wanted {
+                return;
+            }
+            self.close_gpui_titlebar_popup(Some(GpuiTitlebarPopupKind::Resources), window, cx);
+        }
+        self.resources_popup_machine_id = wanted;
+        let trigger_bounds = self.sidebar_menu_panel_trigger_bounds();
+        self.set_gpui_titlebar_popup_open(
+            GpuiTitlebarPopupKind::Resources,
             true,
             Some(trigger_bounds),
             window,

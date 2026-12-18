@@ -22,17 +22,24 @@ impl Scanner {
 
     pub(super) fn scan_codex(&mut self) {
         self.load_codex_session_index_titles();
-        if let Some(data) = read_all(&self.codex_path("history.jsonl")) {
-            self.parse_codex_history(&data);
+        for path in self.codex_paths("history.jsonl") {
+            if let Some(data) = read_all(&path) {
+                self.parse_codex_history(&data);
+            }
         }
         self.scan_codex_sessions();
         self.apply_codex_session_projects();
     }
 
     fn load_codex_session_index_titles(&mut self) {
-        let Some(data) = read_all(&self.codex_path("session_index.jsonl")) else {
-            return;
-        };
+        for path in self.codex_paths("session_index.jsonl") {
+            if let Some(data) = read_all(&path) {
+                self.load_codex_titles(&data);
+            }
+        }
+    }
+
+    fn load_codex_titles(&mut self, data: &[u8]) {
         for line in data.split(|&b| b == b'\n') {
             let Some(v) = parse_line(line) else { continue };
             let Some(session_id) = string_field(&v, "id") else {
@@ -93,9 +100,9 @@ impl Scanner {
     }
 
     fn scan_codex_sessions(&mut self) {
-        let base = self.codex_path("sessions");
+        let bases = self.codex_paths("sessions");
         let mut files: Vec<PathBuf> = Vec::new();
-        for year in read_dir_sorted(&base) {
+        for year in bases.iter().flat_map(|base| read_dir_sorted(base)) {
             for month in read_dir_sorted(&year) {
                 for day in read_dir_sorted(&month) {
                     let Ok(entries) = fs::read_dir(&day) else {
@@ -120,7 +127,7 @@ impl Scanner {
             }
         }
         // Only prune after a readable listing: an unreadable sessions folder lists nothing and must not empty the cache.
-        if fs::read_dir(&base).is_ok() {
+        if bases.iter().all(|base| fs::read_dir(base).is_ok()) {
             self.prune_codex_cache(&files);
         }
     }

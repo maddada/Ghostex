@@ -698,7 +698,9 @@ impl Render for AccountUsagePanel {
         // The theme and window glass can change while the panel is open.
         self.palette = Palette::new(self.palette.provider);
         self.viewport =
-            window.viewport_size().height.as_f32() - TITLEBAR_POPUP_READING_HEADER_HEIGHT - 2.0;
+            crate::app::titlebar::in_window_popup::titlebar_popup_viewport_height(window).as_f32()
+                - TITLEBAR_POPUP_READING_HEADER_HEIGHT
+                - 2.0;
         // While the resets list folds, its clock sets the window's height each frame. A closed
         // list has no height on screen, so its next open measures from nothing.
         if !self.resets_fold.present() {

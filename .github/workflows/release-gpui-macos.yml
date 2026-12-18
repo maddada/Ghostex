@@ -64,7 +64,8 @@ env:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 150
+    # CDXC:Release 2026-12-18 WHY: main's Linux and Windows CI fill the repository's Actions cache, so the macOS caches (kache, cargo registry, CEF, Zig, GhosttyKit) are often evicted between releases. 13.7.0's macOS job then built everything cold (kache hit 6% against 80% for 13.6.0) and was killed at 150 minutes before the desktop crate finished; a cold build needs about 170.
+    timeout-minutes: 240
     env:
       CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
       GHOSTEX_RELEASE_PLAN: ${{ inputs.plan }}

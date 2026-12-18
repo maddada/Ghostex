@@ -17,9 +17,10 @@ use serde_json::{json, Map, Value};
 
 use super::persist::{
     collapse_into_storage, persisted_group_section_collapse, stored_state_object, stored_version,
-    write_sidebar_mode, COLLAPSE_STORAGE_VERSION, HIDDEN_PROJECT_MACHINES_KEY,
+    write_extension_dock, write_sidebar_mode, COLLAPSE_STORAGE_VERSION,
+    HIDDEN_PROJECT_MACHINES_KEY,
 };
-use crate::sidebar_view::{SectionCollapse, SidebarCollapseState, SidebarMode};
+use crate::sidebar_view::{ExtensionDock, SectionCollapse, SidebarCollapseState, SidebarMode};
 
 /// The keys one burst added and removed, per collapse field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,6 +39,8 @@ pub struct SidebarCollapseDiff {
     /// "this Space's list was removed", which nothing produces.
     recent_sessions_by_space: BTreeMap<String, Option<BTreeMap<String, Vec<String>>>>,
     sidebar_mode: Option<SidebarMode>,
+    /// The whole panel below the Projects list, when it changed.
+    extension_dock: Option<ExtensionDock>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -109,6 +112,8 @@ impl SidebarCollapseDiff {
             ),
             sidebar_mode: (base.sidebar_mode != next.sidebar_mode)
                 .then(|| next.sidebar_mode.clone()),
+            extension_dock: (base.extension_dock != next.extension_dock)
+                .then(|| next.extension_dock.clone()),
         }
     }
 
@@ -123,6 +128,7 @@ impl SidebarCollapseDiff {
             && self.selected_space_by_section.is_empty()
             && self.recent_sessions_by_space.is_empty()
             && self.sidebar_mode.is_none()
+            && self.extension_dock.is_none()
     }
 
     /// The envelope to store: the stored one with this difference applied, stamped with the
@@ -246,6 +252,9 @@ impl SidebarCollapseDiff {
         }
         if let Some(mode) = &self.sidebar_mode {
             write_sidebar_mode(&mut object, mode.clone());
+        }
+        if let Some(dock) = &self.extension_dock {
+            write_extension_dock(&mut object, dock);
         }
         json!({ "state": Value::Object(object), "version": version }).to_string()
     }

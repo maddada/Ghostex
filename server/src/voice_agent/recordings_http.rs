@@ -6,8 +6,9 @@
 //! - `/api/transcribeDictation` `{id}` or `{latest: true}`: transcribes it (Transcribe again,
 //!   Recover, Transcribe previous) and answers `{dictation}` with its text or why it failed.
 //! - `/api/dismissDictation` `{id}`: the reader cancelled; the recording is kept as dismissed.
-//! - `/api/listDictations` `{query?, limit?}`: the recordings, newest first, and
-//!   `latestUntranscribed` (what Transcribe previous takes).
+//! - `/api/listDictations` `{query?, id?, limit?}`: the recordings, newest first (only `id`'s when
+//!   given), and `latestUntranscribed` (what Transcribe previous takes). `audioKept` says the audio
+//!   file is there, `waitingForHex` that it is transcribed by itself once Hex is ready.
 //! - `/api/readDictationAudio` `{id}`: the audio as base64, for a client on another device.
 //! - `/api/deleteDictation` `{id}`.
 
@@ -122,6 +123,7 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
                 .and_then(Value::as_str)
                 .map(|query| query.trim().to_lowercase())
                 .unwrap_or_default();
+            let only = params.get("id").and_then(Value::as_str);
             let all = {
                 let paths = paths.clone();
                 blocking(move || Ok(recordings::list(&paths))).await?
@@ -134,6 +136,7 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
             let total_bytes: u64 = all.iter().map(|recording| recording.audio_bytes).sum();
             let shown: Vec<Value> = all
                 .iter()
+                .filter(|recording| only.is_none_or(|id| id == recording.id))
                 .filter(|recording| {
                     query.is_empty()
                         || recording

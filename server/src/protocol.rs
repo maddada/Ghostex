@@ -412,6 +412,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).
         crate::boosts::BOOSTS_ENDPOINT => remote_allowed(path),
+        // CDXC:GhostexDocs 2026-12-18 WHY: the public docs' page list, search and text (docs_site/mod.rs); a desktop or phone connected to this computer reads them like the desktop does.
+        crate::docs_site::DOCS_ENDPOINT => remote_allowed(path),
         // CDXC:RemoteScreen 2026-11-26 WHY: a viewer reaches this computer's screen through its own tunnel to the local listener (the desktop's SSH or Easy Connect link, the phone's); another computer's agents on the way-back listener never start one.
         p if crate::remote_screen::REMOTE_SCREEN_ENDPOINTS.contains(&p) => full_local(path),
         // Ghostex Collab: the owner's shares (the phone stops and approves them too), and the
@@ -698,6 +700,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Its Thread models pickers (server/coordinator_work_menu.rs): a kind, the picker's view
         // and a pick, which it saves as `setCoordinatorSettings` does.
         | "/api/coordinatorWorkMenu"
+        // Copy from <main> (coordinators/copy_from.rs): an op, and the other computer's
+        // copyable setup and Playbook switches (picks, a percentage and five settings values).
+        | "/api/copyCoordinatorSettings"
         | "/api/tellCoordinatorReread"
         | "/api/resolveCoordinatorThread"
         // CDXC:SessionChat 2026-10-14 WHY: `ghostex agents send` hands gxserver a message it left waiting so the sender's chat card can say when it arrived (agent_message_deliveries.rs); like `linkCoordinatorThread` it carries project/session ids, a send id and the message text.
@@ -1125,8 +1130,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Whether this computer is short of memory or free disk, for the apps' warning
         // (computer_load.rs); it changes nothing.
         "/api/readComputerLoad" => remote_allowed(path),
-        // Hides the warning until what is low clears, from any of the user's devices.
+        // Hides the warning until what is low clears (or snoozes memory alerts), from any of the user's devices.
         "/api/dismissComputerLoad" => remote_allowed(path),
+        // Canonical per-session, build, app and `/tmp` memory snapshot and safe one-click relief
+        // actions (resources/mod.rs), shared across desktop, web, CLI, remote computers and phone.
+        "/api/readResources" | "/api/resourcesAction" => remote_allowed(path),
         // The Storage page (storage_extension/http.rs), for any of the user's devices and through
         // another computer's relay: removals from anyone but your own devices need the owner's
         // signed approval, which the handler asks for.
@@ -1438,6 +1446,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/cancelComputerPairing"
         // CDXC:RemotePairing 2026-11-14 WHY: Connect both ways (remote_access/connect_back.rs): this computer signs its ask with its pairing key, and the computer it connected to takes the ask from its desktop's connection; the ask is checked against that computer's paired computers, so the token alone can't start one.
         | crate::remote_access::connect_back::SIGN_CONNECT_BACK_ENDPOINT
+        | "/api/signManagerEnroll"
         | crate::remote_access::connect_back::CONNECT_BACK_ENDPOINT
         | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT
         /*
@@ -1482,6 +1491,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         `ghostex show` publishes a page an agent on this computer wrote, so only the loopback listener accepts it; the remote listener must not let another machine store pages that this gxserver then serves.
         */
         "/api/publishVisualPage" => full_local(path),
+        // CDXC:AgentSandbox 2026-12-18 WHY: a page check starts a browser on this computer (visual_page_check/request.rs), so like publishing it only the loopback listener takes it.
+        crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_ENDPOINT => full_local(path),
         // CDXC:GhostexApps 2026-11-25 WHY: like `ghostex show`, apps are published, opened and allowed powers only on this computer's own loopback listener, never by another machine through the remote one.
         crate::ghostex_apps::PUBLISH_GHOSTEX_APP_ENDPOINT
         | crate::ghostex_apps::LIST_GHOSTEX_APPS_ENDPOINT

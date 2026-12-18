@@ -18,7 +18,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 }
 
-/// x264, libyuv, Opus and PulseAudio (with the pulseaudio feature) from pkg-config;
+/// x264, libyuv and Opus from pkg-config (PulseAudio is loaded at run time, src/audio.rs);
 /// returns x264's include paths.
 fn unix_libs(target: &str) -> Vec<std::path::PathBuf> {
     // Ghostex: the repository's .cargo/config.toml sets OPUS_NO_PKG_CONFIG for audiopus_sys (which
@@ -29,8 +29,6 @@ fn unix_libs(target: &str) -> Vec<std::path::PathBuf> {
     // macOS captures NV12 (no libyuv) and gets audio from ScreenCaptureKit (no PulseAudio).
     let libs: &[&str] = if target == "macos" {
         &["opus"]
-    } else if std::env::var_os("CARGO_FEATURE_PULSEAUDIO").is_some() {
-        &["libyuv", "opus", "libpulse-simple"]
     } else {
         &["libyuv", "opus"]
     };
@@ -98,7 +96,10 @@ fn bundle_web(out: &std::path::Path) {
     };
     let esbuild = std::env::var("ESBUILD").unwrap_or_else(|_| {
         // Also find the workspace's local esbuild when building from the Ghostex repo.
-        for prefix in ["../../../../node_modules/.bin", "../../../node_modules/.bin"] {
+        for prefix in [
+            "../../../../node_modules/.bin",
+            "../../../node_modules/.bin",
+        ] {
             let repo_esbuild = std::path::Path::new(prefix).join(default);
             if repo_esbuild.is_file() {
                 return repo_esbuild.to_string_lossy().into_owned();

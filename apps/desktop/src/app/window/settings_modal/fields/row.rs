@@ -530,7 +530,7 @@ fn setting_row_bound(
                         14.0,
                         p.muted,
                     )),
-                tr_text("Experimental Feature"),
+                tr_text("Beta feature"),
                 ManagedTooltipPlacement::Below,
                 6.0,
                 None,

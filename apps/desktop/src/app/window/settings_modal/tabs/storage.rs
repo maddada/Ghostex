@@ -381,12 +381,7 @@ impl StorageTab {
                     .child(freed),
             ));
         }
-        rows.push(card_inset(
-            div()
-                .text_size(px(12.0))
-                .text_color(hsla(p.muted))
-                .child("Scanner based on disktree by Tobi Lütke, MIT License. Cleanup rules inspired by Infinitary, MIT License."),
-        ));
+        // CDXC:Storage 2026-12-18 DECISION: no credits line on the Storage page; the user: "remove this part, instead move these to the read me please ... also no need to mention infiniary". The disktree credit lives in README.md; its MIT notice still ships in the component archive.
         rows
     }
 
@@ -662,7 +657,7 @@ impl Render for StorageTab {
                     "storageLowSpaceWarning",
                     RowSpec::new("Warn when a computer is low on space")
                         .description(
-                            "Under 20 GB free, a notice names the computer and opens Storage.",
+                            "Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.",
                         )
                         .keyed(&values, "storageLowSpaceWarning"),
                     values.bool("storageLowSpaceWarning"),

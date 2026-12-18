@@ -298,7 +298,12 @@ fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, Dom
                             (conversation.agent_home != default_codex)
                                 .then(|| conversation.agent_home.clone()),
                         ),
-                        None => (crate::agent_transcripts::find_codex_transcript(id), None),
+                        None => (
+                            crate::agent_transcripts::find_codex_transcript(id).filter(|path| {
+                                !crate::accounts::test_server_home::outside_test_copy(path)
+                            }),
+                            None,
+                        ),
                     },
                     _ => (None, None),
                 };

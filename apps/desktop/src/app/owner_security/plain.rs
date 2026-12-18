@@ -105,7 +105,7 @@ pub(crate) fn this_computer_requires_presence() -> bool {
 /// lower-case (CDXC:Security 2026-11-17 at `super::machine_and_host`).
 pub(crate) fn presence_reason(summary: &str) -> String {
     let mut reason = summary.trim().trim_end_matches('.').to_string();
-    for marker in [" (Ghostex server ", " (key words: "] {
+    for marker in [" (Ghostex server ", " (key words: ", " (PIN: "] {
         while let Some(start) = reason.find(marker) {
             let end = reason[start..]
                 .find(')')

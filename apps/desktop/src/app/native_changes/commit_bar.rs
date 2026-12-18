@@ -243,7 +243,15 @@ impl ChangesView {
                                     .child(modal_icon(ICON_CHEVRON_DOWN, ICON_SIZE - 3.0, s.muted)),
                             ),
                     ),
-            )
+            );
+        // The menus open upward over the diff, so they hang off an unclipped box the bar's size:
+        // the strip clips its frosted artwork, and as its children they were cut at its top edge
+        // (#1743).
+        let bar = div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .child(bar)
             .when(self.commit_menu_open, |this| {
                 let multi_repo = self.is_multi_repo();
                 this.child(self.render_commit_menu(s, on_default, &base, multi_repo, cx))

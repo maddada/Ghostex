@@ -760,7 +760,7 @@ pub(crate) fn run_session_git_status_refresh_once(
     too; every other project still waits for Sidebar V2.
     */
     let branch_titles = crate::work_mode::issues_workflow_settings().title_sessions_by_branch;
-    let Some((sessions, cwds)) = repository.try_with_projects(|projects| {
+    let Some((sessions, targets, working_cwds)) = repository.try_with_projects(|projects| {
         let work_mode_projects: HashSet<&str> = projects
             .iter()
             .filter(|project| branch_titles || crate::work_mode::project_work_mode(project))
@@ -794,8 +794,10 @@ pub(crate) fn run_session_git_status_refresh_once(
         // Both loops below skip every row that is not active, and a stopped row never is
         // (`effective_lifecycle_state` refuses to promote it), so the stopped rows are left in SQL.
         let sessions = repository.list_sessions_excluding_stopped(None)?;
-        let mut cwds: Vec<String> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
+        let generated_at = now_iso();
+        let mut target_index: HashMap<String, usize> = HashMap::new();
+        let mut targets: Vec<session_git_status::SessionGitRefreshInput> = Vec::new();
+        let mut working_cwds: HashSet<String> = HashSet::new();
         let mut active_session_cwds: Vec<(String, String, String)> = Vec::new();
         for session in &sessions {
             if !crate::presentation::is_active(session) {
@@ -806,8 +808,29 @@ pub(crate) fn run_session_git_status_refresh_once(
             else {
                 continue;
             };
-            if probes_session(session) && seen.insert(cwd.clone()) {
-                cwds.push(cwd.clone());
+            let lifecycle = crate::presentation::effective_lifecycle_state(session);
+            let tier = if lifecycle == "sleeping" {
+                session_git_status::SessionGitPollTier::Sleeping
+            } else if !crate::presentation::working_only_in_background(session, &generated_at)
+                && crate::presentation::presentation_activity(session, &generated_at) == "working"
+            {
+                working_cwds.insert(cwd.clone());
+                session_git_status::SessionGitPollTier::Working
+            } else {
+                session_git_status::SessionGitPollTier::Idle
+            };
+            if probes_session(session) {
+                if let Some(&idx) = target_index.get(&cwd) {
+                    if tier > targets[idx].tier {
+                        targets[idx].tier = tier;
+                    }
+                } else {
+                    target_index.insert(cwd.clone(), targets.len());
+                    targets.push(session_git_status::SessionGitRefreshInput {
+                        cwd: cwd.clone(),
+                        tier,
+                    });
+                }
             }
             if let (Some(project_id), Some(session_id)) = (
                 session.get("projectId").and_then(Value::as_str),
@@ -816,15 +839,25 @@ pub(crate) fn run_session_git_status_refresh_once(
                 active_session_cwds.push((project_id.to_string(), session_id.to_string(), cwd));
             }
         }
-        Ok(Some((active_session_cwds, cwds)))
+        Ok(Some((active_session_cwds, targets, working_cwds)))
     })?
     else {
+        session_git_status::set_working_worktrees(HashSet::new());
         return Ok(());
     };
 
+    let working_roots: HashSet<std::path::PathBuf> = working_cwds
+        .iter()
+        .filter_map(|cwd| {
+            session_git_status::git_stamp::resolve_repo_layout(std::path::Path::new(cwd))
+                .map(|layout| layout.worktree_root)
+        })
+        .collect();
+    session_git_status::set_working_worktrees(working_roots);
+
     // The cwd set is already limited to what may be probed, so the gate is open for it.
     let changed: HashSet<String> =
-        session_git_status::refresh_session_git_status_cache(&cwds, true)
+        session_git_status::refresh_session_git_status_cache_with_targets(&targets, true)
             .into_iter()
             .collect();
     if changed.is_empty() {
@@ -1386,6 +1419,7 @@ fn finish_worktree_branch_rename(
     read sits here rather than at the top of the pass because a rename is a
     rare event: most passes reach this line zero times.
     */
+    session_git_status::invalidate_git_caches_for_path(&plan.worktree_path, true);
     session_git_status::refresh_session_git_status_cache(
         &[plan.worktree_path.clone()],
         session_lifecycle::read_sidebar_v2_selected(&state.paths),

@@ -241,6 +241,12 @@ pub fn start_link_pairing(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let pin = started
+        .get("pin")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|pin| !pin.is_empty())
+        .map(str::to_string);
     let words: Vec<String> = started
         .get("words")
         .and_then(Value::as_array)
@@ -263,6 +269,7 @@ pub fn start_link_pairing(
             peer_device_key: Some(peer_key),
             state: LinkState::Pairing,
             pending_id: Some(pending_id.clone()),
+            pin: pin.clone(),
             words: words.clone(),
             connect_back,
             reverse: None,
@@ -273,6 +280,7 @@ pub fn start_link_pairing(
     wake();
     Ok(json!({
         "pendingId": pending_id,
+        "pin": pin,
         "words": words,
         "computerName": name,
         "serverId": server_id,
@@ -988,6 +996,7 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
             links::update(&state.paths, |file| {
                 if let Some(saved) = file.outgoing.iter_mut().find(|l| l.address == address) {
                     saved.reverse = Some(ReverseAsk {
+                        pin: None,
                         words: Vec::new(),
                         asked_at_ms: crate::security::now_ms(),
                         error: Some(why),
@@ -1047,6 +1056,12 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
     }
     let reverse = match outcome {
         Ok(answer) => ReverseAsk {
+            pin: answer
+                .get("pin")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|pin| !pin.is_empty())
+                .map(str::to_string),
             words: answer
                 .get("words")
                 .and_then(Value::as_array)
@@ -1064,6 +1079,7 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
             refused: false,
         },
         Err(error) => ReverseAsk {
+            pin: None,
             words: Vec::new(),
             asked_at_ms: crate::security::now_ms(),
             error: Some(error),
@@ -1294,6 +1310,7 @@ fn list(state: &AppState) -> Value {
             "serverId": server_id,
             "name": link.name,
             "state": link.state,
+            "pin": link.pin,
             "words": link.words,
             "error": link.error,
             // This side reaches it (its agents can use that computer).
@@ -1304,6 +1321,7 @@ fn list(state: &AppState) -> Value {
             "incomingLive": crate::connected_computers::has_grant(&server_id),
             "deviceId": pin.map(|(id, _)| id.clone()),
             "reverse": link.reverse.as_ref().map(|reverse| json!({
+                "pin": reverse.pin,
                 "words": reverse.words,
                 "error": reverse.error,
                 "askedAtMs": reverse.asked_at_ms,

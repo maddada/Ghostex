@@ -12,7 +12,7 @@
 
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
-use super::super::store::{SettingsStore, store_gxserver_rpc};
+use super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
 use crate::app::window::native_modal_kit::{MODAL_RADIUS_CONTROL, capture_child_bounds, hsla};
@@ -93,6 +93,9 @@ pub(crate) struct ModelPickerField {
     config: ModelPickerConfig,
     /// What the page adds to every call (Autopilot's slot and log size, the title agent's pick).
     params: Value,
+    /// The computer whose gxserver answers (`None` is this computer; Settings › Coordinators with
+    /// another computer picked, tabs/machine_picker.rs).
+    machine: Option<String>,
     label: String,
     icon: Option<String>,
     show_extra: bool,
@@ -185,6 +188,7 @@ impl ModelPickerField {
             store,
             config,
             params: json!({}),
+            machine: None,
             label: String::new(),
             icon: None,
             show_extra: true,
@@ -215,6 +219,15 @@ impl ModelPickerField {
         self.icon = icon;
         self.params = params;
         self.show_extra = show_extra;
+    }
+
+    /// Sends this control's calls to `machine`'s gxserver (`None` is this computer); a change
+    /// closes an open card, whose models were the other computer's.
+    pub(crate) fn set_machine(&mut self, machine: Option<String>) {
+        if self.machine != machine {
+            self.machine = machine;
+            self.open = None;
+        }
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -300,8 +313,9 @@ impl ModelPickerField {
             return;
         };
         let this = cx.weak_entity();
-        store_gxserver_rpc(
+        store_machine_gxserver_rpc(
             &self.store.clone(),
+            self.machine.as_deref(),
             self.config.endpoint,
             params,
             CALL_TIMEOUT,
@@ -345,8 +359,9 @@ impl ModelPickerField {
             picker.flyout = None;
         }
         let this = cx.weak_entity();
-        store_gxserver_rpc(
+        store_machine_gxserver_rpc(
             &self.store.clone(),
+            self.machine.as_deref(),
             self.config.endpoint,
             params,
             CALL_TIMEOUT,

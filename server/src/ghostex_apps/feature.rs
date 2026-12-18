@@ -47,7 +47,7 @@ pub(crate) fn apps_off_message() -> String {
 }
 
 /// The line every agent session's launch note gets while Ghostex Apps is on.
-pub(crate) const AGENT_NOTE: &str = "When the user asks for an app, a dashboard, a tracker or a presentation they will keep, build a Ghostex App (one HTML file they can install, with its own saved data) instead of a Live page: read `ghostex app guide` first.";
+pub(crate) const AGENT_NOTE: &str = "When the user asks for an app, a dashboard, a tracker or a presentation they will keep, build a Ghostex App (one HTML file they keep, with its own saved data) instead of a Live page: read `ghostex app guide` first.";
 
 /// [`AGENT_NOTE`] while Ghostex Apps is on; nothing while it is off.
 pub(crate) fn agent_note(paths: &GxserverPaths) -> Option<String> {

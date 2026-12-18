@@ -1,6 +1,7 @@
 //! Preview of Remote screen's shared-screen bar (app/window/remote_screen/shared_bar.rs) across the
 //! top of a window, over a plain work area. Stop sharing is printed. State `locked`: a remote screen
-//! window with its "This computer is locked" strip above the screen.
+//! window with its "This computer is locked" strip above the screen. State `listening`: the viewer
+//! has its sound on.
 use super::remote_screen_shared_bar::{SharedBarColors, locked_strip, shared_screen_bar};
 use gpui::{
     App, AppContext as _, Context, Hsla, IntoElement, ParentElement as _, Render, Styled as _,
@@ -11,6 +12,7 @@ use gpui_component::v_flex;
 struct BarPreview {
     palette: super::ModalPalette,
     locked: bool,
+    listening: bool,
 }
 
 impl Render for BarPreview {
@@ -39,6 +41,7 @@ impl Render for BarPreview {
             .bg(p.surface)
             .child(shared_screen_bar(
                 "Pixel 9 Pro",
+                self.listening,
                 SharedBarColors {
                     text,
                     muted: p.muted.into(),
@@ -61,10 +64,17 @@ impl Render for BarPreview {
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let palette = demo.palette;
     let locked = demo.state == "locked";
+    let listening = demo.state == "listening";
     super::open_modal_window(
         1650.0,
         962.0,
-        move |_, cx| cx.new(|_| BarPreview { palette, locked }),
+        move |_, cx| {
+            cx.new(|_| BarPreview {
+                palette,
+                locked,
+                listening,
+            })
+        },
         cx,
     );
 }

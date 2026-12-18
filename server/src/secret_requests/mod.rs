@@ -14,7 +14,10 @@ pub(crate) use api::{
     handle_secret_request_http, insert_secret_requests, secret_requests_identity,
     sweep_saved_files, SECRET_REQUEST_ENDPOINTS,
 };
-pub(crate) use store::list_for_session;
+pub(crate) use store::{
+    has_any_pending, has_pending_for_session, list_for_session, pending_for_session,
+    repoint_coordinator, SecretRequestView,
+};
 
 #[cfg(test)]
 mod tests;
