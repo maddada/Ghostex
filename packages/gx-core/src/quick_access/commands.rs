@@ -440,6 +440,9 @@ const QUESTION_COMMAND_IDS: &[&str] = &[
     "inboxNextItem",
     "inboxPreviousItem",
     "inboxSnooze",
+    "inboxReply",
+    "inboxOpenLink",
+    "inboxMarkRead",
 ];
 
 /// `quickAccessCommandPopulations`.

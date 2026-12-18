@@ -159,11 +159,20 @@ impl GhostexGpuiApp {
             return false;
         };
         self.reclaim_gpui_root_for_native_chat_composer(window);
-        // Next and Previous Item land on the first row, where the Inbox's own arrows go on from.
+        // Next and Previous Item land on the first row, where the Inbox's own arrows go on from;
+        // the other actions act on the row already highlighted, the first when none is.
         view.update(cx, |view, cx| {
-            view.focus_inbox_from_hotkey(window, cx)
-                && (matches!(action_id, "inboxNextItem" | "inboxPreviousItem")
-                    || view.run_inbox_action(action_id, window, cx))
+            let highlighted = view.inbox_focus();
+            if !view.focus_inbox_from_hotkey(window, cx) {
+                return false;
+            }
+            if matches!(action_id, "inboxNextItem" | "inboxPreviousItem") {
+                return true;
+            }
+            if let Some(index) = highlighted {
+                view.set_inbox_focus(index);
+            }
+            view.run_inbox_action(action_id, window, cx)
         })
     }
 
