@@ -662,7 +662,7 @@ impl Render for StorageTab {
                     "storageLowSpaceWarning",
                     RowSpec::new("Warn when a computer is low on space")
                         .description(
-                            "Under 20 GB free, a notice names the computer and opens Storage.",
+                            "Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.",
                         )
                         .keyed(&values, "storageLowSpaceWarning"),
                     values.bool("storageLowSpaceWarning"),

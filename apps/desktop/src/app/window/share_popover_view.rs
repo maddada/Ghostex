@@ -660,7 +660,7 @@ fn modes<V: 'static>(
 
 fn mode_line(mode: usize) -> &'static str {
     match MODES[mode.min(2)].0 {
-        "send" => "Messages go straight to the agent. Turning this on asks for Touch ID.",
+        "send" => "Messages go straight to the agent.",
         "view" => "Guests watch; they can't write.",
         _ => "You approve each message before the agent sees it.",
     }
@@ -1031,12 +1031,6 @@ fn invite_row<V: 'static>(
                         )),
                 ),
             )
-            .child(hint(
-                p,
-                ICON_INFO,
-                "Showing them again asks for Touch ID or your phone.",
-                false,
-            ))
             .into_any_element(),
     }
 }
@@ -1115,37 +1109,27 @@ pub(crate) fn render_share_popover<V: 'static>(
                 band_title(p, "Collab isn't installed", false),
                 "It's an extension: Ghostex downloads it once".to_string(),
             ))
-            .child(
-                body()
-                    .child(facts(p, false))
-                    .child(if *can_install {
-                        button(
-                            p,
-                            "share-install",
-                            "Install Collab",
-                            Some(ICON_DOWNLOAD),
-                            Tone::Primary,
-                            true,
-                            false,
-                            ShareAction::Install,
-                            on,
-                            cx,
-                        )
-                    } else {
-                        hint(
-                            p,
-                            ICON_INFO,
-                            "This build of Ghostex has no Collab component to install.",
-                            false,
-                        )
-                    })
-                    .child(hint(
-                        p,
-                        "",
-                        "Installing asks for Touch ID or your phone",
-                        true,
-                    )),
-            )
+            .child(body().child(facts(p, false)).child(if *can_install {
+                button(
+                    p,
+                    "share-install",
+                    "Install Collab",
+                    Some(ICON_DOWNLOAD),
+                    Tone::Primary,
+                    true,
+                    false,
+                    ShareAction::Install,
+                    on,
+                    cx,
+                )
+            } else {
+                hint(
+                    p,
+                    ICON_INFO,
+                    "This build of Ghostex has no Collab component to install.",
+                    false,
+                )
+            }))
             .child(footer(p).justify_center().child(button(
                 p,
                 "share-dont-show",

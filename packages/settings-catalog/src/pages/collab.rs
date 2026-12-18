@@ -15,7 +15,7 @@ fn switch() -> Section {
         "switch",
         "Ghostex Collab",
         vec![
-            row("collabEnabled", "Ghostex Collab", "Collab is installed on this computer (Settings > Extensions installs it, with Touch ID or your system's equivalent; this page shows only once it is). Share is in each chat's header, and each share asks for your approval. Uninstall ends every share at once and removes Collab from this computer; it never asks."),
+            row("collabEnabled", "Ghostex Collab", "Collab is installed on this computer (Settings > Extensions installs it; this page shows only once it is). Share is in each chat's header. Uninstall ends every share at once and removes Collab from this computer."),
             row("collabOwnerName", "Your name", "The name guests see for you (\"Shared by …\", \"Waiting for …\"). Empty uses this computer's user name."),
         ],
     )
@@ -28,7 +28,6 @@ fn new_shares() -> Section {
         vec![
             row("collabMode", "Guest messages", "What a guest's message does: Ask me (you approve each one with Send, Edit or Decline), Send (straight to the agent, labelled with their name) or View only. Ask me by default; change it for one chat in its Share popover."),
             row("collabExpiry", "Link ends after", "1 hour (the default), 4 hours, 24 hours, or Until I stop it (the link stays live until you stop sharing). Stop sharing, or deleting the chat, ends a link at once. The Share popover's chip changes it too."),
-            row("collabRequireCode", "Ask for a code", "Guests also type the six-digit code shown in the Share popover, so a link alone is not enough. On by default."),
         ],
     )
 }

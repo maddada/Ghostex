@@ -434,7 +434,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // User: "this whole thing needs to be an extension called Ghostex Apps, disabled by default. put beta tag on its card in settings under extensions." Agents build HTML apps (dashboards, trackers, presentations) with `ghostex app show`, which open like Live pages and can be installed as their own small app. A whole-feature entry with a key that enables (`ghostexAppsEnabled`, default false), so a settings file from before it reads off. Off, nothing of it shows anywhere: no menu rows, no Settings page, no agent instructions, no CLI help beyond a one-line hint, and gxserver refuses its routes. Installed apps and their data are kept while it is off.
     // SEE-ALSO: server/src/ghostex_apps/ (store, routes, bridge, the gate), server/src/ghostex_cli/ghostex_app.rs (the verb and its hint).
     J::Obj(&[
-        ("description", J::Str("Ask an agent for an app, a dashboard or a presentation: it builds one in HTML that opens like a Live page, and you can install it as its own app with its own icon. Apps keep their own data and ask before they use anything more.")),
+        ("description", J::Str("Ask an agent for an app, a dashboard or a presentation: it builds one in HTML that opens like a Live page. Apps keep their own data and ask before they use anything more.")),
         ("category", J::Str("features")),
         ("id", J::Str("ghostexApps")),
         ("placement", J::Str("feature")),
@@ -653,7 +653,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // keep the new behavior under a toggle please". Off by default; the tool rows stay the look
     // (gx-chat-core `transcript/tool_card.rs`).
     J::Obj(&[
-        ("description", J::Str("Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows.")),
+        ("description", J::Str("Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("toolCallLines")),
         ("placement", J::Str("feature")),

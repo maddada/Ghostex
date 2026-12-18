@@ -147,7 +147,7 @@ pub(in super::super) fn machine_dialog(
         connection.push(list_row(
             t,
             "Easy Connect",
-            Some("On the other computer, open Settings → Remote, click Connect a Computer, then Copy the code."),
+            Some("On the other computer, open Settings → Devices, click Connect a Computer, then Copy the code."),
             input(&code_input, window, cx),
             message,
         ));

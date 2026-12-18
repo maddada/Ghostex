@@ -21,7 +21,7 @@ USAGE
   status lists every agent CLI Ghostex knows (installed version, latest version,
   path), or one agent in detail with its install methods. install uses the
   official installer by default (PowerShell on Windows); --method picks another
-  listed method such as npm, brew, winget, or mise. update uses the method that
+  listed method such as npm, brew or winget. update uses the method that
   installed the CLI, or the CLI's own updater (such as copilot update) when
   Ghostex cannot tell. Both wait and print the installer's output unless --no-wait.
   On Linux, update of a CLI the system's package manager installed (pacman, apt,

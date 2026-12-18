@@ -12052,7 +12052,7 @@
     {
       "key": "autopilotAnswerQuestions",
       "title": "When it asks a question",
-      "subtitle": "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages.",
+      "subtitle": "Wait for me (the default), Right away, or after 5, 10 or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -12144,7 +12144,7 @@
     {
       "key": "collabEnabled",
       "title": "Ghostex Collab",
-      "subtitle": "Collab is installed on this computer (Settings > Extensions installs it, with Touch ID or your system's equivalent; this page shows only once it is). Share is in each chat's header, and each share asks for your approval. Uninstall ends every share at once and removes Collab from this computer; it never asks.",
+      "subtitle": "Collab is installed on this computer (Settings > Extensions installs it; this page shows only once it is). Share is in each chat's header. Uninstall ends every share at once and removes Collab from this computer.",
       "tab": "collab",
       "tabTitle": "Shared Chats",
       "section": "switch",
@@ -12178,17 +12178,6 @@
       "key": "collabExpiry",
       "title": "Link ends after",
       "subtitle": "1 hour (the default), 4 hours, 24 hours, or Until I stop it (the link stays live until you stop sharing). Stop sharing, or deleting the chat, ends a link at once. The Share popover's chip changes it too.",
-      "tab": "collab",
-      "tabTitle": "Shared Chats",
-      "section": "newShares",
-      "sectionTitle": "New shares start with",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "collabRequireCode",
-      "title": "Ask for a code",
-      "subtitle": "Guests also type the six-digit code shown in the Share popover, so a link alone is not enough. On by default.",
       "tab": "collab",
       "tabTitle": "Shared Chats",
       "section": "newShares",
@@ -14595,7 +14584,7 @@
     {
       "key": "voiceAgent",
       "title": "Voice agent",
-      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the call rows on Settings > Voice and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Voice. On by default; your voice settings are kept.",
+      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14826,7 +14815,7 @@
     {
       "key": "toolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Experimental, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15149,7 +15138,7 @@
     {
       "key": "chatToolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Experimental, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15186,7 +15175,7 @@
     {
       "key": "voiceAgentHidden",
       "title": "Turn off the voice agent",
-      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the call rows on Settings > Voice and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Voice. On by default; your voice settings are kept.",
+      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -18177,7 +18166,7 @@
     {
       "id": "toggleDictation",
       "title": "Dictate",
-      "description": "Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Voice > Hotkey mode).",
+      "description": "Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Dictation > Hotkey mode).",
       "defaultKey": "ctrl+alt+space",
       "noTerminalBinding": true
     },
