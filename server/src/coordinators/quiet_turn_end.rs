@@ -111,8 +111,10 @@ pub(crate) fn quiet_thread_turn_end(
 }
 
 /// Stores the coordinator's finished turn `update` enters as already seen while its threads still
-/// work and the turn put no holding ask on its board. Returns whether it did, so the caller can
-/// tell the turn-end observers (`quietTurnEnd` on the endpoint's result).
+/// work (and the turn put no holding ask on its board), OR when the coordinator ended an internal
+/// wake/report turn with a bare quiet acknowledgement (`ok`/`noted`) and no open question or ask
+/// (CDXC:Coordinators 2026-12-18 Q1125 `hide-internal-turns`). Returns whether it did, so the
+/// caller can tell the turn-end observers (`quietTurnEnd` on the endpoint's result).
 pub(crate) fn quiet_coordinator_turn_end(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -121,6 +123,7 @@ pub(crate) fn quiet_coordinator_turn_end(
     if !update_enters_turn_complete_attention(update)
         || update.activity.get("sessionChatPrompt").is_some()
         || crate::agents::session_chat_prompt_setting(session).is_some()
+        || crate::session_approval::session_has_question(session)
     {
         return false;
     }
@@ -130,7 +133,9 @@ pub(crate) fn quiet_coordinator_turn_end(
     if !read_coordinator(db, &key.0, &key.1).is_ok_and(|record| record.is_some()) {
         return false;
     }
-    if !coordinator_threads_still_working(repository, &key) {
+    let quiet_reason =
+        coordinator_threads_still_working(repository, &key) || is_quiet_internal_ack_turn(session);
+    if !quiet_reason {
         return false;
     }
     let turn_started = update
@@ -146,6 +151,70 @@ pub(crate) fn quiet_coordinator_turn_end(
     }
     settle_entered_turn_end_as_seen(update);
     true
+}
+
+/// Shared classifier for a coordinator's bare quiet acknowledgement (`ok`, `ok.`, `okay`, `noted`,
+/// `noted.`, `got it`).
+pub(crate) fn is_quiet_ack_text(text: &str) -> bool {
+    let trimmed = text
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_ascii_lowercase();
+    matches!(trimmed.as_str(), "ok" | "okay" | "noted" | "got it")
+}
+
+/// Shared classifier for an internal wake/report prompt sent into a coordinator (not typed by the
+/// user). Matches thread reports/notes, peer agent messages, active pipeline checks, and Ghostex
+/// system prompts.
+pub(crate) fn is_internal_coordinator_wake_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.starts_with("Ghostex thread report:")
+        || trimmed.starts_with("Ghostex thread note:")
+        || trimmed.starts_with("Ghostex active pipeline check:")
+        || trimmed.starts_with("Ghostex: ")
+        || trimmed.starts_with("<ghostex-system>")
+        || trimmed
+            .lines()
+            .any(|line| line.trim() == super::AGENT_MESSAGE_OPENER)
+}
+
+/// Returns `true` when the session's newest completed turn was triggered by an internal wake or
+/// thread report and the coordinator answered with a bare quiet acknowledgement (`ok`/`noted`).
+fn is_quiet_internal_ack_turn(session: &Value) -> bool {
+    use crate::session_chat::{SessionChatBlock, SessionChatRole};
+    let Some(messages) = crate::notification_feed::body::tail_messages_within(session, 24) else {
+        return false;
+    };
+    let join_text = |msg: &crate::session_chat::SessionChatMessage| {
+        msg.blocks
+            .iter()
+            .filter_map(|block| match block {
+                SessionChatBlock::Text { text } => Some(text.trim()),
+                _ => None,
+            })
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let Some(reply_idx) = messages.iter().rposition(|msg| {
+        msg.role == SessionChatRole::Assistant && !msg.queued && !join_text(msg).is_empty()
+    }) else {
+        return false;
+    };
+    let reply_text = join_text(&messages[reply_idx]);
+    if !is_quiet_ack_text(&reply_text) {
+        return false;
+    }
+    let Some(prompt_idx) = messages[..reply_idx].iter().rposition(|msg| {
+        msg.role == SessionChatRole::User && !msg.queued && !join_text(msg).is_empty()
+    }) else {
+        return false;
+    };
+    is_internal_coordinator_wake_text(&join_text(&messages[prompt_idx]))
 }
 
 /// Whether any open thread of the coordinator is working: one here as the sidebar classifies it

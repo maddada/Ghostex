@@ -16,7 +16,7 @@ use super::work::{list_work_items, write_work_item};
 /// Puts `reply`'s opening line on the In progress line of `worker`'s open work item on
 /// `coordinator`, when `reply` is a progress update (it has an In progress or Kicked off section).
 /// Returns whether the line changed.
-pub(super) fn note_thread_progress(
+pub(crate) fn note_thread_progress(
     db: &Connection,
     coordinator: &SessionKey,
     worker: &SessionKey,

@@ -548,13 +548,33 @@ pub(crate) fn handle_needs_you_request(
             {
                 title = format!("Suggestion: {title}");
             }
-            let note = record.add_status_with_kind(
+            let mut note = record.add_status_with_kind(
                 &title,
                 &text(params, "detail"),
                 &from_thread,
                 &crate::coordinators::now_iso(),
                 &kind,
             )?;
+            let availability = text(params, "availability");
+            let details = text(params, "details");
+            let link_raw = text(params, "link");
+            let action = parse_status_action_link(&link_raw);
+            if !availability.is_empty() || !details.is_empty() || action.is_some() {
+                if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
+                    if !availability.is_empty() {
+                        stored.availability = availability.clone();
+                        note.availability = availability;
+                    }
+                    if !details.is_empty() {
+                        stored.details = details.clone();
+                        note.details = details;
+                    }
+                    if let Some(act) = action {
+                        stored.action = Some(act.clone());
+                        note.action = Some(act);
+                    }
+                }
+            }
             store::write(db, &owner.0, &owner.1, &record)?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
             if let Some(thread) = &thread {
@@ -929,6 +949,53 @@ pub(crate) fn add_question_item(
     store::write(db, project_id, session_id, &record)?;
     changed(state, db, repository, project_id, session_id, &record);
     Ok(item.tag)
+}
+
+/// Parses an optional `--link` argument (`"<url>"` or `"<label>=<url>"`) into a single footer
+/// [`store::StatusAction`] button for direct Inbox status/answer cards.
+fn parse_status_action_link(raw: &str) -> Option<store::StatusAction> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (label, url) = if let Some((left, right)) = trimmed.split_once('=') {
+        let left = left.trim();
+        let right = right.trim();
+        if !left.is_empty()
+            && (right.starts_with("http://")
+                || right.starts_with("https://")
+                || right.starts_with('/'))
+        {
+            (left.to_string(), right.to_string())
+        } else {
+            (String::new(), trimmed.to_string())
+        }
+    } else {
+        (String::new(), trimmed.to_string())
+    };
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with('/')) {
+        return None;
+    }
+    let label = if !label.is_empty() {
+        label
+    } else if url.contains("/pull/") {
+        url.rsplit('/')
+            .next()
+            .filter(|n| n.chars().all(|c| c.is_ascii_digit()))
+            .map(|n| format!("Open PR #{n}"))
+            .unwrap_or_else(|| "Open PR".to_string())
+    } else if url.contains("/issues/") {
+        url.rsplit('/')
+            .next()
+            .filter(|n| n.chars().all(|c| c.is_ascii_digit()))
+            .map(|n| format!("Open #{n}"))
+            .unwrap_or_else(|| "Open issue".to_string())
+    } else if url.contains("/visual/") {
+        "Open Live page".to_string()
+    } else {
+        "Open link".to_string()
+    };
+    Some(store::StatusAction { label, url })
 }
 
 /// Optional additive fields for auto-posted status cards (Q1088 availability badge, Q1089

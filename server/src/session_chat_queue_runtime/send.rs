@@ -370,6 +370,7 @@ fn open_questions_note(
     if from_agent {
         return None;
     }
+    let is_v2 = crate::coordinators::is_coordinator_v2(db, key);
     let answered: Vec<(i64, String)> = crate::coordinators::chat_replies(text)
         .into_iter()
         .map(|(number, tag, _)| (number, tag))
@@ -380,6 +381,12 @@ fn open_questions_note(
             continue;
         }
         for ask in item.asks.iter().filter(|ask| ask.is_open()) {
+            // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `stop-needs-you-loop`):
+            // On v2 coordinators, worker-owned asks route straight back to the worker thread via
+            // Inbox; only the coordinator's own asks can ever be answered by free-text in chat.
+            if is_v2 && ask.from_thread.is_some() {
+                continue;
+            }
             if answered
                 .iter()
                 .any(|(number, tag)| *number == item.number && *tag == ask.tag)
@@ -412,6 +419,12 @@ fn open_questions_note(
     };
     let oldest = chrono::Utc::now().timestamp_millis() - OPEN_QUESTIONS_MAX_AGE_MS;
     for asker in crate::session_chat_open_questions::open_askers(state, &key.0, &key.1) {
+        // On v2 coordinators, Live pages are always answered directly in the page and auto-settled
+        // by gxserver: listing open Live pages under `<ghostex-system> Still open for the user:`
+        // trained v2 coordinators to repeat a `Needs you:` list at the bottom of every chat reply.
+        if is_v2 && matches!(asker.kind, AskerKind::Page) {
+            continue;
+        }
         let tags = asker.waiting_tags();
         if tags.is_empty()
             || answered_pages.contains(&asker.id)
@@ -436,7 +449,17 @@ fn open_questions_note(
             ghostex_gx_chat_core::transcript::open_questions::tag_range(&tags),
         ));
     }
-    let note = ghostex_gx_chat_core::session::appended_notes::open_questions_note(&open);
+    let note = ghostex_gx_chat_core::session::appended_notes::open_questions_note(&open).map(
+        |note| {
+            if is_v2 {
+                format!(
+                    "{note} Internal only (already in Inbox): never list or repeat open questions or a Needs you section in chat."
+                )
+            } else {
+                note
+            }
+        },
+    );
     let sent = read_open_questions_sent(db, key);
     if note.is_none() && sent.is_some() {
         // Nothing open now: the next list, whatever it is, is news again.

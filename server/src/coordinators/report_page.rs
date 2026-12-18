@@ -11,7 +11,7 @@ use crate::visual_pages::{generic_title_refusal, render_status_page, StatusPage}
 /// Whether `reply` is a progress update from work still running: it has a non-empty In progress or
 /// Kicked off handover section (stop_guard.rs then asks for no page and moves the item's In progress
 /// line instead, progress_row.rs).
-pub(super) fn reply_still_working(reply: &str) -> bool {
+pub(crate) fn reply_still_working(reply: &str) -> bool {
     parse_handover(reply).has_any(&["in progress", "kicked off"])
 }
 

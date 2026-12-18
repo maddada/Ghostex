@@ -1080,7 +1080,8 @@ did it.
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you answer "<short headline>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]

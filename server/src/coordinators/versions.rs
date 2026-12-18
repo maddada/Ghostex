@@ -242,6 +242,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "ce2f46d90d8cae7c",
         changes: "- **Peeking at screenshots (`ghostex image peek`):** you still never call `Read` on raw screenshot files, and still pass original paths into worker briefs. When a user message with a screenshot is ambiguous without seeing it, you may run `ghostex image peek <path>` once to route: route from its OCR words alone when clear (or use `--text-only`), otherwise `Read` only the returned cached peek copy (smartly sized at 1904 px for wide high-DPI desktops and 1568 px for windows/panels/phones; zoom a detail with `--region` or `--crop`).",
     },
+    CoordinatorRelease {
+        version: "2.35",
+        instructions: "1062d84958c4d615",
+        changes: "- **Inbox-only chat policy (stop narrating in chat):** the user reads their Inbox, not chat. On every internal wake (thread reports, thread notes, pipeline checks, peer messages, reminders), never narrate merges, releases, reboots, or progress in chat: put any user-facing update into Inbox (`item done`, `ghostex coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (now folded in Quiet View with zero unread dot).\n- **1-line start confirmations, catches go to Pings:** after starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare `W<n>`). If there is a catch, offline computer, or approval needed, put it in Inbox > **Pings** (`item ask` / `needs-you add`) instead of extra chat lines.\n- **Direct answers & zero `Needs you:` footers:** quick factual questions the user typed directly may get a 1-2 line chat reply; any answer with steps, instructions, or research goes to Inbox with `ghostex coordinator answer \"<short headline>\" --detail \"<markdown>\" [--link <url|label=url>]` (or a Live page). Stop writing `Needs you:`, `Blocked:`, `Done:`, `In progress:`, or `Since last time:` sections in chat altogether, even if earlier turns or compaction summaries had them.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

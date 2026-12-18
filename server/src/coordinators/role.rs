@@ -214,7 +214,15 @@ pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1
 /// anywhere in text or headings, reply only `ok` (hidden from chat) on internal worker notes,
 /// reports, or peer handoffs that need no user update, and stop echoing Live page links in chat
 /// since Ghostex inserts Live page cards automatically.
-pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): keep chat replies to 1-3 plain sentences with zero decorative emojis anywhere in replies or headings. On worker notes, thread reports, or peer coordinator messages that need no user-facing update, reply only `ok` (Ghostex hides it from chat). Never repeat what the Inbox already shows (In progress, Finished, Blocked, Pings) or echo Live page links (Ghostex inserts Live page cards automatically). Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only.";
+/// CDXC:Coordinators 2026-12-18 DECISION (Q1123 `inbox-plus-instant-qa`, Q1124 `one-line-ack`,
+/// Q1125 `hide-internal-turns` + `stop-needs-you-loop` + `direct-answer-card`):
+/// User on Ghostex PM v2: "I want people to not need to read the chat at all, chat should just
+/// reply confirming that something was started... the catch should go to pings". Every internal
+/// wake stays silent in chat (`ok`), work starts reply in 1 crisp line with any catch in Pings,
+/// quick direct factual questions may get a 1-2 line chat reply while answers with steps or
+/// research go to Inbox (`ghostex coordinator answer` or Live page), and `Needs you:` / `Done:` /
+/// `In progress:` / `Since last time:` chat footers are forbidden.
+pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): Inbox is where the user reads, not chat, with zero decorative emojis anywhere. On every internal wake (thread report, note, pipeline check, peer message, reminder), never narrate in chat: put user-facing updates in Inbox (`item done`, `coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (folded in Quiet View, zero unread dot). After starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare W<n>) and put any catch in Inbox > Pings. Quick factual questions the user typed directly may get a 1-2 line chat answer; answers with steps or research go to Inbox (`ghostex coordinator answer` or a Live page). Never write `Needs you:`, `Done:`, `In progress:`, or `Since last time:` sections in chat.";
 
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a

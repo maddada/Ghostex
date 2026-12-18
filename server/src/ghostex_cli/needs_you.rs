@@ -69,7 +69,7 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 params.insert("answerDetails".into(), json!(details));
             }
         }
-        "status" | "suggest" => {
+        "status" | "answer" | "suggest" => {
             let title = parsed
                 .rest
                 .first()
@@ -81,8 +81,10 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if subcommand == "suggest" {
                 params.insert("kind".into(), json!("suggestion"));
             }
-            if let Some(detail) = flag(&parsed, "detail") {
-                params.insert("detail".into(), json!(detail));
+            for key in ["detail", "details", "link", "availability"] {
+                if let Some(value) = flag(&parsed, key) {
+                    params.insert(key.into(), json!(value));
+                }
             }
             if subcommand == "status" && parsed.flags.truthy("checkpoint") {
                 params.insert("checkpoint".into(), json!(true));
@@ -109,9 +111,9 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
         }
     }
     // A picture named by its path is one the user can't see (coordinators/ask_guard.rs).
-    let picture_warning = matches!(subcommand, "add" | "status" | "suggest")
+    let picture_warning = matches!(subcommand, "add" | "status" | "answer" | "suggest")
         .then(|| {
-            ["title", "detail"]
+            ["title", "detail", "details"]
                 .iter()
                 .filter_map(|key| params.get(*key).and_then(Value::as_str))
                 .find_map(crate::coordinators::image_path_warning)
@@ -164,18 +166,18 @@ fn print_answer(subcommand: &str, answer: &Value) {
             text("id"),
             text("title"),
         ),
-        "status" if answer["heldMidstep"] == true => println!(
+        "status" | "answer" if answer["heldMidstep"] == true => println!(
             "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
             text("title"),
             text("reason"),
         ),
-        "status" if answer["coordinator"] == true => println!(
-            "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user marks it Seen.",
+        "status" | "answer" if answer["coordinator"] == true => println!(
+            "{} added under Finished in your coordinator's Inbox (\"{}\"). Silent; the user marks it Seen.",
             text("id"),
             text("title"),
         ),
-        "status" => println!(
-            "{} added under Statuses in the Inbox (\"{}\"). Silent; the user marks it Seen.",
+        "status" | "answer" => println!(
+            "{} added under Finished in the Inbox (\"{}\"). Silent; the user marks it Seen.",
             text("id"),
             text("title"),
         ),

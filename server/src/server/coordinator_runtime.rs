@@ -2508,7 +2508,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 // never reported.
                 let since_ms = reported_ms.or_else(|| parse_iso_ms_opt(&report.thread.created_at));
                 // A reply we already forwarded is not this turn's report.
-                let (reply, unreported_earlier) = tokio::task::spawn_blocking(move || {
+                let (mut reply, unreported_earlier) = tokio::task::spawn_blocking(move || {
                     let Some(session) = session.as_ref() else {
                         return (None, Vec::new());
                     };
@@ -2521,6 +2521,53 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 })
                 .await
                 .unwrap_or((None, Vec::new()));
+                // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `quieter-worker-wakes`):
+                // 5 of 46 wakes on Ghostex PM v2 were "final message could not be read" because
+                // `deliver()` read a stale session snapshot once right after `FINISH_STABILITY_MS`
+                // while Claude/Codex was still flushing its final text row (or starting its next
+                // turn). Retry up to twice with a fresh SQLite session read after short sleeps,
+                // aborting cleanly if the thread went back to Working.
+                if !*cut_off && matches!(reply, None | Some(FinishedTurnReply::Unreadable)) {
+                    let mut restarted_working = false;
+                    for delay_ms in [1_000_i64, 2_000_i64] {
+                        tokio::time::sleep(Duration::from_millis(
+                            coordinators::test_scaled(delay_ms).max(0) as u64,
+                        ))
+                        .await;
+                        let (retry_state, retry_thread) = (state.clone(), report.thread.clone());
+                        let (still_working, retried) = tokio::task::spawn_blocking(move || {
+                            let Some(fresh) = fresh_session(&retry_state, &retry_thread) else {
+                                return (false, None);
+                            };
+                            let now = coordinators::now_iso();
+                            let working = coordinators::classify_thread_live(
+                                Some(&fresh),
+                                coordinators::ThreadProgress::of(&retry_thread),
+                                &now,
+                            ) == ThreadState::Working;
+                            if working {
+                                return (true, None);
+                            }
+                            (false, Some(finished_turn_reply(&fresh, reported_ms)))
+                        })
+                        .await
+                        .unwrap_or((false, None));
+                        if still_working {
+                            restarted_working = true;
+                            break;
+                        }
+                        if matches!(
+                            retried,
+                            Some(FinishedTurnReply::New(_) | FinishedTurnReply::AlreadyReported)
+                        ) {
+                            reply = retried;
+                            break;
+                        }
+                    }
+                    if restarted_working {
+                        continue;
+                    }
+                }
                 // GitHub #1525 (CDXC in coordinators/earlier_turns.rs): a turn that ended moments
                 // before this one rides along with this report instead of being lost.
                 for text in unreported_earlier {
@@ -2571,11 +2618,24 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     Some(FinishedTurnReply::New(text)) => Some(text),
                     _ => None,
                 };
+                let (v2_state, v2_coord) = (state.clone(), coordinator.clone());
+                let coordinator_is_v2 = tokio::task::spawn_blocking(move || {
+                    open_gxserver_database(&v2_state.paths)
+                        .map(|db| coordinators::is_coordinator_v2(&db, &v2_coord))
+                        .unwrap_or(false)
+                })
+                .await
+                .unwrap_or(false);
+                let hold_check = |text: &str| {
+                    if coordinator_is_v2 {
+                        coordinators::should_hold_finished_report_v2(text, &report.thread)
+                    } else {
+                        coordinators::should_hold_finished_report(text, &report.thread)
+                    }
+                };
                 let earlier_for_hold =
                     earlier_queued_replies(&saved_queued_replies, message.as_deref());
-                let has_real_earlier = earlier_for_hold
-                    .iter()
-                    .any(|text| !coordinators::should_hold_finished_report(text, &report.thread));
+                let has_real_earlier = earlier_for_hold.iter().any(|text| !hold_check(text));
                 let slow_retry = report
                     .session
                     .as_ref()
@@ -2595,15 +2655,16 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 .flatten();
                 // GitHub #809 (CDXC in coordinators/held_reports.rs): hold in-between turns that
                 // carry no result so they ride along with the thread's next real report instead of
-                // waking the coordinator. Never hold when an earlier compaction-queued turn carried
-                // a real result.
+                // waking the coordinator. On v2 (Q1125 `quieter-worker-wakes`), also hold mid-work
+                // `In progress` / `Kicked off` worker replies into the passive digest & In progress
+                // row when they carry no blocker/error/Needs-you. Never hold when an earlier
+                // compaction-queued turn carried a real result.
                 if !*cut_off
                     && !has_real_earlier
                     && slow_retry.is_none()
                     && heading.is_none()
                     && message.as_deref().is_some_and(|text| {
-                        coordinators::should_hold_finished_report(text, &report.thread)
-                            && !crate::visual_pages::has_page_blocks(text)
+                        hold_check(text) && !crate::visual_pages::has_page_blocks(text)
                     })
                 {
                     let held_text = message.unwrap_or_default();
@@ -2653,6 +2714,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         );
                         if let Ok(db) = open_gxserver_database(&save_state.paths) {
                             if coordinators::is_coordinator_v2(&db, &digest_coord) {
+                                let _ = coordinators::note_thread_progress(
+                                    &db,
+                                    &digest_coord,
+                                    &thread.key(),
+                                    &settled_text,
+                                );
                                 let excerpt = coordinators::report_headline(&settled_text, 140);
                                 if !excerpt.is_empty() {
                                     coordinators::record_coordinator_digest(
