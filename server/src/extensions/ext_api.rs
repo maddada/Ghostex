@@ -963,9 +963,6 @@ fn sessions(
                         "activity": text(session, "activity"),
                         "lifecycleState": text(session, "lifecycleState"),
                         "awaitingAnswer": session.get("awaitingAnswer").and_then(Value::as_bool).unwrap_or(false),
-                        // The sidebar's own values (session_projection.rs), so the two never disagree.
-                        "pendingQuestionCount": session.get("pendingQuestionCount").and_then(Value::as_u64).unwrap_or(0),
-                        "awaitingApproval": session.get("awaitingApproval").and_then(Value::as_bool).unwrap_or(false),
                         "lastActiveAt": text(session, "lastActiveAt"),
                         // Its own work items while Work items is on (coordinators/session_work.rs),
                         // for that extension's sidebar list; null for none.
@@ -990,22 +987,6 @@ pub(crate) fn publish_extension_panels(state: &AppState) {
         "type": ghostex_gx_protocol::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE,
         "extensionPanels": state.extension_registry.extension_panels(),
     }));
-}
-
-/// Tells clients again when an extension's server stops or crashes on its own, so its badge goes.
-pub(crate) fn watch_extension_stops(state: Arc<AppState>) {
-    let mut stops = state.extension_registry.subscribe_server_stops();
-    let mut shutdown = state.shutdown_tx.subscribe();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = shutdown.recv() => return,
-                changed = stops.changed() => if changed.is_err() { return },
-            }
-            let state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || publish_extension_panels(&state)).await;
-        }
-    });
 }
 
 /// Adds `extensionPanels` to a presentation snapshot while any sidebar extension is on (absent

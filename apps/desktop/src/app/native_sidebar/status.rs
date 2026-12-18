@@ -171,8 +171,8 @@ pub(crate) fn activity_indicator(
 
 /// What a tile's status dot sits on, so each dot's ring matches it: the colour at rest, the colour while the pointer is over the owner, and the owner's GPUI group name (the owner calls `.group(..)` with the same name).
 pub(crate) struct DotBackdrop {
-    pub(crate) rest: Hsla,
-    pub(crate) hover: Hsla,
+    rest: Hsla,
+    hover: Hsla,
     pub(crate) group: SharedString,
 }
 

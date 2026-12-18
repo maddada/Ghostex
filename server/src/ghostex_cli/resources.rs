@@ -10,7 +10,7 @@ use crate::ghostex_cli::{
 /*
 CDXC:Resources 2026-12-17 WHY:
 `ghostex resources` reads `/api/readResources` straight from gxserver, the same canonical
-PSS/phys_footprint/private-working-set snapshot the desktop popup, remote computers and the phone draw.
+PSS/phys_footprint/private-bytes snapshot the desktop popup, remote computers and the phone draw.
 It no longer requires the desktop window to be open, works on remote targets, and prints the exact
 grouped breakdown (Temp files, Builds, Apps, Agents) plus per-pid audit data with `--json`.
 SEE-ALSO: server/src/resources/mod.rs, apps/desktop/src/app/window/titlebar_panels/resources.rs.
@@ -134,7 +134,7 @@ fn print_snapshot(snapshot: &Value) {
                 format!("  [{}]", flags.join(", "))
             };
             println!(
-                "  {:<38} {:<30} CPU {:>5}  RAM {:>8}{}",
+                "  {:<38} {:<30} CPU {:>4}  RAM {:>8}{}",
                 truncate(&text(row, "title"), 38),
                 truncate(&text(row, "subtitle"), 30),
                 cpu_col,
@@ -154,7 +154,7 @@ fn print_snapshot(snapshot: &Value) {
                         .map(format_cpu)
                         .unwrap_or_else(|| "-".to_string());
                     println!(
-                        "      {:<34} {:<16} CPU {:>5}  RAM {:>8}",
+                        "      {:<34} {:<16} CPU {:>4}  RAM {:>8}",
                         truncate(&text(child, "label"), 34),
                         truncate(&id_text, 16),
                         c_cpu,
@@ -166,16 +166,8 @@ fn print_snapshot(snapshot: &Value) {
     }
 }
 
-/// CDXC:Resources 2026-12-18 WHY: Windows splits CPU across many cores, so an idle app reads 0.1 to 0.9%; truncating to a whole percent printed 0% on every row while `--json` showed the real number. Below 10% the text keeps one decimal.
 fn format_cpu(cpu: f64) -> String {
-    let cpu = cpu.max(0.0);
-    if cpu > 0.0 && cpu < 10.0 {
-        let tenths = (cpu * 10.0).round() / 10.0;
-        if tenths >= 0.1 {
-            return format!("{tenths:.1}%");
-        }
-    }
-    format!("{:.0}%", cpu.trunc())
+    format!("{:.0}%", cpu.max(0.0).trunc())
 }
 
 fn format_memory(memory_mb: f64) -> String {

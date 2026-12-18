@@ -962,8 +962,8 @@ Output:
 
 Notes:
   Sampled directly by gxserver (no desktop window required): resident PSS on
-  Linux, phys_footprint on macOS, and private working set on Windows. Pass
-  --fresh to skip the 8-second snapshot cache."
+  Linux, phys_footprint on macOS, and private bytes on Windows. Pass --fresh
+  to skip the 8-second snapshot cache."
         .to_string()
 }
 

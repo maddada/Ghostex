@@ -995,24 +995,14 @@ names below are those files).
   so read the result back) and `press_key` return/escape/backspace. What doesn't:
   key combinations (`hotkey ctrl+v` arrives as a plain `v`) and the sidebar's
   `Sidebar menu` button (its menu never opens from a press).
-- **The Search palette, menus and popups such as the Notifications bell need a
-  real mouse press** (13.7.0 run): a click tool that posts the press and then
-  hands the foreground back closes them again at once. Press them with a real
-  (foreground) mouse click while the user is idle, inside `win-keep-fg`, and
-  keep the burst short.
-- **The Notifications bell is off by default** (since 13.7.0). A step that
-  uses the bell first turns on Settings > Extensions > Notifications in the
-  test copy (and turns it back off before the clean up).
 
 **4.1 Terminal.** `create-session smoke-4.1-runN --start --project-id $P`,
 `send-text` and `send-enter`; the pane opens in the test window. Background
 `click` inside the pane (focuses it), `type_text "echo smoke-keys-4.1"`,
 `press_key return`. **Paste:** `win-clipboard.ps1 save <run>\clip`, then
 `win-clipboard.ps1 set "echo smoke-paste-4.1"`. `right_click` in the pane opens
-the terminal menu with three rows, Copy, Paste and Select All (empty-labelled
-MenuItems; Paste is the second; a fourth, Add to Chat, shows only while text is
-selected). Press Paste by token (a real mouse press when the menu closes
-first, see above), then `win-clipboard.ps1 restore <run>\clip`. Check
+a "Ghostex Menu" window (Copy, Paste: empty-labelled MenuItems, Paste is the
+second). Press it by token, then `win-clipboard.ps1 restore <run>\clip`. Check
 the restore by saving again and comparing (the PNG matched byte for byte), then
 `press_key return`. **Pass:** `read-text <id> --lines 20` shows
 `smoke-ok-4.1`, `smoke-keys-4.1` and `smoke-paste-4.1`.
@@ -1031,9 +1021,8 @@ Settings with its `Close` button (UIA).
 
 **5.2 Search boxes.** In Settings, `type_text "font"`. **Pass:** the value
 reads `font` and the page list narrows (four pages). Escape. **Search
-palette:** a real mouse press on the sidebar's search icon (about x 30, y 84;
-a background pixel `click` no longer keeps it open, 13.7.0) opens "Ghostex
-Quick Access". It takes the foreground, and it
+palette:** a background pixel `click` on the sidebar's search icon (about
+x 30, y 84) opens "Ghostex Quick Access". It takes the foreground, and it
 **closes as soon as it loses it**, so do it in one burst while the user is
 idle: click, `type_text "term"` on the palette's window, `get_window_state`
 (the `Search sessions...` Edit reads `term`), `press_key escape`, then give the

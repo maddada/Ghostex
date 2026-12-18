@@ -92,8 +92,6 @@ export interface GhostexExtensionApi {
   /**
    * A sidebar extension's `web` block only (Ghostex 11.8 and newer): its own panel, read and written
    * through the extension API (`/api/ext/v1`) with the extension's permissions. Elsewhere these reject.
-   * A document's `badge` marks the extension's button at the top of the sidebar: `{ count: 3 }`, `{}` for a
-   * dot, with `tone: 'attention' | 'urgent'`; `patch({ badge: null })` removes it.
    */
   sidebar: {
     get(): Promise<{ revision: number; document: unknown }>;
@@ -116,12 +114,7 @@ export interface GhostexExtensionApi {
       agent: string;
       activity: string;
       lifecycleState?: string;
-      /** A running session holds a question card only the user can answer. */
       awaitingAnswer?: boolean;
-      /** How many questions wait on the user: asks, question forms and pages. Independent of `awaitingAnswer`. */
-      pendingQuestionCount?: number;
-      /** The session is stuck on a permission prompt or an approval. */
-      awaitingApproval?: boolean;
       lastActiveAt: string;
       /** The session it was forked from, when it is a fork. */
       forkedFrom?: string | null;

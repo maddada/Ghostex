@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 
 use ghostex_gx_protocol::extension_panel::{
-    ExtensionPanelEntry, ExtensionPanels, PanelAction, PanelBadgeMark, PanelBlock, PanelBlockBody,
-    PanelDocument, SidePanelScope, SidebarSectionPlace,
+    ExtensionPanelEntry, ExtensionPanels, PanelAction, PanelBlock, PanelBlockBody, PanelDocument,
+    SidePanelScope, SidebarSectionPlace,
 };
 
 use super::inputs::SidebarMode;
@@ -38,15 +38,6 @@ pub struct ExtensionModeButton {
     /// The icon gxserver serves (`/ext/<id>/<icon>`).
     pub icon: Option<String>,
     pub selected: bool,
-    /// What the panel asks the button to show; `None` while its mode is on screen, where the
-    /// button is the way back.
-    pub badge: Option<ExtensionModeBadge>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExtensionModeBadge {
-    pub mark: PanelBadgeMark,
-    pub urgent: bool,
 }
 
 /// A whole document as one surface draws it: a sidebar mode or a side panel view.
@@ -159,17 +150,6 @@ pub fn extension_sidebar_view(
                 title: mode_entry.title.clone(),
                 icon: mode_entry.icon.clone().or_else(|| entry.icon.clone()),
                 selected,
-                badge: sidebar
-                    .document
-                    .badge
-                    .as_ref()
-                    .filter(|_| !selected)
-                    .and_then(|badge| {
-                        Some(ExtensionModeBadge {
-                            mark: badge.mark()?,
-                            urgent: badge.urgent(),
-                        })
-                    }),
             });
             if selected {
                 view.active = Some(surface_view(

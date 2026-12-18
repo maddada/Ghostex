@@ -775,15 +775,6 @@ impl ExtensionRegistry {
                 "Extension {id:?} is disabled."
             )));
         }
-        // The badge belongs to the run that set it (`panel_entry` in sidebar.rs).
-        if super::sidebar::runs_command_server(&manifest)
-            && manifest.sidebar.is_some()
-            && !self.runtime.is_running(id)?
-        {
-            if let Err(error) = self.panels.drop_badge(&manifest, &payload_dir) {
-                eprintln!("Could not clear the old badge of extension {id}: {error}");
-            }
-        }
         self.runtime.start(&payload_dir, &manifest, context)
     }
 

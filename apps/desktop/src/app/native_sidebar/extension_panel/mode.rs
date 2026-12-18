@@ -1,14 +1,11 @@
 //! A sidebar extension's own mode: its button in the sidebar's top row, drawn like the Bots
 //! toggle (bots.rs), and the panel that takes the list's place while it is on.
 
-use ghostex_gx_core::extension_panel::{
-    ExtensionModeBadge, ExtensionModeButton, ExtensionSurfaceView,
-};
-use ghostex_gx_protocol::extension_panel::PanelBadgeMark;
+use ghostex_gx_core::extension_panel::{ExtensionModeButton, ExtensionSurfaceView};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px, rgb,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 
@@ -20,42 +17,6 @@ use crate::app::native_sidebar::navigation::{
     SIDEBAR_TOP_ROW_BUTTON_HEIGHT, SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH, SIDEBAR_TOP_ROW_BUTTON_RADIUS,
     SIDEBAR_TOP_ROW_BUTTON_WIDTH,
 };
-use crate::app::native_sidebar::status::{DotBackdrop, corner_dot};
-use crate::app::window::native_modal_kit::UI_TEXT_MIN;
-use crate::notification_feed::{
-    notification_attention_color, notification_urgent_color, top_row_count_bubble,
-};
-
-/// A mode button's badge: a count in the Inbox bell's bubble, or the Space tiles' corner dot.
-fn mode_badge(
-    badge: &ExtensionModeBadge,
-    group: &SharedString,
-    appearance: &SidebarAppearance,
-) -> gpui::Div {
-    let color = if badge.urgent {
-        notification_urgent_color(appearance.light)
-    } else {
-        notification_attention_color(appearance.light)
-    };
-    match &badge.mark {
-        PanelBadgeMark::Count(label) => top_row_count_bubble(
-            label.clone(),
-            color,
-            UI_TEXT_MIN,
-            appearance.light,
-            appearance.scale,
-        ),
-        PanelBadgeMark::Dot => {
-            let backdrop = DotBackdrop::new(appearance, None, group.clone());
-            corner_dot(
-                rgb(color).into(),
-                appearance.scale,
-                backdrop.rest,
-                Some((backdrop.hover, backdrop.group)),
-            )
-        }
-    }
-}
 
 impl GhostexGpuiApp {
     /// One top-row button per extension mode: the extension's icon, a back arrow while its
@@ -73,12 +34,6 @@ impl GhostexGpuiApp {
         } else {
             format!("Show {}", button.title)
         };
-        let spoken = match button.badge.as_ref().map(|badge| &badge.mark) {
-            Some(PanelBadgeMark::Count(count)) => format!("{tooltip}, {count}"),
-            Some(PanelBadgeMark::Dot) => format!("{tooltip}, needs attention"),
-            None => tooltip.clone(),
-        };
-        let group = SharedString::from(format!("extension-mode-{}", button.extension_id));
         let extension_id = button.extension_id.clone();
         let icon = if selected {
             titlebar_svg_icon(
@@ -102,10 +57,8 @@ impl GhostexGpuiApp {
                 button.extension_id
             )))
             .role(gpui::Role::Button)
-            .aria_label(SharedString::from(spoken))
+            .aria_label(SharedString::from(tooltip.clone()))
             .aria_selected(selected)
-            .group(group.clone())
-            .relative()
             .flex()
             .flex_shrink(1.0)
             .items_center()
@@ -119,12 +72,6 @@ impl GhostexGpuiApp {
             .hover(|button| button.bg(appearance.hover))
             .when(selected, |button| button.bg(appearance.selected))
             .child(icon)
-            .children(
-                button
-                    .badge
-                    .as_ref()
-                    .map(|badge| mode_badge(badge, &group, appearance)),
-            )
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
                 app.toggle_native_sidebar_extension_mode(&extension_id, cx);

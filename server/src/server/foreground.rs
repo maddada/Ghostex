@@ -660,7 +660,6 @@ pub async fn run_gxserver_foreground(
     crate::sharing::ShareManager::start_runtime(state.clone(), shutdown_tx.subscribe());
     coordinator_remote_runtime::start_coordinator_remote_runtime(state.clone());
     tokio::spawn(peer_http::start_peer_listener(state.clone()));
-    crate::extensions::ext_api::watch_extension_stops(state.clone());
     // A sidebar extension's own server runs while it is on (CDXC:Extensions in extensions/sidebar.rs).
     {
         let registry = state.extension_registry.clone();
