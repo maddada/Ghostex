@@ -34,7 +34,7 @@ use crate::coordinators::{
 };
 use crate::presentation::effective_lifecycle_state;
 
-use super::coordinator_compaction::{coordinator_is_compacting, is_holding_reports};
+use super::coordinator_compaction::is_holding_reports;
 use super::coordinator_remote_runtime::{
     activity_marker_ms, last_assistant_message, observe_remote_session, remote_rpc, waiting_prompt,
     RemoteObservation,
@@ -273,6 +273,10 @@ struct WatchMemory {
     held_reports: HashMap<SessionKey, Vec<HeldThreadReport>>,
     /// Monotonic save generation for `held_reports`.
     held_reports_version: u64,
+    /// The lead each worker's `held_reports` were held for. A worker moved to another lead keeps
+    /// its key, so its held progress is dropped then instead of reaching the new lead. Not
+    /// saved: reports loaded at start count as held for the lead the worker has then.
+    held_for_lead: HashMap<SessionKey, SessionKey>,
     /// The reply each owed link's turn had when it first passed the finish check, with the
     /// `owedSince` (ms) it was read for: every later try sends that same reply.
     ///
@@ -448,8 +452,23 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
     memory
         .retry_at
         .retain(|(lead, worker), _| leads.contains(lead) && keys.contains(worker));
+    let lead_of = links
+        .iter()
+        .map(|link| (link.key(), link.lead_key()))
+        .collect::<HashMap<_, _>>();
     let held_before = memory.held_reports.len();
-    memory.held_reports.retain(|key, _| keys.contains(key));
+    let mut held_for_lead = std::mem::take(&mut memory.held_for_lead);
+    memory.held_reports.retain(|key, _| {
+        let Some(lead) = lead_of.get(key) else {
+            return false;
+        };
+        held_for_lead
+            .entry(key.clone())
+            .or_insert_with(|| lead.clone())
+            == lead
+    });
+    held_for_lead.retain(|key, _| memory.held_reports.contains_key(key));
+    memory.held_for_lead = held_for_lead;
     if memory.held_reports.len() != held_before {
         persist_held_reports(&state.paths, &mut memory);
     }
@@ -523,8 +542,9 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
         // A closed lead has nobody to report to; its reports wait until it is resumed. The turn is
         // still watched, so its reply is kept as it was when it finished (`finished_replies`).
         let lead_open = lead.as_ref().is_some_and(running_or_sleeping);
-        let lead_compacting =
-            is_holding_reports(&lead_key) || lead.as_ref().is_some_and(coordinator_is_compacting);
+        // The compaction tracker's hold only (leads are tracked like coordinators): it also
+        // ends at the five-minute cap, while a stuck compacting marker would hold forever.
+        let lead_compacting = is_holding_reports(&lead_key);
         if memory.in_flight.contains(&key)
             || memory.retry_at.get(&retry_key).is_some_and(|at| now < *at)
         {
@@ -811,6 +831,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                     should_hold_finished_text(turn) && !crate::visual_pages::has_page_blocks(turn)
                 });
             if is_progress_only {
+                memory.held_for_lead.insert(key.clone(), link.lead_key());
                 let bucket = memory.held_reports.entry(key.clone()).or_default();
                 for turn in earlier.iter() {
                     bucket.push(HeldThreadReport::new(turn, now));
@@ -1126,7 +1147,8 @@ struct RemoteLeadMemory {
     in_flight: HashSet<RemoteLeadKey>,
     retry_at: HashMap<(SessionKey, RemoteLeadKey), i64>,
     send_ids: HashMap<(RemoteLeadKey, String), String>,
-    held_reports: HashMap<RemoteLeadKey, Vec<HeldThreadReport>>,
+    /// Keyed by the link (lead, worker) that held them.
+    held_reports: HashMap<(SessionKey, RemoteLeadKey), Vec<HeldThreadReport>>,
 }
 
 struct RemoteLeadDelivery {
@@ -1197,20 +1219,41 @@ fn remote_lead_sender(
     }
 }
 
-fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<RemoteLeadDelivery> {
+/// Runs `work` (a request to another computer, up to 15s) with the remote watcher's memory
+/// unlocked, so deliveries finishing meanwhile don't wait on it, and locks it again after.
+fn without_lock<'a, T>(
+    shared: &'a Mutex<RemoteLeadMemory>,
+    guard: std::sync::MutexGuard<'a, RemoteLeadMemory>,
+    work: impl FnOnce() -> T,
+) -> (std::sync::MutexGuard<'a, RemoteLeadMemory>, T) {
+    drop(guard);
+    let value = work();
+    (
+        shared.lock().unwrap_or_else(|error| error.into_inner()),
+        value,
+    )
+}
+
+fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<RemoteLeadDelivery> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
     let links = list_remote_lead_links(&db);
-    let Ok(mut memory) = memory.lock() else {
+    let Ok(mut memory) = shared.lock() else {
         return Vec::new();
     };
     let keys: HashSet<RemoteLeadKey> = links.iter().map(RemoteLeadLink::remote_key).collect();
+    // Held progress belongs to the link (lead and worker) that produced it: a worker moved to
+    // another lead drops what it held for the first, instead of sending it to the new one.
+    let pairs: HashSet<(SessionKey, RemoteLeadKey)> = links
+        .iter()
+        .map(|link| (link.lead_key(), link.remote_key()))
+        .collect();
     memory.idle_since.retain(|k, _| keys.contains(k));
     memory.closed_since.retain(|k, _| keys.contains(k));
     memory.send_ids.retain(|(k, _), _| keys.contains(k));
-    memory.held_reports.retain(|k, _| keys.contains(k));
-    memory.retry_at.retain(|(_, k), _| keys.contains(k));
+    memory.held_reports.retain(|k, _| pairs.contains(k));
+    memory.retry_at.retain(|k, _| pairs.contains(k));
     if links.is_empty() {
         return Vec::new();
     }
@@ -1232,13 +1275,28 @@ fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<Remote
         if !computer.agent_access {
             continue;
         }
-        let Some(snapshot) = remote_rpc(&computer, "/api/readPresentationSnapshot", json!({}))
-        else {
+        // Only these workers (`onlySessions`); an older gxserver sends its whole snapshot.
+        let only_sessions: Vec<Value> = server_links
+            .iter()
+            .map(|link| json!({ "projectId": link.project_id, "sessionId": link.session_id }))
+            .collect();
+        let (guard, snapshot) = without_lock(shared, memory, || {
+            remote_rpc(
+                &computer,
+                "/api/readPresentationSnapshot",
+                json!({ "onlySessions": only_sessions, "sessionsOnly": true }),
+            )
+        });
+        memory = guard;
+        let Some(snapshot) = snapshot else {
             continue;
         };
+        // The peer answers `{ snapshot: { sessions: [...] } }` (as the remote coordinator
+        // watcher reads it); reading `sessions` at the top found nothing, so every worker
+        // looked closed.
         let rows: Vec<Value> = snapshot
-            .get("sessions")
-            .and_then(|s| s.get("rows").or(Some(s)))
+            .pointer("/snapshot/sessions")
+            .or_else(|| snapshot.get("sessions"))
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
@@ -1255,8 +1313,7 @@ fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                 continue;
             }
             let lead_open = lead.as_ref().is_some_and(running_or_sleeping);
-            let lead_compacting = is_holding_reports(&lead_key)
-                || lead.as_ref().is_some_and(coordinator_is_compacting);
+            let lead_compacting = is_holding_reports(&lead_key);
             let row = rows.iter().find(|r| {
                 r.get("projectId").and_then(Value::as_str) == Some(link.project_id.as_str())
                     && r.get("sessionId").and_then(Value::as_str) == Some(link.session_id.as_str())
@@ -1305,7 +1362,7 @@ fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                 memory.closed_since.remove(&remote_key);
                 if let Some(held) = memory
                     .held_reports
-                    .get(&remote_key)
+                    .get(&retry_key)
                     .filter(|list| !list.is_empty())
                     .cloned()
                 {
@@ -1340,7 +1397,7 @@ fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     if lead_open && now - since >= CLOSED_GRACE_MS {
                         let held = memory
                             .held_reports
-                            .get(&remote_key)
+                            .get(&retry_key)
                             .cloned()
                             .unwrap_or_default();
                         memory.in_flight.insert(remote_key.clone());
@@ -1360,15 +1417,21 @@ fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     if !lead_open {
                         continue;
                     }
-                    let chat = remote_rpc(
-                        &computer,
-                        "/api/readSessionChat",
-                        json!({
-                            "projectId": link.project_id,
-                            "sessionId": link.session_id,
-                            "limit": 6
-                        }),
-                    );
+                    let (guard, chat) = without_lock(shared, memory, || {
+                        remote_rpc(
+                            &computer,
+                            "/api/readSessionChat",
+                            json!({
+                                "projectId": link.project_id,
+                                "sessionId": link.session_id,
+                                "limit": 6
+                            }),
+                        )
+                    });
+                    memory = guard;
+                    if memory.in_flight.contains(&remote_key) {
+                        continue;
+                    }
                     let (prompt_key, summary) =
                         chat.as_ref().map(waiting_prompt).unwrap_or_else(|| {
                             (
@@ -1408,15 +1471,22 @@ fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     if !moved {
                         continue;
                     }
-                    let Some(chat) = remote_rpc(
-                        &computer,
-                        "/api/readSessionChat",
-                        json!({
-                            "projectId": link.project_id,
-                            "sessionId": link.session_id,
-                            "limit": 12
-                        }),
-                    ) else {
+                    let (guard, chat) = without_lock(shared, memory, || {
+                        remote_rpc(
+                            &computer,
+                            "/api/readSessionChat",
+                            json!({
+                                "projectId": link.project_id,
+                                "sessionId": link.session_id,
+                                "limit": 12
+                            }),
+                        )
+                    });
+                    memory = guard;
+                    if memory.in_flight.contains(&remote_key) {
+                        continue;
+                    }
+                    let Some(chat) = chat else {
                         continue;
                     };
                     let Some((msg_id, message)) = last_assistant_message(&chat) else {
@@ -1442,7 +1512,7 @@ fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     {
                         memory
                             .held_reports
-                            .entry(remote_key.clone())
+                            .entry(retry_key.clone())
                             .or_default()
                             .push(HeldThreadReport::new(&message, now));
                         let _ = update_remote_lead_link(&db, &remote_key, |entry| {
@@ -1457,7 +1527,7 @@ fn tick_remote(state: &AppState, memory: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     }
                     let held = memory
                         .held_reports
-                        .get(&remote_key)
+                        .get(&retry_key)
                         .cloned()
                         .unwrap_or_default();
                     let report = LeadReport::Finished {
@@ -1523,6 +1593,20 @@ async fn deliver_remote(
             .await
             {
                 *message = forwarded.message;
+                // A page that could not be copied keeps its block for the other computer: say so,
+                // so the Lead can publish it from there instead of the report hiding the miss.
+                if !forwarded.failures.is_empty() {
+                    let computer_name = delivery
+                        .computer
+                        .as_ref()
+                        .map(|computer| computer.name.clone())
+                        .unwrap_or_default();
+                    message.push_str(&format!(
+                        "\n\n(Ghostex could not copy {} of its pages to this computer: {}. Publish it here with `ghostex show --computer \"{computer_name}\" <its file>`.)",
+                        forwarded.failures.len(),
+                        forwarded.failures.join("; "),
+                    ));
+                }
             }
         }
     }
@@ -1602,7 +1686,7 @@ async fn deliver_remote(
                 memory.retry_at.remove(&retry_key);
                 memory.idle_since.remove(&remote_key);
                 if clears_held {
-                    memory.held_reports.remove(&remote_key);
+                    memory.held_reports.remove(&retry_key);
                 }
             }
             Err(_) => {

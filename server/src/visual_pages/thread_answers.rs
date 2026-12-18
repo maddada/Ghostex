@@ -75,7 +75,24 @@ pub(super) fn answers_to_v2_thread(
     .any(|reference| {
         v2_thread(&db, server_id, reference).is_some()
             || lead_linked_worker(&db, server_id, reference).is_some()
+            || leads_remote_workers(&db, server_id, reference)
     })
+}
+
+/// Whether `session_ref` is a Lead on this computer with workers on other computers: their pages
+/// are copied here as the Lead's own (`sessionRef` only, lead_runtime.rs `deliver_remote`), so the
+/// Lead itself is what marks the copy as a worker's page.
+fn leads_remote_workers(db: &Connection, server_id: &str, session_ref: &str) -> bool {
+    let reference = session_ref.trim();
+    if !reference.starts_with(&format!("{server_id}:")) {
+        return false;
+    }
+    let (Some(project_id), Some(session_id)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    else {
+        return false;
+    };
+    crate::agents::lead_links::has_remote_links_of_lead(db, &project_id, &session_id)
 }
 
 /// The title of thread `key` when answers can be typed into it: its session still exists and its

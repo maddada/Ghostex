@@ -47,11 +47,27 @@ fn remote_project_like(
             Some((id, name))
         })
         .collect();
-    if let Some((id, _)) = projects
+    let matches: Vec<&(String, String)> = projects
         .iter()
-        .find(|(_, name)| !wanted.is_empty() && name.to_lowercase() == wanted)
-    {
-        return Ok(id.clone());
+        .filter(|(_, name)| !wanted.is_empty() && name.to_lowercase() == wanted)
+        .collect();
+    match matches.as_slice() {
+        [(id, _)] => return Ok(id.clone()),
+        [] => {}
+        several => {
+            // Two folders can share a name; starting in the wrong one would put the task in an
+            // unrelated checkout, so the caller picks.
+            return Err(CliError::Other(format!(
+                "That computer has {} projects called \"{}\". Pass --project-id (or --path) with the one to use: {}.",
+                several.len(),
+                text(lead_row, "projectName"),
+                several
+                    .iter()
+                    .map(|(id, name)| format!("{name} ({id})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
     }
     Err(CliError::Other(format!(
         "That computer has no project called \"{}\". Pass --project-id (or --path) with one of its projects: {}.",
@@ -97,7 +113,9 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
         .contains("computer")
         .then(|| crate::ghostex_cli::rpc::resolve_gxserver_server_target(&flags, &json!({})))
         .transpose()?
-        .and_then(|target| target.server_id);
+        .and_then(|target| target.server_id)
+        // `--computer this` (or `local`, or this computer's id) routes here: a local start.
+        .filter(|id| crate::ghostex_cli::rpc::local_gxserver_server_id().as_deref() != Some(id));
     // `--lead`: the link rules (including consent) are checked before anything is created.
     let lead = args
         .lead
@@ -253,8 +271,14 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
                 "Worktree create response lacks projectId or sessionId. Inspect agents list before retrying.".into(),
             ));
         }
+        // The server the session was made on: `--server <profile>` too, not only `--computer`.
         let server_id = remote_server_id
             .clone()
+            .or_else(|| {
+                crate::ghostex_cli::rpc::resolve_gxserver_server_target(&flags, &json!({}))
+                    .ok()
+                    .and_then(|target| target.server_id)
+            })
             .or_else(crate::ghostex_cli::rpc::local_gxserver_server_id)
             .unwrap_or_else(|| "local".to_string());
         let global_ref = crate::ids::create_global_session_ref(&server_id, project_id, session_id);
@@ -385,12 +409,21 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
                 result["lead"] = linked["leadGlobalRef"].clone();
                 result["leadTitle"] = linked["leadTitle"].clone();
             }
-            Err(error) => result["leadLinkError"] = json!(error),
+            // Without the link nobody would get its report, so its task is not sent; the
+            // session stays for a retry (`ghostex lead link`, then `ghostex agents send`).
+            Err(error) => {
+                let held = if message.is_some() {
+                    " Its task was not sent."
+                } else {
+                    ""
+                };
+                return Err(CliError::Other(format!("{error}{held}")));
+            }
         }
     } else if args.standalone {
         result["coordinatorThread"] = json!(false);
     } else if let (true, Some(caller)) = (
-        flags.contains("computer"),
+        remote_server_id.is_some(),
         caller.clone().or_else(|| identity::caller().ok()),
     ) {
         // A session on another computer becomes a thread of a coordinator here, linked here.

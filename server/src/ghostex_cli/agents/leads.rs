@@ -75,8 +75,16 @@ fn resolve_linked_local(reference: &str, flags: &Flags) -> CliResult<Value> {
 }
 
 /// A full ref of this computer's own session reads as `--server local`.
+/// Whether `--computer`/`--server` point away from this computer: `--computer this`, `local` or
+/// this computer's own server id name this one, as the CLI's routing reads them (computers.rs
+/// `pick_computer`), so a link with them is a local link.
 fn names_another_computer(flags: &Flags) -> bool {
-    flags.contains("computer") || flags.text("server").is_some_and(|server| server != "local")
+    let computer_elsewhere = flags.text("computer").is_some_and(|wanted| {
+        let wanted = wanted.trim();
+        !matches!(wanted, "" | "true" | "this" | "local")
+            && crate::ghostex_cli::rpc::local_gxserver_server_id().as_deref() != Some(wanted)
+    });
+    computer_elsewhere || flags.text("server").is_some_and(|server| server != "local")
 }
 
 fn local_flags(flags: &Flags) -> Flags {

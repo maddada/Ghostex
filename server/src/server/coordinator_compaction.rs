@@ -903,7 +903,7 @@ pub(super) async fn run_coordinator_compaction(
 }
 
 /// Whether the coordinator session is actively compacting right now (CLI screen marker or ACP).
-pub(super) fn coordinator_is_compacting(session: &Value) -> bool {
+fn coordinator_is_compacting(session: &Value) -> bool {
     if crate::session_chat_compacting::session_chat_compacting_detected_at(session).is_some() {
         return true;
     }

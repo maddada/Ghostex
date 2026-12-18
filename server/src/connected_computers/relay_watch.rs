@@ -745,7 +745,8 @@ impl StartWatchRun {
         .await;
     }
 
-    /// Links the remote session to its local lead (`lead_links::write_remote_lead_link`).
+    /// Links the remote session to its local lead with the checks `linkRemote` makes
+    /// (`lead_links::link_remote_checked`): Lead consent, may-lead, already linked elsewhere.
     async fn link_remote_lead(&self, created: &CreatedSessionInfo) -> Result<(), String> {
         let Some((lead, report_marker)) = self.watch.lead_link.clone() else {
             return Ok(());
@@ -758,10 +759,12 @@ impl StartWatchRun {
         );
         let title = self.watch.title.clone();
         let owed = self.watch.message.is_some();
+        let by_session = matches!(self.caller, Principal::Session { .. });
         tokio::task::spawn_blocking(move || {
             let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
-            crate::agents::lead_links::write_remote_lead_link(
+            crate::agents::lead_links::link_remote_checked(
                 &db,
+                by_session,
                 &key,
                 &lead,
                 &title,

@@ -420,6 +420,11 @@ pub(crate) async fn relay(
     let name = computer.name.clone();
     let blocking_call = call.clone();
     let blocking_name = name.clone();
+    // Armed in the forwarding thread, so a caller that hangs up while the other computer takes
+    // the message still leaves the Lead owed its report.
+    let lead_send_note = remote_lead_send_target
+        .clone()
+        .map(|target| (target, paths.clone(), caller.clone()));
     // This thread waits for the other computer whether or not the caller still does, so the
     // call's log line and its watch (relay_watch.rs) are settled here, not in the request's
     // future, which ends when the caller hangs up.
@@ -452,6 +457,17 @@ pub(crate) async fn relay(
             bytes.to_vec(),
         );
         let failure = call.finish_forward(&blocking_name, &result);
+        if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
+            (&result, lead_send_note)
+        {
+            if (200..300).contains(status) {
+                if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                    crate::agents::lead_links::note_remote_lead_send(
+                        &db, &caller, &sid, &pid, &sess_id,
+                    );
+                }
+            }
+        }
         Ok(result.map_err(|_| failure.unwrap_or_default()))
     })
     .await;
@@ -472,19 +488,6 @@ pub(crate) async fn relay(
                     let db = crate::storage::open_gxserver_database(&paths).ok()?;
                     crate::coordinators::reopen_messaged_remote_thread(&db, &key, &caller, &sent_at)
                         .ok()
-                })
-                .await;
-            }
-            if let Some((sid, pid, sess_id)) =
-                remote_lead_send_target.filter(|_| (200..300).contains(&status))
-            {
-                let (paths, caller) = (paths.clone(), caller.clone());
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
-                        crate::agents::lead_links::note_remote_lead_send(
-                            &db, &caller, &sid, &pid, &sess_id,
-                        );
-                    }
                 })
                 .await;
             }

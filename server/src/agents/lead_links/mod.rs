@@ -214,6 +214,11 @@ fn link_rules_and_write(
     if let Some(refusal) = depth_refusal(db, linked, lead)? {
         return Err(DomainStateError::bad_request(refusal));
     }
+    if by_session {
+        if let Some(refusal) = lead_consent_refusal(db, lead)? {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+    }
     let before = read_lead_link(db, &linked.0, &linked.1)?.map(|link| link.lead_key());
     if by_session && before.as_ref().is_some_and(|previous| previous != lead) {
         return Err(DomainStateError::bad_request(
@@ -222,6 +227,43 @@ fn link_rules_and_write(
     }
     write_lead_link(db, linked, lead, owed)?;
     Ok(before)
+}
+
+/// Links a worker on another computer to `lead`, with the same rules as a local link: an agent
+/// session needs the user's Lead consent for itself and can't take a worker already linked to
+/// another lead, and the lead must be allowed to lead. The checks and the write run in one
+/// `BEGIN IMMEDIATE` transaction, so a consent turned off or a link moved meanwhile is seen.
+///
+/// CDXC:LeadLinks 2026-12-18 FIX:
+/// Review of #1734: a worker started late on another computer (`agents create --computer ... --lead self`, linked when the remote start finished) was written straight to the store without the consent, may-lead and already-linked checks `linkRemote` makes, so a chat without Lead consent could still end up leading it. Both paths now go through this one function.
+pub(crate) fn link_remote_checked(
+    db: &Connection,
+    by_session: bool,
+    remote: &RemoteLeadKey,
+    lead: &SessionKey,
+    title: &str,
+    owed: bool,
+    report_marker: Option<&str>,
+) -> Result<RemoteLeadLink, DomainStateError> {
+    crate::coordinators::in_write_transaction(db, |db| {
+        if by_session {
+            if let Some(refusal) = lead_consent_refusal(db, lead)? {
+                return Err(DomainStateError::bad_request(refusal));
+            }
+        }
+        if let Some(refusal) = new_link_refusal(db, lead)? {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+        if by_session
+            && read_remote_lead_link(db, &remote.0, &remote.1, &remote.2)
+                .is_some_and(|existing| existing.lead_key() != *lead)
+        {
+            return Err(DomainStateError::bad_request(
+                "That remote session is already linked to another lead. Only the user can move it.",
+            ));
+        }
+        write_remote_lead_link(db, remote, lead, title, owed, report_marker)
+    })
 }
 
 /// How many links a chain may have: a main lead, its sub-leads, and their linked sessions.
@@ -268,6 +310,13 @@ fn levels_below(db: &Connection, session: &SessionKey) -> Result<usize, DomainSt
             }
         }
         if next.is_empty() {
+            // Workers on other computers are leaves one level down: they lead nobody here.
+            if current
+                .iter()
+                .any(|lead| has_remote_links_of_lead(db, &lead.0, &lead.1))
+            {
+                level += 1;
+            }
             break;
         }
         level += 1;
@@ -838,23 +887,22 @@ pub fn handle_lead_links_endpoint(
             if matches!(who, LinkCaller::Peer { .. } | LinkCaller::Refused) {
                 return Err(DomainStateError::bad_request(NOT_ALLOWED));
             }
+            if remote_server_id == server_id {
+                return Err(DomainStateError::bad_request(
+                    "That session is on this computer: link it without --computer.",
+                ));
+            }
             if let Some(caller) = &caller_session {
                 if caller != &lead {
                     return Err(DomainStateError::bad_request(
                         "A session can only link sessions to itself (--lead self). Only the user can link a session to another lead.",
                     ));
                 }
-                if let Some(refusal) = lead_consent_refusal(db, &lead)? {
-                    return Err(DomainStateError::bad_request(refusal));
-                }
             }
             if repository.get_session(&lead.0, &lead.1)?.is_none() {
                 return Err(DomainStateError::not_found(
                     "The lead was not found on this computer.",
                 ));
-            }
-            if let Some(refusal) = new_link_refusal(db, &lead)? {
-                return Err(DomainStateError::bad_request(refusal));
             }
             let report_marker = match params.get("reportMarker") {
                 None | Some(Value::Null) => None,
@@ -863,15 +911,9 @@ pub fn handle_lead_links_endpoint(
             let title = text(params, "title").unwrap_or_default();
             let owed = params.get("owed").and_then(Value::as_bool) == Some(true);
             let remote_key = (remote_server_id.clone(), linked.0.clone(), linked.1.clone());
-            if let Some(existing) = read_remote_lead_link(db, &remote_key.0, &remote_key.1, &remote_key.2) {
-                if caller_session.is_some() && existing.lead_key() != lead {
-                    return Err(DomainStateError::bad_request(
-                        "That remote session is already linked to another lead. Only the user can move it.",
-                    ));
-                }
-            }
-            let saved = write_remote_lead_link(
+            let saved = link_remote_checked(
                 db,
+                caller_session.is_some(),
                 &remote_key,
                 &lead,
                 &title,
@@ -902,19 +944,26 @@ pub fn handle_lead_links_endpoint(
                 return Err(DomainStateError::bad_request(NOT_ALLOWED));
             }
             let remote_key = (remote_server_id.clone(), linked.0.clone(), linked.1.clone());
-            let Some(existing) = read_remote_lead_link(db, &remote_key.0, &remote_key.1, &remote_key.2) else {
-                return Err(DomainStateError::not_found(
-                    "That remote session is not linked to a lead.",
-                ));
-            };
-            if let Some(caller) = &caller_session {
-                if caller != &existing.lead_key() {
-                    return Err(DomainStateError::bad_request(
-                        "Only its lead or the user can unlink it.",
+            // Checked and removed in one write transaction, so a link moved meanwhile is not
+            // removed for a caller that no longer leads it.
+            let existing = crate::coordinators::in_write_transaction(db, |db| {
+                let Some(existing) =
+                    read_remote_lead_link(db, &remote_key.0, &remote_key.1, &remote_key.2)
+                else {
+                    return Err(DomainStateError::not_found(
+                        "That remote session is not linked to a lead.",
                     ));
+                };
+                if let Some(caller) = &caller_session {
+                    if caller != &existing.lead_key() {
+                        return Err(DomainStateError::bad_request(
+                            "Only its lead or the user can unlink it.",
+                        ));
+                    }
                 }
-            }
-            delete_remote_lead_link(db, &remote_key)?;
+                delete_remote_lead_link(db, &remote_key)?;
+                Ok(existing)
+            })?;
             Ok(LeadLinksOutput {
                 result: json!({
                     "unlinked": true,
