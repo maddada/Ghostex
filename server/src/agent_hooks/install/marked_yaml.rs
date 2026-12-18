@@ -7,7 +7,7 @@ use crate::domain::DomainStateError;
 
 use crate::agent_hooks::config::all_hook_events;
 use crate::agent_hooks::plugin_sources::toml_basic_quote;
-use crate::agent_hooks::probing::{io_error, path_string, read_file_text};
+use crate::agent_hooks::probing::{io_error, path_string, read_config_text};
 
 use super::*;
 
@@ -24,6 +24,20 @@ pub(super) fn install_marked_yaml_hooks(
     Ok(installed_paths)
 }
 
+/// A marked-YAML or TOML config's text, empty when the file doesn't exist. A config Ghostex can't
+/// read (a refused read, bytes that aren't UTF-8) is an error, so install and uninstall never take
+/// it for an empty file and write over it, as `read_json_config` already does for JSON configs.
+pub(super) fn read_marked_config(config_path: &Path) -> Result<String, DomainStateError> {
+    read_config_text(config_path)
+        .map_err(|error| {
+            DomainStateError::corrupt_state(format!(
+                "Ghostex could not read {}, so it left it alone: {error}",
+                path_string(config_path)
+            ))
+        })
+        .map(Option::unwrap_or_default)
+}
+
 fn install_marked_yaml_hook(
     config_path: &Path,
     agent_id: &str,
@@ -31,7 +45,7 @@ fn install_marked_yaml_hook(
 ) -> Result<(), DomainStateError> {
     let begin_marker = format!("# ghostex hooks {agent_id} begin");
     let end_marker = format!("# ghostex hooks {agent_id} end");
-    let current_text = read_file_text(config_path);
+    let current_text = read_marked_config(config_path)?;
     let current_lines = current_text
         .replace("\r\n", "\n")
         .split('\n')

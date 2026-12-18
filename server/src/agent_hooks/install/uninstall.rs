@@ -119,7 +119,7 @@ pub(crate) fn uninstall_marked_yaml_hook(
         if !config_path.is_file() {
             continue;
         }
-        let current_text = read_file_text(&config_path);
+        let current_text = read_marked_config(&config_path)?;
         let normalized_text = current_text.replace("\r\n", "\n");
         let lines = normalized_text
             .split('\n')

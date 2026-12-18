@@ -952,6 +952,45 @@ fn rovo_dev_hooks_join_the_users_event_hooks_and_survive_rovo_dev_rewriting_the_
 }
 
 #[test]
+fn a_marked_yaml_config_ghostex_cannot_read_is_left_alone() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let hook_paths = HookPaths::new(temp.path().to_path_buf());
+    // Not UTF-8: a Latin-1 "é", as an editor set to the wrong encoding saves it.
+    let bytes = b"# caf\xe9\nsetting: true\n".to_vec();
+    for (agent_id, cli_command) in [
+        ("rovodev", "rovo"),
+        ("hermes-agent", "hermes"),
+        ("kimi", "kimi"),
+    ] {
+        let definition = HookDefinition {
+            agent_id,
+            cli_command,
+        };
+        let config = provider_hook_paths(agent_id, &hook_paths)[0].clone();
+        fs::create_dir_all(config.parent().expect("parent")).expect("config dir");
+        fs::write(&config, &bytes).expect("write config");
+        assert!(
+            install_agent_hook(&definition, &hook_paths).is_err(),
+            "{agent_id} install"
+        );
+        assert_eq!(
+            fs::read(&config).expect("read"),
+            bytes,
+            "{agent_id} install"
+        );
+        assert!(
+            uninstall_marked_yaml_hook(&definition, vec![config.clone()]).is_err(),
+            "{agent_id} uninstall"
+        );
+        assert_eq!(
+            fs::read(&config).expect("read"),
+            bytes,
+            "{agent_id} uninstall"
+        );
+    }
+}
+
+#[test]
 fn remove_json_hook_preserves_user_entries_for_supported_json_formats() {
     let temp = tempfile::tempdir().expect("tempdir");
     let notify_hook_path = temp
