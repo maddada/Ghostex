@@ -355,7 +355,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "toggleDictation",
         title: "Dictate",
-        description: "Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Voice > Hotkey mode).",
+        description: "Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Dictation > Hotkey mode).",
         default_key: "ctrl+alt+space",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

@@ -18,7 +18,7 @@ use super::{
 };
 
 const HELP: &str =
-    "Ghostex AI: the Ghostex-wide coordinator, pinned at the top of Main Hub in the sidebar.
+    "Ghostex AI: the Ghostex-wide coordinator, pinned at the top of the sidebar.
 
 USAGE
   ghostex chief status [--computer <name>] [--json]

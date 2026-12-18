@@ -749,9 +749,7 @@ pub(crate) fn empty_copy(state: &PromptsTabState, data: &QuickAccessData) -> &'s
         return match scope {
             PromptsScope::Session => "No recovered drafts came from this session.",
             PromptsScope::Project => "No recovered drafts came from this project.",
-            PromptsScope::All => {
-                "No recovered drafts. Unsent text and earlier draft versions show up here."
-            }
+            PromptsScope::All => "No recovered drafts. Unsent text shows up here.",
         };
     }
     match (&state.tag_filter, scope) {

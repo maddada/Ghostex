@@ -340,7 +340,8 @@ impl RemoteSitesPanel {
                 if let Some(group) = panel.groups.iter_mut().find(|group| group.id == id) {
                     group.loading = false;
                     group.error = Some(
-                        "Connection is not ready. Check this machine in Settings → Remote.".into(),
+                        "Connection is not ready. Check this computer in Settings → Devices."
+                            .into(),
                     );
                 }
                 cx.notify();

@@ -719,7 +719,7 @@ impl GpuiConnectDeviceWindow {
         let help = if on {
             "Let the other computer open chats and terminals here too. Each side may ask for approval. New computers normally have Agent access on."
         } else {
-            "Only open the other computer from here. Add the return later in Settings → Remote. Existing access stays as it is."
+            "Only open the other computer from here. Add the return later in Settings → Devices. Existing access stays as it is."
         };
         // Keep the direction visible on the action even with Advanced closed.
         use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
@@ -1643,9 +1643,12 @@ fn new_code_hint(name: &str) -> String {
 
 /// Why `/api/pairComputer` didn't start, in the window's words.
 fn start_failure(name: &str, message: &str) -> JoinFailure {
-    if message.contains("different words") {
+    if message.contains("different PIN")
+        || message.contains("different verification code")
+        || message.contains("different words")
+    {
         return JoinFailure {
-            title: "The words didn't match".to_string(),
+            title: "The PIN didn't match".to_string(),
             message: format!(
                 "Pairing stopped to keep this computer safe. {}",
                 new_code_hint(name)

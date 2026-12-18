@@ -231,7 +231,7 @@ impl AutopilotTab {
             RowSpec::new("Which sessions").description(match scope.as_str() {
                 "projects" => "Only the projects switched on below, with their worktrees. A session's Autopilot pill takes it out or puts it back.",
                 "sessions" => "Only sessions you put in one by one, with the Autopilot pill in their chat.",
-                _ => "Every session, coordinators and threads included. A project's right-click menu (Advanced > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.",
+                _ => "Every session, coordinators and threads included. A project's right-click menu (More > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.",
             }),
             None,
             &[

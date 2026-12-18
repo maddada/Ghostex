@@ -341,8 +341,8 @@ pub fn board_usage() -> String {
             "How to work a bead with bd: link this session first, swimlanes, review beads",
         ),
         format_help_command(
-            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--json]",
-            "Dispatch a Project Board bead through gxserver",
+            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--coordinator] [--json]",
+            "Dispatch a Project Board bead through gxserver, or with --coordinator send it to the project's main coordinator",
         ),
         format_help_command(
             "board associate <bead-id> [--session-id id] [--project-id id] [--json]",
@@ -356,7 +356,7 @@ pub fn board_usage() -> String {
 
 Usage:
   ghostex board guide
-  ghostex board start-work <bead-id> [--agent <agentId> [--allow-hidden]] [--model <model>] [--effort <level>] [--project-path <path>|--project-id <id>] [--json]
+  ghostex board start-work <bead-id> [--agent <agentId> [--allow-hidden]] [--model <model>] [--effort <level>] [--project-path <path>|--project-id <id>] [--coordinator] [--json]
   ghostex board associate <bead-id> [--session-id <alias|id|title>] [--project-id <id>] [--json]
   gx board start-work <bead-id>
   gx board associate <bead-id>
@@ -381,6 +381,8 @@ Behavior:
   about; the bead is still looked up on that project's board. Without either, the worker starts
   in the project whose own path is the Beads directory - the board itself - never in a sibling
   project that merely mounts the same board.
+  --coordinator sends the bead to the project's main coordinator instead of starting a new
+  worker; it needs --project-id or --project-path.
 
   associate is for an agent that was already asked to work a bead - by hand, or in a session
   someone else started - rather than dispatched from the card. It creates no session: it links the
@@ -1156,7 +1158,8 @@ request: shows a private card in the calling session's chat (or --session's) ask
 at most 60). The value never enters the chat, the transcript or your context. Prints JSON:
   {"status":"saved","file":"<owner-only file>","next":"…"}   read it inside the command
   {"status":"declined"|"timedOut"|"cancelled","next":"…"}    exit code 1
-The file is deleted after 24 hours. Use it only inside the command that needs it, e.g.
+The file has no expiry unless the user picked 1 week or 1 month when answering (its "next" says
+which). Use it only inside the command that needs it, e.g.
   CLOUDFLARE_API_TOKEN="$(cat '<file>')" wrangler whoami
 For a sudo password: once `sudo -n <command>` fails for lack of a password, run
   sudo -k -S -p '' <command> < '<file>'
@@ -1178,7 +1181,7 @@ pub fn notify_usage() -> String {
   ghostex notify --title <text> [--body <text>] [--session-id <alias|id|title>] [--json]
   gx notify --title <text>
 
-Posts a notification to the Ghostex titlebar bell for a session. Without --session-id the
+Posts a notification to the Ghostex notification bell (in the sidebar's top row) for a session. Without --session-id the
 calling session is used, read from the Ghostex session environment every pane exports, or from
 the Ghostex pane the agent runs in when the agent hides that environment.
 The row shows the title, the session's project, and the body, and counts as unread until
