@@ -144,6 +144,23 @@ pub(crate) fn stopped_task(record: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// The `<task-notification>` text of a `queued_command` attachment (`attachment` is the record's
+/// `attachment` object), when Claude wrote it as a background task's hand-back.
+///
+/// CDXC:SessionDetails 2026-12-18 WHY:
+/// GitHub #1831: a task that ends while Claude is mid-turn is folded into that turn, and the transcript records its end only as this attachment (no `user` row, and not always an `enqueue`). The chat's running list read ends only from user rows and enqueues, so a PowerShell command that failed after 15 hours stayed listed as running whenever the turn ended. Older Claude versions write `commandMode: "task-notification"` with no `origin`, so either marks it.
+pub(crate) fn queued_task_notification(attachment: &Value) -> Option<&str> {
+    if attachment.get("type").and_then(Value::as_str) != Some("queued_command") {
+        return None;
+    }
+    let notice = attachment.pointer("/origin/kind").and_then(Value::as_str)
+        == Some("task-notification")
+        || attachment.get("commandMode").and_then(Value::as_str) == Some("task-notification");
+    notice
+        .then(|| attachment.get("prompt").and_then(Value::as_str))
+        .flatten()
+}
+
 /// Commands the stop found no process for anywhere, by transcript: they ended without Claude
 /// writing so, and are no longer listed as running.
 ///
