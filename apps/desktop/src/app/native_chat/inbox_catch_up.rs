@@ -7,8 +7,8 @@
 //! (⋯ with Pop out, the Keep open pin, ×). A Live page (a status or a ping that is a page) shows
 //! as itself, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
 //! (a to-do style status, an ask, a to-do, a decision, an approval) shows its floating card's content
-//! in the card and that card's buttons in the bar (dock_row_card.rs). ← (Later), → (Read), Enter (Pop out), Z (Undo)
-//! and Escape (close) work while it shows, and a click on the backdrop closes it unless the pin is
+//! in the card and that card's buttons in the bar (dock_row_card.rs). ← (Later), → (Read), O (Open link), R (Reply), D (Details) and Z (Undo),
+//! each rebindable in Settings > Hotkeys, Enter (Pop out) and Escape (close) work while it shows, and a click on the backdrop closes it unless the pin is
 //! on (never the click that brings the window back from another app). Answering any
 //! ask moves on by itself. The end card closes itself after `closeAfterMs`. The GPUI web build
 //! compiles this file too.
@@ -193,34 +193,97 @@ impl NativeChatView {
         }
     }
 
-    /// Catch up's keys while its centered card shows: → reads, ← keeps for later, Enter pops the
-    /// page out, Z undoes, Escape closes. Answers whether it took the key.
+    /// Catch up's keys while its centered card shows, each as Settings > Hotkeys binds it (Catch
+    /// up: Later ←, Read →, Open Link O, Reply R, Details D, Undo Z; an ask's Snooze is the Inbox's
+    /// S), then Enter pops the page out and Escape closes. Answers whether it took the key.
     pub(super) fn inbox_catch_up_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        use super::keyboard::matches_configured_inbox_hotkey as bound;
         let value = self.inbox_catch_up().clone();
         let phase = text(&value, "phase");
         if !matches!(phase.as_str(), "status" | "pause" | "end" | "ask") {
             return false;
         }
         let keys = &event.keystroke;
+        let card = &value["card"];
+        let ask = &value["ask"];
+        // The row whose link, Reply and Details the bar shows.
+        let row = match phase.as_str() {
+            "status" => Some(&card["row"]),
+            "ask" => Some(&ask["row"]),
+            _ => None,
+        };
+        let pressed = [
+            "catchUpLater",
+            "catchUpRead",
+            "catchUpOpenLink",
+            "catchUpReply",
+            "catchUpDetails",
+            "catchUpUndo",
+            "inboxSnooze",
+        ]
+        .into_iter()
+        .find(|id| bound(id, keys));
+        let command = match (phase.as_str(), pressed) {
+            ("status", Some("catchUpRead")) => card["read"].clone(),
+            ("status", Some("catchUpLater")) => card["later"].clone(),
+            ("status", Some("catchUpUndo")) => value["undo"]["command"].clone(),
+            ("ask", Some("catchUpLater")) => ask["later"]["command"].clone(),
+            ("ask", Some("inboxSnooze")) if ask["snooze"].is_array() && ask["gone"].is_null() => {
+                self.board.catch_up_snooze = Some(text(ask, "key"));
+                cx.notify();
+                return true;
+            }
+            ("pause", Some("catchUpRead")) => value["pause"]["go"]["command"].clone(),
+            ("status" | "ask", Some("catchUpOpenLink")) => {
+                let Some(command) = row.and_then(super::dock_ask_modal::row_link_command) else {
+                    return false;
+                };
+                command
+            }
+            ("status" | "ask", Some("catchUpReply")) => {
+                let row = row.cloned().unwrap_or_default();
+                if row["reply"].is_object() && self.snapshot["inboxReplyInChat"] == true {
+                    self.invoke(value["close"].clone(), cx);
+                }
+                return self.reply_to_row_from_key(&row, window, cx);
+            }
+            ("status" | "ask", Some("catchUpDetails")) => {
+                let row = row.cloned().unwrap_or_default();
+                if text(&row, "detailsBody").is_empty() {
+                    return false;
+                }
+                self.toggle_row_card_details(
+                    super::dock_row_card::RowCardLook {
+                        in_catch_up: true,
+                        answers: false,
+                        reply: false,
+                    },
+                    &text(&row, "key"),
+                );
+                cx.notify();
+                return true;
+            }
+            _ => Value::Null,
+        };
+        if !command.is_null() {
+            self.invoke(command, cx);
+            return true;
+        }
         if keys.modifiers.platform || keys.modifiers.control || keys.modifiers.alt {
             return false;
         }
-        let card = &value["card"];
         let command = match (phase.as_str(), keys.key.as_str()) {
             (_, "escape") => value["close"].clone(),
-            ("status", "right") => card["read"].clone(),
-            ("status", "left") => card["later"].clone(),
             ("status" | "ask", "enter") => {
                 self.catch_up_pop_out(cx);
                 return true;
             }
-            ("status", "z") => value["undo"]["command"].clone(),
-            ("ask", "left") => value["ask"]["later"]["command"].clone(),
-            ("pause", "enter" | "right") => value["pause"]["go"]["command"].clone(),
+            ("pause", "enter") => value["pause"]["go"]["command"].clone(),
             ("end", "enter") => value["end"]["back"]["command"].clone(),
             _ => Value::Null,
         };
@@ -814,7 +877,7 @@ impl NativeChatView {
                     "inbox-catch-up-later",
                     &text(&card, "laterLabel"),
                     "Keep it in your Inbox for later",
-                    "\u{2190}",
+                    &bound_key("catchUpLater"),
                     true,
                     card["later"].clone(),
                     fills,
@@ -831,7 +894,7 @@ impl NativeChatView {
                     "inbox-catch-up-read",
                     &text(&card, "readLabel"),
                     "Mark it read and go on",
-                    "\u{2192}",
+                    &bound_key("catchUpRead"),
                     false,
                     card["read"].clone(),
                     fills,
@@ -886,7 +949,7 @@ impl NativeChatView {
                         } else {
                             "Skip it; it stays in your Inbox"
                         },
-                        "\u{2190}",
+                        &bound_key("catchUpLater"),
                         true,
                         ask["later"]["command"].clone(),
                         fills,
@@ -897,7 +960,7 @@ impl NativeChatView {
                         let snooze_key = key.clone();
                         left.push(
                             plain_button("inbox-catch-up-snooze", "Snooze", fills, p)
-                                .with_tip("Hide it, then bring it back later")
+                                .with_tip_key("Hide it, then bring it back later", "inboxSnooze")
                                 .child(
                                     svg()
                                         .path("titlebar/chevron-down.svg")
@@ -955,7 +1018,7 @@ impl NativeChatView {
                     "inbox-catch-up-go",
                     &text(&pause["go"], "label"),
                     "Go on to the questions",
-                    "\u{2192}",
+                    &bound_key("catchUpRead"),
                     false,
                     pause["go"]["command"].clone(),
                     fills,
@@ -1051,13 +1114,16 @@ impl NativeChatView {
                         .text_color(p.card_muted),
                 )
                 .when(picked, |button| button.opacity(0.6))
-                .with_tip(if picked {
-                    "Already replied"
-                } else if in_chat {
-                    "Reply in the chat box"
-                } else {
-                    "Write a reply and send it"
-                })
+                .with_tip_key(
+                    if picked {
+                        "Already replied"
+                    } else if in_chat {
+                        "Reply in the chat box"
+                    } else {
+                        "Write a reply and send it"
+                    },
+                    "catchUpReply",
+                )
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
@@ -1433,7 +1499,10 @@ fn undo_bar(undo: &Value, p: &ChatAppearance, cx: &mut Context<NativeChatView>) 
                 .chat_cursor_pointer()
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .child("Undo")
-                .child(key_cap("Z", p))
+                .when_some(
+                    Some(bound_key("catchUpUndo")).filter(|key| !key.is_empty()),
+                    |undo, key| undo.child(key_cap(&key, p)),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
                 .with_tip("Undo the last step"),
         )
@@ -1660,7 +1729,7 @@ fn key_button(
             )
         })
         .child(label.to_string())
-        .child(key_cap(key, p))
+        .when(!key.is_empty(), |button| button.child(key_cap(key, p)))
         .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
         .with_tip(tip)
         .into_any_element()
@@ -1697,6 +1766,9 @@ fn round_control(
 /// button says on hover what it does, in one short line; the phone has no hover, so none there.
 trait CatchUpTip {
     fn with_tip(self, tip: &str) -> Self;
+    /// The line, then the key Settings > Hotkeys gives `hotkey` (CDXC:Hotkeys 2026-12-18 in the
+    /// hotkey catalog: the bar shows no new key caps, only the tooltips).
+    fn with_tip_key(self, tip: &str, hotkey: &'static str) -> Self;
 }
 
 impl CatchUpTip for gpui::Stateful<gpui::Div> {
@@ -1706,6 +1778,20 @@ impl CatchUpTip for gpui::Stateful<gpui::Div> {
             crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
         })
     }
+
+    fn with_tip_key(self, tip: &str, hotkey: &'static str) -> Self {
+        let tip = tip.to_string();
+        self.tooltip(move |window, cx| {
+            crate::app::screenshot_mode::tooltip(tip.clone())
+                .keys(super::composer::hotkey_chord(Some(hotkey)))
+                .build(window, cx)
+        })
+    }
+}
+
+/// The key cap Later and Read wear: their key as Settings > Hotkeys sets it, none when unassigned.
+fn bound_key(hotkey: &str) -> String {
+    super::composer::hotkey_chord(Some(hotkey))
 }
 
 /// What Not needed, Dismiss or Seen does, by the label the ask's row gives it.

@@ -6067,14 +6067,19 @@ version of the Projects features in Cursor and Claude Code.
   (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
   it. A bar at the card's bottom holds every action:
   → or **Read** (swipe right on the phone) reads a status, ← or **Later** (swipe
-  left) keeps it in the Inbox, **Undo** (Z) takes back the last one, and Enter
-  (or **Pop out** in the card's **⋯** menu, top right) opens the page in its own
-  window. After the statuses a card says
+  left) keeps it in the Inbox, **Undo** (Z) takes back the last one, O opens
+  the status's link (an issue, a pull request or a page), R replies, D shows or
+  hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
+  right) opens the page in its own window. Hovering a button shows its key, and
+  every Catch up key can be changed in Settings > Hotkeys (the Catch up rows).
+  With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
+  replies to the highlighted item, O opens its link and → marks it seen, next
+  to ↑ ↓, Enter and S. After the statuses a card says
   how many pings wait, with **Go to the pings** and **Stop here**. Every ask shows
   inside the same card: a Live page to answer there, any other ask with its
   description and its answer buttons in the bar, then **Reply** (as the Inbox
   row's reply arrow, Reply in the chat included), plus **Later**, **Snooze** (1
-  hour to 1 week) and **Not needed**; answering it moves on to the next. Escape,
+  hour to 1 week, or S) and **Not needed**; answering it moves on to the next. Escape,
   the **×** or a click outside the card closes Catch up; it stays open while you
   are in another app, and with the **pin** (top right) on, a click outside the
   card leaves it open too. **All caught up** lists what

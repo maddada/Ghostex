@@ -18023,6 +18023,69 @@
       "noTerminalBinding": true
     },
     {
+      "id": "inboxReply",
+      "title": "Inbox: Reply",
+      "description": "While the Session Inbox has keyboard focus, reply to the highlighted item.",
+      "defaultKey": "r",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "inboxOpenLink",
+      "title": "Inbox: Open Link",
+      "description": "While the Session Inbox has keyboard focus, open the highlighted item's link (an issue, a pull request or a page).",
+      "defaultKey": "o",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "inboxMarkRead",
+      "title": "Inbox: Mark Seen",
+      "description": "While the Session Inbox has keyboard focus, mark the highlighted item seen.",
+      "defaultKey": "right",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpLater",
+      "title": "Catch up: Later",
+      "description": "While Catch up is open, keep the current item in your Inbox for later and go on.",
+      "defaultKey": "left",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpRead",
+      "title": "Catch up: Read",
+      "description": "While Catch up is open, mark the current item read and go on.",
+      "defaultKey": "right",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpOpenLink",
+      "title": "Catch up: Open Link",
+      "description": "While Catch up is open, open the current item's link (an issue, a pull request or a page).",
+      "defaultKey": "o",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpReply",
+      "title": "Catch up: Reply",
+      "description": "While Catch up is open, reply to the current item.",
+      "defaultKey": "r",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpDetails",
+      "title": "Catch up: Details",
+      "description": "While Catch up is open, show or hide the current item's details.",
+      "defaultKey": "d",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpUndo",
+      "title": "Catch up: Undo",
+      "description": "While Catch up is open, undo the last Read or Later.",
+      "defaultKey": "z",
+      "noTerminalBinding": true
+    },
+    {
       "id": "nextWaitingQuestion",
       "title": "Next Waiting Page or Question",
       "description": "Open the next page or form waiting in the Session Inbox, then step through its questions, then Anything else?, then Send. Works in a page's window too.",
