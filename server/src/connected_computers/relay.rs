@@ -381,7 +381,8 @@ pub(crate) async fn relay(
         bytes
     };
     // A message to a done thread of a coordinator here reopens it once the other computer took it
-    // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`).
+    // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`), and a message from a local
+    // lead to one of its remote linked workers arms `owedSince` (`agents/lead_links/remote.rs`).
     let reopen_target = (forwarded == "/api/sendSessionChatMessage" && is_chat_message(&bytes))
         .then(|| super::thread_scope::session_ids(&bytes))
         .flatten()
@@ -391,6 +392,23 @@ pub(crate) async fn relay(
                 crate::coordinators::now_iso(),
             )
         });
+    let remote_lead_send_target = ((forwarded == "/api/sendSessionChatMessage"
+        && is_chat_message(&bytes))
+        || forwarded == "/api/queueSessionChatPrompt")
+        .then(|| {
+            let with_next = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|body| {
+                    body.pointer("/params/withNext")
+                        .and_then(serde_json::Value::as_bool)
+                })
+                == Some(true);
+            (!with_next)
+                .then(|| super::thread_scope::session_ids(&bytes))
+                .flatten()
+        })
+        .flatten()
+        .map(|(project_id, session_id)| (server_id.to_string(), project_id, session_id));
     // The mark rides in a header only this relay sets, so an older sender's body can't pass it.
     let user_send = crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&forwarded)
         && crate::session_chat_send::sender_mark::is_users_caller(caller);
@@ -402,6 +420,11 @@ pub(crate) async fn relay(
     let name = computer.name.clone();
     let blocking_call = call.clone();
     let blocking_name = name.clone();
+    // Armed in the forwarding thread, so a caller that hangs up while the other computer takes
+    // the message still leaves the Lead owed its report.
+    let lead_send_note = remote_lead_send_target
+        .clone()
+        .map(|target| (target, paths.clone(), caller.clone()));
     // This thread waits for the other computer whether or not the caller still does, so the
     // call's log line and its watch (relay_watch.rs) are settled here, not in the request's
     // future, which ends when the caller hangs up.
@@ -434,6 +457,17 @@ pub(crate) async fn relay(
             bytes.to_vec(),
         );
         let failure = call.finish_forward(&blocking_name, &result);
+        if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
+            (&result, lead_send_note)
+        {
+            if (200..300).contains(status) {
+                if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                    crate::agents::lead_links::note_remote_lead_send(
+                        &db, &caller, &sid, &pid, &sess_id,
+                    );
+                }
+            }
+        }
         Ok(result.map_err(|_| failure.unwrap_or_default()))
     })
     .await;

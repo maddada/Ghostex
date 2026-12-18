@@ -31,12 +31,32 @@ pub(super) fn v2_thread(
         .then_some(((project_id, session_id), coordinator))
 }
 
-/// Whether the page `record` answers to a v2 coordinator's thread, so it takes answers even when a
-/// reader opened it with `?gx-readonly=1`.
+/// The worker and its lead, for `session_ref` (a global session ref) naming a local lead-linked
+/// worker on this computer.
+pub(super) fn lead_linked_worker(
+    db: &Connection,
+    server_id: &str,
+    session_ref: &str,
+) -> Option<(SessionKey, SessionKey)> {
+    let reference = session_ref.trim();
+    if !reference.starts_with(&format!("{server_id}:")) {
+        return None;
+    }
+    let (Some(project_id), Some(session_id)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    else {
+        return None;
+    };
+    let link = crate::agents::lead_links::read_lead_link(db, &project_id, &session_id).ok()??;
+    Some(((project_id, session_id), link.lead_key()))
+}
+
+/// Whether the page `record` answers to a v2 coordinator's thread or a linked lead worker, so it
+/// takes answers even when a reader opened it with `?gx-readonly=1`.
 ///
 /// Direct-published v2 worker pages (publish.rs) and their cover-linked sections (file_page.rs)
-/// store the coordinator in `sessionRef` and the worker in `replyToSessionRef` / `fromThread`, so
-/// those fields are checked alongside `sessionRef`.
+/// store the coordinator or lead in `sessionRef` and the worker in `replyToSessionRef` /
+/// `fromThread`, so those fields are checked alongside `sessionRef`.
 pub(super) fn answers_to_v2_thread(
     paths: &crate::paths::GxserverPaths,
     server_id: &str,
@@ -52,7 +72,27 @@ pub(super) fn answers_to_v2_thread(
     ]
     .into_iter()
     .flatten()
-    .any(|reference| v2_thread(&db, server_id, reference).is_some())
+    .any(|reference| {
+        v2_thread(&db, server_id, reference).is_some()
+            || lead_linked_worker(&db, server_id, reference).is_some()
+            || leads_remote_workers(&db, server_id, reference)
+    })
+}
+
+/// Whether `session_ref` is a Lead on this computer with workers on other computers: their pages
+/// are copied here as the Lead's own (`sessionRef` only, lead_runtime.rs `deliver_remote`), so the
+/// Lead itself is what marks the copy as a worker's page.
+fn leads_remote_workers(db: &Connection, server_id: &str, session_ref: &str) -> bool {
+    let reference = session_ref.trim();
+    if !reference.starts_with(&format!("{server_id}:")) {
+        return false;
+    }
+    let (Some(project_id), Some(session_id)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    else {
+        return false;
+    };
+    crate::agents::lead_links::has_remote_links_of_lead(db, &project_id, &session_id)
 }
 
 /// The title of thread `key` when answers can be typed into it: its session still exists and its

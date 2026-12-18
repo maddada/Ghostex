@@ -51,6 +51,9 @@ pub(crate) struct WorktreeSessionCreateRequest {
     /// agent this create starts before `start-thread` links it (coordinators/launch_env.rs). Used
     /// for that start only, never stored.
     coordinator_thread_of: Option<String>,
+    /// Optional standing role line persisted before the agent starts so Native Codex and hooks
+    /// receive it on turn 1 (`agents/standing_role.rs`).
+    standing_role: Option<String>,
 }
 
 #[derive(Clone)]
@@ -191,6 +194,9 @@ pub(crate) async fn create_worktree_session(
             if read_only {
                 created["readOnly"] = json!(true);
             }
+            if let Some(role) = request.standing_role.as_deref() {
+                created["standingRole"] = json!(role);
+            }
             Ok(created)
         }
         Err(error) => {
@@ -301,6 +307,7 @@ pub(crate) fn normalize_worktree_session_create_request(
         crate::coordinators::READ_ONLY_THREAD_PARAM,
         crate::acp::claude_chrome::CLAUDE_CHROME_PARAM,
         crate::agents::codex_lean::COORDINATOR_THREAD_KEY,
+        crate::agents::codex_lean::LEAD_WORKER_KEY,
         // `start-thread --account <n> --user-named` (accounts/launch.rs `requested_account`).
         "accountUserNamed",
     ] {
@@ -308,10 +315,31 @@ pub(crate) fn normalize_worktree_session_create_request(
             agent_session_params.insert(key.to_string(), Value::Bool(true));
         }
     }
+    let standing_role = match params.get("standingRole") {
+        Some(Value::Null) | None => None,
+        Some(Value::String(raw)) => {
+            Some(crate::agents::standing_role::normalize_standing_role(raw)?)
+        }
+        Some(_) => {
+            return Err(DomainStateError::bad_request(
+                "standingRole must be a string.",
+            ));
+        }
+    };
     // A Claude cloud session brought to this computer (crate::claude_cloud): it stays on the
     // account that started it (`runtimeSettings.accountId`, as the ordinary create takes it) and
     // its first launch teleports the cloud session.
     let mut runtime_settings = Map::new();
+    if let Some(title_source) = params
+        .get("runtimeSettings")
+        .and_then(|value| value.get("titleSource"))
+        .or_else(|| params.get("titleSource"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        runtime_settings.insert("titleSource".to_string(), json!(title_source));
+    }
     for (param, key) in [
         ("accountId", "accountId"),
         (
@@ -365,6 +393,7 @@ pub(crate) fn normalize_worktree_session_create_request(
             .map(str::trim)
             .filter(|reference| !reference.is_empty())
             .map(str::to_string),
+        standing_role,
     })
 }
 
@@ -929,6 +958,17 @@ pub(crate) fn create_and_start_worktree_session(
             return Err(error.into());
         }
     };
+    if let Some(role) = request.standing_role.as_deref() {
+        if let Err(error) = crate::agents::standing_role::write_standing_role(
+            &db,
+            &(project_id.clone(), session_id.clone()),
+            role,
+            Some(&session),
+        ) {
+            remove_created_worktree_session_row(&repository, &created);
+            return Err(error.into());
+        }
+    }
 
     let zmx_context = ZmxServerContext {
         auth_token_file: state.paths.auth_token_file.to_string_lossy().to_string(),

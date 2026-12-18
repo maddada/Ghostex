@@ -285,20 +285,18 @@ async fn attempt(
     error.map_or(Ok(()), |error| Err(plain_reason(&error)))
 }
 
-/// A coordinator thread a page's answers go straight to, and the coordinator that gets the digest
-/// line instead of the answers.
+/// A coordinator thread or linked lead worker a page's answers go straight to.
 struct ThreadTarget {
     thread: crate::coordinators::SessionKey,
     title: String,
     coordinator: crate::coordinators::SessionKey,
+    is_lead: bool,
 }
 
-/// The thread a page's answers go straight to (CDXC:Coordinators 2026-12-08 in
-/// thread_answers.rs): the worker thread that published the page into its coordinator's Inbox
-/// (`replyToSessionRef`, publish.rs), or a v2 coordinator's thread that published the page in its
-/// own chat. Done and sleeping threads included (the send wakes them, `send_to_thread` reopens
-/// them); a thread whose session is gone or whose worktree was cleaned up is not, so its Inbox
-/// page's answers fall back to the coordinator as before.
+/// The thread or lead worker a page's answers go straight to (CDXC:Coordinators 2026-12-08 in
+/// thread_answers.rs): the worker that published the page into its coordinator's Inbox or lead's
+/// chat (`replyToSessionRef`, publish.rs), or a v2 coordinator's thread or lead worker that
+/// published the page in its own chat.
 async fn thread_target(
     state: &Arc<AppState>,
     record: &Value,
@@ -312,37 +310,62 @@ async fn thread_target(
             .as_str()
             .map(str::trim)
             .filter(|r| !r.is_empty() && r.starts_with(&format!("{server_id}:")));
-        let (thread, coordinator) = match reply_to {
+        let (thread, coordinator, is_lead) = match reply_to {
             Some(worker_ref) => {
                 let (Some(project), Some(session)) =
                     crate::agent_hooks::probing::parse_global_session_ref(worker_ref)
                 else {
                     return None;
                 };
-                let record = crate::coordinators::read_thread(&db, &project, &session).ok()??;
-                let owner_coord =
-                    match crate::agent_hooks::probing::parse_global_session_ref(&owner_ref) {
-                        (Some(cp), Some(cs)) => (cp, cs),
-                        _ => record.coordinator_key(),
-                    };
-                // Prefer the thread's current coordinator when it was re-linked after publishing
-                // so passive digest lines never leak back to the previous coordinator.
-                let coord = if record.coordinator_project_id.is_empty()
-                    || record.coordinator_session_id.is_empty()
+                if let Some(record) = crate::coordinators::read_thread(&db, &project, &session)
+                    .ok()
+                    .flatten()
                 {
-                    owner_coord
+                    let owner_coord =
+                        match crate::agent_hooks::probing::parse_global_session_ref(&owner_ref) {
+                            (Some(cp), Some(cs)) => (cp, cs),
+                            _ => record.coordinator_key(),
+                        };
+                    // Prefer the thread's current coordinator when it was re-linked after publishing
+                    // so passive digest lines never leak back to the previous coordinator.
+                    let coord = if record.coordinator_project_id.is_empty()
+                        || record.coordinator_session_id.is_empty()
+                    {
+                        owner_coord
+                    } else {
+                        record.coordinator_key()
+                    };
+                    ((project, session), coord, false)
+                } else if let Some(link) =
+                    crate::agents::lead_links::read_lead_link(&db, &project, &session)
+                        .ok()
+                        .flatten()
+                {
+                    ((project, session), link.lead_key(), true)
                 } else {
-                    record.coordinator_key()
-                };
-                ((project, session), coord)
+                    return None;
+                }
             }
-            None => super::thread_answers::v2_thread(&db, server_id, &owner_ref)?,
+            None => {
+                if let Some((thread, coord)) =
+                    super::thread_answers::v2_thread(&db, server_id, &owner_ref)
+                {
+                    (thread, coord, false)
+                } else if let Some((worker, lead)) =
+                    super::thread_answers::lead_linked_worker(&db, server_id, &owner_ref)
+                {
+                    (worker, lead, true)
+                } else {
+                    return None;
+                }
+            }
         };
         let title = super::thread_answers::deliverable_thread_title(&db, server_id, &thread)?;
         Some(ThreadTarget {
             thread,
             title,
             coordinator,
+            is_lead,
         })
     })
     .await
@@ -350,8 +373,9 @@ async fn thread_target(
     .flatten()
 }
 
-/// Types the answers into the thread, reopens it when it was marked done, and leaves its
-/// coordinator a passive digest line (never a wake).
+/// Types the answers into the thread (or lead worker). For coordinator threads, reopens when
+/// marked done and leaves a passive digest line on the coordinator; for lead workers, skips
+/// coordinator-only reopen/digest bookkeeping.
 async fn send_to_thread(
     state: &Arc<AppState>,
     id: &str,
@@ -362,12 +386,16 @@ async fn send_to_thread(
 ) -> Result<(), String> {
     let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
     let started = Instant::now();
-    let plan = crate::session_chat_send::plan_page_answer_reopen(
-        state,
-        &target.thread,
-        chrono::Utc::now().timestamp_millis(),
-    )
-    .await;
+    let plan = if target.is_lead {
+        None
+    } else {
+        crate::session_chat_send::plan_page_answer_reopen(
+            state,
+            &target.thread,
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await
+    };
     let (error, _) = super::answers::deliver_message(
         state,
         target.thread.0.clone(),
@@ -380,6 +408,15 @@ async fn send_to_thread(
     .await;
     if let Some(error) = error {
         return Err(plain_reason(&error));
+    }
+    if target.is_lead {
+        log_timing(
+            state,
+            "visualPageLeadWorkerDirectSend",
+            started.elapsed(),
+            json!({"pageId": id}),
+        );
+        return Ok(());
     }
     let (pick_summary, autopilot) = summarize_answer_picks(&job.message);
     let reopened = match plan {

@@ -1620,57 +1620,62 @@ pub(crate) fn note_published_page(
     key: &(String, String),
     page_id: &str,
 ) {
-    let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
-    if !published
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(page_id))
-    {
-        published.push(page_id.to_string());
-        if published.len() > PUBLISHED_LIMIT {
-            // Drop already-settled, removed, retired, or repointed pages before trimming active
-            // ones so importing/publishing several active pages never evicts a live page.
-            let removed: HashSet<String> = read_id_list(db, &key.0, &key.1, REMOVED_KEY)
-                .into_iter()
-                .map(|id| id.to_ascii_lowercase())
-                .collect();
-            let retired: HashSet<String> =
-                crate::visual_pages::read_retired_page_ids(db, &key.0, &key.1)
+    // One write transaction for the read, append and write: Lead workers publish into their
+    // Lead's list at the same time, and a plain read-then-write let one drop the other's page.
+    let _ = crate::coordinators::in_write_transaction(db, |db| {
+        let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
+        if !published
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(page_id))
+        {
+            published.push(page_id.to_string());
+            if published.len() > PUBLISHED_LIMIT {
+                // Drop already-settled, removed, retired, or repointed pages before trimming active
+                // ones so importing/publishing several active pages never evicts a live page.
+                let removed: HashSet<String> = read_id_list(db, &key.0, &key.1, REMOVED_KEY)
                     .into_iter()
                     .map(|id| id.to_ascii_lowercase())
                     .collect();
-            let root = &state.paths.root_dir;
-            let mut excess = published.len() - PUBLISHED_LIMIT;
-            published.retain(|known| {
-                if excess == 0 || known.eq_ignore_ascii_case(page_id) {
-                    return true;
+                let retired: HashSet<String> =
+                    crate::visual_pages::read_retired_page_ids(db, &key.0, &key.1)
+                        .into_iter()
+                        .map(|id| id.to_ascii_lowercase())
+                        .collect();
+                let root = &state.paths.root_dir;
+                let mut excess = published.len() - PUBLISHED_LIMIT;
+                published.retain(|known| {
+                    if excess == 0 || known.eq_ignore_ascii_case(page_id) {
+                        return true;
+                    }
+                    let lower = known.to_ascii_lowercase();
+                    let inactive = removed.contains(&lower)
+                        || retired.contains(&lower)
+                        || match crate::visual_pages::read_published_page_summary(
+                            root, known, &key.0, &key.1,
+                        ) {
+                            crate::visual_pages::PublishedPageSummaryRead::Found(summary) => {
+                                summary.answered
+                            }
+                            crate::visual_pages::PublishedPageSummaryRead::NotApplicable => true,
+                            // Retain candidates whose record or HTML read transiently failed so we
+                            // never evict an active page ahead of later settled candidates.
+                            crate::visual_pages::PublishedPageSummaryRead::ReadFailed => false,
+                        };
+                    if inactive {
+                        excess -= 1;
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if published.len() > PUBLISHED_LIMIT {
+                    published.drain(..published.len() - PUBLISHED_LIMIT);
                 }
-                let lower = known.to_ascii_lowercase();
-                let inactive = removed.contains(&lower)
-                    || retired.contains(&lower)
-                    || match crate::visual_pages::read_published_page_summary(
-                        root, known, &key.0, &key.1,
-                    ) {
-                        crate::visual_pages::PublishedPageSummaryRead::Found(summary) => {
-                            summary.answered
-                        }
-                        crate::visual_pages::PublishedPageSummaryRead::NotApplicable => true,
-                        // Retain candidates whose record or HTML read transiently failed so we
-                        // never evict an active page ahead of later settled candidates.
-                        crate::visual_pages::PublishedPageSummaryRead::ReadFailed => false,
-                    };
-                if inactive {
-                    excess -= 1;
-                    false
-                } else {
-                    true
-                }
-            });
-            if published.len() > PUBLISHED_LIMIT {
-                published.drain(..published.len() - PUBLISHED_LIMIT);
             }
+            let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
         }
-        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
-    }
+        Ok(())
+    });
     let _ = published_page_tags(&state.paths.root_dir, db, key);
 }
 

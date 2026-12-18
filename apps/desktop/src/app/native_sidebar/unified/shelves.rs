@@ -182,19 +182,37 @@ impl GhostexGpuiApp {
             .when(!focused, |row| {
                 row.hover(|row| row.bg(appearance.session_hover))
             })
-            // A coordinator's hat first, which folds its threads as on a card.
-            .when(
-                crate::app::native_sidebar::threads::is_coordinator(&card.session),
-                |row| {
-                    row.child(self.render_native_session_identity(
-                        &card.session,
+            // A coordinator's hat first, or a Lead's fold chevron when it has linked workers.
+            .when_some(
+                {
+                    let coordinator =
+                        crate::app::native_sidebar::threads::is_coordinator(&card.session);
+                    let lead_fold = (!coordinator)
+                        .then(|| {
+                            crate::app::native_sidebar::threads::coordinator_fold_state(
+                                &card.session,
+                            )
+                        })
+                        .flatten();
+                    (coordinator || lead_fold.is_some()).then_some((coordinator, lead_fold))
+                },
+                |row, (_, lead_fold)| {
+                    let base_icon = if let Some(collapsed) = lead_fold {
+                        crate::app::native_sidebar::threads::coordinator_fold_chevron(
+                            collapsed, appearance,
+                        )
+                    } else {
                         crate::app::native_sidebar::icons::session_icon(
                             &card.session,
                             hud,
                             appearance,
                             false,
                             hovered,
-                        ),
+                        )
+                    };
+                    row.child(self.render_native_session_identity(
+                        &card.session,
+                        base_icon,
                         hovered,
                         appearance,
                         cx,

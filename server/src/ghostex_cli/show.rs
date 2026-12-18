@@ -323,6 +323,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         awaits_seen,
     );
     let forwarded_to_coordinator = result.get("forwardedToCoordinator") == Some(&Value::Bool(true));
+    let forwarded_to_lead = result.get("forwardedToLead") == Some(&Value::Bool(true));
     let auto_surfaced_in_inbox = result.get("autoSurfacedInInbox") == Some(&Value::Bool(true));
     let hint = old_layout_hint(page.current_layout);
     if parsed.flags.truthy("json") {
@@ -372,6 +373,14 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
                 ),
                 _ => ",\"forwardedToCoordinator\":true".to_string(),
             }
+        } else if forwarded_to_lead {
+            match result.get("leadRef").and_then(Value::as_str) {
+                Some(lref) if !lref.is_empty() => format!(
+                    ",\"forwardedToLead\":true,\"leadRef\":{}",
+                    json_string(lref)
+                ),
+                _ => ",\"forwardedToLead\":true".to_string(),
+            }
         } else {
             String::new()
         };
@@ -413,6 +422,10 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             let bucket = if awaits_seen { "Statuses" } else { "Pings" };
             eprintln!(
                 "Published \"{title}\" directly to your coordinator's Inbox under {bucket}: {url}\n{hint}Link [{title}]({url}) in your final report (not the local HTML file path). No need to ask your coordinator to publish or paste it; user answers route straight back to you."
+            );
+        } else if forwarded_to_lead {
+            eprintln!(
+                "Published \"{title}\" directly to your lead's chat: {url}\n{hint}Link [{title}]({url}) in your final report (not the local HTML file path). User answers route straight back to you."
             );
         } else if auto_surfaced_in_inbox {
             let bucket = if awaits_seen { "Statuses" } else { "Pings" };
