@@ -17,6 +17,36 @@
           "signature": "AEfebcEaOF4/snml4HUq6kcydav/EU0A1MUGlBlorbcNiHy2L3HGwHt3FWxEICPvfoUV7aCdNIQ1oLmTAm3WCA=="
         }
       }
+    },
+    "storage": {
+      "name": "storage",
+      "releasedIn": "13.7.0",
+      "componentVersion": "1.0.0-266342512e80",
+      "downloadTag": "storage-1.0.0-266342512e80",
+      "githubRepo": "maddada/ghostex-components",
+      "platforms": {
+        "linux-x64": {
+          "assetName": "storage-1.0.0-266342512e80-linux-x64.tar.gz",
+          "sha256SidecarName": "storage-1.0.0-266342512e80-linux-x64.tar.gz.sha256",
+          "sha256": "ebc4320cdf52c5922850bffe65d2da70b941f4e1b21f9b0edca5a59c176b86c5",
+          "sizeBytes": 1226933,
+          "signature": "Oq4U6M2K+PVEf3JnvONhteu4qi8uhA1LmvEqPIpjPysJfqxQOscywi9QXeactmRWvWqGi4Y7S5bgAzJNCRDyBw=="
+        },
+        "linux-arm64": {
+          "assetName": "storage-1.0.0-266342512e80-linux-arm64.tar.gz",
+          "sha256SidecarName": "storage-1.0.0-266342512e80-linux-arm64.tar.gz.sha256",
+          "sha256": "6a4eeec98c3526c82c023a9264227b4f2bf3ca475fe90a1c07c307c738316d01",
+          "sizeBytes": 1119554,
+          "signature": "lUfrOj3e8vuy+526N4FL1jXglEXOtgPHO1xqquCM5p5cItyLgOeBhIzvEt6Y0sOO9oKdhZhHWlzVyvRd+6/xDw=="
+        },
+        "darwin-arm64": {
+          "assetName": "storage-1.0.0-266342512e80-darwin-arm64.tar.gz",
+          "sha256SidecarName": "storage-1.0.0-266342512e80-darwin-arm64.tar.gz.sha256",
+          "sha256": "0807756b3568eb052065956f4e8986fdd655faa7d9f6bdbd337f3cfbc8e96a4f",
+          "sizeBytes": 1042777,
+          "signature": "Cowg/IuxxS3O+NagRpvTbjXBpGADkzJBJHQ8Z3yLB1hzjijNUvAO+6tGMRs387H3ti7sDIl0vKONBuTgRdleDg=="
+        }
+      }
     }
   }
 }

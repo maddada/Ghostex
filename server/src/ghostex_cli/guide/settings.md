@@ -790,9 +790,9 @@ How to use this file:
 - **Hide Terminal view** `terminalViewTabHidden` (boolean, default false): Stop offering the Terminal view, so it is missing from the view panel tab strip, its + menu and the view picker.
 - **Hide Notifications bell** `notificationsTitlebarButtonHidden` (boolean, default true): Hide the Notifications bell from the sidebar's top row.
 - **Hide Help button** `helpTitlebarButtonHidden` (boolean, default false): Stop offering the Ask Ghostex AI page, so it is missing from the view picker.
-- **Hide Resources button** `resourcesTitlebarButtonHidden` (boolean, default false): Stop offering the Resources page, so it is missing from the sidebar's menu and the view picker.
-- **Hide Dev Servers button** `devServersTitlebarButtonHidden` (boolean, default false): Hide Dev servers from the sidebar's menu.
-- **Hide Extensions button** `extensionsTitlebarButtonHidden` (boolean, default false): Hide Extensions from the sidebar's menu.
+- **Hide Resources button** `resourcesTitlebarButtonHidden` (boolean, default false): Stop offering the Resources page, so it is missing from the rail's ⋯ menu and the view picker.
+- **Hide Dev Servers button** `devServersTitlebarButtonHidden` (boolean, default false): Hide Dev servers from the rail's ⋯ menu.
+- **Hide Extensions button** `extensionsTitlebarButtonHidden` (boolean, default false): Hide Extensions from the rail's ⋯ menu.
 - **Hide Git button** `gitActionsTitlebarButtonHidden` (boolean, default false): Hide the Commit button from the work area header.
 ### Built-in
 
@@ -818,8 +818,8 @@ How to use this file:
 - **Terminal** `terminal` (Settings UI row without a settings key; use `ghostex settings open`): A command terminal beside your sessions, with its own tabs and splits, that works like the Commands pane but lives in the view panel.
 - **Notifications** `notifications` (Settings UI row without a settings key; use `ghostex settings open`): A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default.
 - **Ghostex Help** `help` (Settings UI row without a settings key; use `ghostex settings open`): Ask Ghostex Help in Commands, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you.
-- **Dev servers** `devServers` (Settings UI row without a settings key; use `ghostex settings open`): A panel listing development servers running on this computer, opened from Tools in the sidebar's menu.
-- **Resources** `resources` (Settings UI row without a settings key; use `ghostex settings open`): A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from Tools in the sidebar's menu.
+- **Dev servers** `devServers` (Settings UI row without a settings key; use `ghostex settings open`): A panel listing development servers running on this computer, opened from the rail's ⋯ menu.
+- **Resources** `resources` (Settings UI row without a settings key; use `ghostex settings open`): A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu.
 - **Git actions** `gitActions` (Settings UI row without a settings key; use `ghostex settings open`): A work area header button for commit, branch, and worktree helpers on the active project.
 - **Actions** `quickActions` (Settings UI row without a settings key; use `ghostex settings open`): Saved terminal commands and web pages you start in one click from the Start button, a hotkey, Quick Access or a project row.
 - **Open In** `openIn` (Settings UI row without a settings key; use `ghostex settings open`): Open the active project or a session's folder in your editor, terminal or file manager from the Open button and the Open In menus.
@@ -828,7 +828,7 @@ How to use this file:
 - **Connectors** `connectors` (Settings UI row without a settings key; use `ghostex settings open`): Connect Gmail, Slack, Linear and more apps to a workspace so its agents can use them, from the Connectors page and the ghostex connectors commands.
 - **Default Apps** `osIntegration` (Settings UI row without a settings key; use `ghostex settings open`): Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links.
 - **Debugging** `debugging` (Settings UI row without a settings key; use `ghostex settings open`): The Debugging page in Settings: debug UI controls and the diagnostic logs you turn on while reproducing an issue.
-- **Extensions** `extensionsButton` (Settings UI row without a settings key; use `ghostex settings open`): An entry under Tools in the sidebar's menu that lists your installed extensions.
+- **Extensions** `extensionsButton` (Settings UI row without a settings key; use `ghostex settings open`): An entry in the rail's ⋯ menu that lists your installed extensions.
 - **Canvas** `canvas` (Settings UI row without a settings key; use `ghostex settings open`): Hide the built-in drawing board. Its drawings stay in each project's .ghostex/drawings folder.
 - **Voice agent** `voiceAgent` (Settings UI row without a settings key; use `ghostex settings open`): Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.
 - **Freefall** `freefall` (Settings UI row without a settings key; use `ghostex settings open`): Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.

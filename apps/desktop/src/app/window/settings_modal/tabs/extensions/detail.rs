@@ -548,7 +548,7 @@ impl ExtensionsTab {
             }
         } else if extension.is_terminal_pane() {
             format!(
-                "Open it from its header icon while pinned, Quick Access (Open {}), or Tools > Extensions in the sidebar's menu.",
+                "Open it from its header icon while pinned, Quick Access (Open {}), or Extensions in the rail's ⋯ menu.",
                 extension.title()
             )
         } else {

@@ -222,7 +222,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Ghostex Help")),
     ]),
     J::Obj(&[
-        ("description", J::Str("A panel listing development servers running on this computer, opened from Tools in the sidebar's menu.")),
+        ("description", J::Str("A panel listing development servers running on this computer, opened from the rail's ⋯ menu.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("devServers")),
         ("placement", J::Str("titlebar-button")),
@@ -231,7 +231,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     ]),
     J::Obj(&[
         ("appWide", J::Bool(true)),
-        ("description", J::Str("A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from Tools in the sidebar's menu.")),
+        ("description", J::Str("A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("resources")),
         ("placement", J::Str("titlebar-button")),
@@ -567,7 +567,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsPages", J::Arr(&[J::Str("debugging")])),
     ]),
     J::Obj(&[
-        ("description", J::Str("An entry under Tools in the sidebar's menu that lists your installed extensions.")),
+        ("description", J::Str("An entry in the rail's ⋯ menu that lists your installed extensions.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("extensionsButton")),
         ("placement", J::Str("titlebar-button")),

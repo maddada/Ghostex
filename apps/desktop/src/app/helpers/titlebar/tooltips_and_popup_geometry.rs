@@ -152,9 +152,9 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
     // The Notifications bell and the account usage meters sit at the left edge of
     // the window, in the sidebar, so their dropdowns grow to the right from the
     // trigger like a context menu instead of hanging off the trigger's right edge
-    // like the titlebar's right-region buttons. So do the panels of the sidebar's menu
-    // (Ask Ghostex, Resources, Dev servers, Extensions), which hang from the
-    // menu button beside the bell (titlebar/menu_panels.rs).
+    // like the titlebar's right-region buttons. So do the menus' panels: Ask Ghostex, hung from
+    // the sidebar's menu button beside the bell, and Resources, Dev servers and Extensions, beside
+    // the rail's ⋯ (titlebar/menu_panels.rs).
     let desired_left = main_window_bounds.origin.x.as_f32()
         + if matches!(
             kind,
@@ -193,12 +193,16 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
             above_top
         };
 
-    // A trigger near the bottom of the window (the sidebar usage strip) leaves no
-    // room either below or fully above it, so the panel is held inside the window
+    // A trigger near the bottom of the window (the sidebar usage strip, the rail's ⋯) can leave
+    // no room either below or fully above it, so the panel is held inside the window
     // the same way a context menu is.
     let top = if matches!(
         kind,
-        GpuiTitlebarPopupKind::AccountUsage(_) | GpuiTitlebarPopupKind::ContextMenu
+        GpuiTitlebarPopupKind::AccountUsage(_)
+            | GpuiTitlebarPopupKind::ContextMenu
+            | GpuiTitlebarPopupKind::Resources
+            | GpuiTitlebarPopupKind::RemoteSites
+            | GpuiTitlebarPopupKind::Extensions
     ) {
         let min_top = main_window_bounds.origin.y.as_f32() + horizontal_margin;
         top.clamp(min_top, (bottom_limit - height).max(min_top))

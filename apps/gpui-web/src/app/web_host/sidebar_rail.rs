@@ -37,10 +37,12 @@ impl GhostexGpuiApp {
                 state.dot = snapshot.is_some_and(|snapshot| snapshot.autopilot_needs_you);
             }
             // Shown while the Storage scanner is installed (CDXC:Storage 2026-12-16 in gx-core
-            // sidebar_rail.rs); the page draws it in the work area (web_host/storage.rs).
+            // sidebar_rail.rs) or its page is open; the page draws it in the work area
+            // (web_host/storage.rs).
             "storage" => {
-                state.available = crate::app::native_storage::storage_installed_here(cx);
                 state.showing = self.storage_open;
+                state.available =
+                    crate::app::native_storage::storage_installed_here(cx) || state.showing;
             }
             _ => {}
         }
