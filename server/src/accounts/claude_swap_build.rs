@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use crate::managed_tools::{self, Log};
 
-/// CDXC:AgentProviders 2026-11-07 DECISION:
-/// User (Q1680, Q1681): "Our build on top of 1.0.0" for Windows, and for macOS and Linux "use the one we are doing for windows above also for mac/linux for now"; "please send those 2 fixes to cswap saying why we need them and issues we found without them. i dont want to fork cswap." Upstream claude-swap 1.0.0 shares history on Windows itself (realiti4/claude-swap#559), which ends the Windows-only build of 2026-10-16 (#429 and #430 are dropped: Ghostex trusts session folders itself, agent_folder_trust/stores.rs). Two things Ghostex relies on are still missing upstream, so on every OS Ghostex installs, updates and reinstalls this wheel: upstream 1.0.0 plus realiti4/claude-swap#448 (no suspended git.exe left by the auth-status probe on Windows, about 11 in 20 runs) and realiti4/claude-swap#563 (`cswap run N` uses the slot's profile when the default login names N but holds no usable token; since 0.30.0 a preset CLAUDE_CONFIG_DIR no longer gets past cswap's default-login shortcut, so default_login.rs's route stopped working and every new session on that account hit "Login expired"). Built from the `ghostex` branch of maddada/claude-swap (`.dependencies/claude-swap`) and published on that fork's GitHub releases. TEMPORARY: once an upstream release carries both PRs, set `GHOSTEX_BUILD` to false (Ghostex then installs PyPI's claude-swap everywhere and moves this build's installs to it), then remove the constants below, the submodule and its .gitmodules entry.
+/// CDXC:AgentProviders 2026-12-18 DECISION:
+/// User (Q1680, Q1681): "Our build on top of 1.0.0" for Windows, and for macOS and Linux "use the one we are doing for windows above also for mac/linux for now"; "please send those 2 fixes to cswap saying why we need them and issues we found without them. i dont want to fork cswap." Upstream claude-swap 1.0.0 shares history on Windows itself (realiti4/claude-swap#559), which ends the Windows-only build of 2026-10-16 (#429 and #430 are dropped: Ghostex trusts session folders itself, agent_folder_trust/stores.rs). On every OS Ghostex installs, updates and reinstalls this wheel: upstream 1.0.0 plus realiti4/claude-swap#448 (no suspended git.exe left by the auth-status probe on Windows, about 11 in 20 runs), realiti4/claude-swap#563 (`cswap run N` uses the slot's profile when the default login names N but holds no usable token; since 0.30.0 a preset CLAUDE_CONFIG_DIR no longer gets past cswap's default-login shortcut, so default_login.rs's route stopped working and every new session on that account hit "Login expired") and, since 1.0.0.post2 (user, Q1863 on #1772: "Publish + upstream PR"), realiti4/claude-swap#711 (the same shortcut steps aside when the default login has expired and the slot holds a newer one: signing in again while a running claude holds the default profile updates only the slot, so new threads kept failing with "OAuth session expired" until that claude exited, on Windows until a restart). Built from the `ghostex` branch of maddada/claude-swap (`.dependencies/claude-swap`) and published on that fork's GitHub releases. TEMPORARY: once an upstream release carries these PRs, set `GHOSTEX_BUILD` to false (Ghostex then installs PyPI's claude-swap everywhere and moves this build's installs to it), then remove the constants below, the submodule and its .gitmodules entry.
 /// WHY: `uv tool install` ignores a `#sha256=` fragment on a wheel URL (a wrong hash installed fine on 2026-10-16), so Ghostex downloads the wheel itself, checks it against `SHA256` and installs the checked file.
 const GHOSTEX_BUILD: bool = true;
-const VERSION: &str = "1.0.0.post1+ghostex";
-const WHEEL: &str = "claude_swap-1.0.0.post1+ghostex-py3-none-any.whl";
-const URL: &str = "https://github.com/maddada/claude-swap/releases/download/v1.0.0.post1%2Bghostex/claude_swap-1.0.0.post1%2Bghostex-py3-none-any.whl";
-const SHA256: &str = "4718451876ee96e18b8295c427358683997ddef1840e58008d9280ad634f4596";
+const VERSION: &str = "1.0.0.post2+ghostex";
+const WHEEL: &str = "claude_swap-1.0.0.post2+ghostex-py3-none-any.whl";
+const URL: &str = "https://github.com/maddada/claude-swap/releases/download/v1.0.0.post2%2Bghostex/claude_swap-1.0.0.post2%2Bghostex-py3-none-any.whl";
+const SHA256: &str = "ab8e01016e0da05fb2a35c0902c95a3a7cb8cff30cb17d2aa8170b423e19b2df";
 
 /// The version Ghostex keeps installed, or `None` when it follows PyPI's latest release.
 pub(crate) fn pinned() -> Option<&'static str> {
@@ -88,17 +88,19 @@ mod tests {
 
     #[test]
     fn the_pinned_build_replaces_every_other_version() {
-        assert_eq!(pinned(), Some("1.0.0.post1+ghostex"));
+        assert_eq!(pinned(), Some("1.0.0.post2+ghostex"));
         // PyPI's release, Ghostex's earlier Windows build and a newer upstream all move to it.
         assert!(outdated("1.0.0", "1.0.0"));
         assert!(outdated("0.29.0.post1+ghostex", "1.0.0"));
         assert!(outdated("1.0.1", "1.0.1"));
-        assert!(!outdated("1.0.0.post1+ghostex", "1.0.0"));
+        assert!(outdated("1.0.0.post1+ghostex", "1.0.0"));
+        assert!(!outdated("1.0.0.post2+ghostex", "1.0.0"));
         // An existing Windows install of the 0.29.0 build, or PyPI's 1.0.0 on macOS and Linux,
         // is moved by the hourly check without a click.
         assert!(must_replace("0.29.0.post1+ghostex"));
         assert!(must_replace("1.0.0"));
-        assert!(!must_replace("1.0.0.post1+ghostex"));
+        assert!(must_replace("1.0.0.post1+ghostex"));
+        assert!(!must_replace("1.0.0.post2+ghostex"));
         assert_eq!(
             uv_install_args("w.whl"),
             ["tool", "install", "--force", "w.whl"]

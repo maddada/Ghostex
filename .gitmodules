@@ -36,7 +36,7 @@
 [submodule ".dependencies/wmx"]
 	path = .dependencies/wmx
 	url = https://github.com/maddada/wmx.git
-# CDXC:AgentProviders 2026-11-07 DECISION: User (Q1680, Q1681): our build on top of claude-swap 1.0.0, on every OS for now; "i dont want to fork cswap". The fork's `ghostex` branch is upstream 1.0.0 plus realiti4/claude-swap#448 and #563, and gxserver installs its release wheel on macOS, Linux and Windows (server/src/accounts/claude_swap_build.rs). Remove this submodule once an upstream release carries both PRs. Supersedes the Windows-only build of 2026-10-16.
+# CDXC:AgentProviders 2026-11-07 DECISION: User (Q1680, Q1681): our build on top of claude-swap 1.0.0, on every OS for now; "i dont want to fork cswap". The fork's `ghostex` branch is upstream 1.0.0 plus realiti4/claude-swap#448, #563 and (since 1.0.0.post2, Q1863) #711, and gxserver installs its release wheel on macOS, Linux and Windows (server/src/accounts/claude_swap_build.rs). Remove this submodule once an upstream release carries these PRs. Supersedes the Windows-only build of 2026-10-16.
 [submodule ".dependencies/claude-swap"]
 	path = .dependencies/claude-swap
 	url = https://github.com/maddada/claude-swap.git
