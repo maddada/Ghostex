@@ -589,6 +589,12 @@ pub(crate) fn lead_turn_continued(
 /// earlier lead turn that ended unreported, the way a coordinator's report does
 /// (`coordinators::append_earlier_turns`). A message folded into a running turn follows a tool
 /// row, so it never makes a progress line look like a finished turn (GitHub #1529).
+///
+/// CDXC:LeadLinks 2026-12-18 FIX:
+/// GitHub #1834: a background job's hand-back did not end a turn here, so with `--report-marker`
+/// a marked final message followed within seconds by the hand-back's turn (unmarked) sat inside
+/// one long turn, was never listed, and the lead got nothing. A hand-back now ends the turn before
+/// it, so its final message is listed (and kept by the marker filter).
 pub(crate) fn earlier_lead_turn_replies(
     rows: &[TurnRow],
     lead_ref: &str,
@@ -619,6 +625,16 @@ pub(crate) fn earlier_lead_turn_replies(
     let mut last: Option<&TurnRow> = None;
     for row in &rows[start + 1..] {
         let starts_turn = row.user || row.wake_up;
+        // A background job's hand-back continues the lead's task, but it starts a new turn: the
+        // words that ended the turn before it are that turn's final message.
+        if row.hand_back && !starts_turn {
+            let ended_with_words = last.filter(|row| !row.work && !row.hand_back);
+            if let Some(reply) = ended_with_words.filter(|_| lead_owns_turn) {
+                push_reply(&mut replies, reply, since_ms);
+            }
+            last = Some(row);
+            continue;
+        }
         if !starts_turn {
             if row.work || row.hand_back || !row.text.trim().is_empty() {
                 last = Some(row);
@@ -627,14 +643,7 @@ pub(crate) fn earlier_lead_turn_replies(
         }
         let ended_with_words = last.filter(|row| !row.work && !row.hand_back);
         if let Some(reply) = ended_with_words.filter(|_| lead_owns_turn) {
-            let new = match (since_ms, reply.at) {
-                (Some(since), Some(at)) => at > since,
-                _ => true,
-            };
-            let text = reply.text.trim();
-            if new && !text.is_empty() && !replies.iter().any(|known| known == text) {
-                replies.push(text.to_string());
-            }
+            push_reply(&mut replies, reply, since_ms);
         }
         // A report from one of its own linked sessions continues whichever turn it lands in.
         if !from_own_linked(row) {
@@ -643,6 +652,19 @@ pub(crate) fn earlier_lead_turn_replies(
         last = None;
     }
     replies
+}
+
+/// Adds a turn's final message to `replies` when it is newer than the last reported reply and not
+/// there yet.
+fn push_reply(replies: &mut Vec<String>, reply: &TurnRow, since_ms: Option<i64>) {
+    let new = match (since_ms, reply.at) {
+        (Some(since), Some(at)) => at > since,
+        _ => true,
+    };
+    let text = reply.text.trim();
+    if new && !text.is_empty() && !replies.iter().any(|known| known == text) {
+        replies.push(text.to_string());
+    }
 }
 
 /// The time (ms) of the lead's first message after the reply its last report quoted

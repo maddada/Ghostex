@@ -1489,9 +1489,22 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     let Some(chat) = chat else {
                         continue;
                     };
-                    let Some((msg_id, message)) = last_assistant_message(&chat) else {
+                    let Some((msg_id, mut message)) = last_assistant_message(&chat) else {
                         continue;
                     };
+                    // A marked message a newer unmarked turn followed (a background job's
+                    // hand-back) still goes; the newest message's id settles both.
+                    if let Some(marker) = link.report_marker.as_deref() {
+                        if !starts_with_marker(&message, marker) {
+                            if let Some(marked) = newest_marked_unreported(
+                                &chat,
+                                marker,
+                                link.reported_message_id.as_deref(),
+                            ) {
+                                message = marked;
+                            }
+                        }
+                    }
                     if msg_id.is_some() && msg_id == link.reported_message_id {
                         continue;
                     }
@@ -1694,4 +1707,26 @@ async fn deliver_remote(
             }
         }
     }
+}
+
+/// The newest assistant message of a remote chat that starts with `marker` and comes after the
+/// last reported one (`reported_id`), as `last_assistant_message` reads each message.
+fn newest_marked_unreported(
+    chat: &Value,
+    marker: &str,
+    reported_id: Option<&str>,
+) -> Option<String> {
+    let messages = chat.get("messages").and_then(Value::as_array)?;
+    for message in messages.iter().rev() {
+        if reported_id.is_some() && message.get("id").and_then(Value::as_str) == reported_id {
+            return None;
+        }
+        let one = json!({ "messages": [message] });
+        if let Some((_, text)) = last_assistant_message(&one) {
+            if starts_with_marker(&text, marker) {
+                return Some(text);
+            }
+        }
+    }
+    None
 }
