@@ -65,10 +65,12 @@ impl GhostexGpuiApp {
                 state.showing = chief.is_some_and(|chief| chief.is_focused) && !self.claude_on();
             }
             // The Storage page (app/native_storage/), drawn while the Storage scanner is installed
-            // on this computer (CDXC:Storage 2026-12-16 in gx-core sidebar_rail.rs).
+            // on this computer (CDXC:Storage 2026-12-16 in gx-core sidebar_rail.rs) and, before
+            // that, while its page is open from ⋯ to install it, so the button can leave it.
             "storage" => {
-                state.available = crate::app::native_storage::storage_installed_here(cx);
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::Storage);
+                state.available =
+                    crate::app::native_storage::storage_installed_here(cx) || state.showing;
             }
             "agentsHub" => {
                 state.available = true;

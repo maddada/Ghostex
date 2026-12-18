@@ -41,7 +41,7 @@ impl GhostexGpuiApp {
                 self.run_sidebar_keep_awake_command(message, cx);
                 true
             }
-            // A row of Tools or Help that opens one of the app's panels (titlebar/menu_panels.rs).
+            // A row that opens one of the app's panels (titlebar/menu_panels.rs).
             // The panel is a window of its own, opened once this click has left the sidebar's menu.
             Some(ghostex_gx_core::MENU_PANEL_MESSAGE_TYPE) => {
                 if let Some(panel) = message.get("panel").and_then(Value::as_str) {

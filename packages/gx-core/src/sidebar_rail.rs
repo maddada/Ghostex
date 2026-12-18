@@ -38,8 +38,20 @@ const fn item(key: &'static str, label: &'static str, group: &'static str) -> Ra
 /// and drop the now-empty "This computer" heading.
 ///
 /// CDXC:Sidebar 2026-11-25 DECISION:
-/// User: "please add by default settings as a button to the bottom of the left side rail of the app" and "please add theme to the 3 dots so i click on it and it shows the mini theming thingy we have", then picked from the rail-settings mockups: the gear fixed at the very bottom of the rail under the Account usage switch, on by default (Q4953 B); Theme under its own Appearance heading at the end of ⋯, after Links and Layout (Q4954 B), opening the compact Theme editor beside ⋯; and both pinnable (Q4955): Theme gets a pin like every other row, so it can sit on the rail too, and Settings comes back to ⋯ (last in Go to) with its pin, so a gear that was unpinned can be pinned again. Pinned, the gear shows at the very bottom whatever its place in `sidebarRailPins` (`RAIL_FOOT_ITEM`); unpinned, it is hidden. Supersedes the 2026-11-22 removal of Settings from ⋯; Connect a Phone stays out.
-pub const RAIL_MENU_GROUPS: [&str; 3] = ["Go to", "Agents", "Appearance"];
+/// User: "please add by default settings as a button to the bottom of the left side rail of the app" and "please add theme to the 3 dots so i click on it and it shows the mini theming thingy we have", then picked from the rail-settings mockups: the gear fixed at the very bottom of the rail under the Account usage switch, on by default (Q4953 B); Theme in ⋯, opening the compact Theme editor beside ⋯ (its place: 2026-12-19 below); and both pinnable (Q4955): Theme gets a pin like every other row, so it can sit on the rail too, and Settings comes back to ⋯ (last in Go to) with its pin, so a gear that was unpinned can be pinned again. Pinned, the gear shows at the very bottom whatever its place in `sidebarRailPins` (`RAIL_FOOT_ITEM`); unpinned, it is hidden. Supersedes the 2026-11-22 removal of Settings from ⋯; Connect a Phone stays out.
+///
+/// CDXC:Sidebar 2026-12-19 DECISION:
+/// User (screenshot of ⋯): "move the add ones under a line / and move theme up please / also let's please move the ones under "Tools" down here in the rail instead of under tools". Theme is the menu's first row, without the Appearance heading (supersedes Q4954 B of 2026-11-25); Extensions, Dev servers and Resources (`RAIL_MENU_PANELS`) left the ☰ menu's Tools submenu, which is gone, for rows after the Go to items; Add link… and Add separator end the menu under a line.
+pub const RAIL_MENU_GROUPS: [&str; 2] = ["Go to", "Agents"];
+
+/// The app's panels that are rows of ⋯ after the Go to items, in order: each one's label, menu
+/// icon and panel id. They open a panel beside ⋯ and are no rail items, so they have no pin: the
+/// 2026-11-21 DECISION on `RAIL_ITEMS` keeps them off the rail itself.
+pub const RAIL_MENU_PANELS: [(&str, &str, &str); 3] = [
+    ("Extensions", "puzzle", crate::MENU_PANEL_EXTENSIONS),
+    ("Dev servers", "world", crate::MENU_PANEL_DEV_SERVERS),
+    ("Resources", "device-desktop", crate::MENU_PANEL_RESOURCES),
+];
 
 /// The item that, while pinned, sits at the very bottom of the rail under the Account usage switch
 /// rather than among the pins (CDXC:Sidebar 2026-11-25 above): it is never dragged or moved, and
@@ -80,6 +92,8 @@ pub fn is_rail_foot_item(key: &str) -> bool {
 /// CDXC:Sidebar 2026-11-21 DECISION:
 /// User: views on the rail "don't make sense", "even when I have a view open in the side panel, don't show it in the left-side rail"; the rail is for agents and hubs (Hermes, the Claude and Grok bots, Voice Call, All Automations, Main Hub, Agents Hub, Search). So the side panel views (Files, Changes, Browser, Project Board, Dev servers, Resources, Extensions) are no rail items: never an icon, not even while open, never a pin, and no Views group in ⋯ (coordinator's call; they stay in the side panel and their usual buttons). Notifications left too: the bell is in the sidebar's top bar. Saved pins of theirs are not read, and the desktop drops them from the settings file once (`drop_retired_rail_pins` in packages/settings-catalog). Supersedes the Views group and the Notifications row of the 2026-11-20 rail. Since 2026-11-26 the user's extensions' views are pinnable, app-wide ones only since 2026-12-10 (`RAIL_EXTENSION_PIN_PREFIX`); the built-in views stay off.
 pub const RAIL_ITEMS: &[RailItem] = &[
+    // First in ⋯ (CDXC:Sidebar 2026-12-19 on `RAIL_MENU_GROUPS`).
+    item("theme", "Theme", "Go to"),
     item("search", "Search", "Go to"),
     // CDXC:Sessions 2026-11-27 DECISION: Search by Prompt left the rail with its window; the
     // Sessions search finds chats by what was said in them (gx-core quick_access/sessions.rs).
@@ -97,6 +111,8 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("usage", "Usage", "Go to"),
     // CDXC:Storage 2026-12-16 DECISION:
     // User (Storage design page, approved): "a Storage button on the rail that opens a map of what fills each of your computers", next to Usage, "and only once the extension is installed". A hub page like Usage, so it fits the 2026-11-21 rule above. Pinned by default and on saved pins once (`pin_storage_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Storage scanner is installed on this computer (`/api/storageState`, apps/desktop/src/app/native_storage/presence.rs); a click opens the Storage page in the work area (claude_web/place.rs `TakeoverPage::Storage`).
+    // CDXC:Storage 2026-12-19 DECISION:
+    // User: "also I don't see the way to check storage used". Until the scanner is installed, ⋯ lists Storage with "Install" (pinned or not) wherever this computer can install it; the row opens the Storage page, whose card installs it, and the button then takes its place on the rail.
     item("storage", "Storage", "Go to"),
     item("docs", "Docs", "Go to"),
     item("settings", "Settings", "Go to"),
@@ -115,7 +131,6 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:Freefall 2026-12-15 DECISION:
     // User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)". Pinned by default and on saved pins once (`pin_freefall_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Freefall built-in extension is on (Mac, Linux and Windows). A click turns Freefall on or off; the button stays lit while it is on.
     item("freefall", "Freefall", "Agents"),
-    item("theme", "Theme", "Appearance"),
 ];
 
 /// Pinned when `sidebarRailPins` is missing.

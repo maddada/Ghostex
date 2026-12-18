@@ -318,7 +318,7 @@ impl ExtensionsTab {
                 ),
                 super::page_tabs::PageTab::PanelsMenus => (
                     "",
-                    "Buttons in the work area header and entries in the sidebar's menu.",
+                    "Buttons in the work area header and entries in the sidebar's and the rail's menus.",
                 ),
                 super::page_tabs::PageTab::Experimental => {
                     ("", "Early features. Each one is off until you turn it on.")

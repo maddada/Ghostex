@@ -484,7 +484,7 @@ view from the strip.
   and shows the Open a view picker (or closes the panel, with Close side panel
   with its last tab on) when Browser was the last one. **Browser Tab** at the top of the strip's **+** menu opens
   another tab. A tab with no address yet is blank: type or paste an address, or
-  pick a running server from the Dev servers panel (Tools in the sidebar's menu).
+  pick a running server from the Dev servers panel (the rail's ⋯ menu).
   Set Browser pages to In their own row (Settings > Browser > Pages) to
   show one Browser tab in the strip instead, with the pages as a row of tabs
   under it, like VS Code's window tabs and Files' tabs: click a tab to show its
@@ -876,9 +876,11 @@ while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
 projects. It gets a small red dot while one of those chats needs you. The rail is for agents, hubs and your own links:
-its ⋯ menu lists unpinned items, including Commands, Settings, Voice Call and
-saved links. **Add link…** and **Add separator** follow the links. Appearance
-comes last when Theme is unpinned. Theme opens the compact Floating Editor
+its ⋯ menu lists unpinned items: Theme first, then the others, such as Commands,
+Devices and Settings, then **Extensions**, **Dev servers** and **Resources** (each
+opens a panel beside ⋯), the agents and your saved links. **Add link…** and **Add
+separator** are at the bottom, under a line. Until Storage is installed, ⋯ also has
+**Storage** with Install beside it: click it to see what fills your disk. Theme opens the compact Floating Editor
 right beside ⋯ (beside its own
 icon when you pin Theme to the rail); drag it anywhere from there. The side panel views (Files, Changes, Browser, Project
 Board, Dev servers, Resources, Extensions) are not on the rail, not even while
@@ -1334,15 +1336,15 @@ Top chrome holds tag filters, Spaces, and the sidebar's menu (☰, the
 three-lines button at the top of the sidebar): Sort & Filter and Collapse All;
 then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
 Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (on macOS, unless
-hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback with AI; then two
-submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
+hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback with AI; then, in
+the desktop app, the Ghostex submenu (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
 the folder button in the sidebar's top row; it is the menu's first row only while the
 sidebar is too narrow for that button. On another computer's tab the menu also
 has Edit Machine. The menu leaves out what the rail already
-opens, pinned or under its ⋯: Commands, Agents Hub, All Automations and Ask Ghostex
-AI (use their rail icons, or the rail's ⋯).
+opens, pinned or under its ⋯: Commands, Agents Hub, All Automations, Ask Ghostex
+AI, Extensions, Dev servers and Resources (use their rail icons, or the rail's ⋯).
 **Links in the rail menu** (desktop app). **Add link…** in
 the rail's ⋯ menu (not in the sidebar's ☰ menu) saves any web page there, such
 as a local dashboard. The address can be a full address or just a host and port:
@@ -2150,8 +2152,8 @@ first, and repeats send only turns added since the last Bring back:
   loaded (`keepViewsLoaded`) lifts that limit for every view, website and extension views
   included, and keeps the views of projects you leave loaded too. When the
   Code view sleeps, its editor restarts: open files and unsaved changes come back, but its
-  terminals start fresh. Resources (Tools in
-  the sidebar's menu) shows real memory use (shared memory counted once) across
+  terminals start fresh. Resources (in
+  the rail's ⋯ menu) shows real memory use (shared memory counted once) across
   temp files, builds, apps and agents, with one-click buttons on the rows: Clean
   safe files (/tmp, on Linux RAM tmpfs), Stop build, Restart agent, Sleep and Close. The
   moon at its top is Sleep idle, and its ⋯ menu holds Sort (Heaviest first or By
@@ -5132,7 +5134,7 @@ undo/redo, and image previews. Cmd+S/Ctrl+S or Ctrl+G saves and closes it; Cance
 leaves the original prompt unchanged. In remote Code, auto-save is off for prompt
 files. Save your edits, then close the prompt file to return to the agent. To
 cancel, close it without saving and choose Don't Save if asked. Dev Servers detects
-localhost URLs from output and lists them in the Dev servers panel (Tools in the sidebar's menu).
+localhost URLs from output and lists them in the Dev servers panel (the rail's ⋯ menu).
 
 Codex 0.157 and later draw the conversation full screen by default, so its
 terminal keeps no scrollback of its own. The mouse wheel, PageUp and PageDown
@@ -10745,7 +10747,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   focused pane (or a new tab: Open location on its Settings page), in the active
   project's folder. Every enabled extension that opens on its own (terminal panes,
   views, modals) is an **Open <name>** row in Quick Access's Commands (type its name),
-  and is listed under Tools > Extensions in the sidebar's menu; a pinned extension also has its
+  and is listed under Extensions in the rail's ⋯ menu; a pinned extension also has its
   icon in the work area header. A newly installed terminal-pane extension starts
   pinned; turn **Pinned** off on its Settings page to remove the icon. A
   terminal-pane extension needs its command on this computer (Lazygit needs
@@ -11272,9 +11274,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   can't hold connectors for the others, so they keep their own until it is
   updated. Workspaces are matched by name, so give a workspace the same name
   on each computer.
-- Extensions, Dev servers and Resources are under Tools in the sidebar's menu
-  (Ask Ghostex AI is the rail's). Each opens a panel under the menu
-  button that closes when you click away. Resources is
+- Extensions, Dev servers and Resources are in the rail's ⋯ menu. Each opens a
+  panel beside ⋯ that closes when you click away. Resources is
   available in every project. Resources shows real CPU and memory use across
   temp files, builds, apps and agents (shared memory counted once, heaviest
   first or by project) with one-click Stop build, Sleep idle, Clean safe files,
@@ -12111,7 +12112,8 @@ touched). There is no setting for it.
 ## Storage (what fills each computer's disk)
 
 Storage shows what takes the space on each of your computers and cleans up what Ghostex
-leaves behind. Install it in Settings > Extensions > Storage (it downloads a small disk
+leaves behind. Click **Storage** in the rail's ⋯ menu and press Install, or install it
+in Settings > Extensions > Storage (it downloads a small disk
 scanner for that computer); the **Storage** button then shows on the rail. It opens a map
 of the disk where each box is a folder sized by what it holds, coloured by kind (code,
 agent scratch, toolchains, caches, media, documents), with hatching on what is safe to

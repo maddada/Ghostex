@@ -241,6 +241,8 @@ impl CustomLinksDemo {
             }
             rail_menu.push(row);
         }
+        rail_menu.push(json!({ "separator": true }));
+        rail_menu.push(json!({ "label": "Add link…", "icon": "plus" }));
         rail_menu.push(json!({ "label": "Add separator", "icon": "plus" }));
         Self {
             state,

@@ -54,8 +54,8 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("terminal", "Terminal", "A command terminal beside your sessions, with its own tabs and splits, that works like the Commands pane but lives in the view panel."),
         row("notifications", "Notifications", "A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default."),
         row("help", "Ghostex Help", "Ask Ghostex Help in Commands, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you."),
-        row("devServers", "Dev servers", "A panel listing development servers running on this computer, opened from Tools in the sidebar's menu."),
-        row("resources", "Resources", "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from Tools in the sidebar's menu."),
+        row("devServers", "Dev servers", "A panel listing development servers running on this computer, opened from the rail's ⋯ menu."),
+        row("resources", "Resources", "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu."),
         row("gitActions", "Git actions", "A work area header button for commit, branch, and worktree helpers on the active project."),
         row("quickActions", "Actions", "Saved terminal commands and web pages you start in one click from the Start button, a hotkey, Quick Access or a project row."),
         row("openIn", "Open In", "Open the active project or a session's folder in your editor, terminal or file manager from the Open button and the Open In menus."),
@@ -64,7 +64,7 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("connectors", "Connectors", "Connect Gmail, Slack, Linear and more apps to a workspace so its agents can use them, from the Connectors page and the ghostex connectors commands."),
         row("osIntegration", "Default Apps", "Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links."),
         row("debugging", "Debugging", "The Debugging page in Settings: debug UI controls and the diagnostic logs you turn on while reproducing an issue."),
-        row("extensionsButton", "Extensions", "An entry under Tools in the sidebar's menu that lists your installed extensions."),
+        row("extensionsButton", "Extensions", "An entry in the rail's ⋯ menu that lists your installed extensions."),
     ];
     // WHY: the hand-written rows above fell behind the descriptor list, so built-in extensions
     // added later (every Experimental switch, Windowless web views among them) were missing from
