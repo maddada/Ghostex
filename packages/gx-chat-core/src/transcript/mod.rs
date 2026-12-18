@@ -52,6 +52,7 @@ pub mod message_time;
 pub mod native_markdown;
 pub mod noise;
 pub mod open_questions;
+pub mod other_repo_issues;
 pub mod output_cut;
 pub mod page_answers;
 pub mod page_thumbnails;

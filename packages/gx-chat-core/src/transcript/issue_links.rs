@@ -11,7 +11,9 @@
 //!     in prose as a link to `ghostex-issue:123` ([`mark_issue_references`]), so the Markdown the
 //!     document carries already says which spans are issue links. A `#` inside code, a link, a
 //!     heading's own `#` marks, a hex colour (`#fff`, `#ff8800`) and a number inside a word
-//!     (`abc#12`, `owner/repo#12`) stay text.
+//!     (`abc#12`) stay text. Since 2026-12-18 a `#12` naming another repository (`owner/repo#12`,
+//!     `owner/repo #12`, or beside that issue's address) links there or stays text, never to the
+//!     project (`other_repo_issues.rs`).
 //!   * The address is the project's GitHub `origin` ([`github_issues_url`]), which the host tells
 //!     the core (`Event::ProjectOriginChanged`) and the document publishes as `issueLinkBase`; a
 //!     project without a GitHub remote has none, and its `ghostex-issue:` links draw as the plain
@@ -29,6 +31,8 @@ use std::ops::Range;
 use markdown::mdast::Node;
 use markdown::ParseOptions;
 
+use crate::transcript::other_repo_issues::other_issue_at;
+
 /// The destination [`mark_issue_references`] writes, its number appended.
 pub const ISSUE_LINK_SCHEME: &str = "ghostex-issue:";
 
@@ -40,7 +44,9 @@ fn word(byte: u8) -> bool {
 /// `#` that does not follow a word character, `/`, `#` or `&`, then 1 to 9 decimal digits with no
 /// word character, `/` or `-` after them. Six and eight digits are a hex colour (its swatch) and a
 /// leading zero names no issue, so neither links; a token with a letter a-f is a colour or nothing.
-/// `owner/repo#12` is left alone: its `#` follows a word character.
+/// `owner/repo#12` and `owner/repo #12` name another repository, so they are not bare
+/// (`other_repo_issues.rs`); neither is a `#12` beside that issue's address, which only the
+/// callers that see the whole text can tell (`other_issue_at`).
 pub fn issue_reference_at(text: &str, at: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     if bytes.get(at) != Some(&b'#') {
@@ -49,16 +55,10 @@ pub fn issue_reference_at(text: &str, at: usize) -> Option<usize> {
     if at > 0 && (word(bytes[at - 1]) || matches!(bytes[at - 1], b'/' | b'#' | b'&')) {
         return None;
     }
-    let end = at
-        + 1
-        + bytes[at + 1..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
-    let digits = end - at - 1;
-    let closes = end >= bytes.len() || !(word(bytes[end]) || matches!(bytes[end], b'/' | b'-'));
-    (closes && (1..=9).contains(&digits) && digits != 6 && digits != 8 && bytes[at + 1] != b'0')
-        .then_some(end)
+    if crate::transcript::other_repo_issues::repository_before(text, at).is_some() {
+        return None;
+    }
+    crate::transcript::other_repo_issues::number_end(bytes, at)
 }
 
 /// Every `#123` reference in a run of text, with the number it names.
@@ -114,8 +114,12 @@ pub fn github_issues_url(origin: &str) -> Option<String> {
         .then(|| format!("https://github.com/{owner}/{repository}/issues/"))
 }
 
-/// Whether `markdown` has a bare `#123` token matching [`issue_reference_at`] anywhere.
+/// Whether `markdown` has a bare `#123` token matching [`issue_reference_at`] anywhere, or a
+/// `#123` of another repository.
 pub(crate) fn has_bare_issue_evidence(markdown: &str) -> bool {
+    if crate::transcript::other_repo_issues::has_other_issue_evidence(markdown) {
+        return true;
+    }
     let mut at = 0;
     while let Some(offset) = markdown[at..].find('#') {
         let hash = at + offset;
@@ -164,6 +168,17 @@ pub(crate) fn collect_edits_on_tree(
                 let mut at = 0;
                 while let Some(offset) = text[at..].find('#') {
                     let hash = start + at + offset;
+                    // Another repository's issue links where it lives, or stays text.
+                    if let Some(other) = other_issue_at(markdown, hash, markdown)
+                        .filter(|other| other.start >= start && other.end <= end)
+                    {
+                        if let Some(url) = other.url {
+                            let words = markdown[other.start..other.end].replace(['[', ']'], "");
+                            edits.push((other.start..other.end, format!("[{words}]({url})")));
+                        }
+                        at = other.end - start;
+                        continue;
+                    }
                     match issue_reference_at(markdown, hash).filter(|&stop| stop <= end) {
                         Some(stop) => {
                             // `\#12` is the same `#12` with its `#` escaped: the link replaces both.
@@ -306,7 +321,7 @@ pub fn resolve_desktop_links<'a>(
 ) -> Cow<'a, str> {
     let has_colors = markdown.contains(crate::transcript::hex_colors::COLOR_LINK_SCHEME);
     let has_marked_issues = markdown.contains(ISSUE_LINK_SCHEME);
-    let has_bare = include_bare_issues && base.is_some() && has_bare_issue_evidence(markdown);
+    let has_bare = include_bare_issues && has_bare_issue_evidence(markdown);
     if !has_colors && !has_marked_issues && !has_bare {
         return Cow::Borrowed(markdown);
     }
