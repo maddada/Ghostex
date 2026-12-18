@@ -102,6 +102,7 @@ impl GhostexGpuiApp {
             if folded { "folded" } else { "open" }
         );
         let title_menu = dock_title_menu(&extension_id, dock.folded);
+        let title_group = SharedString::from("native-sidebar-extension-dock-title");
         let title = h_flex()
             .id("native-sidebar-extension-dock-title")
             .role(gpui::Role::Button)
@@ -126,12 +127,26 @@ impl GhostexGpuiApp {
                         if folded { 0.0 } else { 0.25 },
                     ))),
             )
-            .children(panel_icon(
-                Some(active.icon.as_deref().unwrap_or("puzzle")),
-                &active.extension_id,
-                15.0 * scale,
-                appearance.chrome_icon,
-            ))
+            .group(title_group.clone())
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_shrink_0()
+                    .children(panel_icon(
+                        Some(active.icon.as_deref().unwrap_or("puzzle")),
+                        &active.extension_id,
+                        15.0 * scale,
+                        appearance.chrome_icon,
+                    ))
+                    // With no switcher, a folded panel's badge sits on its title's icon.
+                    .children(
+                        (dock.buttons.len() == 1)
+                            .then(|| dock.buttons[0].badge.as_ref())
+                            .flatten()
+                            .map(|badge| mode_badge(badge, &title_group, appearance)),
+                    ),
+            )
             .child(
                 div()
                     .flex_1()
@@ -217,10 +232,13 @@ impl GhostexGpuiApp {
                     window.prevent_default();
                     cx.stop_propagation();
                     let start_y = f32::from(event.position.y);
+                    // A saved height taller than the cap is drawn at the cap, so the drag starts
+                    // from what is on screen.
+                    let start_height = (height - line).min(app.extension_dock_max_height());
                     app.native_sidebar.extension_dock_drag = Some(ExtensionDockDrag {
                         start_y,
-                        start_height: height - line,
-                        height: height - line,
+                        start_height,
+                        height: start_height,
                     });
                     cx.notify();
                 }),
@@ -390,6 +408,16 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
+    /// The panel's tallest height: its share of the split area.
+    fn extension_dock_max_height(&self) -> f32 {
+        self.native_sidebar
+            .extension_dock_area
+            .get()
+            .map(|area| f32::from(area.size.height) * MAX_SHARE)
+            .unwrap_or(f32::MAX)
+            .max(0.0)
+    }
+
     fn move_native_extension_dock_drag(
         &mut self,
         event: &gpui::MouseMoveEvent,
@@ -403,14 +431,8 @@ impl GhostexGpuiApp {
             cx.notify();
             return;
         }
-        let most = self
-            .native_sidebar
-            .extension_dock_area
-            .get()
-            .map(|area| f32::from(area.size.height) * MAX_SHARE)
-            .unwrap_or(f32::MAX);
         let height = (drag.start_height + drag.start_y - f32::from(event.position.y))
-            .clamp(0.0, most.max(0.0));
+            .clamp(0.0, self.extension_dock_max_height());
         if (height - drag.height).abs() >= 0.5 {
             drag.height = height;
             self.native_sidebar.extension_dock_drag = Some(drag);

@@ -250,7 +250,7 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
 const EXTENSION_DOCK_KEY: &str = "extensionDock";
 
 /// The panel's height is kept between these, in points before zoom.
-const EXTENSION_DOCK_HEIGHT_RANGE: std::ops::RangeInclusive<u64> = 24..=4000;
+pub(super) const EXTENSION_DOCK_HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 24..=4000;
 
 fn read_extension_dock(value: Option<&Value>) -> ExtensionDock {
     let Some(Value::Object(dock)) = value else {
@@ -281,8 +281,8 @@ fn read_extension_dock(value: Option<&Value>) -> ExtensionDock {
         height: dock
             .get("height")
             .and_then(Value::as_u64)
-            .filter(|height| EXTENSION_DOCK_HEIGHT_RANGE.contains(height))
-            .map(|height| height as u32),
+            .and_then(|height| u32::try_from(height).ok())
+            .filter(|height| EXTENSION_DOCK_HEIGHT_RANGE.contains(height)),
         folded: dock.get("folded").and_then(Value::as_bool).unwrap_or(false),
         docked,
     }

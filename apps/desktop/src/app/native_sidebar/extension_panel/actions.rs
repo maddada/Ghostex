@@ -288,12 +288,11 @@ impl GhostexGpuiApp {
         self.reveal_floating_sessions(cx);
     }
 
-    /// A tap in the sidebar's extension mode that opens a project shows the Projects list again,
-    /// where that row now is. A side panel leaves the sidebar alone.
+    /// A tap in the sidebar's extension mode, or in the panel below Projects while a mode is
+    /// showing, that opens a project shows the Projects list again, where that row now is. A side
+    /// panel leaves the sidebar alone.
     fn leave_native_extension_mode(&mut self, place: &PanelPlace, cx: &mut gpui::Context<Self>) {
-        if place.surface == "sidebar"
-            && self.gx_store_sidebar_mode().extension_id() == Some(place.extension_id.as_str())
-        {
+        if place.surface == "sidebar" && self.gx_store_sidebar_mode().extension_id().is_some() {
             self.dispatch_native_sidebar_ui(
                 json!({"type": "setSidebarMode", "mode": SidebarMode::Projects.as_wire()}),
                 cx,

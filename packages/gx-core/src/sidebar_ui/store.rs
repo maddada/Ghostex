@@ -300,6 +300,9 @@ impl SidebarUiStore {
                 outcome(moved, SidebarPersistSet::collapse())
             }
             SidebarUiIntent::SetExtensionDockHeight { height } => {
+                // Kept within what the stored state reads back, so a relaunch keeps it.
+                let range = super::persist::EXTENSION_DOCK_HEIGHT_RANGE;
+                let height = height.clamp(*range.start(), *range.end());
                 let dock = &mut self.state.collapse.extension_dock;
                 let moved = dock.height != Some(height) || dock.folded;
                 dock.height = Some(height);

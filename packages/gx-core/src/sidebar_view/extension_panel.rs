@@ -266,8 +266,11 @@ fn dock_view(
         .unwrap_or(0);
     let shown = buttons.get_mut(active_index)?;
     shown.selected = true;
-    // The panel on screen is its own badge.
-    shown.badge = None;
+    // The open panel on screen is its own badge; a folded one keeps it, on its switch button or,
+    // with no switcher, on its title.
+    if !dock.folded {
+        shown.badge = None;
+    }
     let entry = panels.0.get(&shown.extension_id)?;
     let sidebar = entry.sidebar.as_ref()?;
     let active = surface_view(
