@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::domain::DomainStateError;
 
+use super::autopilot_bridge::{AUTOPILOT_CATEGORY, AUTOPILOT_KEY};
 use super::boosts_bridge::BOOSTS_CATEGORY;
 use super::engine::Engine;
 use super::lists_bridge::LIST_CATEGORIES;
@@ -24,7 +25,7 @@ use super::sidebar_tags::is_session_tag_key;
 use super::spaces_bridge::{project_repo_keys, KeyBy};
 
 /// Every category but Spaces, in Settings > Sync order.
-const VALUE_CATEGORIES: [&str; 9] = [
+const VALUE_CATEGORIES: [&str; 10] = [
     "appearance",
     "agents",
     "agentRoster",
@@ -34,6 +35,7 @@ const VALUE_CATEGORIES: [&str; 9] = [
     "sounds",
     "keybindings",
     "coordinator",
+    AUTOPILOT_CATEGORY,
 ];
 
 /// Sidebar organization (`spaces`): its Spaces and groups are documents (spaces_bridge.rs), and
@@ -131,7 +133,14 @@ fn single_setting_key(key: &str, playbook_prefix: &str, repos: &[(String, String
         Some(repo) => repos.iter().any(|(_, known)| known == repo),
         None => {
             key.starts_with(MODEL_PIN_PREFIX)
-                || [PLAYBOOK_ALL, PLAYBOOK_OVERRIDES, SETUP_DEFAULTS, FLOW_SEEN].contains(&key)
+                || [
+                    PLAYBOOK_ALL,
+                    PLAYBOOK_OVERRIDES,
+                    SETUP_DEFAULTS,
+                    FLOW_SEEN,
+                    AUTOPILOT_KEY,
+                ]
+                .contains(&key)
         }
     }
 }
@@ -173,7 +182,7 @@ impl Engine<'_> {
         &self,
         prefix: &str,
     ) -> Result<(BTreeMap<String, Value>, BTreeSet<String>), DomainStateError> {
-        let (mut values, defaults) = category_setting_values(prefix, self.settings());
+        let (mut values, mut defaults) = category_setting_values(prefix, self.settings());
         match prefix {
             "agents" => {
                 for (family, pin) in crate::agent_model_pins::default_pins() {
@@ -204,6 +213,13 @@ impl Engine<'_> {
             prefix if LIST_CATEGORIES.contains(&prefix) => values.extend(self.list_values(prefix)?),
             SIDEBAR_ORGANIZATION => values.extend(self.session_tag_values()?),
             BOOSTS_CATEGORY => values.extend(self.boost_values()?),
+            AUTOPILOT_CATEGORY => {
+                let (value, default) = super::autopilot_bridge::autopilot_value(self.state);
+                values.insert(AUTOPILOT_KEY.to_string(), value);
+                if default {
+                    defaults.push(AUTOPILOT_KEY.to_string());
+                }
+            }
             _ => {}
         }
         Ok((values, defaults.into_iter().collect()))
@@ -219,7 +235,7 @@ impl Engine<'_> {
         prefix: &str,
         current: &BTreeMap<String, Value>,
     ) -> Result<Vec<String>, DomainStateError> {
-        if !matches!(prefix, "agents" | "coordinator") {
+        if !matches!(prefix, "agents" | "coordinator" | AUTOPILOT_CATEGORY) {
             return Ok(Vec::new());
         }
         let (playbook_prefix, repos) = self.playbook_keys()?;
@@ -549,6 +565,8 @@ impl Engine<'_> {
                     crate::coordinators::write_synced_playbook_overrides(self.db, value.as_ref())?;
                 } else if key == SETUP_DEFAULTS {
                     crate::coordinators::write_synced_setup_default(self.db, value.as_ref())?;
+                } else if key == AUTOPILOT_KEY {
+                    super::autopilot_bridge::write_autopilot(self.state, value.as_ref());
                 } else if key == FLOW_SEEN {
                     crate::coordinators::write_synced_flow_page_seen(self.db, value.as_ref())?;
                 } else if key == PLAYBOOK_ALL {

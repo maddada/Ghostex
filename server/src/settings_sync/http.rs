@@ -22,6 +22,8 @@ pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
     "/api/restoreSettingsSyncComputer",
     "/api/deleteSyncedProjectGroup",
     "/api/setSettingsSyncPrimary",
+    "/api/answerSettingsSyncOffer",
+    "/api/restoreSettingsSyncBackup",
 ];
 
 pub(crate) fn handle_settings_sync_http(
@@ -90,6 +92,24 @@ pub(crate) fn handle_settings_sync_http(
         }
         "/api/setSettingsSyncPrimary" => {
             set_primary(engine, text("serverId"))?;
+            Ok(status(engine))
+        }
+        "/api/answerSettingsSyncOffer" => {
+            let accept = params
+                .get("accept")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| {
+                    DomainStateError::bad_request("accept is required (true or false).")
+                })?;
+            engine.answer_all_on_offer(accept);
+            Ok(status(engine))
+        }
+        "/api/restoreSettingsSyncBackup" => {
+            if !engine.restore_follow_backup() {
+                return Err(DomainStateError::bad_request(
+                    "There is no backup of this computer's settings to restore.",
+                ));
+            }
             Ok(status(engine))
         }
         "/api/deleteSyncedProjectGroup" => {
@@ -227,7 +247,11 @@ fn status(engine: &Engine<'_>) -> Value {
             "followedSettings": followed_settings(&engine.store.entries),
         })
     });
+    // `offerAllOn` and `followBackup` are new and optional too (follow_main.rs).
+    let follow = engine.follow_main_status();
     json!({
+        "offerAllOn": follow["offerAllOn"],
+        "followBackup": follow["followBackup"],
         "primary": primary,
         "moves": moves,
         "serverId": engine.server_id,

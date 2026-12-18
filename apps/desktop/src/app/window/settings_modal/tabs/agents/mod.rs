@@ -568,6 +568,21 @@ impl Render for AgentsTab {
         ) {
             blocks.push(PageBlock::section("machinePicker", picker));
         }
+        if self.shown_machine.is_some()
+            && let Some(name) =
+                super::machine_picker::picked_machine_choice(&self.store.clone(), cx)
+                    .map(|c| c.name)
+            && let Some(note) = super::follow_main::picked_follows_this_section(
+                self,
+                &p,
+                "syncAgents",
+                "The agents you added and their settings",
+                &name,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", note));
+        }
         if self.shown_machine.is_none()
             && !search.tab.is_searching
             && let Some(row) = super::follow_main::follow_main_section(

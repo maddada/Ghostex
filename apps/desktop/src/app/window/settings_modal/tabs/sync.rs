@@ -29,6 +29,7 @@ use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod follow_main;
 mod transfer;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -535,6 +536,11 @@ impl Render for SyncTab {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
+        if !search.tab.is_searching {
+            if let Some(card) = self.all_on_offer(&p, cx) {
+                blocks.push(PageBlock::plain(card.into_any_element()));
+            }
+        }
         if shown("syncPrimary")
             && let Some(section) = self.primary(&p, window, cx)
         {
@@ -554,6 +560,11 @@ impl Render for SyncTab {
             && let Some(section) = self.changes(&p, cx)
         {
             blocks.push(PageBlock::section("syncChanges", section));
+        }
+        if !search.tab.is_searching
+            && let Some(section) = self.follow_backup(&p, cx)
+        {
+            blocks.push(PageBlock::plain(section.into_any_element()));
         }
         if shown("settingsTransfer")
             && let Some(section) = self.transfer_section(&p, cx)
@@ -609,6 +620,9 @@ fn describe(prefix: &str) -> &'static str {
             "Keyboard shortcuts, between computers on the same system (a Mac with a Mac, Windows with Windows)."
         }
         "coordinator" => "Coordinator settings and your playbook overrides.",
+        "autopilot" => {
+            "What Autopilot answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning it on, which projects it covers, allowed folders and limit resets stay on each computer."
+        }
         _ => "",
     }
 }
