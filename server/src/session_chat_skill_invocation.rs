@@ -63,6 +63,17 @@ pub(crate) fn agent_skill_text<'a>(agent: Option<&str>, text: &'a str) -> Cow<'a
     }
 }
 
+/// The SKILL.md of the skill pill `text` opens with: the file the user picked.
+pub(crate) fn leading_skill_file(text: &str) -> Option<std::path::PathBuf> {
+    let chars: Vec<char> = text.trim_start().chars().collect();
+    let (name, _) = (chars.first() == Some(&'['))
+        .then(|| skill_link_at(&chars, 0))
+        .flatten()?;
+    // `[`, the `$` or `/`, the name, `](`.
+    let (file, _) = link_destination(&chars, name.chars().count() + 4)?;
+    Some(std::path::PathBuf::from(file))
+}
+
 /// The skill name of a `[$name](…/SKILL.md)` or `[/name](…/SKILL.md)` link opening at `start`, and
 /// the index just past its closing `)`.
 fn skill_link_at(chars: &[char], start: usize) -> Option<(String, usize)> {

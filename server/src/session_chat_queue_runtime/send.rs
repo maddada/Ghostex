@@ -1099,18 +1099,19 @@ async fn send_session_chat_message_locked(
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat
     // leaves out of the user's row (`takes_held_notes_inside`; CDXC:SessionChat 2026-11-20 in
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
-    let expanded = if riders.is_empty() {
-        expanded
-    } else {
-        let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
-        ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
-    };
-    // First, so a message that opens with `/` is read as a message and never run as a command.
+    // Under a typed skill's note (coordinators/skill_to_thread.rs) they all go before the message,
+    // so one that opens with `/` is read as a message and never run as a command.
+    let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
     let expanded = match leading_note {
         Some(note) => {
-            ghostex_gx_chat_core::session::appended_notes::with_leading_system_note(&expanded, note)
+            let notes: Vec<&str> = riders.into_iter().chain([note]).collect();
+            ghostex_gx_chat_core::session::appended_notes::with_leading_system_notes(
+                &expanded, &notes,
+            )
         }
-        None => expanded,
+        None => {
+            ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
+        }
     };
     let text = expanded.as_str();
     let mut params = Map::new();

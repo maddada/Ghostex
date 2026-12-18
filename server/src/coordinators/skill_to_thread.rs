@@ -14,7 +14,7 @@
 //! Only Claude: on another agent a v2 coordinator starts with its skills on, so a typed skill runs
 //! there.
 //! SEE-ALSO: server/src/session_chat_queue_runtime/send.rs (where the note goes in),
-//! packages/gx-chat-core/src/session/appended_notes.rs (`with_leading_system_note`).
+//! packages/gx-chat-core/src/session/appended_notes.rs (`with_leading_system_notes`).
 
 use std::path::{Path, PathBuf};
 
@@ -48,6 +48,7 @@ pub(crate) async fn typed_skill_request(
         return None;
     }
     // A picked skill is a `[/name](…/SKILL.md)` pill; Claude gets the bare `/name`.
+    let picked = crate::session_chat_skill_invocation::leading_skill_file(text);
     let text =
         crate::session_chat_skill_invocation::agent_skill_text(Some("claude"), text).into_owned();
     split_command(&text)?;
@@ -87,7 +88,11 @@ pub(crate) async fn typed_skill_request(
             project_path.as_deref(),
             claude_config_dir.as_deref(),
             name,
-        )?;
+        );
+        let skill = match picked.filter(|file| file.is_file()) {
+            Some(file) => picked_skill(file, skill),
+            None => skill?,
+        };
         Some(request_for(name, rest, &skill))
     })
     .await
@@ -112,8 +117,20 @@ fn split_command(text: &str) -> Option<(&str, &str)> {
 enum Skill {
     /// Its SKILL.md, or a project's command file.
     File(PathBuf),
+    /// The SKILL.md the user picked, while its name runs another skill.
+    PickedFile(PathBuf),
     /// Ships inside Claude Code.
     BuiltIn,
+}
+
+/// The skill the user picked, `named` being what its name alone runs.
+fn picked_skill(file: PathBuf, named: Option<Skill>) -> Skill {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    match named {
+        Some(Skill::File(other)) if real(&other) != real(&file) => Skill::PickedFile(file),
+        Some(Skill::BuiltIn) => Skill::PickedFile(file),
+        _ => Skill::File(file),
+    }
 }
 
 /// The skill `name` a v2 Claude coordinator cannot run.
@@ -123,8 +140,9 @@ fn find_skill(
     claude_config_dir: Option<&Path>,
     name: &str,
 ) -> Option<Skill> {
-    // The two folders whose skills the launch turns off. Claude takes a skill's folder name or the
-    // name in its front matter.
+    // The two folders whose skills the launch turns off, first because Claude runs the user's own
+    // skill over the project's of the same name. A skill goes by its folder name or the name in its
+    // front matter.
     let roots = [
         paths.home_dir.join(".claude").join("skills"),
         paths
@@ -146,6 +164,17 @@ fn find_skill(
     }) {
         return Some(Skill::File(file));
     }
+    let built_in =
+        super::question_ping::CLAUDE_V2_COORDINATOR_DISABLED_BUNDLED_SKILLS.contains(&name);
+    // A coordinator does not load the skills below, so a Claude command of the same name
+    // (`/context`) still works there.
+    let is_command = !built_in
+        && ghostex_gx_chat_core::composer::slash_commands::slash_commands_for_agent(Some("claude"))
+            .iter()
+            .any(|command| command.name == name);
+    if is_command {
+        return None;
+    }
     // The project's own skills and commands, which a v2 coordinator does not load (it starts with
     // the user's settings only), and plugin skills. The user's and plugins' command files run in
     // the coordinator as before.
@@ -156,20 +185,24 @@ fn find_skill(
         claude_config_dir,
     );
     let listed = listed["skills"].as_array().into_iter().flatten();
-    for skill in listed.filter(|skill| skill["name"].as_str() == Some(name)) {
+    for skill in listed {
         let Some(file) = skill["skillFilePath"].as_str().map(PathBuf::from) else {
             continue;
         };
         let is_skill = file
             .file_name()
             .is_some_and(|file| file.eq_ignore_ascii_case("SKILL.md"));
-        if is_skill || skill["sourceKind"].as_str() == Some("repository") {
+        let repository = skill["sourceKind"].as_str() == Some("repository");
+        let named = skill["name"].as_str() == Some(name)
+            || (is_skill
+                && repository
+                && crate::session_chat_skills::front_matter_value(&file, "name").as_deref()
+                    == Some(name));
+        if named && (is_skill || repository) {
             return Some(Skill::File(file));
         }
     }
-    super::question_ping::CLAUDE_V2_COORDINATOR_DISABLED_BUNDLED_SKILLS
-        .contains(&name)
-        .then_some(Skill::BuiltIn)
+    built_in.then_some(Skill::BuiltIn)
 }
 
 fn request_for(name: &str, rest: &str, skill: &Skill) -> TypedSkillRequest {
@@ -183,6 +216,11 @@ fn request_for(name: &str, rest: &str, skill: &Skill) -> TypedSkillRequest {
         // when the message names it.
         Skill::File(file) => format!(
             "Open the brief with \"Run this skill: /{name}\" and add that its instructions are in `{}`, to read there if the skill does not load by itself.",
+            file.display()
+        ),
+        Skill::PickedFile(file) => format!(
+            "The user picked the one in `{}`, and another skill has the same name: open the brief with \"Read and follow this skill: {}\", without `/{name}`.",
+            file.display(),
             file.display()
         ),
         Skill::BuiltIn => format!(
