@@ -108,6 +108,7 @@ async fn accessibility_turned_on(session: &super::helper::ScreenSessionInfo) -> 
 
 pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
     let _ = STATE.set(state.clone());
+    super::helper::use_logs_dir(&state.paths);
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         // The switches as gxserver starts, so the first settings change compares against them.

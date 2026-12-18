@@ -154,6 +154,7 @@ async fn ensure_helper_for_agent(
         )),
         Err(helper::StartError::Diagnosed(problems)) => {
             diagnose::record(&state.paths, Some("Agent"), &problems);
+            recheck_permissions(state, &problems).await;
             let problem = first_blocking(problems);
             Err((
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -161,6 +162,18 @@ async fn ensure_helper_for_agent(
                 problem.message(),
             ))
         }
+    }
+}
+
+/// A start that a Mac's permissions stopped: checks them again, so Settings on that Mac and the
+/// "still needs" line on your other devices say what is off now, not what an older check said.
+async fn recheck_permissions(state: &AppState, problems: &[diagnose::Problem]) {
+    if problems
+        .iter()
+        .any(|problem| problem.code == diagnose::NEEDS_SCREEN_RECORDING)
+    {
+        let _ = tokio::task::spawn_blocking(permissions::check_now).await;
+        broadcast_state_changed(state);
     }
 }
 
@@ -667,6 +680,10 @@ pub(crate) async fn handle_remote_screen_http(
             let (status, problem) = match helper::start(&state.paths, options).await {
                 Ok(info) => {
                     diagnose::record(&state.paths, viewer.as_deref(), &info.problems);
+                    // The screen showed, so a check that still says Screen Recording is off is old.
+                    if permissions::cached().is_some_and(|now| !now.screen_recording) {
+                        let _ = tokio::task::spawn_blocking(permissions::check_now).await;
+                    }
                     broadcast_state_changed(state);
                     return routed_json(
                         Some(endpoint_path),
@@ -682,6 +699,7 @@ pub(crate) async fn handle_remote_screen_http(
                     diagnose::unexplained(&message),
                 ),
                 Err(helper::StartError::Diagnosed(problems)) => {
+                    recheck_permissions(state, &problems).await;
                     (StatusCode::SERVICE_UNAVAILABLE, first_blocking(problems))
                 }
             };
