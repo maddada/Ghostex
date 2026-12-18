@@ -51,3 +51,12 @@ Ghostex's desktop window draws the controls in its top bar, so nothing covers th
   server offers. Without both, the page is as before.
 - `web/src/client/{zoom,video,pointer}.ts`: actual size, one desktop pixel per screen pixel; the mouse near
   the window's edge moves the view.
+
+## Linux: a virtual keyboard keymap Xwayland can take
+
+The built-in US keymap uploaded to `zwp_virtual_keyboard_v1` had no `indicator` entries and
+declared `Alt` and `Super` in both `xkb_types` and `xkb_compatibility`. The compositor forwards it to
+Xwayland, whose indicator table then ends up NULL; the next `XkbGetIndicatorMap` from any X11 app
+(every libxkbcommon-x11 app sends one on a keymap change) crashed Xwayland and closed every X11
+window. `src/linux/keysym.rs`: the keymap now has the standard Caps, Num and Scroll Lock indicators,
+and declares its virtual modifiers once (only to silence xkbcomp warnings; the indicators are the fix).
