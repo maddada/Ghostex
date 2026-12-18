@@ -49,8 +49,9 @@ fn platform_word(platform: Option<&str>) -> &'static str {
     match platform.unwrap_or_default() {
         p if p.starts_with("Win") => "Windows",
         p if p.starts_with("Mac") || p == "darwin" => "macOS",
-        "" => "",
-        _ => "Linux",
+        p if p.starts_with("Linux") => "Linux",
+        // "POSIX" or "unknown": the computer hasn't said which system it runs.
+        _ => "",
     }
 }
 

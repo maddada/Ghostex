@@ -11,6 +11,10 @@ binary (`invoked_as_cli` in main.rs; a hard link on Windows). Only
 because .github/workflows/release-gpui-windows.yml checks and uploads it.
 */
 fn main() {
+    // A worker's `codex` (codex_workers/exec.rs).
+    if let Some(code) = gxserver::codex_workers::run_if_requested() {
+        std::process::exit(code);
+    }
     // `ghostex app show` draws the app's icon in a child of this program (ghostex_apps/icon.rs).
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(gxserver::DRAW_ICON_COMMAND))

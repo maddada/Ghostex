@@ -343,7 +343,7 @@ fn stage(uv: &Path, spec: &str, log: &managed_tools::Log) -> Result<(), String> 
     Ok(())
 }
 
-/// "Claude Swap 1.0.0.post1+ghostex", or "the latest Claude Swap" when Ghostex follows PyPI.
+/// "Claude Swap 1.0.0.post2+ghostex", or "the latest Claude Swap" when Ghostex follows PyPI.
 fn target_label() -> String {
     claude_swap_build::pinned().map_or_else(
         || "the latest Claude Swap".to_string(),

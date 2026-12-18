@@ -357,6 +357,9 @@ pub(super) async fn route_control_http(
             )
             .await
         }
+        crate::docs_site::DOCS_ENDPOINT => {
+            crate::docs_site::handle_http(&state.paths, endpoint.path, request_id, &body_json).await
+        }
         crate::boosts::BOOSTS_ENDPOINT => {
             super::handle_boosts_http(&state, endpoint.path, request_id, &body_json).await
         }

@@ -80,6 +80,27 @@ pub(crate) fn remote_screen_locked(key: &str) -> bool {
     status_of(key).is_some_and(|status| status.locked)
 }
 
+/// What works only in part on that computer's stream that started at `started_at_ms`, as its
+/// gxserver says now (the Accessibility problem goes once it is allowed, CDXC:RemoteScreen
+/// 2026-12-18 in server/src/remote_screen/watch.rs); `None` when the status is about another
+/// stream or the computer's gxserver doesn't say.
+/// That computer's Picture while things move (`sharp`, `balanced` or `smooth`), from a gxserver
+/// that has the setting; the remote screen window's Quality menu shows it.
+pub(crate) fn remote_screen_quality(key: &str) -> Option<String> {
+    status_of(key)?.quality
+}
+
+pub(crate) fn remote_screen_live_problems(
+    key: &str,
+    started_at_ms: u64,
+) -> Option<Vec<ghostex_gx_protocol::remote_screen::RemoteScreenProblem>> {
+    let status = status_of(key)?;
+    if !status.running || status.started_at_ms != Some(started_at_ms) {
+        return None;
+    }
+    status.problems
+}
+
 /// What a connected Mac with Remote screen on still has to allow before you can see or control it
 /// ("MacBook 14 still needs Accessibility …"), from its status; `None` when nothing is off or it
 /// can't say (CDXC:RemoteScreen 2026-12-17 in server/src/remote_screen/permissions.rs).

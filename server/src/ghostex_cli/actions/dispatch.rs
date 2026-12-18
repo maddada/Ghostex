@@ -311,6 +311,7 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
         | "openPaths"
         | "openSettings"
         | "openRemoteScreen"
+        | "openDocs"
         | "readResourcesSnapshot"
         | "restartSession"
         | "runCommand"

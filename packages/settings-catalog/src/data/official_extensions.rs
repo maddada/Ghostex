@@ -222,7 +222,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Ghostex Help")),
     ]),
     J::Obj(&[
-        ("description", J::Str("A panel listing development servers running on this computer, opened from Tools in the sidebar's menu.")),
+        ("description", J::Str("A panel listing development servers running on this computer, opened from the rail's ⋯ menu.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("devServers")),
         ("placement", J::Str("titlebar-button")),
@@ -231,7 +231,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     ]),
     J::Obj(&[
         ("appWide", J::Bool(true)),
-        ("description", J::Str("A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from Tools in the sidebar's menu.")),
+        ("description", J::Str("A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("resources")),
         ("placement", J::Str("titlebar-button")),
@@ -287,7 +287,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // CDXC:Workspaces 2026-10-09 DECISION:
     // User: "Please make the workspaces feature as a built in extension in the app: when enabled we show the workspaces page in settings and we show the switcher and we allow enabling work mode etc." A whole-feature entry like Cloud Boxes, off by default, with a new key (`workspacesHidden`, default on = hidden) because the settings file stores every default. Off hides the workspace tile, Move to workspace and the Workspaces page; gxserver publishes no workspaces, runs no team sync and applies no workspace Claude account, so every window shows every project as before workspaces. Saved workspaces, Linear keys and team connections are kept, so turning it on restores everything. Its "we allow enabling work mode" part is superseded by the user's "Yes, no Workspaces needed" (CDXC:WorkMode 2026-10-24 below).
     // CDXC:WorkMode 2026-10-24 DECISION: User: Issues Workflow (formerly Work mode) is "On everywhere once set up", and asked whether it should still need the Workspaces extension: "Yes, no Workspaces needed". This replaces the 2026-10-09 "we allow enabling work mode" above: Link to, Create ticket, the Issues view and branch titles work with Workspaces off. Workspaces keeps what is per company: its Linear key and primary tracker (a project outside one uses the Personal workspace's), the team backend and Slack.
-    // CDXC:Workspaces 2026-11-19 DECISION: User: "move workspaces to experimental extensions so i keep working on it more". Listed in the Experimental tab like Floating Capture; its switch is still `workspacesHidden` (off by default), so whoever has Workspaces on keeps it with no migration, and while it is off nothing of it shows.
+    // CDXC:Workspaces 2026-12-18 DECISION: User (W635, Q1886): Workspaces joins Staff picks (Your team's tools) with a Beta pill, and stays on the Beta tab (formerly Experimental, where the 2026-11-19 decision "move workspaces to experimental extensions so i keep working on it more" put it). Its switch is still `workspacesHidden` (off by default), so whoever has Workspaces on keeps it with no migration, and while it is off nothing of it shows.
     // SEE-ALSO: server/src/workspaces/feature.rs (gxserver's gate), packages/gx-core/src/sidebar_view/inputs.rs (`workspaces_enabled`).
     J::Obj(&[
         ("description", J::Str("Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude account in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow.")),
@@ -343,7 +343,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("readAloud")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("readAloudHidden")),
-        // CDXC:VoiceMode 2026-10-22 DECISION: User: "it's ok to bring read aloud work into this release just make it experimental for now if not finished yet (show experimental features makes it appear in the extensions where if enabled then it actually work)". Gated by Enable Experimental Features like Connectors: its card, its Chat rows and its hotkeys show only while that is on, and the phone hears it is on (`builtInFeatures`) only then.
+        // CDXC:VoiceMode 2026-12-18 DECISION: User (W635, Q1886): Read aloud joins Staff picks (Talk to your agents) with a Beta pill and stays on the Beta tab. Supersedes the 2026-10-22 "make it experimental for now if not finished yet": its card, its Chat rows and its hotkeys show only while its own switch is on, and the phone hears it is on (`builtInFeatures`) only then.
         ("appWide", J::Bool(true)),
         ("title", J::Str("Read aloud")),
         ("settingKeys", J::Arr(&[J::Str("readAloudVoice"), J::Str("readAloudRate"), J::Str("readAloudUnavailable")])),
@@ -434,7 +434,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // User: "this whole thing needs to be an extension called Ghostex Apps, disabled by default. put beta tag on its card in settings under extensions." Agents build HTML apps (dashboards, trackers, presentations) with `ghostex app show`, which open like Live pages and can be installed as their own small app. A whole-feature entry with a key that enables (`ghostexAppsEnabled`, default false), so a settings file from before it reads off. Off, nothing of it shows anywhere: no menu rows, no Settings page, no agent instructions, no CLI help beyond a one-line hint, and gxserver refuses its routes. Installed apps and their data are kept while it is off.
     // SEE-ALSO: server/src/ghostex_apps/ (store, routes, bridge, the gate), server/src/ghostex_cli/ghostex_app.rs (the verb and its hint).
     J::Obj(&[
-        ("description", J::Str("Ask an agent for an app, a dashboard or a presentation: it builds one in HTML that opens like a Live page, and you can install it as its own app with its own icon. Apps keep their own data and ask before they use anything more.")),
+        ("description", J::Str("Ask an agent for an app, a dashboard or a presentation: it builds one in HTML that opens like a Live page. Apps keep their own data and ask before they use anything more.")),
         ("category", J::Str("features")),
         ("id", J::Str("ghostexApps")),
         ("placement", J::Str("feature")),
@@ -567,7 +567,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsPages", J::Arr(&[J::Str("debugging")])),
     ]),
     J::Obj(&[
-        ("description", J::Str("An entry under Tools in the sidebar's menu that lists your installed extensions.")),
+        ("description", J::Str("An entry in the rail's ⋯ menu that lists your installed extensions.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("extensionsButton")),
         ("placement", J::Str("titlebar-button")),
@@ -653,7 +653,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // keep the new behavior under a toggle please". Off by default; the tool rows stay the look
     // (gx-chat-core `transcript/tool_card.rs`).
     J::Obj(&[
-        ("description", J::Str("Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows.")),
+        ("description", J::Str("Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("toolCallLines")),
         ("placement", J::Str("feature")),
@@ -705,7 +705,8 @@ pub const GHOSTEX_OFFICIAL_EXTENSION_CATEGORIES: J = J::Arr(&[
     // please and main hub for now".
     J::Obj(&[
         ("id", J::Str("experimental")),
-        ("label", J::Str("Experimental")),
+        // CDXC:Extensions 2026-12-18 DECISION: User (W635): "let's rename the tab to Beta also. Let's rename experimental everywhere to Beta". Every word a user reads says Beta; the id stays `experimental`, so a saved `extensionsTab` and every reader keep working.
+        ("label", J::Str("Beta")),
         ("typeLabel", J::Str("Feature")),
     ]),
 ]);

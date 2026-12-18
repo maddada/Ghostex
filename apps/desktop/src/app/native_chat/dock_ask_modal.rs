@@ -1265,10 +1265,18 @@ impl NativeChatView {
         &self,
         id: &str,
         action: &Value,
+        hotkey: Option<&'static str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let label = text(action, "label");
+        // Its label already says what it opens; the tooltip adds where, and the key (Catch up's
+        // Open Link) when it has one (gx-chat-core inbox_statuses.rs `status_action`).
+        let tip = if action["page"] == true {
+            "Right-click for more ways to open it"
+        } else {
+            "Opens in Ghostex's Browser. Right-click for your default browser"
+        };
         let command = action.get("command").filter(|c| c.is_object())?.clone();
         if label.is_empty() {
             return None;
@@ -1301,6 +1309,13 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .child(label)
+                .when_some(hotkey, |this, hotkey| {
+                    this.tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(tip)
+                            .keys(super::composer::hotkey_chord(Some(hotkey)))
+                            .build(window, cx)
+                    })
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.invoke(command.clone(), cx);
@@ -1317,6 +1332,19 @@ impl NativeChatView {
                 .into_any_element(),
         )
     }
+}
+
+/// What the row's link opens (an issue, a pull request, a page: the foot's `statusAction`, which
+/// `status_action_button` draws), for the Open Link keys; `None` when the row has no link or its
+/// foot is a coordinator's suggestion instead (`dock_row_card_parts`).
+pub(super) fn row_link_command(row: &Value) -> Option<Value> {
+    if !row["suggestion"].is_null() || text(&row["statusAction"], "label").is_empty() {
+        return None;
+    }
+    row["statusAction"]
+        .get("command")
+        .filter(|command| command.is_object())
+        .cloned()
 }
 
 /// The ask's title (or a line of where it stands) as Markdown for the chat's selectable text view: its words as written (every

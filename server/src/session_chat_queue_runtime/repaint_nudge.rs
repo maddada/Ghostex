@@ -49,6 +49,7 @@ pub(crate) fn screen_wants_repaint(
     let composer = &detection.composer;
     crate::session_chat_composer::has_session_chat_composer_signature(agent)
         && detection.notice.is_none()
+        && !detection.agent_gone
         && (detection.activity.is_none()
             || crate::session_chat_terminal_activity::is_session_chat_background_work_activity(
                 detection.activity.as_ref(),
@@ -106,6 +107,10 @@ pub(crate) fn nudge_held_repaint_if_due(
         },
     );
     drop(clocks);
+    // A dead agent's shell has nothing to repaint (GitHub #1794: it was resized every two minutes).
+    if crate::session_chat_start_failure::no_agent_to_repaint(&session, agent) {
+        return;
+    }
     let outcome = resize_and_restore(&zmx_name);
     let reason = match &outcome {
         Ok((rows, cols)) => format!(

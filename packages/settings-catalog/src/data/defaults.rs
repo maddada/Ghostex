@@ -602,6 +602,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("grok"),
             J::Str("remote"),
             J::Str("storage"),
+            J::Str("docs"),
             J::Str("usage"),
             J::Str("settings"),
         ]),
@@ -1274,6 +1275,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
     ("remoteScreenEnabled", J::Bool(false)),
     ("remoteScreenSound", J::Bool(true)),
+    // CDXC:RemoteScreen 2026-12-18: big moves at up to 30 frames a second (server/src/remote_screen/gate.rs `Quality`).
+    ("remoteScreenQuality", J::Str("balanced")),
     ("remoteScreenFileTransfer", J::Bool(true)),
     ("remoteScreenAgentAccess", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),

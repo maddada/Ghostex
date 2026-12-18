@@ -67,7 +67,13 @@ impl GhostexGpuiApp {
                 // (focused_chat_hotkeys.rs).
                 if matches!(
                     action_id,
-                    "inboxNextItem" | "inboxPreviousItem" | "inboxOpenItem" | "inboxSnooze"
+                    "inboxNextItem"
+                        | "inboxPreviousItem"
+                        | "inboxOpenItem"
+                        | "inboxSnooze"
+                        | "inboxReply"
+                        | "inboxOpenLink"
+                        | "inboxMarkRead"
                 ) {
                     self.run_inbox_hotkey_from_palette(action_id, window, cx);
                     return;

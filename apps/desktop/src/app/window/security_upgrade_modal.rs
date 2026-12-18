@@ -759,7 +759,6 @@ impl GpuiSecurityUpgradeModalWindow {
                         cx,
                     ))),
             )
-            .child(self.note("Approving asks for Touch ID."))
             .into_any_element()
     }
 
@@ -914,7 +913,7 @@ impl GpuiSecurityUpgradeModalWindow {
                     19.0,
                     p.foreground,
                     format!(
-                        "On {}, open Settings \u{203a} Remote \u{203a} Connect a Computer \u{203a} Copy the code.",
+                        "On {}, open Settings \u{203a} Devices \u{203a} Connect a Computer \u{203a} Copy the code.",
                         row.name
                     ),
                 )

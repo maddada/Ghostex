@@ -23,6 +23,9 @@ pub struct Scanner {
     /// The folder of Ghostex's copy of each Native Muse Code chat, read only when a caller sets it
     /// (`muse_chat_copy_dir`), so a scan of another home never reads this computer's chats.
     pub muse_chat_copy_dir: Option<PathBuf>,
+    /// The Codex history of coordinators' workers, read only when a caller sets it
+    /// (`codex_worker_history`), for the same reason.
+    pub codex_worker_history: Option<PathBuf>,
     /// Per-agent derived file scan cache (loaded once in `scan_all` and flushed once at the end).
     pub(super) file_cache: AgentFileCache,
 }
@@ -40,10 +43,13 @@ impl Scanner {
         self.home.join(suffix)
     }
 
-    /// A file in Codex's own folder, which on Windows sits in the Profile folder whatever HOME
-    /// says (`ghostex_paths::agent_homes`).
-    pub(super) fn codex_path(&self, suffix: &str) -> PathBuf {
-        ghostex_paths::agent_homes::codex_default_home(&self.home).join(suffix)
+    /// A file of each Codex history: Codex's own folder, which on Windows sits in the Profile
+    /// folder whatever HOME says (`ghostex_paths::agent_homes`), and the workers'.
+    pub(super) fn codex_paths(&self, suffix: &str) -> Vec<PathBuf> {
+        std::iter::once(ghostex_paths::agent_homes::codex_default_home(&self.home))
+            .chain(self.codex_worker_history.clone())
+            .map(|home| home.join(suffix))
+            .collect()
     }
 
     /// A file in Claude Code's own folder, which on Windows sits under USERPROFILE whatever HOME
@@ -63,11 +69,13 @@ impl Scanner {
         let cache_root = &self.cache_root;
         let scope = &self.scope;
         let muse_dir = &self.muse_chat_copy_dir;
+        let codex_workers = &self.codex_worker_history;
 
         let make_sub = |existing: HashMap<String, file_cache::CachedEntry>| {
             let mut sub = Scanner::new(home.clone(), cache_root.clone());
             sub.scope = scope.clone();
             sub.muse_chat_copy_dir = muse_dir.clone();
+            sub.codex_worker_history = codex_workers.clone();
             sub.file_cache.existing = existing;
             sub
         };

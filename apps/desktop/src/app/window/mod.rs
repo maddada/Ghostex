@@ -24,6 +24,7 @@ pub(crate) mod create_worktree_modal;
 pub(crate) mod custom_link_modal;
 pub(crate) mod delayed_send_modal;
 pub(crate) mod delete_worktree_modal;
+pub(crate) mod docs_window;
 pub(crate) mod easy_connect_helper_notice_modal;
 pub(crate) mod export_transcript_modal;
 pub(crate) mod extension_titlebar_panel;

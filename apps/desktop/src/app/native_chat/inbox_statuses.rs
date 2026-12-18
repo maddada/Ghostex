@@ -115,6 +115,32 @@ pub(super) fn status_row_in_finished(row: &Value) -> bool {
 }
 
 impl NativeChatView {
+    /// The open Inbox's All caught up line once no ping and no status is left (gx-chat-core
+    /// `inbox_fold::caught_up`, Q1941 A): a check and the label, quiet, as tall as a row. The
+    /// phone draws the same line (WorkCards.tsx).
+    pub(super) fn work_dock_caught_up(&self, value: &Value, p: &ChatAppearance) -> AnyElement {
+        let s = p.scale;
+        div()
+            .id("work-dock-caught-up")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(DOCK_GAP * s))
+            .px(px(DOCK_ROW_PAD_X * s))
+            .py(px(6.0 * s))
+            .text_color(p.muted)
+            .child(
+                svg()
+                    .path("titlebar/check.svg")
+                    .size(px(13.0 * s))
+                    .flex_none()
+                    .text_color(p.muted),
+            )
+            .child(div().min_w_0().truncate().child(text(value, "label")))
+            .into_any_element()
+    }
+
     /// Statuses split by kind (Suggestions and Finished; the user's W243 and W261 decisions in
     /// gx-chat-core `inbox_statuses::KINDS`), each its own section; a core from before the split
     /// sends one. `value` is the dock's `statuses` with its rows held (inbox_hold.rs), so each

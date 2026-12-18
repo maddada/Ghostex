@@ -231,6 +231,18 @@ pub async fn clear_session_chat_composer(
     ))
 }
 
+/// Whether the session's agent is gone and its terminal is back at the shell, where a pasted draft
+/// would become a command.
+///
+/// CDXC:Drafts 2026-12-17 WHY:
+/// GitHub #1794: moving a chat draft to the terminal of a Claude that had exited waited out the whole input-box wait and then said the input box had not appeared. A move is not a send, so it starts nothing: it says the agent exited and leaves the draft in the chat, whose send restarts the agent.
+async fn agent_exited(target: &super::SessionChatSendTarget) -> bool {
+    let Some(screen) = super::capture_session_terminal_text(&target.zmx_name).await else {
+        return false;
+    };
+    crate::session_chat_start_failure::target_exited_to_shell(target, screen).await
+}
+
 async fn place_session_chat_draft(
     target: &super::SessionChatSendTarget,
     content: &str,
@@ -240,6 +252,12 @@ async fn place_session_chat_draft(
         return Err(crate::domain::DomainStateError {
             code: "invalidParams",
             message: "The draft exceeds the terminal input size limit.".to_string(),
+        });
+    }
+    if agent_exited(target).await {
+        return Err(crate::domain::DomainStateError {
+            code: "sessionInputFailed",
+            message: "The agent exited, so your draft stayed in the chat. Send it from there to start the agent again.".to_string(),
         });
     }
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(&target.session)

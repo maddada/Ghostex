@@ -29,7 +29,7 @@ pub(crate) struct SampledProcess {
     pub(crate) start: u64,
     pub(crate) cpu: f64,
     /// Resident unique + proportional shared memory (PSS on Linux, phys_footprint on macOS,
-    /// PrivateUsage on Windows).
+    /// private working set on Windows).
     pub(crate) memory_bytes: u64,
     /// Swapped memory (SwapPss on Linux, 0 where not separately tracked).
     pub(crate) swap_bytes: u64,

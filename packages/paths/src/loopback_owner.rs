@@ -475,7 +475,7 @@ mod netlink {
 #[cfg(target_os = "macos")]
 fn listener_owner(port: u16, known_pid: Option<u32>, _accept_ssh_login: bool) -> Owner {
     let mut hints: Vec<u32> = known_pid.into_iter().collect();
-    hints.extend(macos::gxserver_pid(port));
+    hints.extend(recorded_gxserver_pid(port));
     for pid in &hints {
         if macos::pid_listens_on(*pid as libc::c_int, port) {
             return Owner::Ours(Some(*pid));
@@ -519,6 +519,116 @@ fn listener_owner(_port: u16, _known_pid: Option<u32>, _accept_ssh_login: bool) 
     Owner::Ours(None)
 }
 
+/// The pid in gxserver's runtime file, when that gxserver serves `port`. The file sits in this
+/// account's private state folder, so only this account can have written it.
+pub(crate) fn recorded_gxserver_pid(port: u16) -> Option<u32> {
+    let file = crate::GhostexPaths::resolve()
+        .gxserver_state_dir()
+        .join("runtime")
+        .join("server.json");
+    let metadata: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    (metadata.get("port")?.as_u64()? == u64::from(port))
+        .then(|| metadata.get("pid")?.as_u64())
+        .flatten()
+        .and_then(|pid| u32::try_from(pid).ok())
+}
+
+/// The process of this account that listens on 127.0.0.1:`port`.
+pub(crate) fn own_listener_pid(port: u16) -> Option<u32> {
+    #[cfg(target_os = "linux")]
+    return proc_sockets::listener_pid(port);
+    #[cfg(target_os = "macos")]
+    return macos::own_pids()
+        .into_iter()
+        .find(|pid| macos::pid_listens_on(*pid, port))
+        .and_then(|pid| u32::try_from(pid).ok());
+    #[cfg(windows)]
+    return windows::listening_socket(port).map(|socket| socket.pid);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = port;
+        None
+    }
+}
+
+/// Whether `pid`, a process of this account, listens on 127.0.0.1:`port`.
+pub(crate) fn pid_listens(pid: u32, port: u16) -> bool {
+    #[cfg(target_os = "linux")]
+    return proc_sockets::pid_listens(pid, port);
+    #[cfg(target_os = "macos")]
+    return libc::c_int::try_from(pid).is_ok_and(|pid| macos::pid_listens_on(pid, port));
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    return own_listener_pid(port) == Some(pid);
+}
+
+/// Which process has a listening socket. `netlink` above says only the account.
+#[cfg(target_os = "linux")]
+mod proc_sockets {
+    use std::fs;
+
+    /// The inodes listening on `port` at 127.0.0.1 or any address, in a /proc/net/tcp or tcp6 table.
+    pub(super) fn listening_inodes(table: &str, port: u16) -> Vec<u64> {
+        const ADDRESSES: [&str; 4] = [
+            "0100007F",
+            "00000000",
+            "0000000000000000FFFF00000100007F",
+            "00000000000000000000000000000000",
+        ];
+        table
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                let (address, local_port) = fields.get(1)?.split_once(':')?;
+                (*fields.get(3)? == "0A"
+                    && ADDRESSES.contains(&address)
+                    && u16::from_str_radix(local_port, 16).ok()? == port)
+                    .then(|| fields.get(9)?.parse().ok())
+                    .flatten()
+            })
+            .collect()
+    }
+
+    /// The `/proc/<pid>/fd` targets of the sockets listening on `port`.
+    fn listening_sockets(port: u16) -> Vec<String> {
+        ["/proc/net/tcp", "/proc/net/tcp6"]
+            .iter()
+            .filter_map(|table| fs::read_to_string(table).ok())
+            .flat_map(|table| listening_inodes(&table, port))
+            .map(|inode| format!("socket:[{inode}]"))
+            .collect()
+    }
+
+    fn holds(pid: u32, sockets: &[String]) -> bool {
+        fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|descriptors| {
+            descriptors.flatten().any(|descriptor| {
+                fs::read_link(descriptor.path()).is_ok_and(|target| {
+                    target
+                        .to_str()
+                        .is_some_and(|target| sockets.iter().any(|socket| socket == target))
+                })
+            })
+        })
+    }
+
+    pub(super) fn pid_listens(pid: u32, port: u16) -> bool {
+        holds(pid, &listening_sockets(port))
+    }
+
+    pub(super) fn listener_pid(port: u16) -> Option<u32> {
+        let sockets = listening_sockets(port);
+        if sockets.is_empty() {
+            return None;
+        }
+        fs::read_dir("/proc")
+            .ok()?
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .find(|pid| holds(*pid, &sockets))
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use libc::{c_int, c_void};
@@ -538,21 +648,6 @@ mod macos {
     const INSI_LPORT: usize = 268;
     const TCPSI_STATE: usize = 344;
 
-    /// The pid in gxserver's runtime file, when that gxserver serves `port`. The file sits in this
-    /// account's private state folder, so only this account can have written it.
-    pub(super) fn gxserver_pid(port: u16) -> Option<u32> {
-        let file = crate::GhostexPaths::resolve()
-            .gxserver_state_dir()
-            .join("runtime")
-            .join("server.json");
-        let metadata: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-        (metadata.get("port")?.as_u64()? == u64::from(port))
-            .then(|| metadata.get("pid")?.as_u64())
-            .flatten()
-            .and_then(|pid| u32::try_from(pid).ok())
-    }
-
     /// Every process of this account.
     pub(super) fn own_pids() -> Vec<c_int> {
         // SAFETY: getuid has no preconditions.
@@ -564,7 +659,8 @@ mod macos {
     /// Root's processes can be listed and their short info read without privileges (macOS 27),
     /// though not their sockets, so this names the likely listener without proving it.
     pub(super) fn root_gxserver(port: u16) -> bool {
-        let runtime_pid = gxserver_pid(port).and_then(|pid| c_int::try_from(pid).ok());
+        let runtime_pid =
+            super::recorded_gxserver_pid(port).and_then(|pid| c_int::try_from(pid).ok());
         if runtime_pid
             .and_then(short_info)
             .is_some_and(|info| info.pbsi_uid == 0)
@@ -1218,6 +1314,15 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_proc_tcp_table_gives_the_listening_socket() {
+        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:E588 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 98765 1 0000000000000000 100 0 0 10 0\n   1: 0100007F:E588 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 11111 1 0000000000000000 20 4 30 10 -1\n   2: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 22222 1 0000000000000000 100 0 0 10 0\n";
+        assert_eq!(proc_sockets::listening_inodes(table, 58760), vec![98765]);
+        assert_eq!(proc_sockets::listening_inodes(table, 8080), vec![22222]);
+        assert!(proc_sockets::listening_inodes(table, 58744).is_empty());
+    }
 
     #[test]
     fn url_host_port_reads_loopback_and_other_addresses() {

@@ -187,7 +187,13 @@ pub(crate) async fn restart(
                     &target.session_id,
                     &screen.text,
                 )
-                .is_some();
+                .is_some()
+                || crate::session_chat_start_failure::agent_exited_to_shell(
+                    &target.project_id,
+                    &target.session_id,
+                    &target.session,
+                    &screen.text,
+                );
         if !exited {
             return Err(invalid(
                 "The agent is running in this terminal again, so it was not restarted.",
@@ -207,7 +213,13 @@ pub(crate) async fn restart(
             .get_session(&target.project_id, &target.session_id)?
             .ok_or_else(|| invalid("This session no longer exists."))?;
         crate::accounts::endpoint::cycle(&state, &repository, &session, "/api/sleepSession")?;
-        crate::accounts::endpoint::cycle(&state, &repository, &session, "/api/wakeSession")
+        crate::accounts::endpoint::cycle(&state, &repository, &session, "/api/wakeSession")?;
+        crate::accounts::recovery::end_exited_agent_wait(
+            &state,
+            &repository,
+            &target.project_id,
+            &target.session_id,
+        )
     })
     .await
     .map_err(|error| invalid(error.to_string()))?
@@ -532,7 +544,11 @@ pub(crate) async fn heal_failed_start(
     );
     let exited = match notice.as_ref() {
         Some(notice) => notice.kind == SESSION_CHAT_NOTICE_AGENT_EXITED,
-        None => session_chat_screen_ends_with_shell_prompt(&composer.screen_tail.join("\n")),
+        None => {
+            let tail = composer.screen_tail.join("\n");
+            session_chat_screen_ends_with_shell_prompt(&tail)
+                || crate::session_chat_start_failure::target_exited_to_shell(&target, tail).await
+        }
     };
     if !exited
         || crate::session_chat_send::session_agent_process_running(
@@ -682,6 +698,50 @@ async fn read_session(
 /// How long [`restart_when_idle`] waits for the agent to finish a turn that started while its update ran.
 const RESTART_WHEN_IDLE_WAIT: Duration = Duration::from_secs(30 * 60);
 
+/// How many [`restart_when_idle`] checks and restarts run at the same moment, across every caller.
+///
+/// CDXC:Updates 2026-12-18 WHY (GitHub #1837):
+/// Each check reads the session and its screen, and each restart stops and starts a terminal and
+/// its agent. Run for every chat of an agent at once, they held gxserver's database long enough
+/// for other requests to fail with "database is locked" and hang for a minute or more. A waiting
+/// session holds no slot between its checks.
+const RESTART_SLOTS: usize = 2;
+static RESTART_SLOT: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(RESTART_SLOTS));
+
+/// Whether the session's agent runs now: its terminal daemon, or for a Native chat its host, which
+/// runs apart from the daemon. `listed` is one `zmx list --short` read for many sessions; a daemon
+/// missing from it is looked for by its process and socket, which a busy daemon still has. A check
+/// that fails counts as running, so nothing is skipped on a guess. Blocking.
+pub(crate) fn session_agent_is_live(
+    state: &AppState,
+    session: &Value,
+    listed: Option<&std::collections::HashSet<String>>,
+) -> bool {
+    if crate::presentation::provider_session_state(session) == "persistence-disabled" {
+        return true;
+    }
+    let Some(zmx_name) = session["zmxName"].as_str() else {
+        return true;
+    };
+    if listed.is_some_and(|names| names.contains(zmx_name))
+        || !matches!(
+            crate::zmx::session_daemon_alive_fallback(zmx_name),
+            Ok(None)
+        )
+    {
+        return true;
+    }
+    crate::acp::session_is_acp(session)
+        && (session["projectId"]
+            .as_str()
+            .zip(session["sessionId"].as_str())
+            .is_some_and(|(project_id, session_id)| {
+                crate::acp::channel::live(project_id, session_id, "send").is_some()
+            })
+            || crate::acp::host_lock::is_host_lock_held(&state.paths, zmx_name).is_some())
+}
+
 /// Restarts a running session's agent on its own conversation (the sleep and wake above) once it has no
 /// turn, question or compaction going, and never on a session whose background work a restart would end.
 /// `agent` names the agent in the reasons it gives back; `source` labels the send-target read.
@@ -701,12 +761,28 @@ pub(crate) async fn restart_when_idle(
     params.insert("sessionId".to_string(), json!(session_id));
     let started = Instant::now();
     loop {
+        let slot = RESTART_SLOT
+            .acquire()
+            .await
+            .map_err(|_| "Ghostex is shutting down".to_string())?;
         let target = resolve_session_chat_send_target(state, &params, source)
             .map_err(|_| "the session was closed".to_string())?;
         if target.session["lifecycleState"].as_str() != Some("running") {
             return Err(
                 "the session was put to sleep or stopped, so Ghostex left it that way".to_string(),
             );
+        }
+        // Its agent ended while it waited (a Native chat released when idle): nothing runs the old
+        // version, and the next start runs the new one.
+        let (checker, session) = (state.clone(), target.session.clone());
+        let live = tokio::task::spawn_blocking(move || {
+            let listed = crate::zmx::read_cached_zmx_existing_session_names().ok();
+            session_agent_is_live(&checker, &session, listed.as_ref())
+        })
+        .await
+        .unwrap_or(true);
+        if !live {
+            return Err(format!("{agent} is not running in this session now"));
         }
         if !crate::session_chat_queue_runtime::has_conversation_to_resume(&target.session).await {
             return Err(format!(
@@ -723,6 +799,7 @@ pub(crate) async fn restart_when_idle(
                 .await
                 .map_err(|reason| reason.to_string());
         }
+        drop(slot);
         if started.elapsed() > RESTART_WHEN_IDLE_WAIT {
             return Err(format!("{agent} stayed busy for 30 minutes"));
         }

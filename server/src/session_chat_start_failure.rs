@@ -158,7 +158,7 @@ pub(crate) fn agent_left_conversation(
     screen_text: &str,
 ) -> bool {
     let key = format!("{project_id}:{session_id}");
-    let shell_prompt = agent_start_failure_notice(screen_text).is_some();
+    let shell_prompt = crate::session_chat_notice::session_chat_screen_ends_at_shell(screen_text);
     let started = Instant::now();
     let generation;
     {
@@ -199,6 +199,69 @@ pub(crate) fn agent_left_conversation(
         return false;
     }
     record_reading(&mut watches, key, reading, Instant::now())
+}
+
+/// The card of an agent confirmed gone ([`agent_left_conversation`]) that Ghostex may not restart
+/// on its own for now. Everywhere else a gone agent stays silent: the next message restarts it.
+///
+/// CDXC:SessionChat 2026-12-17 DECISION:
+/// GitHub #1794, the owner's answer to the reporter: "after a second exit within 10 minutes Ghostex won't restart Claude by itself, but the chat should say Claude exited and offer Restart instead of waiting for the input box". The ten-minute limit stays (it stops restart loops). This narrows the silent signal of the 2026-11-10 comment above to the exits a message still restarts by itself. The account recovery must still not act on it (`exited_again` in accounts/recovery.rs): that would be one more automatic restart.
+/// SEE-ALSO: session_chat_queue_runtime/send_heal.rs (`automatic_restart_spent`), session_chat_queue_runtime/scheduler.rs (holds rows behind the card), session_chat_agent_restart.rs (Restart).
+pub(crate) fn agent_exited_again(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    screen_text: Option<&str>,
+) -> Option<SessionChatTerminalNotice> {
+    if !crate::session_chat_queue_runtime::automatic_restart_spent(project_id, session_id) {
+        return None;
+    }
+    let session = repository.get_session(project_id, session_id).ok()??;
+    Some(crate::session_chat_notice::agent_exited_again_notice(
+        card_agent_name(&session).unwrap_or("The agent"),
+        screen_text,
+    ))
+}
+
+/// Whether the session's agent has exited to its shell, read now: no agent process in the session,
+/// and the screen at a shell prompt or the absence already confirmed.
+pub(crate) fn agent_exited_to_shell(
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+    screen_text: &str,
+) -> bool {
+    (agent_gone_confirmed(project_id, session_id)
+        || crate::session_chat_notice::session_chat_screen_ends_at_shell(screen_text))
+        && !crate::agentbox::is_agentbox_session(session)
+        && agent_process_running(session, false) == Some(false)
+}
+
+/// [`agent_exited_to_shell`] off the async runtime, for a send or a restart that holds the screen.
+pub(crate) async fn target_exited_to_shell(
+    target: &crate::session_chat_send::SessionChatSendTarget,
+    screen: String,
+) -> bool {
+    let (project_id, session_id, session) = (
+        target.project_id.clone(),
+        target.session_id.clone(),
+        target.session.clone(),
+    );
+    tokio::task::spawn_blocking(move || {
+        agent_exited_to_shell(&project_id, &session_id, &session, &screen)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Whether the process tree proves there is no agent in the session to repaint: only for the
+/// agents whose process the snapshot names on every platform.
+pub(crate) fn no_agent_to_repaint(session: &Value, agent: Option<&str>) -> bool {
+    matches!(
+        crate::agents::identity::normalize_agent_id(agent).as_deref(),
+        Some("claude" | "codex")
+    ) && !crate::agentbox::is_agentbox_session(session)
+        && agent_process_running(session, false) == Some(false)
 }
 
 /// The generation of the session's confirmed absence, for a write that ends its working claim to
@@ -425,14 +488,13 @@ fn advance_gone_watch(
 /// trusts (`cached`: the shared two-second snapshot); `None` when it is unreadable.
 fn agent_process_running(session: &Value, cached: bool) -> Option<bool> {
     let zmx_name = crate::zmx::provider_zmx_session_name(session).ok()?;
-    let names = std::slice::from_ref(&zmx_name);
     let home = crate::resume_lookup::home_dir();
-    let identities = if cached {
-        crate::zmx::read_cached_zmx_session_process_identities(names, &home)
-    } else {
-        crate::zmx::read_zmx_session_process_identities(names, &home)
-    };
-    identities
+    if !cached {
+        return crate::zmx::read_proven_zmx_session_process_identity(&zmx_name, &home)
+            .ok()
+            .map(|identity| identity.is_some());
+    }
+    crate::zmx::read_cached_zmx_session_process_identities(std::slice::from_ref(&zmx_name), &home)
         .ok()
         .map(|identities| identities.contains_key(&zmx_name))
 }

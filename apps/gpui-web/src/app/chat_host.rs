@@ -1148,6 +1148,10 @@ impl GhostexGpuiApp {
                 self.git_export_session_transcript(&row, None, cx);
                 return true;
             }
+            Some("changeChiefAgent") => {
+                self.change_chief_agent_from_chat(session, message, cx);
+                return true;
+            }
             Some("handoffToModel") => {
                 let text = |key: &str| message[key].as_str().map(str::trim).unwrap_or_default();
                 let (provider, model) = (text("provider"), text("model"));

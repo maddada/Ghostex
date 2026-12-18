@@ -40,6 +40,7 @@ mod coordinator;
 mod debug;
 mod device_checks;
 pub mod diagnostics;
+mod docs;
 pub mod editors;
 pub mod extension_panel;
 pub mod extensions;
@@ -66,6 +67,7 @@ mod hookless_activity;
 mod image_peek;
 mod import_chats;
 pub mod launchers;
+mod lead;
 mod mcp_stdio;
 mod message;
 mod move_project_folder;
@@ -269,6 +271,8 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "grokbot",
     "cloud",
     "coordinator",
+    "lead",
+    "leads",
     "orchestrator",
     "automations",
     "bd",
@@ -432,6 +436,8 @@ fn is_known_command(name: &str) -> bool {
         "grokbot",
         "cloud",
         "coordinator",
+        "lead",
+        "leads",
         "orchestrator",
         "role",
         "cleanup",
@@ -629,6 +635,7 @@ fn is_known_command(name: &str) -> bool {
         "install-generate-title-skill",
         "move-codex-session",
         "install-move-codex-session-skill",
+        "docs",
         "guide",
         "agent-guide",
         "agent-sync",
@@ -694,6 +701,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             agentbox_cli::run(args)
         }
         "agents" => agents::run(args),
+        "lead" | "leads" => lead::run(args),
         "computer-code" => computer_code::run(args),
         "computers" => computers::run(args),
         "project" => project_status::run(args),
@@ -1304,6 +1312,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "install-move-codex-session-skill" => {
             skills::install_move_codex_session_skill_command(args)
         }
+        "docs" => docs::docs_command(args),
         "guide" => guide::guide_command(args),
         "agent-guide" => agent_guide::agent_guide_command(args),
         "voice" => voice::voice_command(args),

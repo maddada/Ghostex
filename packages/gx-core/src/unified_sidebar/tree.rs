@@ -186,9 +186,8 @@ pub(super) fn nest_unified_rows(
         .enumerate()
         .map(|(index, row)| {
             let session = &row.session.row;
-            // A lead's linked sessions stay their own cards here: a lead has no hat to fold or
-            // unfold them (CDXC:LeadLinks 2026-11-20 in server/src/agents/lead_links/mod.rs).
-            if detached(session, settings, now_ms) || session.lead_linked {
+            // Both coordinator threads and lead-linked workers nest collapsed under their parent.
+            if detached(session, settings, now_ms) {
                 return None;
             }
             session
@@ -274,7 +273,8 @@ fn gather(
     let session = &row.session;
     let mut facts = Subtree {
         matched: row.matched,
-        listed: is_recent_thread(&session.row, now_ms)
+        listed: session.row.lead_linked
+            || is_recent_thread(&session.row, now_ms)
             || needs_you(&session.row)
             || session.is_focused
             || session.is_visible
@@ -349,6 +349,7 @@ fn lay_out(
     } else {
         unfolded || forced
     };
+    let lead_parent = !row.session.row.is_coordinator;
     let mut tally = ThreadTally::default();
     let bump = |count: &mut u16| *count = count.saturating_add(1);
     let (mut finished, mut cleanup_offers, mut auto_cleaned, mut auto_cleaned_undo) =
@@ -356,30 +357,38 @@ fn lay_out(
     let mut kept = KeptTally::default();
     for child in &mut row.threads {
         let session = &child.session.row;
-        if !child.shown && is_finished_thread(session) {
-            bump(&mut finished);
-        }
-        child.cleanup_in_banner = offer_in_banner(session, &row.session.row);
-        if child.cleanup_in_banner {
-            bump(&mut cleanup_offers);
-            if let Some(reason) = session.work.as_ref().and_then(|work| work.auto_kept) {
-                kept.add(reason);
+        if !lead_parent {
+            if !child.shown && is_finished_thread(session) {
+                bump(&mut finished);
             }
-        }
-        if let Some(undo) = session.work.as_ref().and_then(|work| work.auto_cleaned) {
-            bump(&mut auto_cleaned);
-            if undo {
-                bump(&mut auto_cleaned_undo);
+            child.cleanup_in_banner = offer_in_banner(session, &row.session.row);
+            if child.cleanup_in_banner {
+                bump(&mut cleanup_offers);
+                if let Some(reason) = session.work.as_ref().and_then(|work| work.auto_kept) {
+                    kept.add(reason);
+                }
             }
+            if let Some(undo) = session.work.as_ref().and_then(|work| work.auto_cleaned) {
+                bump(&mut auto_cleaned);
+                if undo {
+                    bump(&mut auto_cleaned_undo);
+                }
+            }
+        } else {
+            child.cleanup_in_banner = false;
         }
         let session = &child.session.row;
         tally.total = tally.total.saturating_add(1);
-        if session.thread_state.as_deref() == Some("working") {
+        if session.thread_state.as_deref() == Some("working")
+            || (session.lead_linked && session.activity == "working")
+        {
             bump(&mut tally.working);
         }
         let listed_child = child.shown;
         child.shown = if narrowed || forced {
             child.subtree_matched
+        } else if lead_parent {
+            true
         } else {
             listed_child || older_shown || (narrowing && child.subtree_matched)
         };
@@ -432,7 +441,7 @@ fn lay_out(
         older: u16::try_from(total - listed).unwrap_or(u16::MAX),
         older_shown,
         held_open: match_below && (narrowed || query),
-        older_row: open && !narrowed && !forced && total > listed,
+        older_row: !lead_parent && open && !narrowed && !forced && total > listed,
         badge: RowNesting {
             threads: tally,
             ..RowNesting::default()

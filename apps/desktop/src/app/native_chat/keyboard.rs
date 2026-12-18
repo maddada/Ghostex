@@ -221,13 +221,27 @@ impl NativeChatView {
             }
             return;
         }
-        // Catch up's card takes ←, →, Enter, Z and Escape while it shows and the chat box is empty
+        // Catch up's card takes its keys (Settings > Hotkeys' Catch up rows), Enter and Escape while it shows and the chat box is empty
         // (inbox_catch_up.rs), so typing is never taken.
         let draft_typed = self
             .input
             .as_ref()
             .is_some_and(|input| !input.read(cx).value().is_empty());
-        if !draft_typed && self.inbox_catch_up_key_down(event, cx) {
+        // The transcript's find field and the chat's other fields keep their own typing.
+        let other_field_focused = self
+            .search_input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            || self
+                .answer_input
+                .iter()
+                .map(|(_, input)| input)
+                .chain(self.async_answer_input.iter().map(|(_, input)| input))
+                .chain(self.note_input.iter())
+                .chain(self.form_inputs.values().map(|entry| &entry.input))
+                .chain(self.board.topic_edit.iter().map(|(input, _)| input))
+                .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             return;
@@ -845,6 +859,9 @@ impl NativeChatView {
             "inboxPreviousItem",
             "inboxOpenItem",
             "inboxSnooze",
+            "inboxReply",
+            "inboxOpenLink",
+            "inboxMarkRead",
         ] {
             if matches_configured_inbox_hotkey(action_id, &event.keystroke) {
                 return self.run_inbox_action(action_id, window, cx);
@@ -897,6 +914,26 @@ impl NativeChatView {
             }
             return true;
         }
+        if action_id == "inboxReply" {
+            self.reply_to_row_from_key(row, window, cx);
+            return true;
+        }
+        if action_id == "inboxOpenLink" {
+            if let Some(command) = super::dock_ask_modal::row_link_command(row) {
+                self.invoke(command, cx);
+            } else if row["open"].is_object() {
+                self.open_work_target(row["open"].clone(), window, cx);
+            }
+            return true;
+        }
+        if action_id == "inboxMarkRead" {
+            // Only a row whose own clear answer is Seen: a to-do's Not needed or an ask's Dismiss
+            // never goes on a key meant for reading.
+            if row["dismiss"].is_object() && row["dismissLabel"].as_str() == Some("Seen") {
+                self.invoke(row["dismiss"].clone(), cx);
+            }
+            return true;
+        }
         if action_id == "inboxSnooze" {
             let snooze: Vec<serde_json::Value> = row["snooze"]
                 .as_array()
@@ -938,7 +975,10 @@ pub(super) fn is_question_step_keystroke(keystroke: &gpui::Keystroke) -> bool {
 
 /// Whether `keystroke` matches the user's configured chord for `action_id` in Settings > Hotkeys
 /// (including single keys like `up`, `down`, `enter`, `e`, `s`).
-fn matches_configured_inbox_hotkey(action_id: &str, keystroke: &gpui::Keystroke) -> bool {
+pub(super) fn matches_configured_inbox_hotkey(
+    action_id: &str,
+    keystroke: &gpui::Keystroke,
+) -> bool {
     let Some(chord) = crate::app::hotkeys::gpui_configured_hotkey_key(action_id) else {
         return false;
     };

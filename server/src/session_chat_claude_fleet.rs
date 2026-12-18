@@ -424,15 +424,29 @@ fn read_parent_record(parent: &mut Parent, record: &Value) {
         }
     }
     // A notice the lead absorbs mid-turn is written only as this attachment, never as a user row.
-    if record.pointer("/attachment/type").and_then(Value::as_str) == Some("queued_command")
-        && record
-            .pointer("/attachment/origin/kind")
-            .and_then(Value::as_str)
-            == Some("task-notification")
+    if let Some(content) = record
+        .get("attachment")
+        .and_then(crate::session_chat_claude_background::queued_task_notification)
     {
-        if let Some(content) = record.pointer("/attachment/prompt").and_then(Value::as_str) {
-            stopped_by_user(parent, content, at);
+        // Only the background shells end here: a subagent's turn keeps the enqueue/user-row
+        // timing above, which some notices also have. The plain "stopped by the user" notice has
+        // no envelope and only reaches `stopped_by_user`.
+        let envelopes = content.trim_start().starts_with("<task-notification>");
+        for part in content
+            .split("<task-notification>")
+            .skip(1)
+            .filter(|_| envelopes)
+        {
+            let Some((body, _)) = part.split_once("</task-notification>") else {
+                continue;
+            };
+            if let (Some(id), Some(status)) = (tag(body, "task-id"), tag(body, "status")) {
+                if terminal_status(status) {
+                    parent.background.finish(id);
+                }
+            }
         }
+        stopped_by_user(parent, content, at);
     }
     // Completion is known when Claude queues the notification, before the lead consumes it.
     if record.get("type").and_then(Value::as_str) == Some("queue-operation")

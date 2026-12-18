@@ -175,9 +175,20 @@ fn transcript_home(session: &Value, provider: Provider) -> Option<PathBuf> {
         Provider::Codex => "sessions",
         Provider::Claude => "projects",
     };
-    transcript
+    let home = transcript
         .ancestors()
         .find(|path| path.file_name().is_some_and(|name| name == directory))?
-        .parent()
-        .map(Path::to_path_buf)
+        .parent()?;
+    // A coordinator's worker keeps its chat apart from the Codex folder whose login it uses
+    // (codex_workers/), which is the one its command names, else Codex's own.
+    if provider == Provider::Codex
+        && crate::resume_lookup::codex_worker_history().is_some_and(|history| history == home)
+    {
+        return command_home(session, provider).or_else(|| {
+            Some(ghostex_paths::agent_homes::codex_default_home(
+                &crate::resume_lookup::home_dir(),
+            ))
+        });
+    }
+    Some(home.to_path_buf())
 }

@@ -26,6 +26,33 @@ Guides (each printed by this Ghostex, so it always matches it):
     .to_string()
 }
 
+pub fn lead_usage() -> String {
+    "Ghostex Lead - run a hands-on area lead with cross-harness worker agents
+
+Usage:
+  ghostex lead guide
+  ghostex lead start <agent-id> --title <title> [--task <text>|--body-file <path>]
+                     [--worktree [--base-branch <branch>]] [--computer <name>]
+                     [--project-id <id>|--path <folder>] [--model <m>] [--effort <e>]
+                     [--role <line>] [--report-marker <word>|--all-reports] [--chrome]
+                     [--allow-hidden] [--json]
+  ghostex lead link <session-ref> [--computer <name>] [--role <line>]
+                    [--report-marker <word>|--all-reports] [--json]
+  ghostex lead status [--all] [--json]
+  ghostex lead unlink <session-ref> [--json]
+  ghostex lead stop [--lead <session-ref>] [--json]
+  ghostex lead role set \"<line>\" [--session <ref>] | show [--session <ref>] | clear [--session <ref>] [--json]
+
+Behavior:
+  Unlocked only when the user invokes the *Lead Boost or asks for `ghostex lead`
+  (\"use ghostex leads command\"). Stays a regular chat where you discuss and
+  build directly with the user while spinning up workers whose final results,
+  approvals, secret cards and Live pages route back to you.
+  `ghostex leads` is an alias for `ghostex lead`.
+"
+    .to_string()
+}
+
 pub fn extensions_usage() -> String {
     "Ghostex Extensions - browse, install, and manage gxserver extensions
 
@@ -341,8 +368,8 @@ pub fn board_usage() -> String {
             "How to work a bead with bd: link this session first, swimlanes, review beads",
         ),
         format_help_command(
-            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--json]",
-            "Dispatch a Project Board bead through gxserver",
+            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--coordinator] [--json]",
+            "Dispatch a Project Board bead through gxserver, or with --coordinator send it to the project's main coordinator",
         ),
         format_help_command(
             "board associate <bead-id> [--session-id id] [--project-id id] [--json]",
@@ -356,7 +383,7 @@ pub fn board_usage() -> String {
 
 Usage:
   ghostex board guide
-  ghostex board start-work <bead-id> [--agent <agentId> [--allow-hidden]] [--model <model>] [--effort <level>] [--project-path <path>|--project-id <id>] [--json]
+  ghostex board start-work <bead-id> [--agent <agentId> [--allow-hidden]] [--model <model>] [--effort <level>] [--project-path <path>|--project-id <id>] [--coordinator] [--json]
   ghostex board associate <bead-id> [--session-id <alias|id|title>] [--project-id <id>] [--json]
   gx board start-work <bead-id>
   gx board associate <bead-id>
@@ -381,6 +408,8 @@ Behavior:
   about; the bead is still looked up on that project's board. Without either, the worker starts
   in the project whose own path is the Beads directory - the board itself - never in a sibling
   project that merely mounts the same board.
+  --coordinator sends the bead to the project's main coordinator instead of starting a new
+  worker; it needs --project-id or --project-path.
 
   associate is for an agent that was already asked to work a bead - by hand, or in a session
   someone else started - rather than dispatched from the card. It creates no session: it links the
@@ -814,8 +843,9 @@ check:
   \"skipped\", so move on and don't ask it again unless it blocks the work.
 
   Given a page (.html), check prepares it as `ghostex show` would and opens it
-  in headless Chrome (or Chromium, Edge, Brave; GHOSTEX_CHROME picks one) at
-  360px (a phone), 600px, 900px (a foldable or tablet) and 1280px (a
+  in headless Chrome (or Chromium, Edge, Brave), which Ghostex's server runs
+  (run check as a command of its own, so a sandbox lets it reach the server),
+  at 360px (a phone), 600px, 900px (a foldable or tablet) and 1280px (a
   computer), then at 360px and 900px with text at 130%, the way a phone's
   large font setting draws it (--width N for one width, --text-scale 130 for
   large text). It saves a full-page screenshot of each (in parts, -part2.png
@@ -961,8 +991,8 @@ Output:
 
 Notes:
   Sampled directly by gxserver (no desktop window required): resident PSS on
-  Linux, phys_footprint on macOS, and private bytes on Windows. Pass --fresh
-  to skip the 8-second snapshot cache."
+  Linux, phys_footprint on macOS, and private working set on Windows. Pass
+  --fresh to skip the 8-second snapshot cache."
         .to_string()
 }
 
@@ -1155,7 +1185,8 @@ request: shows a private card in the calling session's chat (or --session's) ask
 at most 60). The value never enters the chat, the transcript or your context. Prints JSON:
   {"status":"saved","file":"<owner-only file>","next":"…"}   read it inside the command
   {"status":"declined"|"timedOut"|"cancelled","next":"…"}    exit code 1
-The file is deleted after 24 hours. Use it only inside the command that needs it, e.g.
+The file has no expiry unless the user picked 1 week or 1 month when answering (its "next" says
+which). Use it only inside the command that needs it, e.g.
   CLOUDFLARE_API_TOKEN="$(cat '<file>')" wrangler whoami
 For a sudo password: once `sudo -n <command>` fails for lack of a password, run
   sudo -k -S -p '' <command> < '<file>'
@@ -1177,7 +1208,7 @@ pub fn notify_usage() -> String {
   ghostex notify --title <text> [--body <text>] [--session-id <alias|id|title>] [--json]
   gx notify --title <text>
 
-Posts a notification to the Ghostex titlebar bell for a session. Without --session-id the
+Posts a notification to the Ghostex notification bell (in the sidebar's top row) for a session. Without --session-id the
 calling session is used, read from the Ghostex session environment every pane exports, or from
 the Ghostex pane the agent runs in when the agent hides that environment.
 The row shows the title, the session's project, and the body, and counts as unread until

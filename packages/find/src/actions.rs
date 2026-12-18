@@ -5,6 +5,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use ghostex_paths::codex_workers;
+
 use crate::agent::Agent;
 use crate::scan::Record;
 
@@ -152,6 +154,15 @@ pub fn focus_live_ghostex_session(rec: &Record) -> GhostexFocusOutcome {
     }
 }
 
+/// The Ghostex program that resumes a chat of a coordinator's Codex worker, which plain `codex`
+/// cannot find: it is kept apart from the user's own Codex history
+/// (server/src/codex_workers/exec.rs).
+fn codex_worker_program(rec: &Record) -> Option<std::path::PathBuf> {
+    let kept_apart =
+        rec.agent == Agent::Codex && codex_workers::CodexWorkerDirs::current().holds(&rec.session);
+    kept_apart.then(std::env::current_exe)?.ok()
+}
+
 /// Resume the recorded session in its owning agent, from its project directory
 /// when that still exists.
 pub fn resume_session(rec: &Record, accept_all: bool) -> Result<(), String> {
@@ -194,7 +205,14 @@ pub fn resume_session(rec: &Record, accept_all: bool) -> Result<(), String> {
     note.push_str("\x1b[0m");
     println!("{note}");
 
-    let mut cmd = Command::new(&argv[0]);
+    let mut cmd = match codex_worker_program(rec) {
+        Some(ghostex) => {
+            let mut cmd = Command::new(ghostex);
+            cmd.env(codex_workers::EXEC_ENV, &argv[0]);
+            cmd
+        }
+        None => Command::new(&argv[0]),
+    };
     cmd.args(&argv[1..]);
     if let Some(path) = project {
         cmd.current_dir(path);

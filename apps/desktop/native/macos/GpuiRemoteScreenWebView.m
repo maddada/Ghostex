@@ -7,6 +7,9 @@
  SEE-ALSO: apps/desktop/src/app/window/remote_screen/web_view.rs (the Rust side and the Windows WebView2 twin), native/macos/GpuiIntroVideoWebView.m (the same shape for the intro video).
 */
 typedef void (*GhostexRemoteScreenHeard)(void *context, const char *message);
+/* A picture of the page as BGRA rows (premultiplied, the byte order GPUI's atlas takes), or NULL when WebKit took none. */
+typedef void (*GhostexRemoteScreenPicture)(void *context, const uint8_t *bgra, size_t width,
+                                           size_t height, size_t bytesPerRow);
 
 static NSString *const GhostexRemoteScreenChannel = @"voxlHost";
 
@@ -30,6 +33,8 @@ static NSString *const GhostexRemoteScreenChannel = @"voxlHost";
 
 @interface GhostexRemoteScreenWebView : WKWebView <WKNavigationDelegate, WKUIDelegate>
 @property(nonatomic, copy) NSString *allowedPrefix;
+/* The window draws over the page (a menu, over its picture): it stays hidden until uncovered, whatever its frame does. */
+@property(nonatomic) BOOL coveredByApp;
 @property(nonatomic, strong) GhostexRemoteScreenListener *listener;
 @end
 
@@ -114,7 +119,7 @@ void GhostexGpuiRemoteScreenWebViewSetFrame(void *handle, double x, double y, do
     nativeY = NSHeight(parent.bounds) - y - height;
   }
   webView.frame = NSMakeRect(x, nativeY, MAX(0.0, width), MAX(0.0, height));
-  if (webView.hidden) {
+  if (webView.hidden && !webView.coveredByApp) {
     webView.hidden = NO;
     [webView.window makeFirstResponder:webView];
   }
@@ -131,6 +136,63 @@ void GhostexGpuiRemoteScreenWebViewEvaluate(void *handle, const char *script) {
 void GhostexGpuiRemoteScreenWebViewFocus(void *handle) {
   GhostexRemoteScreenWebView *webView = (__bridge GhostexRemoteScreenWebView *)handle;
   [webView.window makeFirstResponder:webView];
+}
+
+/* `done` runs once, on the main thread, unless the web view goes away first. */
+void GhostexGpuiRemoteScreenWebViewTakePicture(void *handle, GhostexRemoteScreenPicture done,
+                                               void *context) {
+  GhostexRemoteScreenWebView *webView = (__bridge GhostexRemoteScreenWebView *)handle;
+  if (done == NULL) {
+    return;
+  }
+  if (webView == nil || webView.hidden) {
+    done(context, NULL, 0, 0, 0);
+    return;
+  }
+  WKSnapshotConfiguration *configuration = [[WKSnapshotConfiguration alloc] init];
+  [webView takeSnapshotWithConfiguration:configuration
+                       completionHandler:^(NSImage *image, NSError *error) {
+                         (void)error;
+                         CGImageRef picture =
+                             image == nil ? NULL
+                                          : [image CGImageForProposedRect:NULL
+                                                                  context:nil
+                                                                    hints:nil];
+                         if (picture == NULL) {
+                           done(context, NULL, 0, 0, 0);
+                           return;
+                         }
+                         size_t width = CGImageGetWidth(picture);
+                         size_t height = CGImageGetHeight(picture);
+                         size_t bytesPerRow = width * 4;
+                         NSMutableData *pixels = [NSMutableData dataWithLength:bytesPerRow * height];
+                         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                         CGContextRef bitmap = CGBitmapContextCreate(
+                             pixels.mutableBytes, width, height, 8, bytesPerRow, space,
+                             (CGBitmapInfo)kCGImageAlphaPremultipliedFirst |
+                                 kCGBitmapByteOrder32Little);
+                         CGColorSpaceRelease(space);
+                         if (bitmap == NULL) {
+                           done(context, NULL, 0, 0, 0);
+                           return;
+                         }
+                         CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), picture);
+                         CGContextRelease(bitmap);
+                         done(context, pixels.bytes, width, height, bytesPerRow);
+                       }];
+}
+
+void GhostexGpuiRemoteScreenWebViewSetCovered(void *handle, bool covered) {
+  GhostexRemoteScreenWebView *webView = (__bridge GhostexRemoteScreenWebView *)handle;
+  if (webView == nil) {
+    return;
+  }
+  webView.coveredByApp = covered;
+  if (covered) {
+    webView.hidden = YES;
+  } else if (!NSIsEmptyRect(webView.frame)) {
+    webView.hidden = NO;
+  }
 }
 
 void GhostexGpuiRemoteScreenWebViewDestroy(void *handle) {

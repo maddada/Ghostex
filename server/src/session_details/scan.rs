@@ -329,12 +329,10 @@ impl TranscriptFacts {
                 }
             }
             Some("queued_command") => {
-                if attachment.pointer("/origin/kind").and_then(Value::as_str)
-                    == Some("task-notification")
+                if let Some(prompt) =
+                    crate::session_chat_claude_background::queued_task_notification(attachment)
                 {
-                    if let Some(prompt) = attachment.get("prompt").and_then(Value::as_str) {
-                        self.notifications(prompt);
-                    }
+                    self.notifications(prompt);
                 }
             }
             _ => {}

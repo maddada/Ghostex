@@ -128,6 +128,8 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
         crate::visual_pages::IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES
     } else if endpoint_path == crate::visual_pages::PUBLISH_VISUAL_PAGE_ENDPOINT {
         crate::visual_pages::PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES
+    } else if endpoint_path == crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_ENDPOINT {
+        crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_BODY_LIMIT_BYTES
     } else if endpoint_path == crate::ghostex_apps::PUBLISH_GHOSTEX_APP_ENDPOINT {
         crate::ghostex_apps::PUBLISH_GHOSTEX_APP_BODY_LIMIT_BYTES
     } else {

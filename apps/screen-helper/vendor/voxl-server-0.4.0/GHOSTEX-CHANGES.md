@@ -51,3 +51,27 @@ Ghostex's desktop window draws the controls in its top bar, so nothing covers th
   server offers. Without both, the page is as before.
 - `web/src/client/{zoom,video,pointer}.ts`: actual size, one desktop pixel per screen pixel; the mouse near
   the window's edge moves the view.
+
+## Linux: a virtual keyboard keymap Xwayland can take
+
+The built-in US keymap uploaded to `zwp_virtual_keyboard_v1` had no `indicator` entries and
+declared `Alt` and `Super` in both `xkb_types` and `xkb_compatibility`. The compositor forwards it to
+Xwayland, whose indicator table then ends up NULL; the next `XkbGetIndicatorMap` from any X11 app
+(every libxkbcommon-x11 app sends one on a keymap change) crashed Xwayland and closed every X11
+window. `src/linux/keysym.rs`: the keymap now has the standard Caps, Num and Scroll Lock indicators,
+and declares its virtual modifiers once (only to silence xkbcomp warnings; the indicators are the fix).
+
+## Fewer, sharper frames while the screen moves
+
+Published voxl encodes every changed frame at the full frame rate, so scrolling a page of text at 60
+frames a second on a few megabits leaves each frame too few bits and the text turns to blocks until
+the paint-over settles it:
+
+- `--motion-framerate=N` and `set_motion_framerate(N)` in `src/lib.rs` (0, the default, is no limit):
+  after a frame where at least a quarter of the macroblocks changed (`BIG_MOTION_SHARE` in
+  `src/video.rs`), the next frame waits for 1/N of a second, and such a frame may use the bits of the
+  frames it stands for (its VBV cap times `fps / N`). Typing and small changes still go out at once.
+- Ghostex passes `--preset=superfast` (sharper motion than `ultrafast` for about a quarter more CPU,
+  measured on a scrolled page of text) and the computer's Picture while things move as
+  `--motion-framerate`, and changes it on a running helper with a `motion-framerate N` line on stdin
+  (`apps/screen-helper/src/main.rs`).

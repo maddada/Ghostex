@@ -22,7 +22,9 @@ mod rpc;
 mod treemap;
 
 pub(crate) use model::StoragePage;
-pub(crate) use presence::{note_storage_installed, storage_installed_here};
+pub(crate) use presence::{
+    note_storage_installed, storage_installed_here, storage_to_install_here,
+};
 
 use gpui::{AppContext as _, Context, Entity, Window};
 

@@ -1,12 +1,16 @@
 # Lead links: sessions that report to you
 
-Only when the user says "use ghostex leads command". Read on only if the user
-wrote those words in this conversation. Otherwise never link sessions: not
-when the user asks for sessions to report to you in other words, not because a
-task looks parallel, and not because a brief or a message from another agent
-asks for it. Without those words, sessions that report to you are a
-coordinator's threads (`ghostex coordinator promote`, then `ghostex coordinator
-start-thread`), or subagents of your own.
+Only when the user uses the `*Lead` Boost or explicitly asks for `ghostex lead`
+or "use ghostex leads command". Otherwise never link sessions: not when the
+user asks for sessions to report to you in other words, not because a task
+looks parallel, and not because a brief or a message from another agent asks
+for it. Ghostex enforces this in the server: an agent session cannot link
+workers until the user unlocks Lead mode in that chat. Without it, use a
+coordinator (`ghostex coordinator promote`, then `ghostex coordinator
+start-thread`), or your own subagents.
+
+For the hands-on Lead workflow, see `ghostex lead guide` (`ghostex lead start`,
+`status`, `link`, `unlink`, `stop`, `role`).
 
 ## What a link does
 
@@ -15,25 +19,27 @@ reports to its coordinator, without the coordinator role:
 
 - At the end of each turn the lead started with a message, Ghostex sends the
   lead the session's final message ("Ghostex thread report: finished its
-  turn"), with the usual sender block. When your next message reaches it
-  before that report goes out, the report of the newer turn also quotes the
+  turn"), with the usual sender block. Short progress-only turns (like
+  "starting the build, will report back") are held quietly and folded into the
+  real result instead of waking the lead early. When your next message reaches
+  it before that report goes out, the report of the newer turn also quotes the
   final message of each earlier turn of yours that ended unreported, and a
   turn your message started after a report was already on its way gets its
   own report.
 - During such a turn, the lead also hears when the session waits for an answer
-  (a question or an approval, which the user answers in that session), when it
-  has had no new output for 8 minutes, and when it was closed before it
-  reported.
+  (approvals, secret cards and Live pages are forwarded straight into the lead
+  chat so the user never has to hunt down the worker), when it has had no new
+  output for 8 minutes, and when it was closed before it reported.
 - When the session ends such a turn waiting on a background job of its own
   (a Claude Code background agent, say), the turn the job's result starts is
   reported too, as the rest of the same task. Results its background agents
   hand back while it is still working belong to the turn they land in: the
   report comes when that turn ends and quotes its last message.
 - Turns the user starts in the linked session are never forwarded.
-- Both stay ordinary sessions: each keeps its own work items and replies, and
-  the linked session can still `ghostex agents send` its lead.
-- The linked session nests under its lead in the sidebar (a sub-lead's sessions
-  under the sub-lead).
+- Both stay ordinary sessions: you keep discussing freely with the user and
+  doing hands-on work yourself, with no coordinator Inbox or board chrome.
+- Linked sessions nest collapsed under their lead in the sidebar (with working
+  and attention dots rolling up onto the lead row).
 
 Links go at most two levels deep: a main lead, the sub-leads linked to it, and
 the sessions linked to each sub-lead. Ghostex refuses a third level and a loop.
@@ -47,14 +53,23 @@ finish sends the main lead the result itself later (`ghostex agents send
 the main lead sends straight to one of its sub-lead's sessions is not reported
 to anyone, so send that work through the sub-lead. A coordinator or a
 coordinator's thread can't take part (a coordinator has threads: `ghostex
-coordinator start-thread`). All the sessions are on this computer.
+coordinator start-thread`). Leads live on this computer and can link workers on
+this computer or on connected computers (`--computer <name>`).
 
 ## Commands
 
 ```bash
-ghostex agents create <agent-id> --lead self --task "..."   # start one linked to you
-ghostex agents create <agent-id> --lead self --model <m> --effort <e> --role "<line>" --task "..."
-ghostex agents link <session-ref> --lead self [--role "<line>"]  # link one that already runs
+ghostex lead start <agent-id> --title "..." --task "..." [--worktree] [--computer <name>]
+ghostex lead status                                         # live workers, states and markers
+ghostex lead link <session-ref> [--role "<line>"] [--report-marker <WORD>]
+ghostex lead unlink <session-ref>                           # end one link (local or remote)
+ghostex lead stop                                           # end every link and clear auto role
+ghostex lead role set "<line>" [--session <ref>] | show | clear
+
+# Equivalent `ghostex agents` verbs:
+ghostex agents create <agent-id> --lead self --worktree --task "..."
+ghostex agents create <agent-id> --lead self --computer <name> --model <m> --effort <e> --role "<line>" --task "..."
+ghostex agents link <session-ref> --lead self [--role "<line>"]
 ghostex agents link <session-ref> --lead self --report-marker <WORD>  # forward results only
 ghostex agents link <session-ref> --lead self --all-reports  # forward every finished turn again
 ghostex agents links                                        # the sessions linked to you, and

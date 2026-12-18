@@ -151,9 +151,10 @@ impl ExtensionsTab {
                 },
                 _ if component.is_null() => "Checking Collab\u{2026}".to_string(),
                 _ if !can_install => "This build of Ghostex has no Collab component.".to_string(),
-                _ if component["shareHidden"] == true => "Not installed. Share is hidden in chats; installing asks for Touch ID (or your system's equivalent).".to_string(),
-                _ => "Not installed. Chats show Share, which installs it; installing asks for Touch ID (or your system's equivalent)."
-                    .to_string(),
+                _ if component["shareHidden"] == true => {
+                    "Not installed. Share is hidden in chats.".to_string()
+                }
+                _ => "Not installed. Chats show Share, which installs it.".to_string(),
             }
         };
 

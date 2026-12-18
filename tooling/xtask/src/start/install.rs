@@ -193,7 +193,8 @@ impl Start {
         let deadline = Instant::now() + Duration::from_secs(10);
         let (mut bundle_pids, mut canonical_pids) = (Vec::new(), Vec::new());
         while Instant::now() < deadline {
-            bundle_pids = self.pids_by_bundle_id();
+            // Another copy of the app (a smoke or test copy elsewhere) may share the bundle id; only copies inside the installed bundle count.
+            bundle_pids = self.pids_by_bundle_id_inside(&self.installed_app_path);
             canonical_pids = self.pids_by_bundle_path(&self.installed_app_path);
             if bundle_pids.len() == 1 && canonical_pids.contains(&bundle_pids[0]) {
                 return Ok(());

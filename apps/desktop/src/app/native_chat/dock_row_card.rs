@@ -67,7 +67,7 @@ impl NativeChatView {
         }
     }
 
-    fn toggle_row_card_details(&mut self, look: RowCardLook, key: &str) {
+    pub(super) fn toggle_row_card_details(&mut self, look: RowCardLook, key: &str) {
         if look.in_catch_up {
             self.board.catch_up_details = if self.board.catch_up_details.as_deref() == Some(key) {
                 None
@@ -397,6 +397,7 @@ impl NativeChatView {
             if let Some(action_btn) = self.status_action_button(
                 &format!("dock-ask:{key}:action"),
                 &row["statusAction"],
+                look.in_catch_up.then_some("catchUpOpenLink"),
                 p,
                 cx,
             ) {
@@ -411,11 +412,12 @@ impl NativeChatView {
         if !text(&row, "detailsBody").is_empty() {
             let open = details_open;
             let details = self
-                .tone_square_icon_button(
+                .tone_square_icon_button_with_key(
                     gpui::SharedString::from(format!("status-details-toggle:{key}")),
                     if open { "Hide details" } else { "Details" },
                     super::work_actions::DETAILS_ICON,
                     false,
+                    look.in_catch_up.then_some("catchUpDetails"),
                     p,
                 )
                 .aria_expanded(open)

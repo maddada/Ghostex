@@ -94,6 +94,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "theme" => "titlebar/palette.svg",
         "usage" => "titlebar/chart-line.svg",
         "storage" => "titlebar/database.svg",
+        "docs" => "titlebar/book.svg",
         _ => "titlebar/dots.svg",
     }
 }

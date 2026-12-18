@@ -790,7 +790,7 @@ pub(crate) fn fail_waiting_message_after_heal_gave_up(
 pub(crate) fn screen_shows_agent_starting(screen_tail: &[String]) -> bool {
     screen_tail.is_empty()
         || (screen_tail.iter().any(|line| line.trim() == RESTORE_BANNER)
-            && !crate::session_chat_notice::session_chat_screen_ends_with_shell_prompt(
+            && !crate::session_chat_notice::session_chat_screen_ends_at_shell(
                 &screen_tail.join("\n"),
             ))
 }

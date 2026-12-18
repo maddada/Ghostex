@@ -270,6 +270,30 @@ pub struct SidebarCollapseState {
     /// The mode the user left the sidebar in. Read through [`effective_sidebar_mode`], which falls
     /// back to Projects while Bots is switched off.
     pub sidebar_mode: SidebarMode,
+    /// The sidebar extensions the user moved below the Projects list.
+    pub extension_dock: ExtensionDock,
+}
+
+/// The split sidebar's lower part: the sidebar extensions whose mode the user moved below the
+/// Projects list, the one it shows, and its height and fold.
+///
+/// CDXC:Extensions 2026-12-18 DECISION:
+/// Issue #1809, the user's picks Q1881 (A, split sidebar: Projects above, the extension's panel below, each with its own scroll, a line to drag between them, the panel folding to its title and keeping its height and fold) and Q1882 (one extension at a time, a button for each in the panel's title). The user moves an extension there by right-clicking its button at the top and back from the panel's title, so it works with extensions people already have; it is this computer's sidebar state, never a new `where` value in the extension's manifest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExtensionDock {
+    /// Extension ids, in the order they were moved down.
+    pub docked: Vec<String>,
+    /// The one the panel shows; the first docked one when unset or gone.
+    pub active: Option<String>,
+    /// The panel's height in points before zoom, title included; a default when unset.
+    pub height: Option<u32>,
+    pub folded: bool,
+}
+
+impl ExtensionDock {
+    pub fn contains(&self, extension_id: &str) -> bool {
+        self.docked.iter().any(|docked| docked == extension_id)
+    }
 }
 
 /// The key [`SidebarCollapseState::hidden_project_machines`] holds for one computer of one project

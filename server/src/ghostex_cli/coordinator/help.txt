@@ -197,7 +197,7 @@ CREATE
 
 PROMOTE
   promote makes a session that already exists (of an agent create accepts) an
-  coordinator, keeping its conversation: the sidebar's Advanced > Make
+  coordinator, keeping its conversation: the sidebar's More > Make
   Coordinator does the same. Without <session-ref> it promotes the session it runs in. It never
   restarts or interrupts the agent: Ghostex queues a message that starts with
   the guide line, which reaches the
@@ -720,10 +720,10 @@ COORDINATOR PLAYBOOK
   Ghostex's playbook. --reset removes one copy without saving it, --off keeps
   it but stops using it, --on uses it again (--project-id <id> or
   --this-project for a project's copy).
-  In the app: the Playbook overrides row of the New Coordinator dialog,
-  Settings > Coordinators > Coordinator playbook, and Playbook overrides… on a
-  coordinator's sidebar menu. View playbook (on a coordinator's sidebar
-  menu, its chat's More actions menu and Settings) shows what guide prints.
+  In the app: Settings > Coordinators > Customize coordinator, and
+  Coordinator > Playbook Overrides… on a coordinator's sidebar menu. View
+  Playbook (Coordinator > View Playbook on that menu, its chat's More actions
+  menu and Settings) shows what guide prints.
 
 STATES
   waiting   a question, an approval or another prompt needs an answer

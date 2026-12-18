@@ -185,6 +185,10 @@ impl GhostexGpuiApp {
                     Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error }))
                 }
             },
+            RendererVerb::OpenDocs { route, section } => {
+                self.open_docs_window(route, section, cx);
+                Ok(json!({ "accepted": true, "action": action, "ok": true }))
+            }
             RendererVerb::ReadFocusedSession => {
                 // This computer's sessions in `focused`/`onScreen`; a connected machine's go in
                 // `focusedElsewhere`/`onScreenElsewhere` with its gxserver's server id, which the

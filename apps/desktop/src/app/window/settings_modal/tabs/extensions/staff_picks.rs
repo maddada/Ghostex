@@ -64,12 +64,13 @@ enum Pick {
 }
 
 /// The groups, in order, each named for what its cards are for.
-const GROUPS: [(&str, &[Pick]); 4] = [
+const GROUPS: [(&str, &[Pick]); 6] = [
     (
         "Work on code",
         &[
             Pick::BuiltIn("code", "View"),
             Pick::BuiltIn("cloudBoxes", "Feature"),
+            Pick::BuiltIn("osIntegration", "Feature"),
         ],
     ),
     (
@@ -81,11 +82,37 @@ const GROUPS: [(&str, &[Pick]); 4] = [
             Pick::BuiltIn("ghostexApps", "Feature"),
             Pick::BuiltIn("delayedSend", "Feature"),
             Pick::BuiltIn("closeAfterDone", "Feature"),
+            Pick::BuiltIn("backgroundCompaction", "Chat"),
+            Pick::BuiltIn("readAloud", "Chat"),
+            Pick::BuiltIn("toolCallLines", "Chat"),
+            Pick::BuiltIn("chatStatusLine", "Chat"),
+            Pick::BuiltIn("floatingCapture", "Feature"),
+            Pick::BuiltIn("freefall", "Feature"),
         ],
     ),
     (
         "Keep track of your sessions",
-        &[Pick::BuiltIn("sessionTags", "Feature")],
+        &[
+            Pick::BuiltIn("sessionTags", "Feature"),
+            Pick::BuiltIn("quickActions", "Feature"),
+            Pick::BuiltIn("computerLoadWarnings", "Feature"),
+        ],
+    ),
+    (
+        "Bots and automation",
+        &[
+            Pick::BuiltIn("gbots", "Feature"),
+            Pick::BuiltIn("allAutomations", "Feature"),
+        ],
+    ),
+    (
+        "AI sites inside Ghostex",
+        &[
+            Pick::BuiltIn("claudeWeb", "Feature"),
+            Pick::BuiltIn("codexWeb", "Feature"),
+            Pick::BuiltIn("hermesWeb", "Feature"),
+            Pick::BuiltIn("grokWeb", "Feature"),
+        ],
     ),
     (
         "Your team's tools",
@@ -94,6 +121,8 @@ const GROUPS: [(&str, &[Pick]); 4] = [
             Pick::BuiltIn("linear", "Website view"),
             Pick::BuiltIn("jira", "Website view"),
             Pick::BuiltIn("connectors", "Feature"),
+            Pick::BuiltIn("workspaces", "Feature"),
+            Pick::BuiltIn("cliProxyApi", "Feature"),
         ],
     ),
 ];
@@ -299,14 +328,14 @@ impl ExtensionsTab {
                         else {
                             continue;
                         };
-                        // Its type as the pill, or its own (Beta) where it has one.
+                        // Its own pill (Beta) where it has one, Beta for a Beta-tab feature,
+                        // else its type.
                         let mut shown = extension.clone();
-                        shown.badge = Some(
-                            extension
-                                .badge
-                                .clone()
-                                .unwrap_or_else(|| type_label.to_string()),
-                        );
+                        let beta = extension.category == "experimental";
+                        shown.badge =
+                            Some(extension.badge.clone().unwrap_or_else(|| {
+                                if beta { "Beta" } else { type_label }.to_string()
+                            }));
                         let category_type = official_category(extension)
                             .map(|category| category.type_label.clone())
                             .unwrap_or_default();

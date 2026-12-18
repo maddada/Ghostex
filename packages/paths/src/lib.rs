@@ -8,6 +8,7 @@ use std::{
 pub mod agent_homes;
 pub mod antigravity_plugins;
 pub mod chat_link;
+pub mod codex_workers;
 pub mod computer_ssh_key;
 pub mod durable_file;
 pub mod folder_below;
@@ -16,6 +17,7 @@ pub mod loopback_owner;
 #[cfg(target_os = "macos")]
 pub mod macos_launch_agent;
 pub mod missing_folder;
+pub mod port_conflict;
 pub mod portable;
 pub mod powershell;
 pub mod same_folder;

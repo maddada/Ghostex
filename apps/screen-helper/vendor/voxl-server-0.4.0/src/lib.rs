@@ -120,6 +120,13 @@ pub fn allow_audio(on: bool) {
     }
 }
 
+/// The most frames a second while big areas of the screen change (scrolling, a moved window), for
+/// a program that embeds the server; 0 (or the stream's own `--framerate` or more) means no
+/// limit. It may change while viewers watch (`--motion-framerate` sets it at start).
+pub fn set_motion_framerate(fps: u32) {
+    video::MOTION_FPS.store(fps, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Runs the server with these command-line flags (without the program name) until it's
 /// told to stop. Takes over the calling thread, which on macOS has to be the main thread.
 pub fn run(args: impl IntoIterator<Item = String>) {
@@ -219,6 +226,9 @@ async fn serve(a: HashMap<String, String>) {
         adaptive_threads: truthy(a.get("adaptive-threads"), false),
         coalesce: std::time::Duration::from_micros(range_max(a.get("coalesce-us"), 0.0) as u64),
     };
+    if let Some(fps) = a.get("motion-framerate") {
+        set_motion_framerate(range_max(Some(fps), 0.0) as u32);
+    }
     let clip = a
         .get("enable-clipboard")
         .map(|s| s.as_str())

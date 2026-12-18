@@ -280,7 +280,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     } else {
         None
     };
-    let probed_session = if probe.lifecycle_state == "missing"
+    let mut probed_session = if probe.lifecycle_state == "missing"
         && explicit_startup_text.is_none()
         && queued_launch_startup_text.is_none()
     {
@@ -413,12 +413,44 @@ pub(crate) fn start_session_provider_with_observed_state(
             &lifecycle.session_id,
             &launch_env,
         );
+        if crate::session_chat_composer::session_chat_composer_agent_id(&probed_session).as_deref()
+            == Some("codex")
+        {
+            launch_env.extend(crate::codex_workers::launch_environment(
+                &probed_session,
+                &startup_text,
+                &launch_env,
+            ));
+        }
         launched_acp = crate::acp::acp_family_from_launch_command(&startup_text).map(|family| {
             (
                 family,
                 crate::acp::acp_approval_level_from_launch_command(&startup_text),
             )
         });
+        // The host's channel hands it the saved level as soon as it connects, so a chat that
+        // follows the level settings has its saved level brought in line before it starts
+        // (CDXC:NativeApprovals 2026-12-18 in acp/approval.rs `saved_level_counts`).
+        if let Some((_, level)) = launched_acp.as_ref() {
+            let mut runtime_settings = probed_session
+                .get("runtimeSettings")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if crate::acp::approval::follow_settings_level(&mut runtime_settings, *level) {
+                let mut update = Map::new();
+                update.insert("projectId".to_string(), json!(lifecycle.project_id));
+                update.insert("sessionId".to_string(), json!(lifecycle.session_id));
+                update.insert(
+                    "runtimeSettings".to_string(),
+                    Value::Object(runtime_settings.clone()),
+                );
+                repository.update_session(&update)?;
+                if let Some(slot) = probed_session.get_mut("runtimeSettings") {
+                    *slot = Value::Object(runtime_settings);
+                }
+            }
+        }
         if crate::acp::session_is_acp(&probed_session) || launched_acp.is_some() {
             if let Ok(auth_token) = std::fs::read_to_string(&context.auth_token_file) {
                 if let Some(secret) = crate::acp::channel::channel_secret_for_session(
@@ -537,7 +569,11 @@ pub(crate) fn start_session_provider_with_observed_state(
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        if crate::acp::apply_acp_runtime_settings(&mut runtime_settings, family, *approval_level) {
+        let followed =
+            crate::acp::approval::follow_settings_level(&mut runtime_settings, *approval_level);
+        if crate::acp::apply_acp_runtime_settings(&mut runtime_settings, family, *approval_level)
+            || followed
+        {
             update.insert(
                 "runtimeSettings".to_string(),
                 Value::Object(runtime_settings),
@@ -1109,6 +1145,32 @@ pub(crate) fn kill_zmx_session(session_name: &str, zmx_executable_path: &str) ->
         stdout: result.stdout,
         zmx_name: session_name.to_string(),
     }
+}
+
+/// The agent process of one session, read now: `Ok(None)` only when its daemon answered (or is
+/// gone) and no agent runs in it. [`read_zmx_session_process_identities`] reads a daemon that did
+/// not answer in time as having no agent, which is no proof that the agent exited.
+pub(crate) fn read_proven_zmx_session_process_identity(
+    session_name: &str,
+    home_dir: &Path,
+) -> ZmxEndpointResult<Option<ZmxProcessIdentity>> {
+    let names = [session_name.to_string()];
+    #[cfg(unix)]
+    let mut identities = {
+        use super::unix_client::SocketProbeOutcome;
+        let root_pids = match super::unix_client::probe_session_info(session_name) {
+            SocketProbeOutcome::Alive(pid) => HashMap::from([(session_name.to_string(), pid)]),
+            SocketProbeOutcome::Missing => return Ok(None),
+            SocketProbeOutcome::TimedOut | SocketProbeOutcome::Unresponsive => {
+                return Err(process_snapshot_unreadable())
+            }
+            SocketProbeOutcome::ProtocolMismatch => run_unix_zmx_list_cli_pids()?,
+        };
+        zmx_session_process_identities_from_root_pids(&root_pids, &names, home_dir)
+    };
+    #[cfg(windows)]
+    let mut identities = read_zmx_session_process_identities(&names, home_dir)?;
+    Ok(identities.remove(session_name))
 }
 
 pub fn read_zmx_session_process_identities(

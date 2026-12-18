@@ -110,8 +110,10 @@ Usage:
   ghostex extensions panel events <id>
 
 set takes a panel document (schema 1) or {\"document\": …, \"baseRevision\": n}; patch takes
-{\"blocks\": [...], \"removeBlocks\": [ids], \"title\", \"tabs\", \"baseRevision\"} and replaces
-blocks by id. --revision refuses the write when the panel moved on since that revision.
+{\"blocks\": [...], \"removeBlocks\": [ids], \"title\", \"tabs\", \"badge\",
+\"baseRevision\"} and replaces blocks by id. badge marks the extension's button at the top of the
+sidebar: {\"count\": 3} for a number, {} for a dot, null for none; \"tone\" is attention or urgent.
+--revision refuses the write when the panel moved on since that revision.
 events prints one JSON line per event until stopped (panelChanged, checklistEdited,
 panelAction, and projectsChanged/sessionsChanged when the extension may read them).
 

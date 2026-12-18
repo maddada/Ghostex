@@ -104,8 +104,17 @@ impl Recording {
             "format": audio_format(&self.audio_file),
             "bytes": self.audio_bytes,
             "path": path.to_string_lossy(),
+            // The file is there now: clients say "your recording is safe" only then.
+            "audioKept": self.has_audio(paths),
+            "waitingForHex": super::hex_waiting::is_waiting(&self.id),
             "updatedAt": self.updated_at,
         })
+    }
+
+    /// Whether the audio file is there, asked of the disk rather than the record.
+    fn has_audio(&self, paths: &GxserverPaths) -> bool {
+        fs::metadata(folder(paths).join(&self.audio_file))
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
     }
 
     /// Whether Transcribe previous may pick it: it has no text yet and nothing is transcribing it.
@@ -275,10 +284,10 @@ pub(super) enum Saved {
 
 /// Writes one piece at its offset (pieces may be resent) and, after the last one, turns the file
 /// into a recording. A recording that already exists answers itself, so a resent last piece after
-/// a lost answer is harmless.
+/// a lost answer is harmless; one whose audio is gone takes the client's copy again.
 pub(super) fn save_piece(paths: &GxserverPaths, piece: Piece<'_>) -> Result<Saved, String> {
     let _guard = lock();
-    if let Some(existing) = read(paths, piece.id) {
+    if let Some(existing) = read(paths, piece.id).filter(|existing| existing.has_audio(paths)) {
         return Ok(Saved::Complete(existing));
     }
     let part = part_path(paths, piece.id);
@@ -308,7 +317,8 @@ pub(super) fn save_piece(paths: &GxserverPaths, piece: Piece<'_>) -> Result<Save
     let wav = folder(paths).join(format!("{}.wav", piece.id));
     fs::rename(&part, &wav).map_err(failed)?;
     let audio = compress(&wav);
-    let audio_bytes = fs::metadata(&audio).map(|meta| meta.len()).unwrap_or(0);
+    // No file means nothing was kept: the client hears so and keeps its own copy.
+    let audio_bytes = fs::metadata(&audio).map_err(failed)?.len();
     let now = now_ms();
     let recording = Recording {
         id: piece.id.to_string(),

@@ -67,6 +67,27 @@ pub enum SidebarUiIntent {
     SetSidebarMode {
         mode: crate::sidebar_view::SidebarMode,
     },
+    /// Move a sidebar extension's mode below the Projects list and show it there
+    /// (`ExtensionDock`). Leaves its mode when that was on screen.
+    DockExtension {
+        extension_id: String,
+    },
+    /// Move it back to its button at the top.
+    UndockExtension {
+        extension_id: String,
+    },
+    /// Show another of the extensions below the Projects list (a button in the panel's title).
+    SelectDockedExtension {
+        extension_id: String,
+    },
+    /// Fold the panel below the Projects list to its title, or open it again.
+    SetExtensionDockFolded {
+        folded: bool,
+    },
+    /// The panel's height in points before zoom, after a drag of the line above it.
+    SetExtensionDockHeight {
+        height: u32,
+    },
     /// Switch the machine tab.
     SelectMachine {
         machine_id: String,

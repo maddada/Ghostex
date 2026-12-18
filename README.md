@@ -234,4 +234,8 @@ Ask the agent to create one for you at any time! This and Coordinators are the 2
 
 </details>
 
+## Credits
+
+- The Storage extension's disk scanner is built on [disktree](https://github.com/tobi/disktree) by Tobi Lütke, MIT License.
+
 Free and open source under the [MIT License](LICENSE).

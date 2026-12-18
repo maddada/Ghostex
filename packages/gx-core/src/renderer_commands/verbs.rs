@@ -157,6 +157,13 @@ pub enum RendererVerb {
         machine_id: Option<String>,
         viewer_url: Option<String>,
     },
+    /// `openDocs` (`ghostex docs open`, and Ghostex AI answering a question asked in the Docs
+    /// window): the Docs window at a page (`route`, none for the start page) and a heading's
+    /// anchor on it (`section`).
+    OpenDocs {
+        route: Option<String>,
+        section: Option<String>,
+    },
     /// `readFocusedSession`: the session the window shows focused, and every one on screen (the
     /// voice agent's "this session", server/src/voice_agent/screen.rs).
     ReadFocusedSession,
@@ -350,6 +357,24 @@ pub fn plan_renderer_command(
                 machine_id: trimmed(payload, "machineId"),
                 viewer_url,
             })
+        }
+        "openDocs" => {
+            // Only a page path and an anchor: the window builds the ghostex.dev address from them.
+            let plain = |text: &str, extra: char| {
+                text.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == extra)
+            };
+            let route = trimmed(payload, "route").map(|route| route.trim_matches('/').to_string());
+            let section = trimmed(payload, "section")
+                .map(|section| section.trim_start_matches('#').to_string());
+            if route.as_deref().is_some_and(|route| !plain(route, '/'))
+                || section
+                    .as_deref()
+                    .is_some_and(|section| !plain(section, '-'))
+            {
+                return Err(RendererCommandError::Failed);
+            }
+            Ok(RendererVerb::OpenDocs { route, section })
         }
         "readFocusedSession" => Ok(RendererVerb::ReadFocusedSession),
         "updateSettingsPatch" => settings_patch(payload),

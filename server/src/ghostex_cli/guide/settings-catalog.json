@@ -11101,6 +11101,7 @@
         "grok",
         "remote",
         "storage",
+        "docs",
         "usage",
         "settings"
       ],
@@ -12052,7 +12053,7 @@
     {
       "key": "autopilotAnswerQuestions",
       "title": "When it asks a question",
-      "subtitle": "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages.",
+      "subtitle": "Wait for me (the default), Right away, or after 5, 10 or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -12144,7 +12145,7 @@
     {
       "key": "collabEnabled",
       "title": "Ghostex Collab",
-      "subtitle": "Collab is installed on this computer (Settings > Extensions installs it, with Touch ID or your system's equivalent; this page shows only once it is). Share is in each chat's header, and each share asks for your approval. Uninstall ends every share at once and removes Collab from this computer; it never asks.",
+      "subtitle": "Collab is installed on this computer (Settings > Extensions installs it; this page shows only once it is). Share is in each chat's header. Uninstall ends every share at once and removes Collab from this computer.",
       "tab": "collab",
       "tabTitle": "Shared Chats",
       "section": "switch",
@@ -12178,17 +12179,6 @@
       "key": "collabExpiry",
       "title": "Link ends after",
       "subtitle": "1 hour (the default), 4 hours, 24 hours, or Until I stop it (the link stays live until you stop sharing). Stop sharing, or deleting the chat, ends a link at once. The Share popover's chip changes it too.",
-      "tab": "collab",
-      "tabTitle": "Shared Chats",
-      "section": "newShares",
-      "sectionTitle": "New shares start with",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "collabRequireCode",
-      "title": "Ask for a code",
-      "subtitle": "Guests also type the six-digit code shown in the Share popover, so a link alone is not enough. On by default.",
       "tab": "collab",
       "tabTitle": "Shared Chats",
       "section": "newShares",
@@ -14173,7 +14163,7 @@
     {
       "key": "resourcesTitlebarButtonHidden",
       "title": "Hide Resources button",
-      "subtitle": "Stop offering the Resources page, so it is missing from the sidebar's menu and the view picker.",
+      "subtitle": "Stop offering the Resources page, so it is missing from the rail's ⋯ menu and the view picker.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -14185,7 +14175,7 @@
     {
       "key": "devServersTitlebarButtonHidden",
       "title": "Hide Dev Servers button",
-      "subtitle": "Hide Dev servers from the sidebar's menu.",
+      "subtitle": "Hide Dev servers from the rail's ⋯ menu.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -14197,7 +14187,7 @@
     {
       "key": "extensionsTitlebarButtonHidden",
       "title": "Hide Extensions button",
-      "subtitle": "Hide Extensions from the sidebar's menu.",
+      "subtitle": "Hide Extensions from the rail's ⋯ menu.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -14463,7 +14453,7 @@
     {
       "key": "devServers",
       "title": "Dev servers",
-      "subtitle": "A panel listing development servers running on this computer, opened from Tools in the sidebar's menu.",
+      "subtitle": "A panel listing development servers running on this computer, opened from the rail's ⋯ menu.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14474,7 +14464,7 @@
     {
       "key": "resources",
       "title": "Resources",
-      "subtitle": "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from Tools in the sidebar's menu.",
+      "subtitle": "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14573,7 +14563,7 @@
     {
       "key": "extensionsButton",
       "title": "Extensions",
-      "subtitle": "An entry under Tools in the sidebar's menu that lists your installed extensions.",
+      "subtitle": "An entry in the rail's ⋯ menu that lists your installed extensions.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14595,7 +14585,7 @@
     {
       "key": "voiceAgent",
       "title": "Voice agent",
-      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the call rows on Settings > Voice and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Voice. On by default; your voice settings are kept.",
+      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14617,7 +14607,7 @@
     {
       "key": "readAloud",
       "title": "Read aloud",
-      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Experimental, off by default; your Voice and Speed are kept.",
+      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14771,7 +14761,7 @@
     {
       "key": "floatingCapture",
       "title": "Floating Capture",
-      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.",
+      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14782,7 +14772,7 @@
     {
       "key": "backgroundCompaction",
       "title": "Background compaction",
-      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Experimental, off by default.",
+      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14793,7 +14783,7 @@
     {
       "key": "allAutomations",
       "title": "All Automations",
-      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.",
+      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14804,7 +14794,7 @@
     {
       "key": "computerLoadWarnings",
       "title": "Low memory and disk warnings",
-      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Experimental, off by default.",
+      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14815,7 +14805,7 @@
     {
       "key": "terminalShaders",
       "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Experimental, off by default.",
+      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14826,7 +14816,7 @@
     {
       "key": "toolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14909,11 +14899,11 @@
     {
       "key": "workspacesHidden",
       "title": "Turn off Workspaces",
-      "subtitle": "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Experimental, off by default; your workspaces, keys and team connections are kept.",
+      "subtitle": "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Beta, off by default; your workspaces, keys and team connections are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -14921,7 +14911,7 @@
     {
       "key": "readAloudHidden",
       "title": "Turn off Read aloud",
-      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Experimental, off by default; your Voice and Speed are kept.",
+      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15077,7 +15067,7 @@
     {
       "key": "connectorsHidden",
       "title": "Turn off Connectors",
-      "subtitle": "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Experimental, off by default; your sign-ins and connected apps are kept.",
+      "subtitle": "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Beta, off by default; your sign-ins and connected apps are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15089,7 +15079,7 @@
     {
       "key": "osIntegrationHidden",
       "title": "Turn off Default Apps",
-      "subtitle": "Leave the Default Apps page out of Settings. Experimental, off by default.",
+      "subtitle": "Leave the Default Apps page out of Settings. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15101,11 +15091,11 @@
     {
       "key": "ghostexCaptureEnabled",
       "title": "Floating Capture",
-      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.",
+      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15113,11 +15103,11 @@
     {
       "key": "allAutomationsEnabled",
       "title": "All Automations",
-      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.",
+      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15125,11 +15115,11 @@
     {
       "key": "computerLoadWarningsEnabled",
       "title": "Low memory and disk warnings",
-      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Experimental, off by default.",
+      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15137,11 +15127,11 @@
     {
       "key": "backgroundCompactionEnabled",
       "title": "Background compaction",
-      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Experimental, off by default.",
+      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15149,11 +15139,11 @@
     {
       "key": "chatToolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15161,11 +15151,11 @@
     {
       "key": "terminalShadersEnabled",
       "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Experimental, off by default.",
+      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true,
@@ -15186,7 +15176,7 @@
     {
       "key": "voiceAgentHidden",
       "title": "Turn off the voice agent",
-      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the call rows on Settings > Voice and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Voice. On by default; your voice settings are kept.",
+      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -16101,6 +16091,32 @@
       "section": "remoteScreen",
       "sectionTitle": "Remote screen",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenQuality",
+      "title": "Picture while things move",
+      "subtitle": "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 30, Smooth up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "enum",
+      "default": "balanced",
+      "options": [
+        {
+          "label": "Sharp",
+          "value": "sharp"
+        },
+        {
+          "label": "Balanced",
+          "value": "balanced"
+        },
+        {
+          "label": "Smooth",
+          "value": "smooth"
+        }
+      ],
       "agentWritable": false
     },
     {
@@ -17056,7 +17072,7 @@
     {
       "key": "voiceAgentDictationHistory",
       "title": "Dictation history",
-      "subtitle": "Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer until you delete them.",
+      "subtitle": "Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer for 60 days, or until you delete them.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "dictations",
@@ -18007,6 +18023,69 @@
       "noTerminalBinding": true
     },
     {
+      "id": "inboxReply",
+      "title": "Inbox: Reply",
+      "description": "While the Session Inbox has keyboard focus, reply to the highlighted item.",
+      "defaultKey": "r",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "inboxOpenLink",
+      "title": "Inbox: Open Link",
+      "description": "While the Session Inbox has keyboard focus, open the highlighted item's link (an issue, a pull request or a page).",
+      "defaultKey": "o",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "inboxMarkRead",
+      "title": "Inbox: Mark Seen",
+      "description": "While the Session Inbox has keyboard focus, mark the highlighted item seen.",
+      "defaultKey": "right",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpLater",
+      "title": "Catch up: Later",
+      "description": "While Catch up is open, keep the current item in your Inbox for later and go on.",
+      "defaultKey": "left",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpRead",
+      "title": "Catch up: Read",
+      "description": "While Catch up is open, mark the current item read and go on.",
+      "defaultKey": "right",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpOpenLink",
+      "title": "Catch up: Open Link",
+      "description": "While Catch up is open, open the current item's link (an issue, a pull request or a page).",
+      "defaultKey": "o",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpReply",
+      "title": "Catch up: Reply",
+      "description": "While Catch up is open, reply to the current item.",
+      "defaultKey": "r",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpDetails",
+      "title": "Catch up: Details",
+      "description": "While Catch up is open, show or hide the current item's details.",
+      "defaultKey": "d",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpUndo",
+      "title": "Catch up: Undo",
+      "description": "While Catch up is open, undo the last Read or Later.",
+      "defaultKey": "z",
+      "noTerminalBinding": true
+    },
+    {
       "id": "nextWaitingQuestion",
       "title": "Next Waiting Page or Question",
       "description": "Open the next page or form waiting in the Session Inbox, then step through its questions, then Anything else?, then Send. Works in a page's window too.",
@@ -18177,7 +18256,7 @@
     {
       "id": "toggleDictation",
       "title": "Dictate",
-      "description": "Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Voice > Hotkey mode).",
+      "description": "Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Dictation > Hotkey mode).",
       "defaultKey": "ctrl+alt+space",
       "noTerminalBinding": true
     },

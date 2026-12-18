@@ -175,6 +175,23 @@ pub(crate) fn sidebar_rail_storage_marker_file() -> std::path::PathBuf {
         .join("sidebar-rail-storage-pinned")
 }
 
+/// Pins Docs on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:GhostexDocs 2026-12-18 in gx-core `sidebar_rail.rs`). Its own marker,
+/// `sidebar-rail-docs-pinned`, beside the other rail markers in the state folder.
+pub fn migrate_sidebar_rail_docs_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths()
+            .state_dir
+            .join("sidebar-rail-docs-pinned"),
+        ghostex_settings_catalog::pin_docs_on_saved_rail_pins,
+        (
+            "saved rail pins, docs pinned",
+            "no saved rail pins without docs",
+        ),
+        "pin Docs on the rail",
+    );
+}
+
 /// Runs `edit` over the settings file once, behind `marker`, writing the file when it changed
 /// something; `notes` are the marker's text when it did and when it did not, `what` the error's.
 fn edit_rail_pins_once(

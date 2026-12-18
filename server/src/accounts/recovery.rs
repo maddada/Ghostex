@@ -307,6 +307,11 @@ impl Plan {
 }
 /// A disabled account counts: another account recovers it (disabled.rs), although retrying on the same one never does.
 pub(crate) fn retryable(notice: &SessionChatTerminalNotice) -> bool {
+    // An agent whose automatic restart is spent waits for the user's Restart, not for one more
+    // automatic restart (CDXC:SessionChat 2026-12-17 in session_chat_start_failure.rs).
+    if notice.exited_again() {
+        return false;
+    }
     matches!(
         notice.kind.as_str(),
         "usageLimit" | "streamError" | "agentExited" | "agentError"
@@ -362,6 +367,26 @@ fn time(value: Option<&Value>) -> Option<DateTime<Utc>> {
         .and_then(Value::as_str)
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|t| t.with_timezone(&Utc))
+}
+/// Ends a recovery that waits to retry an agent that exited, once that agent was restarted (by the
+/// user from its card, or for a message): the restart is what it waited for, and while it stands
+/// every queued message waits for the account instead of going out (GitHub #1794).
+pub(crate) fn end_exited_agent_wait(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    let Some(session) = repo.get_session(project_id, session_id)? else {
+        return Ok(());
+    };
+    let recovery = &session["runtimeSettings"]["accountRecovery"];
+    if recovery["status"] == "waiting"
+        && recovery["trigger"] == crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_EXITED
+    {
+        save(state, repo, &session, Value::Null)?;
+    }
+    Ok(())
 }
 pub(super) fn backoff(attempt: u64) -> chrono::Duration {
     chrono::Duration::minutes((5_i64.saturating_mul(1_i64 << attempt.min(4))).min(60))
@@ -985,6 +1010,9 @@ pub(crate) fn plan_session(
         .flatten();
     let notice =
         match crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid) {
+            // Its card asks the user for Restart. An open API failure in the transcript must not
+            // plan a wait either, or the queued message says it waits for the account.
+            Some(notice) if notice.exited_again() => return Ok(None),
             Some(notice) if retryable(&notice) || notice.blocks_input() => Some(notice),
             other => transcript_failure
                 .as_ref()

@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use ghostex_paths::codex_workers::CodexWorkerDirs;
+
 use crate::agent::Agent;
 use crate::favorites::{self, FavoriteSet};
 use crate::fuzzy::{Match, Matcher};
@@ -123,6 +125,11 @@ impl SearchIndex {
     ) -> Self {
         let mut scanner = Scanner::new(home, cache_root);
         scanner.scope = scope;
+        // Both are this computer's own stores, so they come together.
+        scanner.codex_worker_history = muse_chat_copy_dir
+            .is_some()
+            .then(|| CodexWorkerDirs::current().history())
+            .filter(|history| history.is_dir());
         scanner.muse_chat_copy_dir = muse_chat_copy_dir;
         scanner.scan_all();
         let mut favorites = FavoriteSet::new();

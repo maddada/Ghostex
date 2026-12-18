@@ -253,8 +253,22 @@ fn model_menu_pick_action(
                 };
                 return switch_draft_to(state, context, &agent_id, provider, model, effort);
             }
+            // Ghostex AI is one pinned chat per computer, so its picker changes its agent, as Change
+            // Agent on its row does, instead of handing the chat to a second one, which gxserver
+            // refuses (GitHub #1807).
+            let is_chief = crate::extras::coordinator_threads::is_chief(
+                state.session.coordinator_threads.as_deref(),
+            );
+            if is_chief {
+                state.pickers.model_menu_view = Default::default();
+            }
             vec![Effect::HostAction {
-                action: "handoffToModel".to_string(),
+                action: if is_chief {
+                    "changeChiefAgent"
+                } else {
+                    "handoffToModel"
+                }
+                .to_string(),
                 params: Box::new(json!({
                     "provider": provider.as_str(),
                     "model": model,

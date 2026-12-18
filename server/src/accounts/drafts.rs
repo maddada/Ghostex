@@ -65,6 +65,7 @@ pub(crate) fn rebuild_launch(
     for key in [
         crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY,
         crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+        crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
     ] {
         if let Some(saved) = session.pointer(&format!("/runtimeSettings/{key}")) {
             runtime.insert(key.to_string(), saved.clone());
@@ -168,7 +169,9 @@ pub(crate) fn switch_in_live_provider(
             .as_object()
             .cloned()
             .unwrap_or_default();
-        if crate::acp::apply_acp_runtime_settings(&mut runtime, family, *approval_level) {
+        let followed = crate::acp::approval::follow_settings_level(&mut runtime, *approval_level);
+        if crate::acp::apply_acp_runtime_settings(&mut runtime, family, *approval_level) || followed
+        {
             super::endpoint::update_session_changes(repository, session, &runtime, Map::new())?
         } else {
             session.clone()

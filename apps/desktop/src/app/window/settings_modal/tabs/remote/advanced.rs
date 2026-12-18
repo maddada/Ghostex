@@ -249,7 +249,7 @@ fn advanced_rows(
         row_main(
             t,
             "Allowed client keys",
-            Some("Empty lets no device in; paired phones are added by themselves and listed on the Easy Connect tab. Add a computer that connects with Easy Connect here."),
+            Some("Empty lets no device in; paired phones are added by themselves and listed under Pairing & access. Add a computer that connects with Easy Connect here."),
         ),
         Some(compact_button(
             &t.p,

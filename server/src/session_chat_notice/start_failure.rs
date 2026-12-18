@@ -87,6 +87,37 @@ pub fn agent_start_failure_notice(screen_text: &str) -> Option<SessionChatTermin
     )
 }
 
+/// The id of Restart on the card of an agent that exited again while Ghostex may not restart it
+/// on its own (`agent_exited_again_notice`). The restart is the one `restartAgent` runs.
+pub const SESSION_CHAT_NOTICE_ACTION_RESTART_EXITED: &str = "restartExitedAgent";
+
+/// The card for an agent that left its terminal again within ten minutes of an automatic restart.
+/// Only the words: that the agent is gone and the restart is spent is the caller's to prove
+/// (session_chat_start_failure.rs).
+pub fn agent_exited_again_notice(
+    agent_name: &str,
+    screen_text: Option<&str>,
+) -> SessionChatTerminalNotice {
+    SessionChatTerminalNotice::new(
+        SESSION_CHAT_NOTICE_AGENT_EXITED,
+        SessionChatTerminalNoticeSeverity::Error,
+        SessionChatTerminalNoticeSource::Screen,
+        format!("{agent_name} exited"),
+    )
+    .with_input_blocking(true)
+    .with_detail("It closed again soon after a restart. Restart it to keep chatting; messages you send wait until then.")
+    .with_screen_tail(screen_text.and_then(|text| NoticeScreen::new(text).screen_tail()))
+    .with_actions(vec![
+        SessionChatTerminalNoticeAction {
+            id: SESSION_CHAT_NOTICE_ACTION_RESTART_EXITED.to_string(),
+            label: "Restart".to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        },
+        SessionChatTerminalNoticeAction::switch_to_terminal(OPEN_TERMINAL.label),
+    ])
+}
+
 /// What a failed start's card says; its error lines sit behind the card's Details toggle.
 pub const START_FAILURE_DETAIL: &str =
     "It stopped with an error. Fix it and try again; messages you send wait until it starts.";
@@ -434,6 +465,25 @@ impl SessionChatTerminalNotice {
                 .any(|action| action.id == SESSION_CHAT_NOTICE_ACTION_RETRY_START)
     }
 
+    /// The agent exited again while its automatic restart is spent (`agent_exited_again_notice`).
+    pub fn exited_again(&self) -> bool {
+        self.kind == SESSION_CHAT_NOTICE_AGENT_EXITED
+            && self
+                .actions
+                .iter()
+                .any(|action| action.id == SESSION_CHAT_NOTICE_ACTION_RESTART_EXITED)
+    }
+
+    /// An exit notice that offers nothing but the ordinary restart and the terminal, unlike a
+    /// failed start, a missing login or a conversation that cannot be found.
+    pub fn plain_exit(&self) -> bool {
+        self.kind == SESSION_CHAT_NOTICE_AGENT_EXITED
+            && self
+                .actions
+                .iter()
+                .all(|action| matches!(action.id.as_str(), "restartAgent" | "switchToTerminal"))
+    }
+
     /// The cswap slot a `missing_login` card is about, read back from its screen tail.
     pub fn missing_login_slot(&self) -> Option<String> {
         self.missing_login()
@@ -446,6 +496,12 @@ impl SessionChatTerminalNotice {
 /// no login) runs in front of the shell.
 pub fn session_chat_screen_ends_with_shell_prompt(screen_text: &str) -> bool {
     NoticeScreen::new(screen_text).ends_with_shell_prompt()
+}
+
+/// Whether the screen is back at a shell, with or without text typed at its prompt. Only for a
+/// reader that also asks the process tree (`NoticeScreen::ends_at_shell`).
+pub fn session_chat_screen_ends_at_shell(screen_text: &str) -> bool {
+    NoticeScreen::new(screen_text).ends_at_shell()
 }
 
 #[cfg(test)]

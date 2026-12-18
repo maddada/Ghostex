@@ -148,6 +148,10 @@ fn env_usize_clamped(name: &str, min: usize, max: usize) -> Option<usize> {
 fn main() {
     cap_malloc_arenas();
     allocator_tuning::configure_mimalloc();
+    // A worker's `codex`, whose arguments are Codex's own (codex_workers/exec.rs).
+    if let Some(code) = gxserver::codex_workers::run_if_requested() {
+        std::process::exit(code);
+    }
     // Before the CLI check: the `ghostex` link and gxserver are one program, and the child must
     // start with nothing else running (server/src/ghostex_apps/icon.rs).
     if std::env::args_os().nth(1).as_deref()

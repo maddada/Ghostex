@@ -62,10 +62,13 @@ pub(crate) fn saved_identity(path: &Path) -> Option<String> {
     Some(id)
 }
 
-// A pathless chat has no authority to search another profile's archive.
+// A pathless chat has no authority to search another profile's archive. The workers' history is
+// Ghostex's own.
 pub(crate) fn in_current_home(session_id: &str) -> Option<PathBuf> {
     let home = ghostex_paths::agent_homes::codex_home(&crate::resume_lookup::home_dir(), true);
-    lookup(session_id, vec![home], true)
+    let mut homes = vec![home];
+    homes.extend(crate::resume_lookup::codex_worker_history());
+    lookup(session_id, homes, true)
 }
 
 /// A long base_instructions can extend past the successor scan's 128 KiB head.

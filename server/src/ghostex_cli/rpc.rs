@@ -625,6 +625,9 @@ fn send_gxserver_envelope(
         .map(|body| body.get("ok") == Some(&Value::Bool(false)))
         .unwrap_or(false);
     if !status_ok || body_not_ok {
+        if let Some(copy) = other_copy_that_refused(target, status) {
+            return Err(rpc_error(copy));
+        }
         return Err(rpc_error(response_body.unwrap_or_else(|| {
             json!({
                 "error": format!("http-{status}"),
@@ -634,6 +637,20 @@ fn send_gxserver_envelope(
         })));
     }
     Ok(response_body.unwrap_or_else(|| json!({})))
+}
+
+/// The error when another copy of Ghostex, which has this one's port, refused this one's token.
+fn other_copy_that_refused(target: &Target, status: u16) -> Option<Value> {
+    if status != 401 || target.kind != "local" {
+        return None;
+    }
+    let port = url::Url::parse(&target.base_url).ok()?.port()?;
+    let copy = ghostex_paths::port_conflict::other_copy(port)?;
+    Some(json!({
+        "error": ghostex_paths::port_conflict::OTHER_COPY_CODE,
+        "message": copy.to_string(),
+        "ok": false,
+    }))
 }
 
 type EnvelopeOutcome = Result<(bool, u16, Option<Value>), ureq::Error>;
@@ -869,7 +886,7 @@ fn connection_error_for_target(target: &Target, _detail: &str) -> CliError {
         )
     } else if is_local_gxserver_target(target) && in_codex_sandbox_without_network() {
         format!(
-            "Could not connect to local gxserver at {}: Codex's sandbox cuts this command off from Ghostex. Run the ghostex command as a command of its own that starts with `ghostex` (not after `cd … &&`, in a pipe or `$(…)`, or by its full path), so Codex runs it outside the sandbox.",
+            "Could not connect to local gxserver at {}: Codex's sandbox cuts this command off from Ghostex. Run the ghostex command as a command of its own that starts with `ghostex` (not after `cd … &&`, with variables set in front, in a pipe or `$(…)`, or by its full path), so Codex runs it outside the sandbox.",
             target.base_url
         )
     } else if is_local_gxserver_target(target) {

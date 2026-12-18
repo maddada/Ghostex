@@ -2334,6 +2334,7 @@ struct PriorSwitchFields {
     acp_mode: Option<Value>,
     acp_family: Option<Value>,
     approval_level: Option<Value>,
+    approval_level_kept: Option<Value>,
     model_pin: Option<Value>,
 }
 
@@ -2542,6 +2543,9 @@ pub(crate) async fn execute_switch_to_acp(
             approval_level: runtime_settings
                 .get(super::SESSION_ACP_APPROVAL_LEVEL_KEY)
                 .cloned(),
+            approval_level_kept: runtime_settings
+                .get(super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY)
+                .cloned(),
             model_pin: runtime_settings
                 .get(crate::agent_model_pins::SESSION_PIN_KEY)
                 .cloned(),
@@ -2619,15 +2623,25 @@ pub(crate) async fn execute_switch_to_acp(
             .and_then(Value::as_str)
             .and_then(super::AcpApprovalLevel::parse)
             .is_some();
+        // Both levels below are kept at later starts instead of following the level settings
+        // (CDXC:NativeApprovals 2026-12-18 in `approval.rs` `saved_level_counts`).
         if force_ask || (!caller_is_user_device && !has_stored_level) {
             runtime_settings.insert(
                 super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                 json!(super::AcpApprovalLevel::Ask.as_str()),
             );
+            runtime_settings.insert(
+                super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
+                json!(true),
+            );
         } else if let Some(level) = detected_terminal_level.filter(|_| !has_stored_level) {
             runtime_settings.insert(
                 super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                 json!(level.as_str()),
+            );
+            runtime_settings.insert(
+                super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
+                json!(true),
             );
         }
         runtime_settings.insert(super::SESSION_NON_CLI_ACTIVE_KEY.to_string(), json!(true));
@@ -2699,6 +2713,11 @@ pub(crate) async fn execute_switch_to_acp(
                             &mut rs,
                             super::SESSION_ACP_APPROVAL_LEVEL_KEY,
                             prior.approval_level,
+                        );
+                        restore(
+                            &mut rs,
+                            super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+                            prior.approval_level_kept,
                         );
                         restore(
                             &mut rs,

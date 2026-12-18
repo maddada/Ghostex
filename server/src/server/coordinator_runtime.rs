@@ -1014,6 +1014,14 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             screen_keys.push(key);
         }
     }
+    if let Ok(lead_links) = crate::agents::lead_links::list_lead_links(&db) {
+        for link in lead_links {
+            let key = link.key();
+            if !screen_keys.contains(&key) {
+                screen_keys.push(key);
+            }
+        }
+    }
     refresh_thread_screen_waits(state, &mut sessions, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
     // The relayed account cards list the saved logins from the registry as last read
@@ -4229,9 +4237,10 @@ pub(crate) fn prepare_coordinator_create_params(
 /// Hands a just-created orchestrator its role: installs the `ghostex-coordinator` skill for its
 /// agent and queues its first message (the skill line, then the create's first request) as a
 /// startup send, or, when the create asked to hold it (`coordinator.holdFirstMessage`), keeps it
-/// typed in the agent's box until the user starts it (session_chat_first_message.rs). A ZCode or OpenCode orchestrator's chosen model goes first as a `/model` line
-/// (OpenCode's with the chosen variant after it), because neither has a launch model flag and the
-/// first message must run on the model the user picked.
+/// typed in the agent's box until the user starts it (session_chat_first_message.rs). A ZCode
+/// orchestrator's chosen model goes first as a `/model` line and an OpenCode one's as a deferred
+/// session-only model pick with its variant (GitHub #1845), because neither has a launch model flag
+/// and the first message must run on the model the user picked.
 pub(crate) fn start_orchestrator_role(
     state: &AppState,
     project_id: &str,
@@ -4239,7 +4248,13 @@ pub(crate) fn start_orchestrator_role(
     family: &str,
     params: &Map<String, Value>,
 ) -> std::result::Result<(), DomainStateError> {
-    if let Some(line) = coordinators::coordinator_model_line(family, params) {
+    if let Some(Value::Object(mut selection)) =
+        coordinators::coordinator_model_selection(family, params)
+    {
+        selection.insert("projectId".to_string(), json!(project_id));
+        selection.insert("sessionId".to_string(), json!(session_id));
+        crate::session_chat_model_selection::enqueue_for_caller(state, &selection, true)?;
+    } else if let Some(line) = coordinators::coordinator_model_line(family, params) {
         queue_session_chat_prompt(state, project_id, session_id, &line, true)?;
     }
     let first_request = coordinators::coordinator_create_request(params)?

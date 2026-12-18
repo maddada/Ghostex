@@ -20,7 +20,7 @@ use super::appearance::ChatAppearance;
 use super::cursor::ChatCursor as _;
 use super::state::{NativeChatEvent, NativeChatView};
 use super::tone_card::{ToneButton, ToneLook, tone_look};
-use crate::app::voice_agent::{Dictate, DictateEvent, DictateFailure, DictatePhase};
+use crate::app::voice_agent::{Dictate, DictateEvent, DictateFailure, DictatePhase, KeptAudio};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FontFeatures,
@@ -79,20 +79,35 @@ const WAVE_REST: f32 = 0.2;
 pub(super) struct FailureActions {
     /// `(label, provider)`: Add key or Check key, opening that provider's key field.
     pub(super) key: Option<(&'static str, &'static str)>,
-    /// A button opening Settings › Dictation at the engine (Open settings): Hex isn't ready, or
-    /// Hex 3 has no build here and another engine must be picked.
+    /// A button opening Settings › Dictation at the engine: [`INSTALL_HEX`] with its install
+    /// dialog open, or Open settings when Hex isn't ready, or Hex 3 has no build here and another
+    /// engine must be picked.
     pub(super) models: Option<&'static str>,
     /// Transcribe again: whatever went wrong may be gone by now.
     pub(super) retry: bool,
-    /// The card adds "Your recording is kept." (not when its audio is gone).
-    pub(super) recording_kept: bool,
+}
+
+const INSTALL_HEX: &str = "Install Hex";
+
+/// What became of a failed dictation's recording, for the end of its sentence; `None` when there
+/// is no recording to speak of (the phone's `keptSentence` in src/voice/dictation.ts).
+pub(crate) fn kept_sentence(failure: &DictateFailure) -> Option<&'static str> {
+    match failure.audio {
+        KeptAudio::PastRecordings if failure.waits_for_hex => {
+            Some("Your recording is safe, and Ghostex transcribes it by itself once Hex is ready.")
+        }
+        KeptAudio::PastRecordings => Some("Your recording is safe in Past recordings."),
+        KeptAudio::ThisComputer => Some("Your recording is safe on this computer."),
+        KeptAudio::Nowhere => None,
+    }
 }
 
 /// The buttons for gxserver's failure code (`server/src/voice_agent/transcribe.rs`). A key that
 /// is missing or can't be read anymore (`noKey`) offers Add key, a refused one Check key, both on
-/// the provider gxserver named (xAI when it named none). Hex that isn't installed, running or
-/// ready, and a computer Hex 3 has no build for, offer Open settings (Settings › Dictation at the
-/// engine, as on the phone). A recording whose audio is gone has nothing left to try.
+/// the provider gxserver named (xAI when it named none). Hex that isn't installed offers Install
+/// Hex; Hex that didn't open or has no model ready, and a computer Hex 3 has no build for, offer
+/// Open settings (Settings › Dictation at the engine, as on the phone). A recording whose audio is
+/// gone has nothing left to try.
 ///
 /// CDXC:VoiceMode 2026-11-08 DECISION: Dictate's engine is the user's explicit choice (Q1259,
 /// Q1272) and never falls back by itself, so Hex that isn't ready is a failure the card explains,
@@ -104,11 +119,11 @@ pub(super) fn failure_actions(failure: &DictateFailure) -> FailureActions {
         Some("openai") => "openai",
         _ => "xai",
     };
-    let (key, models, retry, recording_kept) = match failure.code.as_str() {
-        "noKey" => (Some(("Add key", provider)), None, true, true),
-        "badKey" => (Some(("Check key", provider)), None, true, true),
+    let (key, models, retry) = match failure.code.as_str() {
+        "noKey" => (Some(("Add key", provider)), None, true),
+        "badKey" => (Some(("Check key", provider)), None, true),
+        "hexNotInstalled" => (None, Some(INSTALL_HEX), true),
         "hexUnsupported"
-        | "hexNotInstalled"
         | "hexNotRunning"
         | "hexNoModels"
         | "hexModelNotReady"
@@ -116,16 +131,11 @@ pub(super) fn failure_actions(failure: &DictateFailure) -> FailureActions {
         | "superwhisperNotInstalled"
         | "superwhisperUnsupported"
         | "keyUnreadable"
-        | "notReady" => (None, Some("Open settings"), true, true),
-        "audioMissing" => (None, None, false, false),
-        _ => (None, None, true, true),
+        | "notReady" => (None, Some("Open settings"), true),
+        "audioMissing" => (None, None, false),
+        _ => (None, None, true),
     };
-    FailureActions {
-        key,
-        models,
-        retry,
-        recording_kept,
-    }
+    FailureActions { key, models, retry }
 }
 
 /// Settings › Dictation, scrolled to its engine.
@@ -136,6 +146,13 @@ pub(crate) fn open_voice_models() -> serde_json::Value {
         "initialTab": "dictation",
         "initialSection": "dictate",
     })
+}
+
+/// Settings › Dictation with Install Hex's dialog open.
+fn open_hex_install() -> serde_json::Value {
+    let mut open = open_voice_models();
+    open["initialHexInstall"] = json!(true);
+    open
 }
 
 fn provider_label(provider: &str) -> &'static str {
@@ -327,7 +344,7 @@ impl NativeChatView {
         if let Some(control) = &self.dictation {
             return control.dictate.clone();
         }
-        let dictate = cx.new(|_| Dictate::new());
+        let dictate = cx.new(|_| Dictate::new().following());
         let subscription = cx.subscribe_in(&dictate, window, |this, _, event, _, cx| match event {
             DictateEvent::Text(text) => this.insert_dictation(text, cx),
             DictateEvent::Failure { title, message } => {
@@ -894,7 +911,7 @@ impl NativeChatView {
     /// The Dictate card, compact: a mark and a title, gxserver's sentence (shortened where a
     /// button says it, `card_sentence`) with what became of the recording, and the buttons that
     /// help, Try again filled. `Failed` is a transcription that failed ("Couldn't transcribe",
-    /// "Your recording is safe.", `failure_actions`); `Unavailable` the card a press shows while
+    /// what became of the recording, `kept_sentence`, `failure_actions`); `Unavailable` the card a press shows while
     /// the engine can't transcribe ("Nothing was recorded.", the way to fix it); `Notice` what no
     /// button retries (a microphone that couldn't start, no words heard, nothing waiting). The
     /// provider's own words, when it gave any, are the sentence's tooltip. Its ✕ sits on the
@@ -915,7 +932,6 @@ impl NativeChatView {
                 key: None,
                 models: (failure.code == "nothingHeard").then_some("Past recordings"),
                 retry: false,
-                recording_kept: false,
             },
             _ => failure_actions(failure),
         };
@@ -950,16 +966,19 @@ impl NativeChatView {
         let sentence = (
             match kind {
                 CardKind::Unavailable => format!("{message} Nothing was recorded."),
-                CardKind::Failed if actions.recording_kept => {
-                    format!("{message} Your recording is safe in Past recordings.")
-                }
-                _ => message,
+                CardKind::Failed => match kept_sentence(failure) {
+                    Some(kept) => format!("{message} {kept}"),
+                    None => message,
+                },
+                CardKind::Notice => message,
             },
             detail,
         );
         let mut footer = Vec::new();
         let settings_label = match kind {
-            CardKind::Unavailable if actions.key.is_none() => Some("Open settings"),
+            CardKind::Unavailable if actions.key.is_none() => {
+                actions.models.or(Some("Open settings"))
+            }
             _ => actions.models.filter(|_| actions.key.is_none()),
         };
         if let Some(label) = settings_label {
@@ -968,15 +987,12 @@ impl NativeChatView {
             } else {
                 ToneButton::Primary
             };
-            let history = label == "Past recordings";
             footer.push(
                 self.tone_button("dictation-models", label, None, kind, None, false, p)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if history {
-                            this.open_dictation_history(cx);
-                        } else {
-                            cx.emit(NativeChatEvent::Host(open_voice_models()));
-                        }
+                    .on_click(cx.listener(move |this, _, _, cx| match label {
+                        "Past recordings" => this.open_dictation_history(cx),
+                        INSTALL_HEX => cx.emit(NativeChatEvent::Host(open_hex_install())),
+                        _ => cx.emit(NativeChatEvent::Host(open_voice_models())),
                     }))
                     .into_any_element(),
             );
@@ -1017,7 +1033,7 @@ impl NativeChatView {
                 .into_any_element(),
             );
         }
-        let close_label = if kind == CardKind::Failed {
+        let close_label = if kind == CardKind::Failed && kept_sentence(failure).is_some() {
             "Dismiss (the recording is kept)"
         } else {
             "Dismiss"
@@ -1485,9 +1501,14 @@ mod tests {
     fn hex_that_isnt_ready_offers_open_settings() {
         for code in ["hexNotInstalled", "hexNotRunning", "hexModelNotReady"] {
             let actions = failure_actions(&failure(code, Some("hex")));
-            assert_eq!(actions.models, Some("Open settings"), "{code}");
+            let button = if code == "hexNotInstalled" {
+                "Install Hex"
+            } else {
+                "Open settings"
+            };
+            assert_eq!(actions.models, Some(button), "{code}");
             assert_eq!(actions.key, None);
-            assert!(actions.retry && actions.recording_kept);
+            assert!(actions.retry);
         }
         assert_eq!(
             failure_actions(&failure("hexUnsupported", Some("hex"))).models,
@@ -1505,6 +1526,8 @@ mod tests {
             message: String::new(),
             provider: provider.map(str::to_string),
             detail: None,
+            audio: KeptAudio::PastRecordings,
+            waits_for_hex: false,
         }
     }
 
@@ -1512,7 +1535,7 @@ mod tests {
     fn a_missing_key_offers_add_key_on_xai_unless_gxserver_named_openai() {
         let actions = failure_actions(&failure("noKey", None));
         assert_eq!(actions.key, Some(("Add key", "xai")));
-        assert!(actions.retry && actions.recording_kept);
+        assert!(actions.retry);
         // A saved OpenAI key that can't be read anymore.
         assert_eq!(
             failure_actions(&failure("noKey", Some("openai"))).key,
@@ -1551,7 +1574,6 @@ mod tests {
                     key: None,
                     models: None,
                     retry: true,
-                    recording_kept: true
                 },
                 "{code}"
             );
@@ -1560,15 +1582,19 @@ mod tests {
 
     #[test]
     fn missing_audio_offers_nothing_and_does_not_promise_the_recording() {
+        let missing = DictateFailure {
+            audio: KeptAudio::Nowhere,
+            ..failure("audioMissing", None)
+        };
         assert_eq!(
-            failure_actions(&failure("audioMissing", None)),
+            failure_actions(&missing),
             FailureActions {
                 key: None,
                 models: None,
                 retry: false,
-                recording_kept: false
             }
         );
+        assert_eq!(kept_sentence(&missing), None);
     }
 
     #[test]
