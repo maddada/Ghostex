@@ -101,18 +101,37 @@ fn item_key_line(lines: &[String], (start, end): Item, key: &str) -> Option<(usi
     })
 }
 
-/// The line separator of a block scalar written as `>` (folded) or `|` (literal), with optional
-/// chomping and indentation indicators.
-fn block_scalar_separator(value: &str) -> Option<&'static str> {
-    let separator = match value.chars().next()? {
-        '>' => " ",
-        '|' => "\n",
-        _ => return None,
-    };
+/// The style of a block scalar header, `>` (folded) or `|` (literal), with optional chomping
+/// and indentation indicators.
+fn block_scalar_style(value: &str) -> Option<char> {
+    let style = value
+        .chars()
+        .next()
+        .filter(|&style| style == '>' || style == '|')?;
     value[1..]
         .chars()
         .all(|character| matches!(character, '-' | '+' | '1'..='9'))
-        .then_some(separator)
+        .then_some(style)
+}
+
+/// Joins a scalar's lines as YAML folds them: the line break between two lines becomes a space,
+/// and each blank line (an empty part) a line break.
+fn fold_lines(parts: &[String]) -> String {
+    let mut value = String::new();
+    let mut at_line_start = true;
+    for part in parts {
+        if part.is_empty() {
+            value.push('\n');
+            at_line_start = true;
+            continue;
+        }
+        if !at_line_start {
+            value.push(' ');
+        }
+        value.push_str(part);
+        at_line_start = false;
+    }
+    value
 }
 
 /// The end of the quoted scalar that starts `value`, so a comment after it isn't read as part of it.
@@ -137,26 +156,37 @@ fn quoted_scalar_end(value: &str) -> Option<usize> {
 }
 
 /// A scalar value that may be quoted, a block scalar, or folded over several lines as Rovo Dev
-/// writes long commands. The lines are joined as YAML joins them: with a space, or with a line
-/// break in a `|` block. Trailing line breaks are dropped.
+/// writes long commands. The lines are joined as YAML joins them: folded, or keeping every line
+/// break in a `|` block. A blank line between them is part of the value. Trailing line breaks
+/// are dropped.
 fn scalar_value(lines: &[String], (index, column): (usize, usize), end: usize) -> String {
     let first = inline_value(&lines[index][column..]);
-    let block = block_scalar_separator(first);
-    let mut parts = if block.is_some() {
+    let block = block_scalar_style(first);
+    let mut parts = if block.is_some() || first.is_empty() {
         Vec::new()
     } else {
         vec![first.to_string()]
     };
+    let mut blank_lines = 0;
     for line in &lines[index + 1..end] {
-        if line.trim().is_empty() || indent_of(line) <= column {
+        if line.trim().is_empty() {
+            blank_lines += 1;
+            continue;
+        }
+        if indent_of(line) <= column {
             break;
         }
+        parts.extend(std::iter::repeat_n(String::new(), blank_lines));
+        blank_lines = 0;
         parts.push(line.trim().to_string());
     }
-    if let Some(separator) = block {
-        return parts.join(separator);
+    if block == Some('|') {
+        return parts.join("\n");
     }
-    let mut value = parts.join(" ");
+    let mut value = fold_lines(&parts);
+    if block == Some('>') {
+        return value;
+    }
     if let Some(end) = quoted_scalar_end(&value) {
         value.truncate(end);
     }
@@ -695,6 +725,30 @@ mod tests {
             "echo agent-hook-notify-native ~/.ghostexterm/agent-shell-notify.sh",
         ] {
             assert!(!runs_ghostex_notify(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_blank_line_inside_a_command_does_not_end_it() {
+        let base = merged("agent:\n  modelId: auto");
+        let script = "/bin/bash /tmp/agent-shell-notify.sh";
+        for (written, value) in [
+            (
+                format!(">-\n            GHOSTEX_AGENT=rovodev\n\n            {script}"),
+                format!("GHOSTEX_AGENT=rovodev\n{script}"),
+            ),
+            (
+                format!("|-\n            GHOSTEX_AGENT=rovodev\n\n            {script}"),
+                format!("GHOSTEX_AGENT=rovodev\n\n{script}"),
+            ),
+            (
+                format!("GHOSTEX_AGENT=rovodev\n\n            {script}"),
+                format!("GHOSTEX_AGENT=rovodev\n{script}"),
+            ),
+        ] {
+            let text = base.replace(&quoted_command(), &written);
+            assert!(rovodev_hooks_are_current(&text, &value), "{text}");
+            assert!(rovodev_ghostex_hook_present(&text), "{text}");
         }
     }
 
