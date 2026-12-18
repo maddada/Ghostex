@@ -2508,7 +2508,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 // never reported.
                 let since_ms = reported_ms.or_else(|| parse_iso_ms_opt(&report.thread.created_at));
                 // A reply we already forwarded is not this turn's report.
-                let (mut reply, unreported_earlier) = tokio::task::spawn_blocking(move || {
+                let (mut reply, mut unreported_earlier) = tokio::task::spawn_blocking(move || {
                     let Some(session) = session.as_ref() else {
                         return (None, Vec::new());
                     };
@@ -2535,23 +2535,37 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         ))
                         .await;
                         let (retry_state, retry_thread) = (state.clone(), report.thread.clone());
-                        let (still_working, retried) = tokio::task::spawn_blocking(move || {
-                            let Some(fresh) = fresh_session(&retry_state, &retry_thread) else {
-                                return (false, None);
-                            };
-                            let now = coordinators::now_iso();
-                            let working = coordinators::classify_thread_live(
-                                Some(&fresh),
-                                coordinators::ThreadProgress::of(&retry_thread),
-                                &now,
-                            ) == ThreadState::Working;
-                            if working {
-                                return (true, None);
-                            }
-                            (false, Some(finished_turn_reply(&fresh, reported_ms)))
-                        })
-                        .await
-                        .unwrap_or((false, None));
+                        let (still_working, retried, retried_earlier) =
+                            tokio::task::spawn_blocking(move || {
+                                let Some(fresh) = fresh_session(&retry_state, &retry_thread) else {
+                                    return (false, None, Vec::new());
+                                };
+                                let now = coordinators::now_iso();
+                                let working = coordinators::classify_thread_live(
+                                    Some(&fresh),
+                                    coordinators::ThreadProgress::of(&retry_thread),
+                                    &now,
+                                ) == ThreadState::Working;
+                                if working {
+                                    return (true, None, Vec::new());
+                                }
+                                // Turns whose text was not flushed at the first read ride along
+                                // too, or settling this report would skip them for good.
+                                let earlier = since_ms
+                                    .map(|since| {
+                                        crate::notification_feed::body::unreported_earlier_turns(
+                                            &fresh, since,
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                (
+                                    false,
+                                    Some(finished_turn_reply(&fresh, reported_ms)),
+                                    earlier,
+                                )
+                            })
+                            .await
+                            .unwrap_or((false, None, Vec::new()));
                         if still_working {
                             restarted_working = true;
                             break;
@@ -2561,6 +2575,11 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             Some(FinishedTurnReply::New(_) | FinishedTurnReply::AlreadyReported)
                         ) {
                             reply = retried;
+                            for text in retried_earlier {
+                                if !unreported_earlier.contains(&text) {
+                                    unreported_earlier.push(text);
+                                }
+                            }
                             break;
                         }
                     }
@@ -2634,22 +2653,23 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     }
                 };
                 // A page the thread published with `ghostex show` but has not reached the
-                // coordinator yet is forwarded below; a held reply would leave it behind until the
-                // thread's next real report.
-                let has_unforwarded_pages = coordinator_is_v2 && {
-                    let (pages_state, pages_thread) = (state.clone(), report.thread.clone());
-                    tokio::task::spawn_blocking(move || {
-                        !unforwarded_published_page_ids(
-                            &pages_state,
-                            &pages_thread.project_id,
-                            &pages_thread.session_id,
-                        )
-                        .is_empty()
-                    })
-                    .await
-                    .unwrap_or(false)
-                };
-                let hold_check = |text: &str| !has_unforwarded_pages && hold_check(text);
+                // coordinator yet is forwarded below, and an `item done --wake` is honoured below;
+                // a held reply would leave either behind until the thread's next real report.
+                let v2_must_deliver = coordinator_is_v2
+                    && (coordinators::peek_thread_wake_requested(&report.thread.key()) || {
+                        let (pages_state, pages_thread) = (state.clone(), report.thread.clone());
+                        tokio::task::spawn_blocking(move || {
+                            !unforwarded_published_page_ids(
+                                &pages_state,
+                                &pages_thread.project_id,
+                                &pages_thread.session_id,
+                            )
+                            .is_empty()
+                        })
+                        .await
+                        .unwrap_or(false)
+                    });
+                let hold_check = |text: &str| !v2_must_deliver && hold_check(text);
                 let earlier_for_hold =
                     earlier_queued_replies(&saved_queued_replies, message.as_deref());
                 let has_real_earlier = earlier_for_hold.iter().any(|text| !hold_check(text));

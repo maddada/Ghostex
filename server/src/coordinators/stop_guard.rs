@@ -644,6 +644,9 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
                             );
                             return;
                         }
+                        // The card was not stored (the Inbox is full, or the store failed): the
+                        // reply is left unmarked so a later turn end can file it.
+                        return;
                     }
                 }
             }
@@ -826,15 +829,21 @@ fn should_auto_file_v2_answer_card(
                         .or_else(|| input.get("cmd"))
                         .and_then(Value::as_str)
                         .unwrap_or_default();
-                    if cmd.contains("start-thread")
-                        || cmd.contains("needs-you status")
-                        || cmd.contains("needs-you answer")
-                        || cmd.contains("coordinator answer")
-                        || cmd.contains("needs-you add")
-                        || cmd.contains("item ask")
-                        || cmd.contains("item done")
-                        || cmd.contains("ghostex show")
-                    {
+                    // A command that only names one of these (`rg 'coordinator answer'`) posts
+                    // nothing, so only a step that runs it counts.
+                    if runs_ghostex_verb(
+                        cmd,
+                        &[
+                            "coordinator start-thread",
+                            "needs-you status",
+                            "needs-you answer",
+                            "coordinator answer",
+                            "needs-you add",
+                            "coordinator item ask",
+                            "coordinator item done",
+                            "show",
+                        ],
+                    ) {
                         return false;
                     }
                 }
@@ -873,6 +882,22 @@ fn should_auto_file_v2_answer_card(
         }
     }
     true
+}
+
+/// Whether one of the shell `command`'s steps (split at `&&`, `||`, `;`, `|` and new lines) runs
+/// `ghostex <verb>` for one of `verbs`, rather than only mentioning it in an argument.
+fn runs_ghostex_verb(command: &str, verbs: &[&str]) -> bool {
+    command
+        .split(['\n', ';', '|', '&'])
+        .map(str::trim)
+        .filter_map(|step| step.strip_prefix("ghostex "))
+        .any(|rest| {
+            let rest = rest.trim_start();
+            verbs.iter().any(|verb| {
+                rest.strip_prefix(verb)
+                    .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+            })
+        })
 }
 
 /// Derives a concise plain-English title (<= 72 chars) from a heading-less v2 coordinator answer.

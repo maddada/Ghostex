@@ -130,7 +130,9 @@ pub use main_coordinator::*;
 pub use panel::*;
 pub use playbook::*;
 pub use presentation::*;
-pub(crate) use progress_row::{note_thread_progress, set_thread_progress_line};
+pub(crate) use progress_row::{
+    note_remote_thread_progress, note_thread_progress, set_thread_progress_line,
+};
 pub use project_checks::*;
 pub use promote::*;
 pub(crate) use question_ping::*;
