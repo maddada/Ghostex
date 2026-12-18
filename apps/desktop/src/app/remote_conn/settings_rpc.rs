@@ -1,4 +1,4 @@
-//! Settings > Agents (its CLIs and session resume hooks), Settings > Coordinators, Settings > Autopilot, Settings > Integrations, Settings > Accounts, Settings > Dictation, Settings > Voice Agent and Settings > Extensions with a remote machine
+//! Settings > Agents (its CLIs and session resume hooks), Settings > Coordinators, Settings > Autopilot, Settings > Permissions, Settings > Secrets (read only), Settings > Integrations, Settings > Accounts, Settings > Dictation, Settings > Voice Agent and Settings > Extensions with a remote machine
 //! picked: their gxserver calls go to that machine's gxserver through its tunnel instead of this
 //! computer's.
 //!
@@ -42,6 +42,13 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
         "/api/readAgentHookStatus" | "/api/installAgentHooks" | "/api/uninstallAgentHooks" => {
             &["agentIds"]
         }
+        // Settings › Secrets with another computer picked: its 1Password accounts' names and
+        // whether each is signed in, never a value (server/src/secret_providers/api.rs). Adding,
+        // removing and checking stay on that computer.
+        "/api/readSecretProviders" => &[],
+        // Settings › Permissions with another computer picked (server/src/server/machine_settings.rs):
+        // a patch of its Permissions keys, which that gxserver checks as every API write.
+        "/api/machineSettings" => &["op", "patch"],
         // Settings › Dictation with a remote machine picked: that computer's Dictate engine, old
         // models and clean-up (server/src/voice_agent/speech/http.rs). Keys never cross.
         "/api/readDictateSettings" | "/api/deleteOldSpeechModels" => &[],
@@ -337,7 +344,8 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
             // The voice agent's speed.
             Value::Number(_) => path == "/api/setVoiceAgentSettings" && key == "speed",
             Value::Object(_) => {
-                (path == "/api/setDictateSettings" && key == "patch")
+                (path == "/api/machineSettings" && key == "patch")
+                    || (path == "/api/setDictateSettings" && key == "patch")
                     || (path == "/api/setVoiceAgentSettings" && key == "readOut")
                     || (accounts && key == "policy")
             }
