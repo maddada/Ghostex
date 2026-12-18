@@ -5,18 +5,23 @@ use std::path::Path;
 use ghostex_paths::codex_workers::{CodexWorkerDirs, HISTORY_CHAT, HISTORY_ENV, HISTORY_NEW};
 use serde_json::Value;
 
+use crate::agents::codex_lean::LEAD_WORKER_KEY;
 use crate::coordinators::COORDINATOR_ROLE_ENV;
 
 /// Whether a session's new Codex chats are a worker's. `environment` is what its terminal starts
 /// with (coordinators/launch_env.rs), which names a coordinator's thread on this computer and one
 /// a coordinator on another computer started.
 ///
-/// CDXC:Coordinators 2026-12-18 WHY:
-/// A session an ordinary chat started for itself (`ghostex agents create --lead`) is not counted: whether it is a worker here is the user's to say (asked as Q1857, GitHub #1795). Counting it is one more check here, of `LEAD_WORKER_KEY` in the session's `runtimeSettings`.
-fn is_worker(environment: &[(&'static str, String)]) -> bool {
+/// CDXC:Coordinators 2026-12-18 DECISION:
+/// GitHub #1795, Q1857 ("Yes, treat them as workers"): a session an ordinary chat started for itself with `ghostex agents create --lead` is a worker too. Its link marks it (`LEAD_WORKER_KEY` in `runtimeSettings`, agents/lead_links) before its first start; a session later linked with `agents link` was started by the user and stays in the user's history, and an unlinked one starts new chats there again.
+fn is_worker(session: &Value, environment: &[(&'static str, String)]) -> bool {
     environment
         .iter()
         .any(|(key, value)| *key == COORDINATOR_ROLE_ENV && value == "thread")
+        || session
+            .pointer(&format!("/runtimeSettings/{LEAD_WORKER_KEY}"))
+            .and_then(Value::as_bool)
+            == Some(true)
 }
 
 /// The variable that tells the session's Codex which history it belongs to, or `None` when that
@@ -26,7 +31,7 @@ pub(crate) fn launch_environment(
     startup_text: &str,
     environment: &[(&'static str, String)],
 ) -> Option<(&'static str, String)> {
-    if is_worker(environment) {
+    if is_worker(session, environment) {
         return Some((HISTORY_ENV, HISTORY_NEW.to_string()));
     }
     // A worker that was promoted or unlinked, its fork, or a worker's chat opened from Search by
