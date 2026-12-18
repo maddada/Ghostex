@@ -681,6 +681,8 @@ impl ChatCore {
             Some(probe) if same_clock => probe,
             _ => assemble_with(&self.state, &self.context, &mut self.assemble_cache),
         };
+        // An Inbox that new rows opened again forgets the reader's fold (`inbox_fold`).
+        crate::extras::inbox_fold::forget_reopened_fold(&mut self.state, &document);
         // The rows only change when the projection rebuilt (`transcript::rows` hands back its
         // list), so without a rebuild the list already held is kept: copying it and comparing it
         // row by row on every publish was most of a keystroke's cost on a long chat.

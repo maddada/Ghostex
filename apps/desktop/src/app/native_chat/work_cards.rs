@@ -1240,9 +1240,17 @@ impl NativeChatView {
                 (None, Some(body)) => list = list.child(body),
                 (None, None) => {}
             }
+            // Nothing left to answer or read: one All caught up line where the pings were
+            // (gx-chat-core `inbox_fold::caught_up`, Q1941 A).
+            let caught_up =
+                rows.is_empty() && !statuses.is_object() && dock["caughtUp"].is_object();
+            if caught_up {
+                list = list.child(self.work_dock_caught_up(&dock["caughtUp"], p));
+            }
             // The Pings header sits above the sections under it even while folded.
-            let rows_above =
-                pings.is_object() || rows.len().min(if all { rows.len() } else { limit }) > 0;
+            let rows_above = caught_up
+                || pings.is_object()
+                || rows.len().min(if all { rows.len() } else { limit }) > 0;
             // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
             // Whether the group just above is open (or folding), so the next header draws the
             // hairline that closes it off (`dock_group_line`).

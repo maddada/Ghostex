@@ -31,6 +31,7 @@ pub mod docs_question;
 pub mod document;
 pub mod gbot_desk;
 pub mod inbox_catch_up;
+pub mod inbox_fold;
 pub mod inbox_hold;
 pub mod inbox_pings;
 pub mod inbox_statuses;
