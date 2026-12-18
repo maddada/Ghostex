@@ -26,6 +26,9 @@ pub(crate) const CONNECT_LOG_FILE: &str = "remote-screen-connect.jsonl";
 const CONNECT_LOG_MAX_BYTES: u64 = 256 * 1024;
 const CONNECT_LOG_KEEP_LINES: usize = 300;
 
+/// Screen & System Audio Recording is off for GhostexScreen: viewers see nothing.
+pub(crate) const NEEDS_SCREEN_RECORDING: &str = "remoteScreenNeedsScreenRecording";
+
 /// Accessibility is off for GhostexScreen: viewers watch but can't control (watch.rs takes it off
 /// a running stream once it is on).
 pub(crate) const NEEDS_ACCESSIBILITY: &str = "remoteScreenNeedsAccessibility";
@@ -77,11 +80,40 @@ impl Problem {
                 self.details
             ));
         }
+        if self.code == NEEDS_SCREEN_RECORDING {
+            text.push_str(&missing_from_list_steps());
+        }
         text.push_str(&format!(
             "\nFor an agent on {name}: check the steps above, then read `ghostex logs --file remote-screen-helper.log` and `ghostex logs --file {CONNECT_LOG_FILE}`, and `ghostex guide` for Remote screen. Do not approve system permission dialogs for the user; tell them which switch to turn on.\n"
         ));
         text
     }
+}
+
+/// What to do when GhostexScreen is not in System Settings' Screen & System Audio Recording list.
+///
+/// CDXC:RemoteScreen 2026-12-18 WHY: on a Mac that had refused Screen Recording (#1840) GhostexScreen
+/// never showed up in that list, so the switch the steps name did not exist, and the list held a
+/// `ghostex.app.bundle` entry instead: a leftover of the Chromium copies of Ghostex.app that builds
+/// before 2026-12-01 made on every launch (apps/desktop/src/cef/macos.rs), which macOS charges for the
+/// Ghostex app's own captures. Remote screen is charged to GhostexScreen alone (it disclaims its
+/// parent, apps/screen-helper/src/main.rs), so the steps say how to add it by hand and that the other
+/// Ghostex entries don't control it. Every open starts a new helper, which picks up a new grant.
+fn missing_from_list_steps() -> String {
+    let bundle = super::helper::helper_binary()
+        .and_then(|binary| {
+            binary
+                .ancestors()
+                .find(|dir| dir.extension().is_some_and(|ext| ext == "app"))
+                .map(|dir| dir.display().to_string())
+        })
+        .unwrap_or_else(|| {
+            "/Applications/Ghostex.app/Contents/Resources/Web/gxserver/GhostexScreen.app"
+                .to_string()
+        });
+    format!(
+        "\nIf GhostexScreen is not in the Screen & System Audio Recording list: click +, press Cmd+Shift+G, paste {bundle}, click Open, and turn it on. Only GhostexScreen controls Remote screen; entries named Ghostex or ghostex.app.bundle don't. Then open the screen again: each open starts GhostexScreen afresh, so no restart is needed. `tccutil reset ScreenCapture com.madda.ghostex.screen` clears an earlier refusal so macOS asks again on the next open.\n"
+    )
 }
 
 /// The problems the helper's own log lines (written since this start) show.
@@ -104,14 +136,14 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
     if no_recording && no_accessibility {
         // Both are off on a Mac that never allowed it: ask for both in one trip to that computer.
         push(
-            "remoteScreenNeedsScreenRecording",
+            NEEDS_SCREEN_RECORDING,
             true,
             format!("Screen & System Audio Recording is off on {name}."),
             format!("On {name}, open System Settings > Privacy & Security and turn on GhostexScreen under Screen & System Audio Recording, so you can see the screen and hear it, and under Accessibility so you can control it. Then open the screen again."),
         );
     } else if no_recording {
         push(
-            "remoteScreenNeedsScreenRecording",
+            NEEDS_SCREEN_RECORDING,
             true,
             format!("Screen & System Audio Recording is off on {name}."),
             format!("On {name}, open System Settings > Privacy & Security > Screen & System Audio Recording and turn on GhostexScreen. It covers the screen and its sound. Then open the screen again."),

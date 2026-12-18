@@ -9224,7 +9224,10 @@ GhostexScreen in System Settings > Privacy & Security > Screen & System Audio
 Recording to see and hear it (one switch covers both; sound needs nothing more),
 then open the screen again, and Accessibility to control it: a screen already
 open takes your mouse and keyboard a few seconds after that switch goes on, and
-its notice goes away. Turning Remote
+its notice goes away. If GhostexScreen is not in that list, add it with + (Copy
+fix steps gives its path); other Ghostex entries there, such as
+ghostex.app.bundle, don't control Remote screen. Every open tries again, so a
+newly allowed switch works without restarting Ghostex. Turning Remote
 screen on in a Mac's Settings asks macOS for both and, while one is still off,
 shows a notification plus a line under Remote screen with Open Screen Recording
 and Open Accessibility buttons; other devices see the same "still needs" line

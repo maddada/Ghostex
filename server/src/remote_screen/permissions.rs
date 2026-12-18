@@ -91,7 +91,12 @@ pub(crate) fn ask() -> Option<Permissions> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    run_helper(true, ASK_TIMEOUT).or_else(|| run_helper(false, CHECK_TIMEOUT))
+    super::helper::trail("asking macOS to show its prompts for what is off for GhostexScreen");
+    let answer = run_helper(true, ASK_TIMEOUT);
+    if answer.is_none() {
+        super::helper::trail("macOS's prompt is still open; checking again without it");
+    }
+    answer.or_else(|| run_helper(false, CHECK_TIMEOUT))
 }
 
 fn run_helper(ask: bool, timeout: Duration) -> Option<Permissions> {
@@ -128,8 +133,28 @@ fn run_helper(ask: bool, timeout: Duration) -> Option<Permissions> {
         screen_recording: value.get("screenRecording")?.as_bool()?,
         accessibility: value.get("accessibility")?.as_bool()?,
     };
-    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), permissions));
+    let before = CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace((Instant::now(), permissions))
+        .map(|(_, before)| before);
+    if ask || before != Some(permissions) {
+        super::helper::trail(&format!(
+            "GhostexScreen {}: Screen & System Audio Recording {}, Accessibility {}",
+            if ask { "after asking macOS" } else { "checked" },
+            on_off(permissions.screen_recording),
+            on_off(permissions.accessibility),
+        ));
+    }
     Some(permissions)
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 /// What is still off, in words for a person, as System Settings names it.
