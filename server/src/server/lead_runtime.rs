@@ -759,6 +759,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                             &own_linked_refs,
                             owed_ms,
                             since,
+                            link.report_marker.is_some(),
                         )
                         .into_iter()
                         .filter(|text| text.trim() != message.trim())
@@ -1709,8 +1710,10 @@ async fn deliver_remote(
     }
 }
 
-/// The newest assistant message of a remote chat that starts with `marker` and comes after the
-/// last reported one (`reported_id`), as `last_assistant_message` reads each message.
+/// The newest assistant message of a remote chat that starts with `marker`, written in the current
+/// task: after the newest message someone sent (the lead's task, or the user's) and after the last
+/// reported one (`reported_id`), so a marked answer from before the link is never sent as today's.
+/// A message that also called a tool was written mid-turn, never a turn's final message.
 fn newest_marked_unreported(
     chat: &Value,
     marker: &str,
@@ -1720,6 +1723,25 @@ fn newest_marked_unreported(
     for message in messages.iter().rev() {
         if reported_id.is_some() && message.get("id").and_then(Value::as_str) == reported_id {
             return None;
+        }
+        if message.get("role").and_then(Value::as_str) == Some("user")
+            && message.get("queued").and_then(Value::as_bool) != Some(true)
+        {
+            return None;
+        }
+        let called_tool = message
+            .get("blocks")
+            .and_then(Value::as_array)
+            .is_some_and(|blocks| {
+                blocks.iter().any(|block| {
+                    block
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| kind.starts_with("tool"))
+                })
+            });
+        if called_tool {
+            continue;
         }
         let one = json!({ "messages": [message] });
         if let Some((_, text)) = last_assistant_message(&one) {

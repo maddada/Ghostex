@@ -593,14 +593,17 @@ pub(crate) fn lead_turn_continued(
 /// CDXC:LeadLinks 2026-12-18 FIX:
 /// GitHub #1834: a background job's hand-back did not end a turn here, so with `--report-marker`
 /// a marked final message followed within seconds by the hand-back's turn (unmarked) sat inside
-/// one long turn, was never listed, and the lead got nothing. A hand-back now ends the turn before
-/// it, so its final message is listed (and kept by the marker filter).
+/// one long turn, was never listed, and the lead got nothing. On a link with a marker
+/// (`hand_back_ends_turn`) a hand-back now ends the turn before it, so its final message is listed
+/// and the marker filter keeps it. Links without a marker keep #1529's rule (an `<agent-message>`
+/// lands mid-turn, so a hand-back is never a boundary there).
 pub(crate) fn earlier_lead_turn_replies(
     rows: &[TurnRow],
     lead_ref: &str,
     own_linked_refs: &[String],
     owed_ms: i64,
     since_ms: Option<i64>,
+    hand_back_ends_turn: bool,
 ) -> Vec<String> {
     let from_lead = |row: &TurnRow| {
         row.user && crate::coordinators::find_own_agent_message_block(&row.text, lead_ref).is_some()
@@ -627,7 +630,7 @@ pub(crate) fn earlier_lead_turn_replies(
         let starts_turn = row.user || row.wake_up;
         // A background job's hand-back continues the lead's task, but it starts a new turn: the
         // words that ended the turn before it are that turn's final message.
-        if row.hand_back && !starts_turn {
+        if hand_back_ends_turn && row.hand_back && !starts_turn {
             let ended_with_words = last.filter(|row| !row.work && !row.hand_back);
             if let Some(reply) = ended_with_words.filter(|_| lead_owns_turn) {
                 push_reply(&mut replies, reply, since_ms);
