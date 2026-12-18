@@ -2102,13 +2102,94 @@ pub(crate) fn trusted_resume_title_for_input(input: &AgentResumeInput) -> Option
 
 pub(crate) fn build_rovodev_resume_command(agent_command: &str, session_reference: &str) -> String {
     let quoted = quote_shell_double_arg(session_reference);
-    if agent_command
-        .split_whitespace()
-        .any(|token| token == "rovodev")
-    {
+    let words: Vec<String> =
+        std::iter::successors(command_word(agent_command, 0), |(_, end, _)| {
+            command_word(agent_command, *end)
+        })
+        .map(|(_, _, word)| word)
+        .collect();
+    // Any word naming the Rovo CLI may be followed by `run`: a wrapper's argument, such as
+    // `env -C /tmp/rovo rovo run`, can name it too.
+    let runs_rovo_cli = words
+        .windows(2)
+        .any(|pair| is_rovo_cli_word(&pair[0]) && pair[1] == "run");
+    if words.iter().any(|word| word == "rovodev") || runs_rovo_cli {
         format!("{agent_command} --restore {quoted}")
+    } else if words.iter().any(|word| is_rovo_cli_word(word)) {
+        format!("{agent_command} run --restore {quoted}")
     } else {
         format!("{agent_command} rovodev run --restore {quoted}")
+    }
+}
+
+/// A command word that starts the Rovo CLI, which takes `run` directly where the Atlassian CLI
+/// takes `rovodev run`: `rovo`, a path to it, or its Windows `rovo.cmd` launcher.
+fn is_rovo_cli_word(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    let name = word.rsplit(['/', '\\']).next().unwrap_or(&word);
+    matches!(name, "rovo" | "rovo.cmd" | "rovo.exe")
+}
+
+#[cfg(test)]
+mod rovodev_resume_tests {
+    use super::*;
+
+    #[test]
+    fn rovo_cli_restores_after_run_and_acli_after_rovodev_run() {
+        let id = "019fd39d-a9c3-7000-b87f-5ac5c34a9778";
+        let quoted = quote_shell_double_arg(id);
+        for (command, base) in [
+            ("rovo run", "rovo run"),
+            ("rovo", "rovo run"),
+            (
+                "/Users/me/.local/bin/rovo run --yolo",
+                "/Users/me/.local/bin/rovo run --yolo",
+            ),
+            ("acli rovodev run", "acli rovodev run"),
+            ("acli", "acli rovodev run"),
+            ("'rovo' 'run'", "'rovo' 'run'"),
+            ("acli \"rovodev\" run", "acli \"rovodev\" run"),
+            (
+                "\"/opt/rovo tools/rovo\" run",
+                "\"/opt/rovo tools/rovo\" run",
+            ),
+            ("'/opt/rovo tools/rovo'", "'/opt/rovo tools/rovo' run"),
+            ("env -C /tmp/rovo rovo run", "env -C /tmp/rovo rovo run"),
+            ("env -C /tmp/rovo rovo", "env -C /tmp/rovo rovo run"),
+            ("env FOO=1 rovo run --yolo", "env FOO=1 rovo run --yolo"),
+        ] {
+            assert_eq!(
+                build_rovodev_resume_command(command, id),
+                format!("{base} --restore {quoted}"),
+                "{command}"
+            );
+        }
+    }
+
+    // A backslash is a path separator on Windows and an escape everywhere else.
+    #[cfg(windows)]
+    #[test]
+    fn rovo_cmd_launcher_restores_after_run() {
+        let command = r"C:\Users\me\AppData\Local\Programs\rovo\bin\rovo.cmd run";
+        assert_eq!(
+            build_rovodev_resume_command(command, "abc"),
+            format!("{command} --restore {}", quote_shell_double_arg("abc"))
+        );
+    }
+
+    #[test]
+    fn rovo_cli_commands_belong_to_rovo_dev() {
+        for command in [
+            "rovo run",
+            "/Users/me/.local/bin/rovo run --yolo",
+            "acli rovodev run",
+        ] {
+            assert_eq!(
+                infer_agent_id_from_command(command).as_deref(),
+                Some("rovodev"),
+                "{command}"
+            );
+        }
     }
 }
 

@@ -2508,7 +2508,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 // never reported.
                 let since_ms = reported_ms.or_else(|| parse_iso_ms_opt(&report.thread.created_at));
                 // A reply we already forwarded is not this turn's report.
-                let (reply, unreported_earlier) = tokio::task::spawn_blocking(move || {
+                let (mut reply, mut unreported_earlier) = tokio::task::spawn_blocking(move || {
                     let Some(session) = session.as_ref() else {
                         return (None, Vec::new());
                     };
@@ -2521,6 +2521,72 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 })
                 .await
                 .unwrap_or((None, Vec::new()));
+                // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `quieter-worker-wakes`):
+                // 5 of 46 wakes on Ghostex PM v2 were "final message could not be read" because
+                // `deliver()` read a stale session snapshot once right after `FINISH_STABILITY_MS`
+                // while Claude/Codex was still flushing its final text row (or starting its next
+                // turn). Retry up to twice with a fresh SQLite session read after short sleeps,
+                // aborting cleanly if the thread went back to Working.
+                if !*cut_off && matches!(reply, None | Some(FinishedTurnReply::Unreadable)) {
+                    let mut restarted_working = false;
+                    for delay_ms in [1_000_i64, 2_000_i64] {
+                        tokio::time::sleep(Duration::from_millis(
+                            coordinators::test_scaled(delay_ms).max(0) as u64,
+                        ))
+                        .await;
+                        let (retry_state, retry_thread) = (state.clone(), report.thread.clone());
+                        let (still_working, retried, retried_earlier) =
+                            tokio::task::spawn_blocking(move || {
+                                let Some(fresh) = fresh_session(&retry_state, &retry_thread) else {
+                                    return (false, None, Vec::new());
+                                };
+                                let now = coordinators::now_iso();
+                                let working = coordinators::classify_thread_live(
+                                    Some(&fresh),
+                                    coordinators::ThreadProgress::of(&retry_thread),
+                                    &now,
+                                ) == ThreadState::Working;
+                                if working {
+                                    return (true, None, Vec::new());
+                                }
+                                // Turns whose text was not flushed at the first read ride along
+                                // too, or settling this report would skip them for good.
+                                let earlier = since_ms
+                                    .map(|since| {
+                                        crate::notification_feed::body::unreported_earlier_turns(
+                                            &fresh, since,
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                (
+                                    false,
+                                    Some(finished_turn_reply(&fresh, reported_ms)),
+                                    earlier,
+                                )
+                            })
+                            .await
+                            .unwrap_or((false, None, Vec::new()));
+                        if still_working {
+                            restarted_working = true;
+                            break;
+                        }
+                        if matches!(
+                            retried,
+                            Some(FinishedTurnReply::New(_) | FinishedTurnReply::AlreadyReported)
+                        ) {
+                            reply = retried;
+                            for text in retried_earlier {
+                                if !unreported_earlier.contains(&text) {
+                                    unreported_earlier.push(text);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    if restarted_working {
+                        continue;
+                    }
+                }
                 // GitHub #1525 (CDXC in coordinators/earlier_turns.rs): a turn that ended moments
                 // before this one rides along with this report instead of being lost.
                 for text in unreported_earlier {
@@ -2571,11 +2637,43 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     Some(FinishedTurnReply::New(text)) => Some(text),
                     _ => None,
                 };
+                let (v2_state, v2_coord) = (state.clone(), coordinator.clone());
+                let coordinator_is_v2 = tokio::task::spawn_blocking(move || {
+                    open_gxserver_database(&v2_state.paths)
+                        .map(|db| coordinators::is_coordinator_v2(&db, &v2_coord))
+                        .unwrap_or(false)
+                })
+                .await
+                .unwrap_or(false);
+                let hold_check = |text: &str| {
+                    if coordinator_is_v2 {
+                        coordinators::should_hold_finished_report_v2(text, &report.thread)
+                    } else {
+                        coordinators::should_hold_finished_report(text, &report.thread)
+                    }
+                };
+                // A page the thread published with `ghostex show` but has not reached the
+                // coordinator yet is forwarded below, and an `item done` (with or without --wake)
+                // reaches its wake and waiter checks below; a held reply would leave them behind
+                // until the thread's next real report.
+                let v2_must_deliver = coordinator_is_v2
+                    && (coordinators::peek_thread_turn_needs_delivery(&report.thread.key()) || {
+                        let (pages_state, pages_thread) = (state.clone(), report.thread.clone());
+                        tokio::task::spawn_blocking(move || {
+                            !unforwarded_published_page_ids(
+                                &pages_state,
+                                &pages_thread.project_id,
+                                &pages_thread.session_id,
+                            )
+                            .is_empty()
+                        })
+                        .await
+                        .unwrap_or(false)
+                    });
+                let hold_check = |text: &str| !v2_must_deliver && hold_check(text);
                 let earlier_for_hold =
                     earlier_queued_replies(&saved_queued_replies, message.as_deref());
-                let has_real_earlier = earlier_for_hold
-                    .iter()
-                    .any(|text| !coordinators::should_hold_finished_report(text, &report.thread));
+                let has_real_earlier = earlier_for_hold.iter().any(|text| !hold_check(text));
                 let slow_retry = report
                     .session
                     .as_ref()
@@ -2595,15 +2693,16 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 .flatten();
                 // GitHub #809 (CDXC in coordinators/held_reports.rs): hold in-between turns that
                 // carry no result so they ride along with the thread's next real report instead of
-                // waking the coordinator. Never hold when an earlier compaction-queued turn carried
-                // a real result.
+                // waking the coordinator. On v2 (Q1125 `quieter-worker-wakes`), also hold mid-work
+                // `In progress` / `Kicked off` worker replies into the passive digest & In progress
+                // row when they carry no blocker/error/Needs-you. Never hold when an earlier
+                // compaction-queued turn carried a real result.
                 if !*cut_off
                     && !has_real_earlier
                     && slow_retry.is_none()
                     && heading.is_none()
                     && message.as_deref().is_some_and(|text| {
-                        coordinators::should_hold_finished_report(text, &report.thread)
-                            && !crate::visual_pages::has_page_blocks(text)
+                        hold_check(text) && !crate::visual_pages::has_page_blocks(text)
                     })
                 {
                     let held_text = message.unwrap_or_default();
@@ -2653,6 +2752,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         );
                         if let Ok(db) = open_gxserver_database(&save_state.paths) {
                             if coordinators::is_coordinator_v2(&db, &digest_coord) {
+                                let _ = coordinators::note_thread_progress(
+                                    &db,
+                                    &digest_coord,
+                                    &thread.key(),
+                                    &settled_text,
+                                );
                                 let excerpt = coordinators::report_headline(&settled_text, 140);
                                 if !excerpt.is_empty() {
                                     coordinators::record_coordinator_digest(
@@ -2705,35 +2810,11 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     tokio::task::spawn_blocking(move || {
                         let text = original.as_deref().unwrap_or_default();
                         let thread_key = format!("{thread_project}:{thread_session}");
-                        let extra_ids: Vec<String> =
-                            crate::storage::open_gxserver_database(&forward_state.paths)
-                                .ok()
-                                .map(|db| {
-                                    let already = crate::visual_pages::read_forwarded_thread_pages(
-                                        &db,
-                                        &thread_key,
-                                    );
-                                    crate::session_chat_open_questions::read_published_page_ids(
-                                        &db,
-                                        &thread_project,
-                                        &thread_session,
-                                    )
-                                    .into_iter()
-                                    .filter(|id| !already.contains(&id.to_ascii_lowercase()))
-                                    .filter(|id| {
-                                        crate::visual_pages::published_page_summary(
-                                            &forward_state.paths.root_dir,
-                                            id,
-                                            &thread_project,
-                                            &thread_session,
-                                        )
-                                        .is_some_and(
-                                            |summary| !summary.retired && !summary.answered,
-                                        )
-                                    })
-                                    .collect()
-                                })
-                                .unwrap_or_default();
+                        let extra_ids = unforwarded_published_page_ids(
+                            &forward_state,
+                            &thread_project,
+                            &thread_session,
+                        );
                         if !crate::visual_pages::has_page_blocks(text) && extra_ids.is_empty() {
                             return (original, None);
                         }
@@ -4856,6 +4937,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                         details: card.details,
                                         action: card.action,
                                         pre_seen,
+                                        allow_same_title: false,
                                     },
                                 )
                             {
@@ -4938,6 +5020,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                         details: String::new(),
                         action: None,
                         pre_seen: true,
+                        allow_same_title: false,
                     },
                 );
             }
@@ -6412,6 +6495,39 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
 /// v2 workers are instructed to write plain headings (`Blocked`, `## Blocked`) without decorative
 /// emojis (`brief.rs`). Recognize plain `Blocked` / `## Blocked` headings alongside bold/emoji
 /// forms so real blockers always wake the coordinator.
+/// Pages `thread` published with `ghostex show` that are not yet forwarded to its coordinator and
+/// still wait on the user (not retired or answered).
+fn unforwarded_published_page_ids(
+    state: &AppState,
+    thread_project: &str,
+    thread_session: &str,
+) -> Vec<String> {
+    let thread_key = format!("{thread_project}:{thread_session}");
+    crate::storage::open_gxserver_database(&state.paths)
+        .ok()
+        .map(|db| {
+            let already = crate::visual_pages::read_forwarded_thread_pages(&db, &thread_key);
+            crate::session_chat_open_questions::read_published_page_ids(
+                &db,
+                thread_project,
+                thread_session,
+            )
+            .into_iter()
+            .filter(|id| !already.contains(&id.to_ascii_lowercase()))
+            .filter(|id| {
+                crate::visual_pages::published_page_summary(
+                    &state.paths.root_dir,
+                    id,
+                    thread_project,
+                    thread_session,
+                )
+                .is_some_and(|summary| !summary.retired && !summary.answered)
+            })
+            .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn reply_needs_coordinator_attention(
     reply: &str,
     already_opened_holding_ask: bool,

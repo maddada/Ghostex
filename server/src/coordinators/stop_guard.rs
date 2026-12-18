@@ -42,6 +42,14 @@ const BLOCKING_STOP_HOOK_AGENTS: &[&str] = &["claude", "openclaude", "codex"];
 /// Non-empty prose line threshold (outside fenced code blocks) that counts as "over a few lines".
 const LONG_REPLY_LINES: usize = 8;
 
+/// Tighter prose line ceiling for Coordinator v2 chat replies (CDXC:Coordinators 2026-12-18,
+/// Q1123/Q1125 `inbox-plus-instant-qa` + `acp-reply-guard`): v2 coordinators keep chat to 1-line
+/// start confirmations and 1-2 line instant Q&A, putting longer answers and status updates in Inbox.
+const LONG_REPLY_LINES_V2_COORDINATOR: usize = 4;
+
+/// Tighter visible prose character ceiling for Coordinator v2 chat replies.
+const LONG_REPLY_CHARS_V2_COORDINATOR: usize = 420;
+
 /// Prose character threshold (outside fenced code blocks) for Coordinator v1 replies.
 pub(crate) const LONG_REPLY_CHARS: usize = 600;
 
@@ -442,7 +450,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
         StopRole::Coordinator => {
             if v2_coord.is_some() {
                 format!(
-                    "Your reply is long ({lines} lines). Trim it to short one-line bullets (about 15 words max, single clause) and drop anything already shown in In progress, Statuses, or Pings. Keep non-empty marked sections when Marked handovers is on. Only publish a Live page with `ghostex show <file.html>` if you have a standalone report the Inbox does not hold, then end with a 1-line pointer."
+                    "Your reply is long ({lines} lines). Chat on Coordinator v2 is only for 1-line start confirmations (`Started: <what>.`) and 1-2 line instant Q&A. Put any catch or approval in Inbox > Pings (`item ask` / `needs-you add`), put longer answers or steps in Inbox (`ghostex coordinator answer \"<headline>\" --detail \"<markdown>\"` or a Live page with `ghostex show`), never write `Needs you:` / `Done:` / `Since last time:` sections in chat, and reply only `ok` on internal wakes."
                 )
             } else {
                 format!(
@@ -582,6 +590,66 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     let (title, html) = match built {
         Ok(page) => page,
         Err(refusal) => {
+            // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `acp-reply-guard`):
+            // Native Chat (ACP) coordinators skip `hook_stop_block` (`canBlockStop` is false), and
+            // heading-less coordinator answers fail `fallback_status_page` with "no title that says
+            // what happened". When a v2 coordinator writes a substantial direct answer to a user
+            // message (not an internal wake, not a `start-thread` turn, and with no status/ask/page
+            // already posted this turn), file a clean Markdown Inbox > Finished card automatically
+            // so the answer is never trapped only in chat (without risking blank HTML pages).
+            if role == StopRole::Coordinator
+                && v2_coord.is_some()
+                && should_auto_file_v2_answer_card(&db, &session, project_id, session_id, &reply)
+            {
+                if let Some(card_title) = derive_v2_answer_card_title(&reply, session_title) {
+                    let body = strip_v2_echo_footer(&reply);
+                    if !body.is_empty() {
+                        let (detail, details) = split_v2_answer_for_card(&body);
+                        let posted = crate::session_needs_you::add_auto_status_note_with_extras(
+                            state,
+                            &db,
+                            &repository,
+                            project_id,
+                            session_id,
+                            &card_title,
+                            &detail,
+                            "",
+                            "status",
+                            "",
+                            crate::session_needs_you::StatusNoteExtras {
+                                details,
+                                allow_same_title: true,
+                                ..Default::default()
+                            },
+                        );
+                        if let Some(tag) = posted {
+                            record_converted_identity(&db, project_id, session_id, &identity);
+                            let _ = state.logger.log_routine(
+                                crate::logging::DiagnosticLogScenario::AgentActivity,
+                                GxserverLogInput {
+                                    level: LogLevel::Info,
+                                    event: "coordinatorStopGuardAutoAnswerCard".to_string(),
+                                    server_id: Some(state.metadata.server_id.clone()),
+                                    request_id: None,
+                                    client: None,
+                                    duration_ms: None,
+                                    error: None,
+                                    details: Some(serde_json::json!({
+                                        "projectId": project_id,
+                                        "sessionId": session_id,
+                                        "tag": tag,
+                                        "title": card_title,
+                                    })),
+                                },
+                            );
+                            return;
+                        }
+                        // The card was not stored (the Inbox is full, or the store failed): the
+                        // reply is left unmarked so a later turn end can file it.
+                        return;
+                    }
+                }
+            }
             // The reply stays in the chat as it is; this reply is not tried again.
             record_converted_identity(&db, project_id, session_id, &identity);
             let _ = state.logger.log_routine(
@@ -683,17 +751,292 @@ pub(crate) fn is_long_reply_without_page(reply: &str, role: StopRole) -> bool {
     )
 }
 
-/// Same as [`is_long_reply_without_page`] with Coordinator v2 defaults (`LONG_REPLY_CHARS_V2`
-/// counted over visible Markdown text with link URL targets stripped).
+/// Same as [`is_long_reply_without_page`] with Coordinator v2 defaults (tighter 4-line / 420-char
+/// chat limits for v2 coordinators per Q1123/Q1125, keeping 8-line / 1,000-char limits for v2
+/// worker threads per GitHub #1534, counted over visible Markdown text with link URLs stripped).
 pub(crate) fn is_long_reply_without_page_for_v2(reply: &str, role: StopRole) -> bool {
-    is_long_reply_without_page_with_limit(
-        reply,
-        role,
-        LONG_REPLY_LINES,
-        LONG_REPLY_CHARS_V2,
-        true,
-        true,
-    )
+    let (lines, chars) = match role {
+        StopRole::Coordinator => (
+            LONG_REPLY_LINES_V2_COORDINATOR,
+            LONG_REPLY_CHARS_V2_COORDINATOR,
+        ),
+        StopRole::Thread => (LONG_REPLY_LINES, LONG_REPLY_CHARS_V2),
+    };
+    is_long_reply_without_page_with_limit(reply, role, lines, chars, true, true)
+}
+
+/// Decides whether a heading-less long v2 coordinator reply should be auto-filed as an Inbox >
+/// Finished status card on turn end (e.g. Native Chat / ACP direct answers to user questions).
+/// Returns false for internal wakes (handled by worker Inbox cards + drift), turns that launched
+/// threads, or turns that already posted a status note or ask.
+fn should_auto_file_v2_answer_card(
+    db: &Connection,
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    reply: &str,
+) -> bool {
+    if super::is_quiet_ack_text(reply) {
+        return false;
+    }
+    let prose = without_code(reply);
+    let visible_chars = visible_markdown_text(prose.trim()).chars().count();
+    let line_count = prose_line_count(&prose);
+    if line_count < 5 && visible_chars < 450 {
+        return false;
+    }
+    let Some(messages) = crate::notification_feed::body::tail_messages_within(session, 30) else {
+        return false;
+    };
+    let join_text = |msg: &SessionChatMessage| {
+        msg.blocks
+            .iter()
+            .filter_map(|block| match block {
+                SessionChatBlock::Text { text } => Some(text.trim()),
+                _ => None,
+            })
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let Some(reply_idx) = messages.iter().rposition(|msg| {
+        msg.role == SessionChatRole::Assistant && !msg.queued && !join_text(msg).is_empty()
+    }) else {
+        return false;
+    };
+    let Some(prompt_idx) = messages[..reply_idx].iter().rposition(|msg| {
+        msg.role == SessionChatRole::User && !msg.queued && !join_text(msg).is_empty()
+    }) else {
+        return false;
+    };
+    // Never auto-file a Finished card on an internal wake (thread report/note/pipeline):
+    // workers already file their own Inbox results, and drift.rs reminds the coordinator to reply ok.
+    if super::is_internal_coordinator_wake_text(&join_text(&messages[prompt_idx])) {
+        return false;
+    }
+    // Never auto-file a Finished card if the coordinator already started a thread, posted an
+    // Inbox status/answer, or created an ask/ping during this turn.
+    for msg in &messages[prompt_idx + 1..=reply_idx] {
+        for block in &msg.blocks {
+            if let SessionChatBlock::ToolCall { name, input, .. } = block {
+                let lower_name = name.to_ascii_lowercase();
+                if lower_name.contains("bash")
+                    || lower_name.contains("shell")
+                    || lower_name.contains("exec")
+                {
+                    let raw = input.get("command").or_else(|| input.get("cmd"));
+                    let joined;
+                    let cmd = match raw {
+                        Some(Value::Array(parts)) => {
+                            joined = parts
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            joined.as_str()
+                        }
+                        Some(value) => value.as_str().unwrap_or_default(),
+                        None => "",
+                    };
+                    // A command that only names one of these (`rg 'coordinator answer'`) posts
+                    // nothing, so only a step that runs it counts.
+                    if runs_ghostex_verb(
+                        cmd,
+                        &[
+                            "coordinator start-thread",
+                            "needs-you status",
+                            "needs-you answer",
+                            "coordinator answer",
+                            "needs-you add",
+                            "coordinator item ask",
+                            "coordinator item done",
+                            "show",
+                        ],
+                    ) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    // Also skip if any status note or ask was recorded on this session after the turn started.
+    let turn_started = session
+        .pointer("/runtimeSettings/agentActivity/workingStartedAt")
+        .or_else(|| session.pointer("/runtimeSettings/workingStartedAt"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !turn_started.is_empty() {
+        let record = crate::session_needs_you::NeedsYouRecord::of(session);
+        if record
+            .statuses
+            .iter()
+            .any(|s| s.sent_at.as_str() >= turn_started)
+            || record
+                .open
+                .iter()
+                .any(|item| item.asked_at.as_str() >= turn_started)
+        {
+            return false;
+        }
+        if super::work::list_work_items(db, &(project_id.to_string(), session_id.to_string()))
+            .is_ok_and(|items| {
+                items.iter().any(|item| {
+                    item.asks
+                        .iter()
+                        .any(|ask| ask.asked_at.as_str() >= turn_started)
+                })
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether one of the shell `command`'s steps (split at `&&`, `||`, `;`, `|` and new lines) runs
+/// `ghostex <verb>` for one of `verbs`, rather than only mentioning it in an argument.
+fn runs_ghostex_verb(command: &str, verbs: &[&str]) -> bool {
+    // A step may sit inside `bash -lc "…"`, behind `VAR=value` settings, or name the binary by path.
+    let ghostex_rest = |step: &str| -> Option<String> {
+        let words: Vec<&str> = step
+            .split_whitespace()
+            .map(|word| word.trim_matches(['"', '\'', '(', ')']))
+            .collect();
+        let at = words
+            .iter()
+            .position(|word| *word == "ghostex" || word.ends_with("/ghostex"))?;
+        words[..at]
+            .iter()
+            .all(|word| {
+                word.contains('=')
+                    || matches!(*word, "env" | "command" | "exec" | "sudo" | "-c" | "-lc")
+                    || word.ends_with("sh")
+            })
+            .then(|| words[at + 1..].join(" "))
+    };
+    command
+        .split(['\n', ';', '|', '&'])
+        .map(str::trim)
+        .filter_map(ghostex_rest)
+        .any(|rest| {
+            let rest = rest.trim_start();
+            verbs.iter().any(|verb| {
+                rest.strip_prefix(verb)
+                    .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+            })
+        })
+}
+
+/// Derives a concise plain-English title (<= 72 chars) from a heading-less v2 coordinator answer.
+fn derive_v2_answer_card_title(reply: &str, session_title: &str) -> Option<String> {
+    let cleaned = strip_v2_echo_footer(reply);
+    let first = cleaned
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```"))?;
+    let plain = visible_markdown_text(first)
+        .trim_start_matches(['#', '-', '*', '>', ' '])
+        .replace("**", "")
+        .replace('`', "");
+    let sentence = plain
+        .split_once(". ")
+        .map(|(head, _)| head)
+        .unwrap_or(plain.as_str())
+        .trim()
+        .trim_end_matches(['.', ':']);
+    let mut title = String::new();
+    for word in sentence.split_whitespace() {
+        if !title.is_empty() && title.chars().count() + 1 + word.chars().count() > 72 {
+            break;
+        }
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(word);
+    }
+    let title = title.trim().to_string();
+    if title.chars().count() < 8
+        || title.eq_ignore_ascii_case(session_title.trim())
+        || crate::visual_pages::generic_title_refusal(&title).is_some()
+        || crate::visual_pages::internal_id_title_refusal(&title).is_some()
+    {
+        return None;
+    }
+    Some(title)
+}
+
+/// Characters of an automatic answer that go in the card's body, and again in its collapsed
+/// Details: under the 3,800 each holds, with room for the picture markup it escapes.
+const V2_ANSWER_CARD_PART_CHARS: usize = 3_600;
+
+/// Splits an automatic answer into the card's body and its collapsed Details at line breaks, so a
+/// long answer is not cut off silently: what fits in neither ends with a line saying the rest is in
+/// the chat, where the whole reply stays.
+fn split_v2_answer_for_card(body: &str) -> (String, String) {
+    fn take_lines(text: &str, budget: usize) -> (String, &str) {
+        if text.chars().count() <= budget {
+            return (text.trim().to_string(), "");
+        }
+        let cut = text
+            .char_indices()
+            .nth(budget)
+            .map_or(text.len(), |(at, _)| at);
+        let at = text[..cut].rfind('\n').filter(|at| *at > 0).unwrap_or(cut);
+        (text[..at].trim_end().to_string(), text[at..].trim_start())
+    }
+    let (detail, rest) = take_lines(body, V2_ANSWER_CARD_PART_CHARS);
+    if rest.is_empty() {
+        return (detail, String::new());
+    }
+    let note = "The rest of this answer is in the chat.";
+    let (mut details, left) = take_lines(rest, V2_ANSWER_CARD_PART_CHARS - note.len() - 2);
+    if !left.is_empty() {
+        details.push_str("\n\n");
+        details.push_str(note);
+    }
+    (detail, details)
+}
+
+/// Strips a trailing `Needs you:` echo footer before storing an auto-filed answer card.
+///
+/// Only a footer at the end counts: the last `Needs you:` line outside fenced code, followed by
+/// nothing but its own list items, so an example inside a code block or a `Needs you:` section in
+/// the middle of an answer stays in the card.
+fn strip_v2_echo_footer(reply: &str) -> String {
+    let lines: Vec<&str> = reply.lines().collect();
+    let mut in_fence = false;
+    let mut footer_at = None;
+    for (at, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let lower = trimmed
+            .trim_start_matches(['#', '*', ' '])
+            .to_ascii_lowercase();
+        if lower.starts_with("needs you:") || lower.starts_with("needs you**") {
+            footer_at = Some(at);
+        }
+    }
+    let is_footer_line = |line: &&str| {
+        let trimmed = line.trim();
+        trimmed.is_empty()
+            || line.starts_with([' ', '\t'])
+            || trimmed.starts_with(['-', '*', '+'])
+            || trimmed.split_once(". ").is_some_and(|(number, _)| {
+                !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+            })
+    };
+    match footer_at {
+        Some(at) if lines[at + 1..].iter().all(is_footer_line) => {
+            lines[..at].join("\n").trim().to_string()
+        }
+        _ => reply.trim().to_string(),
+    }
 }
 
 /// `tables_count`: a multi-row Markdown table makes a reply long on Ghostex's own limits only;

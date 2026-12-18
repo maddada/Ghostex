@@ -16,7 +16,7 @@ use super::work::{list_work_items, write_work_item};
 /// Puts `reply`'s opening line on the In progress line of `worker`'s open work item on
 /// `coordinator`, when `reply` is a progress update (it has an In progress or Kicked off section).
 /// Returns whether the line changed.
-pub(super) fn note_thread_progress(
+pub(crate) fn note_thread_progress(
     db: &Connection,
     coordinator: &SessionKey,
     worker: &SessionKey,
@@ -40,6 +40,39 @@ pub(crate) fn set_thread_progress_line(
     worker: &SessionKey,
     line: &str,
 ) -> bool {
+    set_progress_line_where(db, coordinator, line, |item| {
+        item.has_thread(&worker.0, &worker.1)
+    })
+}
+
+/// [`note_thread_progress`] for a thread on another computer, matched by its server too.
+pub(crate) fn note_remote_thread_progress(
+    db: &Connection,
+    coordinator: &SessionKey,
+    worker: &(String, String, String),
+    reply: &str,
+) -> bool {
+    if !super::report_page::reply_still_working(reply) {
+        return false;
+    }
+    let Some(line) = super::report_page::progress_line(reply) else {
+        return false;
+    };
+    set_progress_line_where(db, coordinator, &line, |item| {
+        item.threads.iter().any(|thread| {
+            thread.server_id.eq_ignore_ascii_case(&worker.0)
+                && thread.project_id == worker.1
+                && thread.session_id == worker.2
+        })
+    })
+}
+
+fn set_progress_line_where(
+    db: &Connection,
+    coordinator: &SessionKey,
+    line: &str,
+    has_worker: impl Fn(&super::work::WorkItem) -> bool,
+) -> bool {
     let line = line.trim();
     if line.is_empty() {
         return false;
@@ -54,7 +87,7 @@ pub(crate) fn set_thread_progress_line(
                 && item.dropped_at.is_none()
                 && item.finished_at.is_none()
                 && item.status != "finished"
-                && item.has_thread(&worker.0, &worker.1)
+                && has_worker(item)
         })
         .max_by(|left, right| {
             (left.status == "moving")

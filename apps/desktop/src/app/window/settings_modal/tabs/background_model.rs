@@ -935,6 +935,40 @@ impl Render for BackgroundModelTab {
                 },
             )));
         }
+        // CDXC:Settings 2026-12-19 WHY: the computer picker is on every per-computer page (issue
+        // #1814). The background model's choices are this computer's settings file, and its
+        // custom command and test run commands, so another computer's are not changed from here
+        // yet: the page names that computer and says where to change it.
+        if !search.tab.is_searching
+            && let Some(picker) = super::machine_picker::render_machine_picker_described(
+                self,
+                &p,
+                &self.store.clone(),
+                |shown| match shown {
+                    Some(name) => {
+                        format!("{name}'s background model is changed in Settings on {name}.")
+                    }
+                    None => "Showing this computer's background model.".to_string(),
+                },
+                window,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("machinePicker", picker));
+        }
+        if let Some(choice) = super::machine_picker::picked_machine_choice(&self.store, cx) {
+            blocks.push(PageBlock::plain(super::super::fields::static_note(
+                &p,
+                format!(
+                    "The background model, its jobs and custom command belong to {0}: open Settings > Background model on {0} to change them, or turn on Settings > Sync > Agent defaults to use one choice everywhere.",
+                    choice.name
+                ),
+                false,
+            )));
+            return div()
+                .size_full()
+                .child(settings_page(&self.store, tab, &p, blocks, cx));
+        }
         if !search.tab.is_searching
             && let Some(row) = super::follow_main::follow_main_section(
                 self,

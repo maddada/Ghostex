@@ -418,7 +418,10 @@ fn check_unpasted_and_phantom(
         }
 
         // Q675: phantom Q-tag claims in a coordinator's Needs you / Blocked section, checked at turn end.
-        if is_coordinator && nudge_state.last_phantom_reply != reply_id {
+        // CDXC:Coordinators 2026-12-18 (Q1125 `stop-needs-you-loop`): on v2 coordinators, never
+        // actively wake the coordinator with this reminder (which triggered chat apology loops);
+        // drift.rs passively tells v2 coordinators to stop writing `Needs you:` footers altogether.
+        if is_coordinator && !is_v2_coordinator && nudge_state.last_phantom_reply != reply_id {
             nudge_state.last_phantom_reply = reply_id;
             state_changed = true;
             let missing = crate::coordinators::phantom_question_tags(

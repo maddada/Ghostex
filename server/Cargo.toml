@@ -77,6 +77,8 @@ muse-code-sdk = "=1.4.25"
 rusqlite = { version = "0.43", features = ["fallible_uint", "hooks", "bundled"] }
 # Codex compresses week-old rollouts to `.jsonl.zst` (crate::codex_rollout_archive); decode only, pure Rust.
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+# Orders Codex plugin version folders exactly as Codex's own `compare_plugin_versions` does (session_chat_skills/codex_plugins.rs); already in Cargo.lock.
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha1 = "0.11"

@@ -2133,7 +2133,9 @@ is resumed when you open it. On a forked session, **Bring back to parent** in
 Branches (or **Bring Back to Parent** in the session's **More** menu) sends only
 the fork's new turns back into the parent conversation, waking a stopped parent
 first, and repeats send only turns added since the last Bring back:
-`ghostex bring-back-fork <selector> --json`.
+`ghostex bring-back-fork <selector> --json`. With another computer connected, the page's "Editing settings for" picker
+names it and says to change its background model in Settings on that computer
+(or turn on Settings > Sync > Agent defaults).
 
 - Sleeping frees RAM; Auto Sleep does it for Terminal-based agent chats after idle minutes
   (Native chats manage themselves, see below). Auto Sleep runs
@@ -6783,7 +6785,12 @@ home folder).
 
 Every agent on a computer asks before acting at one **permission level**, picked
 in the setup flow's Permissions step and changed anytime in **Settings >
-Permissions** (under Agents):
+Permissions** (under Agents). With another computer connected, the "Editing settings for" picker at the
+top shows that computer's level, Delete commands and Everyday auto-approvals:
+you can lower its level from here, and raise it only on that computer or its
+paired phone, after Touch ID, Windows Hello or Face ID there. Its project
+overrides, Allowed folders and approvals stay in Settings on that computer.
+The levels:
 
 - **Ask for everything**: agents ask before edits, commands and leaving plan mode.
 - **Ask for risky things** (the default for new users): agents edit, build and
@@ -9117,6 +9124,9 @@ agents, a connection from either side is enough.
   with `cargo xtask start-web` and is not part of the installed app.
 - **CLI**: `ghostex attach <selector>` attaches to a session from any terminal,
   including over SSH.
+  Settings > Browser Use and Computer Use have the same picker: with another
+  computer picked they show its Embedded browser, or its Fast Computer Use and
+  SpaceO sections, and their installs run there.
 
 Windows computers accept Android, macOS, and Linux desktop connections over SSH.
 Install Ghostex on Windows, enable SSH, and add the Windows address with your
@@ -9534,6 +9544,11 @@ sends it only when you press Send again. Agents ask with
 `ghostex secret request`; the note every session gets at launch and `ghostex
 secret guide` teach them when and how, so tell an agent "ask me for the token
 privately" if it asks in the chat instead.
+
+Settings > Secrets lists the 1Password accounts Ghostex reads from. With
+another computer connected, its "Editing settings for" picker shows that
+computer's accounts read only (names, accounts and whether each is signed in,
+never a value); add, remove and check them in Settings on that computer.
 
 Settings > Secrets lists the 1Password accounts Ghostex reads keys from, adds
 one (a name and the 1Password account, such as my.1password.com) and removes

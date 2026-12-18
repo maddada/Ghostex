@@ -25,6 +25,7 @@ use crate::storage::open_gxserver_database;
 use axum::http::StatusCode;
 
 mod antigravity_plugins;
+mod codex_plugins;
 
 const SESSION_CHAT_SKILL_DISCOVERY_MAX_DEPTH: usize = 8;
 const GROK_SKILL_INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -92,21 +93,31 @@ pub fn read_session_chat_skills(
             },
         ));
     }
-    if agent_id == "codex" {
-        roots.push((
-            ghostex_paths::agent_homes::codex_default_home(&paths.home_dir)
-                .join("plugins")
-                .join("cache"),
-            SkillRootSpec {
-                source_kind: "pluginCache",
-            },
-        ));
-    }
 
     let mut seen_skill_paths = HashSet::new();
     let mut skills = Vec::new();
     for (root, spec) in roots {
         discover_root_skills(&root, spec, &mut seen_skill_paths, &mut skills);
+    }
+    if agent_id == "codex" {
+        let codex_home = ghostex_paths::agent_homes::codex_default_home(&paths.home_dir);
+        let config = codex_plugins::read_codex_config(&codex_home);
+        let cache_root = codex_plugins::codex_plugin_cache_root(&codex_home);
+        for plugin_root in codex_plugins::active_codex_plugin_roots(&codex_home, config.as_ref()) {
+            let mut seen_directories = HashSet::new();
+            walk_skill_directories(
+                &cache_root,
+                &plugin_root,
+                SESSION_CHAT_SKILL_DISCOVERY_MAX_DEPTH,
+                SkillRootSpec {
+                    source_kind: "pluginCache",
+                },
+                &mut seen_directories,
+                &mut seen_skill_paths,
+                &mut skills,
+            );
+        }
+        codex_plugins::drop_codex_disabled_skills(config.as_ref(), &cache_root, &mut skills);
     }
     let installed_plugin_roots = if agent_id == "claude" {
         let claude_home = claude_config_dir.map_or_else(
