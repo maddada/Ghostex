@@ -612,7 +612,11 @@ impl GhostexGpuiApp {
     }
 
     /// The sidebar id of session `project_id`/`session_id` on `machine_id`.
-    fn native_sidebar_chief_row_id(machine_id: &str, project_id: &str, session_id: &str) -> String {
+    pub(crate) fn native_sidebar_chief_row_id(
+        machine_id: &str,
+        project_id: &str,
+        session_id: &str,
+    ) -> String {
         let machine = if machine_id.is_empty() || machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
             ghostex_gx_core::MachineId::Local
         } else {
@@ -700,7 +704,7 @@ impl GhostexGpuiApp {
     }
 
     /// Opens a Chief's chat like a click on its session card would.
-    fn focus_native_sidebar_chief(
+    pub(crate) fn focus_native_sidebar_chief(
         &mut self,
         sidebar_session_id: &str,
         cx: &mut gpui::Context<Self>,

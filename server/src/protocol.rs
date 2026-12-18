@@ -412,6 +412,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).
         crate::boosts::BOOSTS_ENDPOINT => remote_allowed(path),
+        // CDXC:GhostexDocs 2026-12-18 WHY: the public docs' page list, search and text (docs_site/mod.rs); a desktop or phone connected to this computer reads them like the desktop does.
+        crate::docs_site::DOCS_ENDPOINT => remote_allowed(path),
         // CDXC:RemoteScreen 2026-11-26 WHY: a viewer reaches this computer's screen through its own tunnel to the local listener (the desktop's SSH or Easy Connect link, the phone's); another computer's agents on the way-back listener never start one.
         p if crate::remote_screen::REMOTE_SCREEN_ENDPOINTS.contains(&p) => full_local(path),
         // Ghostex Collab: the owner's shares (the phone stops and approves them too), and the

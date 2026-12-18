@@ -58,9 +58,21 @@ pub const RAIL_FOOT_ITEM: &str = "settings";
 /// window and pins it again.
 pub const RAIL_USAGE_ITEM: &str = "usage";
 
+/// The Docs button (apps/desktop/src/app/window/docs_window/), which while pinned sits at the
+/// rail's foot right above Usage, so Usage stays third from the bottom.
+///
+/// CDXC:GhostexDocs 2026-12-18 DECISION:
+/// User: "we need to add ghostex docs as one of the default sidebar rail icons" and, on the "Docs
+/// in the sidebar rail" page, icon A: at the rail's foot above Usage. Like Settings it opens a
+/// window of its own ("a popup just like settings"), so it never shows as on. Pinned by default
+/// and on saved pins once (`pin_docs_on_saved_rail_pins` in packages/settings-catalog); drawn
+/// whatever its place in `sidebarRailPins`, never dragged, and its own menu only unpins it, like
+/// Usage and the gear. Unpinned it is hidden; ⋯ (Go to) opens the window and pins it again.
+pub const RAIL_DOCS_ITEM: &str = "docs";
+
 /// Whether `key` is drawn at the rail's foot rather than among the pins.
 pub fn is_rail_foot_item(key: &str) -> bool {
-    key == RAIL_FOOT_ITEM || key == RAIL_USAGE_ITEM
+    key == RAIL_FOOT_ITEM || key == RAIL_USAGE_ITEM || key == RAIL_DOCS_ITEM
 }
 
 /// Every item, in ⋯ menu order.
@@ -86,6 +98,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:Storage 2026-12-16 DECISION:
     // User (Storage design page, approved): "a Storage button on the rail that opens a map of what fills each of your computers", next to Usage, "and only once the extension is installed". A hub page like Usage, so it fits the 2026-11-21 rule above. Pinned by default and on saved pins once (`pin_storage_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Storage scanner is installed on this computer (`/api/storageState`, apps/desktop/src/app/native_storage/presence.rs); a click opens the Storage page in the work area (claude_web/place.rs `TakeoverPage::Storage`).
     item("storage", "Storage", "Go to"),
+    item("docs", "Docs", "Go to"),
     item("settings", "Settings", "Go to"),
     // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
     // `pin_gbots_on_saved_rail_pins`); drawn only while GBots are on.
@@ -128,6 +141,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "freefall",
     // Drawn only while the Storage scanner is installed (CDXC:Storage 2026-12-16 above).
     "storage",
+    "docs",
     "usage",
     "settings",
 ];

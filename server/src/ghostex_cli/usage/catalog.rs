@@ -565,6 +565,10 @@ pub fn usage() -> String {
         ),
         format_help_command("guide --help", "Show Ghostex Help: the built-in guide's chapters"),
         format_help_command(
+            "docs [search <words>|read <page>[#section]|open [<page>[#section]]]",
+            "List, search and read the Ghostex docs (ghostex.dev/docs), or open a page in the Docs window",
+        ),
+        format_help_command(
             "agent-guide",
             "Print what an agent running in Ghostex can do: Live pages, Ghostex forms and visuals in the chat, the browser, other agents, secrets, and the guide to read for each job",
         ),

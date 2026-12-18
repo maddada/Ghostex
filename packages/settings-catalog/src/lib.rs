@@ -580,6 +580,24 @@ pub fn pin_usage_on_saved_rail_pins(
     true
 }
 
+/// Pins Docs (the book at the rail's foot, above Usage) on saved rail pins that lack it. Returns
+/// whether it changed anything; a file without saved pins already gets it from the defaults. The
+/// button is CDXC:GhostexDocs 2026-12-18 in gx-core `sidebar_rail.rs` ("one of the default
+/// sidebar rail icons"); the desktop runs this once, behind its own marker file
+/// (`migrate_sidebar_rail_docs_once`), so unpinning it afterwards sticks.
+pub fn pin_docs_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("docs")) {
+        return false;
+    }
+    pins.push(serde_json::Value::String("docs".to_string()));
+    true
+}
+
 /// Pins Storage on the rail's saved pins (`sidebarRailPins`), once: at the end of the top group.
 /// Returns whether it changed anything. The button is CDXC:Storage 2026-12-16 in gx-core
 /// `sidebar_rail.rs`; it is drawn only while the Storage scanner is installed, and unpinning it

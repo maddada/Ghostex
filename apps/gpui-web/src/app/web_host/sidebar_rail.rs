@@ -2,7 +2,7 @@
 //! apps/desktop/src/app/sidebar_rail/host.rs; a page has no Claude or Grok embed, no Hubs, no
 //! side panel views and no bell, so those items do not apply here. Settings and the Theme editor
 //! open as overlay canvases (web_host/settings.rs); a page has no Usage window, so the rail's Usage
-//! button stays out. Storage draws in the work area (web_host/storage.rs).
+//! button stays out. Docs opens the docs site in a new tab. Storage draws in the work area (web_host/storage.rs).
 
 use gpui::Window;
 use serde_json::json;
@@ -16,7 +16,9 @@ impl GhostexGpuiApp {
         let mut state = RailItemState::default();
         match key {
             // Devices opens in Settings, a window over the page, never shown as on.
-            "search" | "settings" | "theme" | "remote" => state.available = true,
+            // Docs opens ghostex.dev/docs in a new tab: a page has no Docs window (CDXC:GhostexDocs
+            // 2026-12-18 in server/src/docs_site/mod.rs).
+            "search" | "settings" | "theme" | "remote" | "docs" => state.available = true,
             "mainHub" => {
                 state.available = true;
             }
@@ -72,6 +74,7 @@ impl GhostexGpuiApp {
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "storage" => self.web_toggle_storage(cx),
+            "docs" => crate::app::helpers::gpui_open_external_url("https://ghostex.dev/docs", cx),
             _ => {}
         }
     }

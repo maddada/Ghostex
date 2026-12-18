@@ -602,6 +602,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("grok"),
             J::Str("remote"),
             J::Str("storage"),
+            J::Str("docs"),
             J::Str("usage"),
             J::Str("settings"),
         ]),

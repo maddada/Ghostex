@@ -27,6 +27,7 @@ pub mod coordinator_quality;
 pub mod coordinator_threads;
 pub mod dock_approvals;
 pub mod dock_stack;
+pub mod docs_question;
 pub mod document;
 pub mod gbot_desk;
 pub mod inbox_catch_up;

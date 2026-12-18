@@ -92,7 +92,7 @@ impl GhostexGpuiApp {
         build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let settings = kind.is_settings_modal_entry();
+        let settings = kind.uses_settings_slot();
         self.remove_gpui_app_modal_window_without_focus_restore(cx);
         // A Ghostex page is put aside rather than closed, so opening a second page (or any other
         // modal) over it loses nothing (app/visual_page_hidden.rs). Onboarding steps aside for
@@ -144,7 +144,9 @@ impl GhostexGpuiApp {
                         self.main_window_bounds.size,
                     ));
             let screens = frame::Screens::now(main, false, cx);
-            let memory = if settings {
+            let memory = if kind == GpuiAppModalKind::Docs {
+                &frame::DOCS_WINDOW
+            } else if settings {
                 &frame::SETTINGS_WINDOW
             } else {
                 &frame::PAGE_WINDOW
@@ -288,7 +290,7 @@ impl GhostexGpuiApp {
 
     /// The slot that holds a native modal of `kind`: Settings' own, or the one app modal.
     fn native_modal_slot(&self, kind: GpuiAppModalKind) -> Option<&NativeAppModal> {
-        if kind.is_settings_modal_entry() {
+        if kind.uses_settings_slot() {
             self.settings_window.as_ref()
         } else {
             self.native_app_modal.as_ref()
@@ -549,7 +551,7 @@ impl GhostexGpuiApp {
                         if app.native_modal_slot(kind).map(|modal| modal.window) != Some(window) {
                             return;
                         }
-                        if kind.is_settings_modal_entry() {
+                        if kind.uses_settings_slot() {
                             app.settings_window = None;
                         } else {
                             app.native_app_modal = None;
@@ -601,7 +603,7 @@ impl GhostexGpuiApp {
         if self.native_modal_slot(kind).is_none() {
             return;
         }
-        if kind.is_settings_modal_entry() {
+        if kind.uses_settings_slot() {
             self.settings_window = None;
             self.sync_app_modal_over_chat(cx);
             if self.show_onboarding_hidden_for_settings(cx) {

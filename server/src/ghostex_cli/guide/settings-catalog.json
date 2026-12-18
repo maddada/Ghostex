@@ -11101,6 +11101,7 @@
         "grok",
         "remote",
         "storage",
+        "docs",
         "usage",
         "settings"
       ],

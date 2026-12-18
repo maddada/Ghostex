@@ -46,6 +46,8 @@ pub(crate) static PAGE_WINDOW: FrameMemory = FrameMemory::new("gpui-visual-page-
 /// The Settings window's place.
 pub(crate) static SETTINGS_WINDOW: FrameMemory =
     FrameMemory::new("gpui-settings-window.json", false);
+/// The Docs window's place (window/docs_window/), kept like Settings'.
+pub(crate) static DOCS_WINDOW: FrameMemory = FrameMemory::new("gpui-docs-window.json", false);
 
 impl FrameMemory {
     const fn new(file: &'static str, keeps_size: bool) -> Self {

@@ -43,7 +43,11 @@ impl GhostexGpuiApp {
             // rail, so neither shows as on (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`).
             // Devices opens Settings on its page (CDXC:RemoteMachines 2026-12-14 in
             // settings_modal/shell.rs `DevicesPage`), so like Settings it never shows as on.
-            "search" | "commands" | "settings" | "theme" | "remote" => state.available = true,
+            // Docs is a window of its own like Settings (CDXC:GhostexDocs 2026-12-18 in gx-core
+            // sidebar_rail.rs), so it never shows as on either.
+            "search" | "commands" | "settings" | "theme" | "remote" | "docs" => {
+                state.available = true
+            }
             // Drawn while another computer is saved (CDXC:RemoteScreen 2026-12-14 in gx-core
             // sidebar_rail.rs); its menu says which ones have Remote screen on.
             "remoteScreen" => state.available = remote_computer_saved(),
@@ -304,6 +308,7 @@ impl GhostexGpuiApp {
             "freefall" => self.toggle_freefall(cx),
             "usage" => self.toggle_usage_takeover(cx),
             "storage" => self.toggle_takeover_page(TakeoverPage::Storage, window, cx),
+            "docs" => self.open_docs_window(None, None, cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.
             "settings" => {
                 self.open_app_modal_from_bridge(json!({ "modal": "settings", "type": "open" }), cx)
