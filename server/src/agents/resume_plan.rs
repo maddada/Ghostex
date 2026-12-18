@@ -2108,12 +2108,14 @@ pub(crate) fn build_rovodev_resume_command(agent_command: &str, session_referenc
         })
         .map(|(_, _, word)| word)
         .collect();
-    let rovo_cli = words.iter().position(|word| is_rovo_cli_word(word));
-    if words.iter().any(|word| word == "rovodev")
-        || rovo_cli.is_some_and(|at| words.get(at + 1).is_some_and(|word| word == "run"))
-    {
+    // Any word naming the Rovo CLI may be followed by `run`: a wrapper's argument, such as
+    // `env -C /tmp/rovo rovo run`, can name it too.
+    let runs_rovo_cli = words
+        .windows(2)
+        .any(|pair| is_rovo_cli_word(&pair[0]) && pair[1] == "run");
+    if words.iter().any(|word| word == "rovodev") || runs_rovo_cli {
         format!("{agent_command} --restore {quoted}")
-    } else if rovo_cli.is_some() {
+    } else if words.iter().any(|word| is_rovo_cli_word(word)) {
         format!("{agent_command} run --restore {quoted}")
     } else {
         format!("{agent_command} rovodev run --restore {quoted}")
@@ -2152,6 +2154,9 @@ mod rovodev_resume_tests {
                 "\"/opt/rovo tools/rovo\" run",
             ),
             ("'/opt/rovo tools/rovo'", "'/opt/rovo tools/rovo' run"),
+            ("env -C /tmp/rovo rovo run", "env -C /tmp/rovo rovo run"),
+            ("env -C /tmp/rovo rovo", "env -C /tmp/rovo rovo run"),
+            ("env FOO=1 rovo run --yolo", "env FOO=1 rovo run --yolo"),
         ] {
             assert_eq!(
                 build_rovodev_resume_command(command, id),
