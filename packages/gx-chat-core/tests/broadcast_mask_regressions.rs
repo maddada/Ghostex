@@ -208,6 +208,36 @@ fn a_link_given_to_a_name_keeps_its_code_masked_past_a_semicolon() {
 }
 
 #[test]
+fn a_secret_pair_after_a_semicolon_is_masked() {
+    hidden_everywhere(
+        "https://example.org/login?mode=login;code=orchid",
+        &["orchid"],
+    );
+    hidden_everywhere(
+        "curl 'https://example.org/login?mode=login;code=orchid'",
+        &["orchid"],
+    );
+    // A secret value keeps its own semicolon (in a command, only quoted: bare, bash runs what
+    // follows it).
+    for drawn in [
+        mask_chat_text("https://example.org/?token=orchid;lavender").into_owned(),
+        mask_text("https://example.org/?token=orchid;lavender").into_owned(),
+        mask_command_text("curl 'https://example.org/?token=orchid;lavender'").into_owned(),
+    ] {
+        assert!(
+            !drawn.contains("orchid") && !drawn.contains("lavender"),
+            "{drawn}"
+        );
+    }
+}
+
+#[test]
+fn a_quoted_value_of_other_scripts_is_a_value() {
+    hidden_everywhere("PASSWORD=\";日本語\"", &["日本語"]);
+    hidden_everywhere("{\"password\":\";日本語\"}", &["日本語"]);
+}
+
+#[test]
 fn a_single_quoted_secret_flag_value_is_masked_whole() {
     hidden_everywhere(
         "docker login --password 'orchid $(lavender) meadow'",

@@ -100,6 +100,36 @@ fn spans_with(
 /// its `&` or `#`. Returns where the link ends, so a chunk inside it is not scanned for this again.
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: chunks end at `;` and `,`, so `?token=abc;d123`, `?token=abc.,d123`, the `&sig=` or `&code=` after such a cut and `/callback;v=1?code=…` were drawn (phone and desktop reviews). Joining chunks inside links instead hid the second link's IP in `https://example.org/;https://10.20.30.40/` and rescanned the text once per `;`. The link ends before trailing sentence punctuation, so `….` keeps its period readable and outside the link.
+/// Masks the value of the query `pair` starting at byte `at` when its name is secret. A secret
+/// value keeps its `;` (`token=abc123;def456`); a pair whose name is not secret may hold the next
+/// pair after a `;` (`mode=login;code=abc123`), which is read the same way.
+fn secret_pairs(pair: &str, mut at: usize, spans: &mut Vec<MaskSpan>) {
+    let mut rest = pair;
+    loop {
+        let Some(equals) = rest.find('=') else {
+            return;
+        };
+        // A `;` before the `=` starts the pair: its name is after the last one.
+        let name = &rest[rest[..equals].rfind(';').map_or(0, |at| at + 1)..equals];
+        let value = &rest[equals + 1..];
+        if !value.is_empty() && secret_parameter(name) {
+            spans.push(MaskSpan::new(
+                at + equals + 1,
+                at + rest.len(),
+                0,
+                MaskKind::Value,
+            ));
+            return;
+        }
+        let Some(next) = value.find(';') else {
+            return;
+        };
+        let skip = equals + 1 + next + 1;
+        at += skip;
+        rest = &rest[skip..];
+    }
+}
+
 fn query_value_tail(
     text: &str,
     start: usize,
@@ -168,12 +198,7 @@ fn query_value_tail(
         },
     };
     for pair in text[offset..link_end].split(['&', '#', '?']) {
-        if let Some((name, value)) = pair.split_once('=') {
-            if !value.is_empty() && secret_parameter(name) {
-                let from = offset + name.len() + 1;
-                spans.push(MaskSpan::new(from, from + value.len(), 0, MaskKind::Value));
-            }
-        }
+        secret_pairs(pair, offset, spans);
         offset += pair.len() + 1;
     }
     Some(link_end)
@@ -1004,14 +1029,12 @@ fn secret_assignments(
         // (`` API_KEY=` && pwd` ``): no value, and nothing after it is masked.
         if let (Some(&first), Some(&second)) = (bytes.get(cursor), bytes.get(cursor + 1)) {
             let quote = matches!(first, b'"' | b'\'');
-            // A quoted part with no letter or digit in it before such punctuation closes
-            // something earlier (`","`); `';abc123'` is a value.
+            // A quoted part with no letter or digit (of any script) in it before such
+            // punctuation closes something earlier (`","`); `';abc123'` and `";日本語"` are values.
             let closes_earlier = quote
                 && matches!(second, b',' | b';' | b'}' | b')' | b']')
                 && quote_end(bytes, cursor + 1, first, in_code).is_none_or(|close| {
-                    !bytes[cursor + 1..close]
-                        .iter()
-                        .any(u8::is_ascii_alphanumeric)
+                    !text[cursor + 1..close].chars().any(char::is_alphanumeric)
                 });
             if (quote && second == first)
                 || closes_earlier
@@ -1412,11 +1435,13 @@ fn shell_link_values(bytes: &[u8], shell: &Shell, spans: &mut Vec<MaskSpan>) {
                 at += 1;
                 let value_start = at;
                 let secret = secret_parameter(&String::from_utf8_lossy(&name));
-                // A link holds no blank, also inside quotes: it ends there.
+                // A link holds no blank, also inside quotes: it ends there. A secret value keeps
+                // its `;` (`token=abc123;def456`); after another pair, a `;` may start the next one
+                // (`mode=login;code=abc123`), as `secret_pairs` reads it.
                 let stops: &[u8] = if secret {
                     b"&# \t\n\r<>"
                 } else {
-                    b"?&# \t\n\r<>"
+                    b"?&#; \t\n\r<>"
                 };
                 while at < items.len() && !byte(at).is_some_and(|b| stops.contains(&b)) {
                     at += 1;
