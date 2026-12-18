@@ -98,6 +98,7 @@ pub(crate) fn create_agent_session_params_for_project(
     // client-supplied `runtimeSettings` (so a caller cannot override `acceptAllMode: "disabled"`).
     runtime_settings.remove(crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY);
     runtime_settings.remove(crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
+    runtime_settings.remove(crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY);
     // Autopilot's supervisor starts without asking; the mark is read once and never kept, so a
     // copy of the session starts as its agent's setting says.
     let supervisor_launch = runtime_settings
