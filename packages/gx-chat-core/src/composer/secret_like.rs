@@ -182,25 +182,125 @@ pub(crate) fn tokens(text: &str) -> impl Iterator<Item = &str> {
 
 /// If `rest` starts with a URL, its byte length; otherwise `None`.
 pub(crate) fn url_prefix_len(rest: &str) -> Option<usize> {
-    let end = url_end(rest);
+    url_prefix_len_with(rest, true)
+}
+
+/// [`url_prefix_len`]; with `wide_cuts` false, wide punctuation never ends the link (one that
+/// opens right after a quote, which runs to its closing quote as a command argument does).
+pub(crate) fn url_prefix_len_with(rest: &str, wide_cuts: bool) -> Option<usize> {
+    let end = url_end(rest, wide_cuts);
     (end > 0 && is_url(&rest[..end])).then_some(end)
+}
+
+/// Whether the character `c` at byte `at` of `text` is wide punctuation (`…`, `，`) that ends a
+/// link, a link's secret or, in prose, a value: one the chat's bare links end at
+/// (`transcript::markdown_links::ends_bare_link`), with no ASCII letter or digit right after it.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: cutting at every wide mark drew `lavender` in `?token=orchid，lavender` and `PASSWORD=orchid…lavender`, which main hid (17 Dec review of #1771). A CJK sentence after a link (`?token=abc123，然后`) or a closing `…` still ends it, so the sentence stays readable.
+pub(crate) fn wide_cut(text: &str, at: usize, c: char) -> bool {
+    crate::transcript::markdown_links::ends_bare_link(c)
+        && !text
+            .as_bytes()
+            .get(at + c.len_utf8())
+            .is_some_and(u8::is_ascii_alphanumeric)
+}
+
+/// Where the authority of the link `rest` starts with begins, just past its `scheme://`, read
+/// from the front only (no search through the rest of the text).
+pub(crate) fn authority_start(rest: &str) -> Option<usize> {
+    let scheme = rest
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        .count();
+    (scheme > 0 && rest.as_bytes()[0].is_ascii_alphabetic() && rest[scheme..].starts_with("://"))
+        .then_some(scheme + 3)
+}
+
+/// The last `@` of the sign-in part that starts at byte `from` of `text` (still inside a link's
+/// authority), with where that part stops: at whitespace, a quote, a bracket, `<`, `>`, or the
+/// `/`, `?` or `#` that ends the authority. Wide punctuation does not stop it.
+pub(crate) fn sign_in_at(text: &str, from: usize) -> (usize, Option<usize>) {
+    let mut last = None;
+    for (index, c) in text[from..].char_indices() {
+        if c.is_whitespace()
+            || matches!(
+                c,
+                '\u{feff}'
+                    | '\u{85}'
+                    | '\u{2}'
+                    | '\u{3}'
+                    | '"'
+                    | '\''
+                    | '`'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '|'
+                    | '/'
+                    | '?'
+                    | '#'
+            )
+        {
+            return (from + index, last);
+        }
+        if c == '@' {
+            last = Some(from + index);
+        }
+    }
+    (text.len(), last)
 }
 
 /// Byte length of the URL-shaped run `rest` starts with: stops at whitespace, quotes, `<`/`>`,
 /// `{`/`}`, and an unmatched `)` or `]` (so `[label](https://…)` and `[https://…]` end before
 /// their closing bracket while balanced parens or an IPv6 `[::1]` stay inside the URL).
-fn url_end(rest: &str) -> usize {
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: the chat ends a bare address at wide punctuation (`…`, `，`, [`wide_cut`]), so a link's secret ends there too (`?token=abc123…`), except in its sign-in before the `@` (`https://alice:orchid，lavender@example.org/` drew `alice:orchid`, 17 Dec review of #1771) and, with `wide_cuts` off, in a link a quote opened.
+fn url_end(rest: &str, wide_cuts: bool) -> usize {
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
+    // Past a `scheme://` and before the next `/`, `?` or `#`: an authority (the link's own, or
+    // one given to a parameter, `?next=https://…`).
+    let mut authority: Option<usize> = None;
+    // The sign-in part read ahead from a wide punctuation mark: where it stops, its last `@`.
+    let mut ahead: Option<(usize, Option<usize>)> = None;
     for (idx, c) in rest.char_indices() {
+        if authority.is_some_and(|start| idx >= start) && matches!(c, '/' | '?' | '#') {
+            authority = None;
+        }
+        if c == ':' && rest[idx..].starts_with("://") {
+            authority = Some(idx + 3);
+        }
+        if wide_cuts && wide_cut(rest, idx, c) {
+            let before_at = authority.is_some() && {
+                if ahead.is_none_or(|(stop, _)| idx >= stop) {
+                    ahead = Some(sign_in_at(rest, idx));
+                }
+                ahead.is_some_and(|(_, at)| at.is_some_and(|at| at > idx))
+            };
+            if !before_at {
+                return idx;
+            }
+        }
         if c.is_whitespace()
             || matches!(
                 c,
-                '\u{feff}' | '\u{85}' | '"' | '\'' | '`' | '<' | '>' | '{' | '}' | '\u{2}' | '\u{3}'
+                '\u{feff}'
+                    | '\u{85}'
+                    | '"'
+                    | '\''
+                    | '`'
+                    | '<'
+                    | '>'
+                    | '{'
+                    | '}'
+                    | '\u{2}'
+                    | '\u{3}'
             )
-            // The chat ends a bare address at wide punctuation (`…`, `，`), so a link's secret ends
-            // there too (`?token=abc123…`).
-            || crate::transcript::markdown_links::ends_bare_link(c)
         {
             return idx;
         }

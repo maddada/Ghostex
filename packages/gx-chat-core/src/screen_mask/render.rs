@@ -101,11 +101,15 @@ fn push_fixed(out: &mut String, body: &str, span: &MaskSpan) {
         MaskKind::HomeFolder => out.push('~'),
         // No line breaks added: the text may be a JSON string inside a chat's visual block.
         MaskKind::PrivateKey => out.push_str(FIXED),
-        // One more bullet per reference group, so the labels of different groups never read
-        // alike and each reference still finds its own definition (`markup.rs`).
+        // The group's number after the mask, so the labels of different groups never read alike
+        // and each reference still finds its own definition (`markup.rs`).
+        //
+        // CDXC:ScreenshotMode 2026-12-19 WHY: one more bullet per group made every label longer than the one before, so 10,000 email reference links (a 494 KB reply) drew 287 MB in 1.7 s (17 Dec review of #1771). A number keeps them apart in at most ten characters.
         MaskKind::Reference(group) => {
             out.push_str(FIXED);
-            out.extend(std::iter::repeat_n(BULLET, usize::from(group)));
+            if group > 0 {
+                out.push_str(&group.to_string());
+            }
         }
         MaskKind::Key | MaskKind::Jwt | MaskKind::Known | MaskKind::Value => {
             let keep = clamp_keep(body, span.keep);

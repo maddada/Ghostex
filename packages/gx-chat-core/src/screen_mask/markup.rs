@@ -981,7 +981,8 @@ impl Words {
                     let body = runnable
                         && quote == b'\''
                         && opens_word
-                        && bytes[at + 1..closing].iter().any(u8::is_ascii_whitespace);
+                        && bytes[at + 1..closing].iter().any(u8::is_ascii_whitespace)
+                        && !super::detect::after_secret_flag(bytes, at);
                     let mut cursor = at + 1;
                     while cursor < closing {
                         let byte = bytes[cursor];
@@ -1376,8 +1377,8 @@ fn reference_groups(
         }
         list.push(range.clone());
     }
-    let mut covers: Vec<(Range<usize>, u16)> = Vec::new();
-    let mut group: u16 = 0;
+    let mut covers: Vec<(Range<usize>, u32)> = Vec::new();
+    let mut group: u32 = 0;
     for identifier in order {
         let ranges = &members[identifier];
         if ranges.iter().any(touched) {

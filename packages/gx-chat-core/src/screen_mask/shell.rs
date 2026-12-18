@@ -1255,7 +1255,11 @@ impl Shell {
         // Its own words are data, so it is read with escapes removed too: an escaped substitution
         // (`\$(…)`) is one an inner shell reads.
         if single && text[inside.clone()].iter().any(u8::is_ascii_whitespace) {
-            self.read_text(text, inside, true, level, depth + 1);
+            // A secret flag's argument (`--password '…'`) is the secret, no command
+            // (`detect::after_secret_flag`).
+            if !super::detect::after_secret_flag(text, parts[0].range.start) {
+                self.read_text(text, inside, true, level, depth + 1);
+            }
             return;
         }
         // A single-quoted part holding a space inside a longer word, not a value after `=`.

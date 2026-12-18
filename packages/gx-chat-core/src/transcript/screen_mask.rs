@@ -1097,8 +1097,9 @@ fn whole_mask(text: &str, spans: &[MaskSpan], style: MaskStyle) -> String {
 }
 
 /// The masks of a chat string: the screen detector's, without the parts no renderer draws and
-/// whose text an action runs (an inline command's `ghostex-run:` address, a fence header's `run`
-/// and the `href` its Open file opens).
+/// whose text an action runs (an inline command's `ghostex-run:` address, a fence header's `run`).
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: a fence header's `href` (the file Open file opens) is masked like any text again. Keeping it real let any string holding a `NATIVE_MARK` and `{"href":"…"}` (raw tool output, which no Markdown pass cleans) draw a key whole (17 Dec review of #1771). Open file reads the same block's header from the field's real twin instead (`real_selection::real_code_block_info`).
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: Run in terminal, Paste in terminal and an inline command's
 /// Copy act on those addresses, and the label the reader sees is masked on its own. Masking the
@@ -1218,7 +1219,7 @@ pub fn mask_chat_text(text: &str) -> Cow<'_, str> {
 }
 
 /// Where the commands a reply's Markdown carries for its buttons sit: the address of each
-/// `[label](ghostex-run:…)` link and the `run` and `href` of each fence header the core wrote
+/// `[label](ghostex-run:…)` link and the `run` of each fence header the core wrote
 /// (`native_markdown::fence_header`, a `NATIVE_MARK` and its JSON on the fence line).
 fn action_ranges(text: &str) -> Vec<Range<usize>> {
     fn encoded(text: &str, start: usize) -> Range<usize> {
@@ -1230,15 +1231,6 @@ fn action_ranges(text: &str) -> Vec<Range<usize>> {
             .count();
         start..start + len
     }
-    // A JSON string's contents, to its unescaped closing quote.
-    fn string(text: &str, start: usize) -> Range<usize> {
-        let bytes = text.as_bytes();
-        let mut end = start;
-        while end < bytes.len() && !matches!(bytes[end], b'"' | b'\n') {
-            end += if bytes[end] == b'\\' { 2 } else { 1 };
-        }
-        start..end.min(bytes.len())
-    }
     let mut ranges = Vec::new();
     for prefix in [RUN_COMMAND_HREF_PREFIX, SHAPE_COMMAND_HREF_PREFIX] {
         let opener = format!("]({prefix}");
@@ -1247,7 +1239,6 @@ fn action_ranges(text: &str) -> Vec<Range<usize>> {
         }
     }
     const RUN_KEY: &str = "\"run\":\"";
-    const HREF_KEY: &str = "\"href\":\"";
     for (at, _) in text.match_indices(NATIVE_MARK) {
         let header_start = at + NATIVE_MARK.len_utf8();
         let header = &text[header_start..];
@@ -1257,10 +1248,6 @@ fn action_ranges(text: &str) -> Vec<Range<usize>> {
         let header = &header[..header.find('\n').unwrap_or(header.len())];
         if let Some(run) = header.find(RUN_KEY) {
             ranges.push(encoded(text, header_start + run + RUN_KEY.len()));
-        }
-        // The file Open file opens; the header draws its `label`, masked on its own.
-        if let Some(href) = header.find(HREF_KEY) {
-            ranges.push(string(text, header_start + href + HREF_KEY.len()));
         }
     }
     ranges.sort_by_key(|range| range.start);

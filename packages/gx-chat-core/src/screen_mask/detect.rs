@@ -86,10 +86,10 @@ fn spans_with(
         shell_link_values(text.as_bytes(), shell, &mut spans);
     }
     let mut covered = 0;
-    for (start, chunk) in chunks(text) {
-        chunk_spans(start, chunk, &mut spans);
+    for (start, chunk, quoted) in chunks(text) {
+        chunk_spans(start, chunk, quoted, &mut spans);
         if start >= covered {
-            covered = query_value_tail(text, start, chunk, &mut spans).unwrap_or(covered);
+            covered = query_value_tail(text, start, chunk, quoted, &mut spans).unwrap_or(covered);
         }
     }
     spans
@@ -104,9 +104,16 @@ fn query_value_tail(
     text: &str,
     start: usize,
     chunk: &str,
+    quoted: bool,
     spans: &mut Vec<MaskSpan>,
 ) -> Option<usize> {
-    if secret_like::url_prefix_len(chunk) != Some(chunk.len()) {
+    // A link given to a name or option is read from its scheme, so its code after the cut is still
+    // found (`URL=https://example.org/callback;v=1?code=abc123`).
+    let (start, chunk) = match embedded_url_start(chunk) {
+        Some(scheme) => (start + scheme, &chunk[scheme..]),
+        None => (start, chunk),
+    };
+    if secret_like::url_prefix_len_with(chunk, !quoted) != Some(chunk.len()) {
         return None;
     }
     let bytes = text.as_bytes();
@@ -124,14 +131,15 @@ fn query_value_tail(
     let mut depth = 0usize;
     let link_end = end
         + text[end..]
-            .find(|c: char| {
+            .char_indices()
+            .find(|&(offset, c)| {
                 // An unmatched `)` or `]` ends the link, as `url_prefix_len` reads it.
                 let stop = c.is_whitespace()
                     || matches!(
                         c,
                         '"' | '\'' | '`' | '<' | '>' | '{' | '}' | '|' | '\u{2}' | '\u{3}'
                     )
-                    || crate::transcript::markdown_links::ends_bare_link(c)
+                    || (!quoted && secret_like::wide_cut(text, end + offset, c))
                     || (matches!(c, ')' | ']') && depth == 0);
                 match c {
                     '(' | '[' => depth += 1,
@@ -140,7 +148,7 @@ fn query_value_tail(
                 }
                 stop
             })
-            .unwrap_or(text.len() - end);
+            .map_or(text.len() - end, |(offset, _)| offset);
     // Only what follows the cut is trimmed: when that is all sentence punctuation
     // (`https://a.org/x.; next`), the separator ended the sentence, not a link, so nothing was cut.
     let after_cut =
@@ -199,13 +207,23 @@ fn chunk_sep(c: char) -> bool {
         )
 }
 
-/// The chunks of `text` with their byte offsets, trailing sentence punctuation dropped.
-fn chunks(text: &str) -> impl Iterator<Item = (usize, &str)> {
+/// The chunks of `text` with their byte offsets, trailing sentence punctuation dropped, and
+/// whether each is a link that opens right after an ASCII quote (then wide punctuation is part of
+/// it, as in a quoted command argument).
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: wide punctuation (`…`, `，`) ends a chunk as it ends the chat's bare links, but cutting a link's sign-in there drew its password (`https://alice:orchid，lavender@example.org/`) and cutting a quoted link drew the rest of its token (`curl 'https://example.org/?token=orchid，lavender'`), both hidden on main (17 Dec review of #1771). Neither is cut now.
+fn chunks(text: &str) -> impl Iterator<Item = (usize, &str, bool)> {
     let mut out = Vec::new();
     let mut start = None;
     // Inside a link's bracketed IPv6 host (`https://[2001:db8::1]/?code=…`), which a bracket
     // would otherwise cut from its link.
     let mut host = false;
+    // The open chunk: a link a quote opened, where its authority starts while the chunk is still
+    // in it, and the sign-in part read ahead from a wide punctuation mark (where it stops, its
+    // last `@`).
+    let mut quoted = false;
+    let mut authority: Option<usize> = None;
+    let mut ahead: Option<(usize, Option<usize>)> = None;
     for (index, c) in text.char_indices() {
         if host && !c.is_whitespace() {
             host = c != ']';
@@ -216,25 +234,56 @@ fn chunks(text: &str) -> impl Iterator<Item = (usize, &str)> {
             host = true;
             continue;
         }
+        if authority.is_some_and(|from| index >= from) && matches!(c, '/' | '?' | '#') {
+            authority = None;
+        }
+        // Every link in the chunk has its sign-in, a link given to a name or a parameter too
+        // (`URL=https://…`, `?next=https://…`).
+        if c == ':' && start.is_some() && text[index..].starts_with("://") {
+            authority = Some(index + 3);
+        }
         if chunk_sep(c) {
+            let wide = !c.is_whitespace() && crate::transcript::markdown_links::ends_bare_link(c);
+            // Wide punctuation with a letter or digit right after it is inside the word.
+            if start.is_some() && wide && !secret_like::wide_cut(text, index, c) {
+                continue;
+            }
+            if start.is_some() && wide {
+                if quoted {
+                    continue;
+                }
+                if authority.is_some() {
+                    if ahead.is_none_or(|(stop, _)| index >= stop) {
+                        ahead = Some(secret_like::sign_in_at(text, index));
+                    }
+                    if ahead.is_some_and(|(_, at)| at.is_some_and(|at| at > index)) {
+                        continue;
+                    }
+                }
+            }
             if let Some(begin) = start.take() {
-                out.push((begin, &text[begin..index]));
+                out.push((begin, &text[begin..index], quoted));
             }
         } else if start.is_none() {
             start = Some(index);
+            authority = None;
+            quoted = index > 0
+                && matches!(text.as_bytes()[index - 1], b'"' | b'\'')
+                && secret_like::authority_start(&text[index..]).is_some();
+            ahead = None;
         }
     }
     if let Some(begin) = start {
-        out.push((begin, &text[begin..]));
+        out.push((begin, &text[begin..], quoted));
     }
-    out.into_iter().filter_map(|(start, chunk)| {
+    out.into_iter().filter_map(|(start, chunk, quoted)| {
         let trimmed = chunk.trim_end_matches(['.', ':', '!', '?', '*', '_', '~']);
-        (!trimmed.is_empty()).then_some((start, trimmed))
+        (!trimmed.is_empty()).then_some((start, trimmed, quoted))
     })
 }
 
-fn chunk_spans(start: usize, chunk: &str, spans: &mut Vec<MaskSpan>) {
-    if secret_like::url_prefix_len(chunk).is_some_and(|len| len == chunk.len()) {
+fn chunk_spans(start: usize, chunk: &str, quoted: bool, spans: &mut Vec<MaskSpan>) {
+    if secret_like::url_prefix_len_with(chunk, !quoted).is_some_and(|len| len == chunk.len()) {
         url_spans(start, chunk, spans);
         return;
     }
@@ -843,6 +892,22 @@ fn secret_assignments(
             cursor += 1;
         }
         cursor = after_spaces(cursor);
+        // A line continuation between the name and its `=` joins them, as the shell does
+        // (`export API_KEY\↵=abc123`). Chat Markdown draws that backslash as a line break, so in
+        // prose a line break right before the `=` joins them too.
+        if !flag {
+            let breaks: &[&[u8]] = if context.in_code {
+                &[b"\\\n", b"\\\r\n"]
+            } else {
+                &[b"\\\n", b"\\\r\n", b"\n", b"\r\n"]
+            };
+            if let Some(joined) = breaks.iter().find(|joined| {
+                bytes[cursor..].starts_with(joined)
+                    && bytes.get(cursor + joined.len()) == Some(&b'=')
+            }) {
+                cursor += joined.len();
+            }
+        }
         let colon = bytes.get(cursor) == Some(&b':');
         let spaced = match bytes.get(cursor) {
             Some(b'=') if bytes.get(cursor + 1) != Some(&b'=') => false,
@@ -957,7 +1022,16 @@ fn secret_assignments(
             && !(number && !secret_flag(name))
             && secret_value(value, flag || quote.is_some(), quote)
         {
-            spans.push(MaskSpan::new(value_start, value_end, 0, MaskKind::Value));
+            // In prose a command substitution the value starts with stays drawn, as in code, and
+            // the literal after it is the mask (`API_KEY=$(cat k)••••••••`): a mask holds one word.
+            let mut mask_start = value_start;
+            while !in_code && bytes[mask_start..value_end].starts_with(b"$(") {
+                match prose_substitution_end(bytes, mask_start).filter(|end| *end < value_end) {
+                    Some(end) => mask_start = end,
+                    None => break,
+                }
+            }
+            spans.push(MaskSpan::new(mask_start, value_end, 0, MaskKind::Value));
             // CDXC:ScreenshotMode 2026-12-17 WHY: rule 0 cuts every substitution out of a mask, so names inside one are read on their own; skipping past the value hid nothing of `export TOKEN="$(API_KEY="abc123" ./deploy)"` (random run).
             index = if in_code && (value.contains("$(") || value.contains('`')) {
                 value_start
@@ -1060,15 +1134,14 @@ fn shell_assignment(
     if from == value_word.range.start && bytes[from..].starts_with(b"--") {
         return true;
     }
-    // A variable followed by a path or punctuation (`$HOME/t`, `$(cat t)/x`, `${T}.`).
+    // A variable followed by a path or punctuation (`$HOME/t`, `$(cat t)/x`, `${T}.`). A `.`, `:`
+    // or `,` with a letter or digit right after it starts literal text of the value
+    // (`$(cat k).abc123`, [`placeholder_end`]).
     let first = parts.iter().position(|part| part.kind != ShellKind::Mark);
     if first.is_some_and(|first| {
         first < first_text
             && matches!(parts[first].kind, ShellKind::Sub(_) | ShellKind::Param)
-            && matches!(
-                bytes[parts[first_text].range.start],
-                b'/' | b']' | b')' | b':' | b'.' | b','
-            )
+            && placeholder_end(bytes, parts[first_text].range.start)
     }) {
         return true;
     }
@@ -1835,6 +1908,16 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
                 cursor = super::markup::substitution_end(bytes, cursor, bytes.len())
                     .unwrap_or(cursor + 2);
             }
+            // In prose (a terminal line, a sentence) a command substitution closed on its line is
+            // part of the word too, its spaces included, so the literal after it is read
+            // (`API_KEY=$(cat k).abc123`, which ended at the space and read as a placeholder).
+            b'$' if !multiline
+                && bytes.get(cursor + 1) == Some(&b'(')
+                && prose_substitution_end(bytes, cursor).is_some() =>
+            {
+                just_closed = false;
+                cursor = prose_substitution_end(bytes, cursor).unwrap_or(cursor + 2);
+            }
             // In code a line continuation inside a word joins the next line's text to it, as a
             // shell does (`API_KEY=abc123\↵xyz456`).
             b'\\'
@@ -1900,8 +1983,19 @@ fn shell_value(bytes: &[u8], at: usize, word: Word) -> (usize, usize, usize) {
     }
 }
 
+/// Where the command substitution starting at `at` (`$(`) ends when it closes on its line and
+/// outside any code span (`markup::substitution_end`), past its `)`.
+fn prose_substitution_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let line = bytes[at..]
+        .iter()
+        .position(|b| matches!(*b, b'\n' | b'\r' | CODE_OPEN | CODE_CLOSE))
+        .map_or(bytes.len(), |len| at + len);
+    super::markup::substitution_end(bytes, at, line)
+}
+
 /// Whether the character at `at` is wide punctuation that ends a bare address in the chat (`…`,
-/// `，`): in prose it ends a value too.
+/// `，`) with no ASCII letter or digit right after it (`secret_like::wide_cut`): in prose it ends
+/// a value too.
 fn wide_punctuation_at(bytes: &[u8], at: usize) -> bool {
     let len = match bytes.get(at) {
         Some(0xC0..=0xDF) => 2,
@@ -1913,7 +2007,10 @@ fn wide_punctuation_at(bytes: &[u8], at: usize) -> bool {
         .get(at..at + len)
         .and_then(|window| std::str::from_utf8(window).ok())
         .and_then(|window| window.chars().next())
-        .is_some_and(crate::transcript::markdown_links::ends_bare_link)
+        .is_some_and(|c| {
+            crate::transcript::markdown_links::ends_bare_link(c)
+                && !bytes.get(at + len).is_some_and(u8::is_ascii_alphanumeric)
+        })
 }
 
 /// The closing `quote` from `from`: the code span's close for a code span, none in single quotes
@@ -1998,6 +2095,40 @@ fn secret_suffix(part: &str, upper: bool) -> bool {
         || (upper && part.len() > 3 && part.ends_with("key"))
 }
 
+/// Whether the quote at `at` opens the argument of a secret flag (`--password '…'`, also past a
+/// line continuation): that quoted word is the secret, data to this command, so a `$(` inside a
+/// single quote there is literal text, not a command another program runs (`ssh host '…'`).
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: a single-quoted word holding a space was always read as a command another program may run, so `--password 'orchid $(lavender) meadow'` drew `$(lavender)`, which is part of the password (17 Dec review of #1771).
+pub(crate) fn after_secret_flag(bytes: &[u8], at: usize) -> bool {
+    let mut end = at;
+    loop {
+        while end > 0 && matches!(bytes[end - 1], b' ' | b'\t') {
+            end -= 1;
+        }
+        if end >= 2 && bytes[end - 2] == b'\\' && bytes[end - 1] == b'\n' {
+            end -= 2;
+            continue;
+        }
+        break;
+    }
+    if end == at {
+        return false;
+    }
+    let ident = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
+    let mut start = end;
+    while start > 0 && ident(bytes[start - 1]) {
+        start -= 1;
+    }
+    let word = &bytes[start..end];
+    let Some(name) = word.strip_prefix(b"--") else {
+        return false;
+    };
+    (start == 0 || !ident(bytes[start - 1]))
+        && !name.starts_with(b"-")
+        && std::str::from_utf8(name).is_ok_and(secret_flag)
+}
+
 /// A flag that takes a secret: its name ends in the secret word (`--password`, `--api-key`,
 /// `--github-token`).
 ///
@@ -2075,6 +2206,18 @@ fn name_parts(name: &str) -> Vec<String> {
     parts
 }
 
+/// Whether the byte at `at`, right after a variable or a command substitution, ends it as a
+/// placeholder: a path (`$HOME/t`), a closing bracket or quote, or sentence punctuation (`${T}.`).
+/// A `.`, `:` or `,` with a letter or digit right after it starts literal text instead
+/// (`API_KEY=$(cat k).abc123`).
+fn placeholder_end(bytes: &[u8], at: usize) -> bool {
+    match bytes.get(at) {
+        Some(b'/' | b']' | b')' | b'"' | b'\'' | b'`') => true,
+        Some(b':' | b'.' | b',') => !bytes.get(at + 1).is_some_and(u8::is_ascii_alphanumeric),
+        _ => false,
+    }
+}
+
 /// A value worth masking: not empty, not a variable, placeholder, type, boolean or call, and not
 /// already masked. A `whole` value (a shell flag's argument or a quoted string) is
 /// not read as code: only placeholders and variables stay.
@@ -2125,11 +2268,7 @@ fn secret_value(value: &str, whole: bool, quote: Option<u8>) -> bool {
                 .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
                 .count(),
         };
-        name > 0
-            && matches!(
-                bytes.get(name),
-                None | Some(b'/' | b']' | b')' | b'"' | b'\'' | b'`' | b':' | b'.' | b',')
-            )
+        name > 0 && (name == bytes.len() || placeholder_end(bytes, name))
     });
     let placeholder = (variable && quote != Some(b'\''))
         || inner.starts_with(['<', '{', '•'])

@@ -241,6 +241,26 @@ pub fn real_range(shown: &str, real: &str, range: Range<usize>) -> Option<String
 /// twin's block at that index is the answer. `None` when the two do not have as many blocks or the
 /// block is not found, and Copy then copies it as drawn.
 pub fn real_code_block(shown: &str, real: &str, start: usize, code: &str) -> Option<String> {
+    real_block(shown, real, start, code).map(|block| block.code)
+}
+
+/// The info string (language and meta, joined by a space) of the code block that starts at byte
+/// `start` of `shown` and holds `code`, as the same block reads in `real` (the field's real twin),
+/// found as [`real_code_block`] finds it: the fence header the core wrote there, whose `href` (the
+/// file Open file opens) is masked in what is drawn. `None` when the block is not found.
+pub fn real_code_block_info(shown: &str, real: &str, start: usize, code: &str) -> Option<String> {
+    real_block(shown, real, start, code).map(|block| block.info)
+}
+
+/// One code block as the chat's Markdown parser reads it.
+struct Block {
+    start: usize,
+    code: String,
+    info: String,
+}
+
+/// The twin's block at the index of the drawn block that starts at `start` and holds `code`.
+fn real_block(shown: &str, real: &str, start: usize, code: &str) -> Option<Block> {
     let drawn = code_blocks(shown);
     let twins = code_blocks(real);
     if drawn.len() != twins.len() {
@@ -248,16 +268,25 @@ pub fn real_code_block(shown: &str, real: &str, start: usize, code: &str) -> Opt
     }
     let index = drawn
         .iter()
-        .position(|(at, drawn)| *at == start && drawn == code)?;
-    twins.into_iter().nth(index).map(|(_, code)| code)
+        .position(|block| block.start == start && block.code == code)?;
+    twins.into_iter().nth(index)
 }
 
-/// Every code block of `markdown`, in order: where it starts and its code.
-fn code_blocks(markdown: &str) -> Vec<(usize, String)> {
-    fn walk(node: &markdown::mdast::Node, out: &mut Vec<(usize, String)>) {
+/// Every code block of `markdown`, in order: where it starts, its code and its info string.
+fn code_blocks(markdown: &str) -> Vec<Block> {
+    fn walk(node: &markdown::mdast::Node, out: &mut Vec<Block>) {
         if let markdown::mdast::Node::Code(code) = node {
             if let Some(position) = &code.position {
-                out.push((position.start.offset, code.value.clone()));
+                let info = [code.lang.as_deref(), code.meta.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                out.push(Block {
+                    start: position.start.offset,
+                    code: code.value.clone(),
+                    info,
+                });
             }
         }
         for child in node.children().into_iter().flatten() {
