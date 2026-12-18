@@ -234,13 +234,17 @@ fn shell_words(command: &str) -> Vec<String> {
     .collect()
 }
 
-/// A program word's file name, lowercase and without `.exe`.
-fn program_name(word: &str) -> String {
-    let name = word
-        .rsplit(['/', '\\'])
+/// The last component of a path word, lowercase.
+fn file_name(word: &str) -> String {
+    word.rsplit(['/', '\\'])
         .next()
         .unwrap_or(word)
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+}
+
+/// A program word's file name, lowercase and without `.exe`.
+fn program_name(word: &str) -> String {
+    let name = file_name(word);
     name.strip_suffix(".exe")
         .map(str::to_string)
         .unwrap_or(name)
@@ -249,8 +253,8 @@ fn program_name(word: &str) -> String {
 /// Whether a command runs Ghostex's notify script, in a shape every Rovo Dev hook Ghostex has
 /// written has: `GHOSTEX_AGENT=… [/bin/bash] …/agent-shell-notify.sh`, or on Windows
 /// `powershell … -Command "& gxserver agent-hook-notify-native …"`. A user's command that only
-/// names the script or a Ghostex folder, such as `tail ~/.ghostexterm/agent-shell-notify.sh`,
-/// stays theirs.
+/// names the script or a Ghostex folder, such as `tail ~/.ghostexterm/agent-shell-notify.sh`, or
+/// runs another program or script, stays theirs.
 fn runs_ghostex_notify(command: &str) -> bool {
     let words = shell_words(command);
     let mut words = words
@@ -274,14 +278,26 @@ fn runs_ghostex_notify(command: &str) -> bool {
                 let inner = shell_words(inner);
                 let inner = inner.iter().map(String::as_str).collect::<Vec<_>>();
                 let inner = inner.strip_prefix(&["&"]).unwrap_or(&inner);
-                inner.len() > 1 && runs_notify_native(&inner[1..])
+                inner.first().is_some_and(|program| is_gxserver(program))
+                    && runs_notify_native(&inner[1..])
             }),
         _ => is_notify_script(program),
     }
 }
 
 fn is_notify_script(word: &str) -> bool {
-    word.to_ascii_lowercase().ends_with("agent-shell-notify.sh")
+    file_name(word) == "agent-shell-notify.sh"
+}
+
+/// gxserver at any path, or the executable that is running: `windows::command` writes
+/// `current_exe()` into the hook, and a test or dev build has another name.
+fn is_gxserver(word: &str) -> bool {
+    let name = program_name(word);
+    name == "gxserver"
+        || std::env::current_exe().is_ok_and(|path| {
+            path.file_name()
+                .is_some_and(|current| program_name(&current.to_string_lossy()) == name)
+        })
 }
 
 /// gxserver's arguments when it runs the notify script for a Windows hook:
@@ -689,7 +705,7 @@ mod tests {
         // On Windows, Ghostex's command runs the notify script through gxserver.
         let windows = format!(
             r#"{user}
-        - command: powershell.exe -NoLogo -Command "& 'C:\gx\gxserver.exe' agent-hook-notify-native 'C:\gx\hooks\agent-shell-notify.sh' 'rovodev'""#
+        - command: powershell.exe -NoLogo -Command "& 'C:/gx/gxserver.exe' agent-hook-notify-native 'C:/gx/hooks/agent-shell-notify.sh' 'rovodev'""#
         );
         assert!(rovodev_ghostex_hook_present(&windows));
         assert_eq!(removed(&windows), user);
@@ -715,7 +731,9 @@ mod tests {
             COMMAND,
             // Before 2026-12-17 the script was started by its own path.
             "GHOSTEX_AGENT='rovodev' '/Users/me/.ghostexterm/hooks/agent-shell-notify.sh'",
-            r#"powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& 'C:\gx\gxserver.exe' agent-hook-notify-native 'C:\gx\hooks\agent-shell-notify.sh' 'rovodev'""#,
+            // Windows paths are written with forward slashes here because this test runs with
+            // each platform's quoting rules: POSIX reads a backslash in double quotes as an escape.
+            r#"powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& 'C:/gx/gxserver.exe' agent-hook-notify-native 'C:/gx/hooks/agent-shell-notify.sh' 'rovodev'""#,
         ] {
             assert!(runs_ghostex_notify(command), "{command}");
         }
@@ -723,9 +741,23 @@ mod tests {
             "cat ~/.ghostexterm/agent-shell-notify.sh",
             "bash -c 'tail ~/.ghostexterm/agent-shell-notify.sh'",
             "echo agent-hook-notify-native ~/.ghostexterm/agent-shell-notify.sh",
+            "/bin/bash /tmp/my-agent-shell-notify.sh",
+            r#"powershell.exe -Command "& Write-Output agent-hook-notify-native '/tmp/agent-shell-notify.sh'""#,
+            r#"powershell.exe -Command "& echo agent-hook-notify-native 'C:/gx/hooks/agent-shell-notify.sh'""#,
         ] {
             assert!(!runs_ghostex_notify(command), "{command}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ghostexs_windows_command_with_backslash_paths_is_its_own() {
+        assert!(runs_ghostex_notify(
+            r#"powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& 'C:\Program Files\Ghostex\gxserver.exe' agent-hook-notify-native 'C:\Users\me\AppData\Roaming\Ghostex\hooks\agent-shell-notify.sh' 'rovodev'""#
+        ));
+        assert!(!runs_ghostex_notify(
+            r#"powershell.exe -NoLogo -Command "& 'C:\Tools\echo.exe' agent-hook-notify-native 'C:\gx\hooks\agent-shell-notify.sh'""#
+        ));
     }
 
     #[test]
@@ -750,6 +782,14 @@ mod tests {
             assert!(rovodev_hooks_are_current(&text, &value), "{text}");
             assert!(rovodev_ghostex_hook_present(&text), "{text}");
         }
+
+        // YAML keeps a blank line before a block's first line as a line break, so this isn't
+        // Ghostex's current command. It is still Ghostex's, so repair puts the current one back.
+        let leading = base.replace(&quoted_command(), &format!(">-\n\n            {COMMAND}"));
+        assert!(!rovodev_hooks_are_current(&leading, COMMAND), "{leading}");
+        assert!(rovodev_ghostex_hook_present(&leading), "{leading}");
+        assert_eq!(merged(&leading), base);
+        assert_eq!(removed(&leading), removed(&base));
     }
 
     #[test]
