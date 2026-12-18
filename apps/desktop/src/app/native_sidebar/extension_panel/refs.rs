@@ -219,11 +219,22 @@ impl GhostexGpuiApp {
         };
         // A row's own action wins over opening what it names.
         let action = row.action.clone().or(open);
+        // The open session's row is filled like its row in the Projects list, so the list shows
+        // where the user is.
+        let focused = match &menu {
+            RefMenu::Session(session_id) => {
+                self.gx_store_sidebar_row_focus(session_id, false, false, false)
+                    .0
+            }
+            _ => false,
+        };
         let missing = action.is_none();
         let click_place = place.clone();
         let click_block = block_id.to_string();
         let click_item = row.id.clone();
         let frame = row_frame(element_id, appearance)
+            .when(focused, |frame| frame.bg(appearance.session_selected))
+            .aria_selected(focused)
             .child(
                 div()
                     .w(px(status::STATUS_SLOT_WIDTH * scale))

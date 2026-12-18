@@ -1,7 +1,8 @@
 //! Sidebar extensions in the native sidebar and the view panel: an extension's own sidebar mode
-//! (a top-row button that swaps the list, like Bots), its sections in the Projects list, and its
-//! side panel view, all drawn from the panel gxserver keeps (`extensionPanels`, gx-core
-//! `extension_panel.rs` for the layout rules). One file per v1 block; `actions.rs` runs taps.
+//! (a top-row button that swaps the list, like Bots, or the panel below the Projects list the user
+//! can move it to, dock.rs), its sections in the Projects list, and its side panel view, all drawn
+//! from the panel gxserver keeps (`extensionPanels`, gx-core `extension_panel.rs` for the layout
+//! rules). One file per v1 block; `actions.rs` runs taps.
 //!
 //! CDXC:Extensions 2026-11-14 DECISION:
 //! Q23 (option C, native blocks first): Ghostex draws an extension's panel with its own rows, the sidebar's menu builder (menus.rs) and the frosted tooltip host, so it looks like Ghostex in both themes; a panel picks no colours or fonts. A `{project}` or `{session}` item gets Ghostex's name, status dot, hover text and right-click menu, and a click opens it.
@@ -12,6 +13,8 @@
 mod actions;
 mod buttons;
 mod checklist;
+mod dock;
+pub(crate) use dock::ExtensionDockDrag;
 mod empty;
 mod icons;
 mod map;
@@ -108,7 +111,11 @@ impl GhostexGpuiApp {
         // A saved sidebar mode `extension:<id>` outlives its extension's mode (Work items 0.3.1 drops its button, an extension can be turned off or uninstalled). The sidebar then goes back to the projects, sections included, instead of staying in a mode that draws nothing.
         let panels = self.native_extension_panels();
         let saved = self.gx_store_sidebar_mode();
-        let mode = if extension_mode_is_gone(panels, &saved) {
+        let dock = self.gx_store_extension_dock();
+        // An extension below the Projects list is never the mode above it as well.
+        let mode = if extension_mode_is_gone(panels, &saved)
+            || saved.extension_id().is_some_and(|id| dock.contains(id))
+        {
             SidebarMode::Projects
         } else {
             saved
@@ -116,6 +123,7 @@ impl GhostexGpuiApp {
         extension_sidebar_view(
             panels,
             &mode,
+            dock,
             &self.native_sidebar.extension_panel_ui,
             self.sidebar_width,
         )

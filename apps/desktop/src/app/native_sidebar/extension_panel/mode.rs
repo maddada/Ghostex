@@ -27,7 +27,7 @@ use crate::notification_feed::{
 };
 
 /// A mode button's badge: a count in the Inbox bell's bubble, or the Space tiles' corner dot.
-fn mode_badge(
+pub(super) fn mode_badge(
     badge: &ExtensionModeBadge,
     group: &SharedString,
     appearance: &SidebarAppearance,
@@ -80,6 +80,7 @@ impl GhostexGpuiApp {
         };
         let group = SharedString::from(format!("extension-mode-{}", button.extension_id));
         let extension_id = button.extension_id.clone();
+        let menu = super::dock::mode_button_menu(&button.extension_id);
         let icon = if selected {
             titlebar_svg_icon(
                 "titlebar/arrow-left.svg",
@@ -129,6 +130,21 @@ impl GhostexGpuiApp {
                 cx.stop_propagation();
                 app.toggle_native_sidebar_extension_mode(&extension_id, cx);
             }))
+            // Moves it below the Projects list (dock.rs).
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |_, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    Self::show_native_sidebar_context_menu(
+                        &menu,
+                        None,
+                        event.position,
+                        scale,
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .managed_discrete_tooltip_with_placement(
                 ManagedTooltipPlacement::Right,
                 appearance.tooltip_delay,
