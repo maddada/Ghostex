@@ -4795,7 +4795,7 @@ instead of waiting at starting. A message you sent waits in the chat and goes ou
 once the agent is up.
 The same works from the command line, for you or an agent: `ghostex accounts`
 lists every Claude and Codex account with its state (ready, limit reached, needs
-sign-in), its usage per window with reset times, how many limit resets it has
+sign-in, refused when Claude refuses its plan or organization), its usage per window with reset times, how many limit resets it has
 left and when the soonest expires (`resetCredits` and `resetCreditDetails` in
 `--json`), the default for new sessions and the sessions on it; `ghostex accounts status`
 prints one line per account with its room, window reset times, available limit

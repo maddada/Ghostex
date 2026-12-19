@@ -75,6 +75,7 @@ pub(crate) fn new_saved_account(found: &DiscoveredAccount) -> SavedAccount {
         rigid: false,
         login_expired_at: None,
         login_confirmed_at: None,
+        signed_in_at: None,
         synced: None,
         sign_in_ignored: false,
     }
@@ -234,6 +235,8 @@ pub(super) fn dispatch_checked(
             let _ = store::read(&db);
         }
     }
+    // Taken before the steps below (restarting sessions, refreshing usage), so a refusal recorded while they run still counts against the new login.
+    let registering_at = chrono::Utc::now().to_rfc3339();
     // A CLI sign-in (`ghostex account-login`) registers through this operation too: clear any
     // expired-login mark and drop the 15-second snapshot cache before refreshing so the freshly
     // saved slot is read as ready right away (GitHub #1311).
@@ -540,6 +543,11 @@ pub(super) fn dispatch_checked(
                     ));
                 }
                 registry.accounts.push(new_saved_account(found));
+            }
+            // A refusal or login error from before this never marks the account (disabled.rs, login_expired.rs). Also set by `login_expired::signed_in`, which runs before a new account is in the list.
+            if let Some(saved) = registry.accounts.iter_mut().find(|a| a.id == id) {
+                saved.login_confirmed_at = Some(registering_at.clone());
+                saved.signed_in_at = Some(registering_at.clone());
             }
             store::write(&db, &registry)?;
             if reconnecting {

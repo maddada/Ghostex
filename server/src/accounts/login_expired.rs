@@ -763,7 +763,9 @@ pub(crate) fn signed_in(
     {
         cleared |= account.login_expired_at.take().is_some();
         accounts.push(account.id.clone());
-        account.login_confirmed_at = Some(Utc::now().to_rfc3339());
+        let now = Utc::now().to_rfc3339();
+        account.login_confirmed_at = Some(now.clone());
+        account.signed_in_at = Some(now);
     }
     store::write(db, &registry)?;
     state.accounts.invalidate();
