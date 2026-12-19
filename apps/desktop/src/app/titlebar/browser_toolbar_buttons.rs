@@ -39,7 +39,12 @@ use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::workspace_browser::browser_sign_ins_label;
 use crate::*;
+
+/// The logo of whose sign-ins a tab uses, in the Profile button's bottom right corner.
+const BROWSER_SIGN_INS_MARK_SIZE: f32 = 10.0;
+const BROWSER_SIGN_INS_MARK_INSET: f32 = 1.0;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_browser_toolbar_overflow_button(
@@ -201,11 +206,22 @@ impl GhostexGpuiApp {
             .filter(|_| profile_icon.is_none())
             .and_then(BrowserProfileId::display_number);
         let icon_path = profile_icon.unwrap_or(icon_path);
-        let tooltip = match profile {
-            Some(profile) if profile != BrowserProfileId::default_profile() => {
-                Some(format!("Browser Profile: {}", self.browser_profiles.label(profile)).into())
+        // Whose sign-ins the tab uses (CDXC:Browser 2026-12-19 in app/workspace_browser.rs). The
+        // link page belongs to no project, so it has none.
+        let sign_ins = profile
+            .filter(|_| !link_page)
+            .and_then(|_| self.browser_tabs.active_tab_for_pane(pane_id))
+            .and_then(|tab| self.browser_tab_sign_ins_mark(tab));
+        let profile_name = profile
+            .filter(|profile| *profile != BrowserProfileId::default_profile())
+            .map(|profile| format!("Browser Profile: {}", self.browser_profiles.label(profile)));
+        let tooltip = match (profile_name, &sign_ins) {
+            (Some(name), Some(mark)) => {
+                Some(format!("{name} · {}", browser_sign_ins_label(mark)).into())
             }
-            _ => tooltip,
+            (Some(name), None) => Some(name.into()),
+            (None, Some(mark)) => Some(browser_sign_ins_label(mark).into()),
+            (None, None) => tooltip,
         };
         let trigger_bounds = std::rc::Rc::new(std::cell::Cell::new(None));
         div()
@@ -213,6 +229,7 @@ impl GhostexGpuiApp {
                 "ghostex-gpui-browser-toolbar-button-{}-{id}",
                 pane_id.0
             ))
+            .relative()
             .flex()
             .flex_shrink_0()
             .h(px(TITLEBAR_CONTROL_HEIGHT))
@@ -324,6 +341,19 @@ impl GhostexGpuiApp {
                         .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(profile_number.to_string()),
+                )
+            })
+            .when_some(sign_ins, |this, mark| {
+                this.child(
+                    div()
+                        .absolute()
+                        .right(px(BROWSER_SIGN_INS_MARK_INSET))
+                        .bottom(px(BROWSER_SIGN_INS_MARK_INSET))
+                        .child(titlebar_svg_icon(
+                            mark.asset,
+                            BROWSER_SIGN_INS_MARK_SIZE,
+                            titlebar_icon_hover_color(),
+                        )),
                 )
             })
             .when_some(tooltip, |this, tooltip| {

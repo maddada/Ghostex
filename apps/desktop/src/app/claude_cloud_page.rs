@@ -151,6 +151,12 @@ impl GhostexGpuiApp {
         SIGN_IN_TABS.with(|tabs| tabs.borrow().get(&key).cloned())
     }
 
+    /// Whether the tab's page is signed in as one of the Claude accounts, in that account's own
+    /// Browser profile.
+    pub(crate) fn browser_tab_uses_claude_account(&self, tab_id: BrowserTabId) -> bool {
+        self.claude_tab_account(tab_id).is_some()
+    }
+
     fn bind_claude_tab_account(&self, tab_id: BrowserTabId, tab: SignInTab) {
         let key = self.claude_tab_key(tab_id);
         SIGN_IN_TABS.with(|tabs| tabs.borrow_mut().insert(key, tab));
