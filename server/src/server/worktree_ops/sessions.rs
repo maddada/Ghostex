@@ -1072,7 +1072,7 @@ pub(crate) fn send_worktree_session_first_prompt(
     project_id: &str,
     session_id: &str,
     prompt: &str,
-) {
+) -> bool {
     let db = match open_gxserver_database(&state.paths) {
         Ok(db) => db,
         Err(error) => {
@@ -1083,7 +1083,7 @@ pub(crate) fn send_worktree_session_first_prompt(
                 session_id,
                 &format!("SQLite gxserver state error: {error}"),
             );
-            return;
+            return false;
         }
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -1120,7 +1120,9 @@ pub(crate) fn send_worktree_session_first_prompt(
             session_id,
             &worktree_session_zmx_error(error).message,
         );
+        return false;
     }
+    true
 }
 
 pub(crate) fn worktree_session_zmx_error(error: ZmxEndpointError) -> DomainStateError {

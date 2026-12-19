@@ -172,14 +172,39 @@ fn numbered_custom_id(id: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The text the agent gets for `text`: the message, then its Boosts' prompts. A message with no
-/// Boost comes back as it is.
-pub(crate) fn with_boosts(paths: &GxserverPaths, text: &str) -> String {
-    if !text.contains("](boost:") {
-        return text.to_string();
+/// Expands Boost prompts onto `expanded_text` (both Ghostex's built-in Boosts and the user's own)
+/// and returns ONLY the active built-in Ghostex Boost IDs from `raw_text` for telemetry.
+/// User-created Boosts still expand into the agent prompt as normal, but are never returned for
+/// PostHog tracking. Slash and shell commands are skipped to match `core::with_boosts`.
+pub(crate) fn expand_and_built_in(
+    paths: &GxserverPaths,
+    raw_text: &str,
+    expanded_text: &str,
+) -> (Vec<&'static str>, String) {
+    let raw_has = raw_text.contains("](boost:") && !raw_text.trim_start().starts_with(['/', '!']);
+    let expanded_has =
+        expanded_text.contains("](boost:") && !expanded_text.trim_start().starts_with(['/', '!']);
+    if !raw_has && !expanded_has {
+        return (Vec::new(), expanded_text.to_string());
     }
     let saved = read(paths);
-    core::with_boosts(text, |id| prompt_of(&saved, id))
+    let mut built_in = Vec::new();
+    if raw_has {
+        for (id, _) in core::boosts_in(raw_text) {
+            let Some(boost) = core::boost(&id) else {
+                continue;
+            };
+            if prompt_of(&saved, boost.id).is_some_and(|prompt| !prompt.trim().is_empty()) {
+                built_in.push(boost.id);
+            }
+        }
+    }
+    let with_prompts = if expanded_has {
+        core::with_boosts(expanded_text, |id| prompt_of(&saved, id))
+    } else {
+        expanded_text.to_string()
+    };
+    (built_in, with_prompts)
 }
 
 /// Boosts on this computer for the anonymous daily snapshot: whether they are on, how many of the
@@ -199,10 +224,10 @@ pub(crate) fn telemetry_summary(
     }
 }
 
-/// The Boosts a message carries, for the anonymous `boosts.used` event: Ghostex's own by id, and
-/// how many others (the user's own, or one since deleted), which are never named.
+/// The built-in Boosts named in `text` (and count of non-built-in boost links). Slash and shell
+/// commands are skipped to match `core::with_boosts`.
 pub(crate) fn used_in(text: &str) -> (Vec<&'static str>, usize) {
-    if !text.contains("](boost:") {
+    if !text.contains("](boost:") || text.trim_start().starts_with(['/', '!']) {
         return (Vec::new(), 0);
     }
     let mut built_in = Vec::new();

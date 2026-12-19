@@ -1082,19 +1082,15 @@ async fn send_session_chat_message_locked(
         crate::chat_item_quotes::with_item_quotes(state, project_id, session_id, text, &expanded)
     };
     // Each Boost pill's prompt goes under the message (CDXC:Boosts 2026-11-20 in boosts.rs).
-    // Which Boosts it carried is kept for the anonymous `boosts.used` event sent after a
-    // successful send (CDXC:Telemetry 2026-11-20 in telemetry/capture.rs).
+    // Only Ghostex's built-in Boosts are kept for the anonymous `boost.used` / `boosts.used`
+    // events sent after a successful send (CDXC:Telemetry 2026-12-19 in telemetry/capture.rs);
+    // user-created Boosts expand into the message as normal and are never tracked.
     // Only the user's own words carry Boosts: an agent's or a thread's message never adds one
     // (`users_own_words`).
-    let (boosts_built_in, boosts_custom, expanded) = if own_words {
-        let (built_in, custom) = crate::boosts::used_in(text);
-        (
-            built_in,
-            custom,
-            crate::boosts::with_boosts(&state.paths, &expanded),
-        )
+    let (boosts_built_in, expanded) = if own_words {
+        crate::boosts::expand_and_built_in(&state.paths, text, &expanded)
     } else {
-        (Vec::new(), 0, expanded)
+        (Vec::new(), expanded)
     };
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat
     // leaves out of the user's row (`takes_held_notes_inside`; CDXC:SessionChat 2026-11-20 in
@@ -1172,6 +1168,11 @@ async fn send_session_chat_message_locked(
         source == SessionChatMessageSource::Composer,
         draft_before_send.as_ref(),
         draft_version,
+        crate::telemetry::BoostUsage {
+            session: target.session.clone(),
+            source: prompt_source_for_message_source(source),
+            built_in: boosts_built_in.clone(),
+        },
     )
     .await
     {
@@ -1192,6 +1193,11 @@ async fn send_session_chat_message_locked(
             source == SessionChatMessageSource::Composer,
             draft_before_send.as_ref(),
             draft_version,
+            crate::telemetry::BoostUsage {
+                session: target.session.clone(),
+                source: prompt_source_for_message_source(source),
+                built_in: boosts_built_in.clone(),
+            },
         )
         .await
     } else {
@@ -1263,12 +1269,7 @@ async fn send_session_chat_message_locked(
         crate::session_chat_opencode::invalidate(&id);
         let prompt_source = prompt_source_for_message_source(source);
         crate::telemetry::prompt_sent(&target.session, prompt_source);
-        crate::telemetry::boosts_used(
-            &target.session,
-            prompt_source,
-            boosts_built_in,
-            boosts_custom,
-        );
+        crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
         promote_draft_session_after_send(state, project_id, session_id);
         unpark_session_after_send(state, project_id, session_id);
         crate::session_chat_returned_prompt::record_session_chat_send_submitted(
@@ -1424,6 +1425,11 @@ async fn send_session_chat_message_locked(
                         _ => "queue",
                     },
                 );
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
+                );
                 promote_draft_session_after_send(state, &target.project_id, &target.session_id);
                 unpark_session_after_send(state, &target.project_id, &target.session_id);
                 crate::session_chat_returned_prompt::record_session_chat_send_submitted(
@@ -1474,6 +1480,13 @@ async fn send_session_chat_message_locked(
         )
         .await
         {
+            if sent.is_ok() {
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
+                );
+            }
             return sent;
         }
     }
@@ -1493,6 +1506,13 @@ async fn send_session_chat_message_locked(
         )
         .await
         {
+            if sent.is_ok() {
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
+                );
+            }
             return sent;
         }
     }
@@ -2179,12 +2199,7 @@ async fn send_session_chat_message_locked(
     */
     let prompt_source = prompt_source_for_message_source(source);
     crate::telemetry::prompt_sent(&target.session, prompt_source);
-    crate::telemetry::boosts_used(
-        &target.session,
-        prompt_source,
-        boosts_built_in,
-        boosts_custom,
-    );
+    crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
     /*
     An option command changes what the statusline reports: read it back. It is
     also NOT a user prompt — Ghostex itself typed it on the user's behalf when
