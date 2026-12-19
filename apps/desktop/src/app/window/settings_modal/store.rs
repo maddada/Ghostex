@@ -694,17 +694,17 @@ impl SettingsStore {
     }
 
     /// A Settings edit of a setting that follows the main computer while it is offline: refused
-    /// with a toast that says why (CDXC:SettingsSync 2026-12-19 in fields/primary_line.rs).
+    /// (the page's banner says why) (CDXC:SettingsSync 2026-12-19 in fields/primary_line.rs).
     fn refuses_while_main_offline(
         &mut self,
         patch: &Map<String, Value>,
         cx: &mut Context<Self>,
     ) -> bool {
         let keys: Vec<&str> = patch.keys().map(String::as_str).collect();
-        let Some(why) = super::fields::primary_line::followed_while_main_offline(&keys, cx) else {
+        // The page's banner already says why (Q1979: no toast on every click).
+        if super::fields::primary_line::followed_while_main_offline(&keys, cx).is_none() {
             return false;
-        };
-        self.toast("info", "Main computer offline", &why, cx);
+        }
         self.notify_content(cx);
         true
     }

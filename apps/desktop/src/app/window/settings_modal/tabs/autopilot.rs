@@ -1038,6 +1038,10 @@ impl Render for AutopilotTab {
         if let Some(dialog) = self.log_dialog(&p, window, cx) {
             blocks.push(PageBlock::plain(dialog));
         }
+        // Autopilot's shared settings aren't Settings rows: the page counts them for its banner.
+        if self.machine.is_none() {
+            let _ = super::super::fields::primary_line::followed_marker("autopilotShared", cx);
+        }
         settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx)
     }
 }

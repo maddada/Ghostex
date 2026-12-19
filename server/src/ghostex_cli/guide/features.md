@@ -9086,11 +9086,14 @@ agents, a connection from either side is enough.
   computers and phones, and you can make it on any computer or the phone. The Sync
   switches then become the primary's on every computer (the section reads
   What follows <name>), the primary's settings replace the others' for what is
-  on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows "From <name>" in Settings on the
-  other computers and on the phone (phone Settings > Sync shows the primary).
+  on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows a small computer icon (its tooltip says "From <name>") in Settings on the
+  other computers, with one line at the top of the page naming it; the phone
+  shows "From <name>" once per page, with "· offline" when it has not synced
+  with that computer lately (phone Settings > Sync shows the primary).
   Changing such a setting on another computer changes it on the primary too.
   While the primary is offline the others keep the settings they got from it,
-  and those settings are read-only there ("From <name> · offline, last seen …")
+  and those settings are dimmed and read-only there (one line at the top of
+  the page says it is offline and when it was last seen)
   until it is back. With No main computer picked, pages with a Sync switch
   (Agents, Accounts, Background model, Coordinators, Autopilot) say to pick
   one. On the main computer, picking another computer in those pages says that
