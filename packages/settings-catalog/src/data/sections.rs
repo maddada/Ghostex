@@ -644,6 +644,8 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "autoSleepAgentIdleMinutes",
             "autoSleepRequireAgentResumeCommand",
             "autoSleepFavoriteAgentSessions",
+            "keepAwakeAlways",
+            "keepAwakeScreenUnlocked",
             "hideKeepAwakeTitlebarControl",
             "keepAwakeDefaultDurationMinutes",
             "keepAwakeActivation",
@@ -869,6 +871,8 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "power",
         &[
+            "keepAwakeAlways",
+            "keepAwakeScreenUnlocked",
             "hideKeepAwakeTitlebarControl",
             "keepAwakeDefaultDurationMinutes",
             "keepAwakeActivation",
@@ -1219,6 +1223,8 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "autoSleepAgentIdleMinutes",
             "autoSleepRequireAgentResumeCommand",
             "autoSleepFavoriteAgentSessions",
+            "keepAwakeAlways",
+            "keepAwakeScreenUnlocked",
             "hideKeepAwakeTitlebarControl",
             "keepAwakeDefaultDurationMinutes",
             "keepAwakeActivation",

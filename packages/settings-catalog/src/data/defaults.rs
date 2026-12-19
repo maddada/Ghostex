@@ -503,6 +503,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("resumeSessionsAfterRestart", J::Bool(false)),
     ("memoryGuardEnabled", J::Bool(true)),
     ("memoryGuardNotify", J::Bool(true)),
+    // CDXC:KeepAwake 2026-12-19 DECISION in apps/desktop/src/app/os_integration/keep_awake_always.rs: on for everyone.
+    ("keepAwakeAlways", J::Bool(true)),
+    ("keepAwakeScreenUnlocked", J::Bool(false)),
     ("keepAwakeActivateOnExternalDisplay", J::Bool(false)),
     ("keepAwakeActivateOnLaunch", J::Bool(false)),
     ("keepAwakeAllowDisplaySleep", J::Bool(false)),

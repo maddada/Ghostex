@@ -15,6 +15,7 @@ pub(crate) mod gxserver_bootstrap;
 #[cfg(target_os = "windows")]
 pub(crate) mod gxserver_launch_context;
 pub(crate) mod gxserver_stop_and_workspace_sleep;
+pub(crate) mod keep_awake_always;
 pub(crate) mod keep_awake_automation;
 pub(crate) mod keep_awake_core;
 pub(crate) mod keep_awake_lid_sleep;

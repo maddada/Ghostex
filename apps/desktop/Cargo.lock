@@ -2600,6 +2600,7 @@ dependencies = [
  "ghostex-i18n",
  "ghostex-owner-keys",
  "ghostex-paths",
+ "ghostex-power-hold",
  "ghostex-settings-catalog",
  "ghostex-spaceo-heal",
  "gpui",
@@ -2773,6 +2774,18 @@ dependencies = [
  "libc",
  "serde_json",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ghostex-power-hold"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "wayland-client",
+ "wayland-protocols",
+ "windows-sys 0.61.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]

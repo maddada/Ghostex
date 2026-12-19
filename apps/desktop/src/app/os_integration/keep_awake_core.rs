@@ -24,6 +24,7 @@ use gpui_component::notification::Notification;
 
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::os_integration::keep_awake_always;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -113,6 +114,7 @@ impl GhostexGpuiApp {
             {
                 window.push_notification(Notification::warning("Could not start Keep Awake."), cx);
             }
+            keep_awake_always::let_go(false);
             self.ensure_gpui_keep_awake_power_ticker(cx);
             cx.notify();
         }
@@ -125,9 +127,9 @@ impl GhostexGpuiApp {
             });
             return;
         }
-        if self.stop_gpui_keep_awake_runtime_with_options(true) {
-            cx.notify();
-        }
+        keep_awake_always::let_go(true);
+        self.stop_gpui_keep_awake_runtime_with_options(true);
+        cx.notify();
     }
 
     /// The lead window, when this window is not it: Keep Awake is the app's, so a start or stop

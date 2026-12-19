@@ -9,6 +9,8 @@ pub const DEFAULT_AGENT_ACCEPT_ALL_ENABLED: bool = false;
 pub const DEFAULT_PROMPT_AGENT_ID: &str = "claude";
 pub const MAX_DEFAULT_PROMPT_AGENT_ID_LEN: usize = 120;
 pub const DEFAULT_DEFAULT_EDITOR_COMMAND: &str = "code";
+pub const DEFAULT_KEEP_AWAKE_ALWAYS: bool = true;
+pub const DEFAULT_KEEP_AWAKE_SCREEN_UNLOCKED: bool = false;
 pub const DEFAULT_KEEP_AWAKE_DURATION_MINUTES: SharedKeepAwakeDurationMinutes =
     SharedKeepAwakeDurationMinutes::UntilTurnedOff;
 pub const DEFAULT_KEEP_AWAKE_ALLOW_DISPLAY_SLEEP: bool = false;

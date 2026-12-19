@@ -121,8 +121,6 @@ pub(super) struct GeneralCx {
     pub(super) p: SettingsPalette,
     pub(super) values: SettingsValues,
     pub(super) search: GeneralSearch,
-    /// Power shows on macOS (Settings > Power & Sleep).
-    pub(super) power_visible: bool,
     /// The Sidebar Tags deep link asked for the New tag form.
     pub(super) create_tag: bool,
     /// The anchors of the sections the page already shows above the Power User Flags fold.
@@ -414,7 +412,6 @@ impl Render for GeneralTab {
                 p: store.palette(),
                 values: store.values(),
                 search: store.general_search().clone(),
-                power_visible: store.keep_awake_on(),
                 create_tag: store.request().initial_sidebar_tags_action.as_deref()
                     == Some("createTag"),
                 shown_above_fold: Vec::new(),

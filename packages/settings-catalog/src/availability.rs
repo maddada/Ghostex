@@ -142,7 +142,8 @@ const ROWS: &[RowAvailability] = &[
     },
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user
     // sees Power in Settings > Power & Sleep; caffeinate and the lid-sleep helper exist on macOS
-    // only, so its rows stay hidden on Windows and Linux.
+    // only, so these rows stay hidden on Windows and Linux. Always keep this computer awake and
+    // Keep the screen from locking (2026-12-19) work on all three.
     RowAvailability {
         key: "hideKeepAwakeTitlebarControl",
         only_on: &[Platform::MacOs],

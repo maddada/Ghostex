@@ -333,13 +333,15 @@ impl GhostexGpuiApp {
             // The Keep Awake period this app is running, which the More menu ticks; the lead
             // window holds it for every window (app/workspace_windows/).
             keep_awake_supported: cfg!(target_os = "macos"),
+            // Without a period, its two switches in Settings count as Indefinitely.
             keep_awake_minutes: if self.is_lead_window() {
                 self.keep_awake_runtime
                     .as_ref()
                     .map(|runtime| runtime.duration_minutes.minutes() as i64)
             } else {
                 crate::app::workspace_windows::app_keep_awake_minutes()
-            },
+            }
+            .or_else(|| crate::app::os_integration::keep_awake_always::holding().then_some(0)),
             machine_connected,
             open_targets: self.gx_store.menu_host.open_targets.clone(),
             app_lifecycle: true,

@@ -525,12 +525,8 @@ impl GeneralSearch {
         should_show_section(&self.group(group), self.tier)
     }
 
-    /// `mainSubsectionVisible(sectionId, settingsSearch[sectionId])`. `power_visible` is whether
-    /// Keep Awake is on (its Power settings: CDXC:Extensions 2026-11-09 in the settings catalog).
-    pub(crate) fn subsection_visible(&self, section: &str, power_visible: bool) -> bool {
-        if section == "power" && !power_visible {
-            return false;
-        }
+    /// `mainSubsectionVisible(sectionId, settingsSearch[sectionId])`.
+    pub(crate) fn subsection_visible(&self, section: &str) -> bool {
         let catalog = settings_catalog();
         if self.is_searching()
             && catalog

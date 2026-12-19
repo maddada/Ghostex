@@ -269,6 +269,8 @@ How to use this file:
 - **Sleep favourite Terminal-based chats too** `autoSleepFavoriteAgentSessions` (boolean, default false) [power user flag]: Allow favorite Terminal-based agent chats to auto-sleep.
 ### Power
 
+- **Always keep this computer awake** `keepAwakeAlways` (boolean, default true): It does not go to sleep by itself while Ghostex is open, even with no session running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep.
+- **Keep the screen from locking** `keepAwakeScreenUnlocked` (boolean, default false): The screen stays on and does not lock by itself while Ghostex is open, so anyone who walks up to this computer can use it. You can still lock it yourself.
 - **Keep awake for working sessions** `keepAwakeWhileWorkingSessions` (boolean, default false): Keep the computer awake while sessions are working and for 20 minutes after. Only on macOS.
 - **Let the display sleep while Keep Awake is on** `keepAwakeAllowDisplaySleep` (boolean, default false) [power user flag]: Keep the computer awake but allow the display to turn off. Only on macOS.
 - **Keep Awake lasts** `keepAwakeDefaultDurationMinutes` (number one of 0 | 120 | 300; default 0): Choose the duration Keep Awake uses by default. Option labels: 0 = Indefinitely, 120 = 2 hours, 300 = 5 hours. Only on macOS.

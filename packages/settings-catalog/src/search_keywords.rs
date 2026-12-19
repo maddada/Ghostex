@@ -129,9 +129,11 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "helper model",
             "auto title",
         ],
-        "customTitleCommand" | "customSessionTitleGenerationCommand" => {
-            &["custom title command", "title command", "background command"]
-        }
+        "customTitleCommand" | "customSessionTitleGenerationCommand" => &[
+            "custom title command",
+            "title command",
+            "background command",
+        ],
         "chatPageOpenTarget" | "chatAnswersWaitForIdle" => {
             &["ghostex page", "gx page", "inline html"]
         }
@@ -193,6 +195,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "ask sound",
             "needs input",
             "permission sound",
+        ],
+        "keepAwakeAlways" => &["stay awake", "prevent sleep", "caffeinate", "insomnia"],
+        "keepAwakeScreenUnlocked" => &[
+            "lock screen",
+            "screen saver",
+            "screensaver",
+            "stay unlocked",
+            "display off",
+            "idle",
         ],
         "keepAwakeWhileWorkingSessions" => &["stay awake", "prevent sleep", "caffeinate"],
         _ => &[],
