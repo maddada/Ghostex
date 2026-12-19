@@ -7,6 +7,7 @@ use super::super::super::fields::{
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
+use ghostex_settings_catalog::NOTIFICATION_SOUND_VOLUME_KEY;
 use gpui::{AnyElement, Context, Window};
 use serde_json::{Map, json};
 use std::rc::Rc;
@@ -617,6 +618,21 @@ fn sounds_section(
             cx,
         ));
     }
+    rows.extend(page.slider(
+        g,
+        s,
+        NOTIFICATION_SOUND_VOLUME_KEY,
+        "Sound volume",
+        "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.",
+        (
+            g.number("MIN_NOTIFICATION_SOUND_VOLUME_PERCENT"),
+            g.number("MAX_NOTIFICATION_SOUND_VOLUME_PERCENT"),
+            g.number("NOTIFICATION_SOUND_VOLUME_PERCENT_STEP"),
+        ),
+        false,
+        window,
+        cx,
+    ));
     rows.extend(page.toggle(
         g,
         s,

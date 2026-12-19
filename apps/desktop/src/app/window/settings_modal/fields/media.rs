@@ -5,6 +5,7 @@ use super::controls::{ButtonVariant, settings_icon_button};
 use super::row::{CONTROL_LANE_WIDTH, PageAction, RowSpec, setting_row};
 use super::select::settings_select;
 use super::{SettingsPage, icon};
+use ghostex_settings_catalog::NOTIFICATION_SOUND_VOLUME_KEY;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
     px,
@@ -109,9 +110,11 @@ pub(crate) fn sound_field<V: SettingsPage>(
         off,
         move |page: &mut V, _window, cx| {
             let store = page.settings_store().clone();
+            // The slider saves a moment after it moves, so the preview carries the volume it shows.
+            let volume = store.read(cx).f64(NOTIFICATION_SOUND_VOLUME_KEY);
             super::super::store::post_store_message(
                 &store,
-                json!({ "sound": sound, "type": "playCompletionSoundPreview" }),
+                json!({ "sound": sound, "type": "playCompletionSoundPreview", "volume": volume }),
                 cx,
             );
         },

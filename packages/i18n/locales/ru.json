@@ -6127,5 +6127,7 @@
  "Beta and off": "Бета, выключено",
  "Beta feature": "Бета-функция",
  "AI sites inside Ghostex": "ИИ-сайты внутри Ghostex",
- "Bots and automation": "Боты и автоматизация"
+ "Bots and automation": "Боты и автоматизация",
+ "Sound volume": "Громкость звуков",
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Насколько громко Ghostex воспроизводит свои звуки, в процентах: 0 — без звука, 100 — полная громкость. Действует для звуков «Агент закончил», «Агент ждёт вас», завершения команды, отсутствия прогресса и копирования."
 }

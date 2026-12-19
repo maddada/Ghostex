@@ -50,7 +50,7 @@ pub use data::{
     theme_gallery, your_image_key, Artwork, ARTWORKS, ARTWORK_RELEASE, BACKGROUNDS,
     BACKGROUND_KEYS, DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME,
     MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
-    MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, YOUR_IMAGE_ART_ID,
+    MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, NOTIFICATION_SOUND_VOLUME_KEY, YOUR_IMAGE_ART_ID,
 };
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,
@@ -631,7 +631,10 @@ pub fn pin_media_gen_on_saved_rail_pins(
         .iter()
         .position(|pin| pin.as_str() == Some("storage"))
         .map(|index| index + 1)
-        .or_else(|| pins.iter().position(|pin| pin.as_str() == Some("slot:bottom")))
+        .or_else(|| {
+            pins.iter()
+                .position(|pin| pin.as_str() == Some("slot:bottom"))
+        })
         .unwrap_or(pins.len());
     pins.insert(at, serde_json::Value::String("mediaGen".to_string()));
     true

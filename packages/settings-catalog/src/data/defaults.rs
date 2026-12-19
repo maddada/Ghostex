@@ -364,6 +364,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ),
     ("completionSound", J::Str("two-tone-1")),
     ("needsYouSound", J::Str("same")),
+    // CDXC:Notifications 2026-12-19 DECISION:
+    // User: "allow setting the volume for the notification sounds in ghostex", "it needs to be like 30% by default and user can set it to whatever he wants". One volume for every sound Ghostex plays on the computer; people who never set it get 30% too. 100% is the file's own loudness, as it played before this setting.
+    ("notificationSoundVolume", J::Num(30.0)),
     // CDXC:Clipboard 2026-09-15 DECISION:
     // User: play the copy sound everywhere in the app when copying, but "make it disabled by default for now". This supersedes the earlier enabled default; this switch is the only gate the copy sound has.
     ("copySound", J::Bool(false)),

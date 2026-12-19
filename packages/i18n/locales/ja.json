@@ -6146,5 +6146,7 @@
  "Beta and off": "ベータ・オフ",
  "Beta feature": "ベータ機能",
  "AI sites inside Ghostex": "Ghostex 内の AI サイト",
- "Bots and automation": "ボットと自動化"
+ "Bots and automation": "ボットと自動化",
+ "Sound volume": "サウンドの音量",
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Ghostex がサウンドを再生する音量（パーセント）。0 は無音、100 は最大音量です。エージェント完了、エージェント要対応、コマンド完了、進行停止、コピーのサウンドに適用されます。"
 }

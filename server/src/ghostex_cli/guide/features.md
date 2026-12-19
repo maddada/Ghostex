@@ -9935,7 +9935,10 @@ Needs you section. Finished turns from Ghostex's own background sessions (such a
 Autopilot's supervisor) never notify, push or leave a Finished row even under All. You can also
 set a separate sound for when an agent needs you under Settings > Notifications >
 Agent needs you sound (`needsYouSound`, `same` by default to match Agent finished
-sound). The Notifications
+sound). Sound volume (`notificationSoundVolume`, 0 to 100, 30 by default), under the
+same settings, sets how loud every Ghostex sound plays on your computer, for example
+`ghostex settings set notificationSoundVolume 60`; 0 is silent. The phone's sounds
+follow the phone's own volume. The Notifications
 bell and the sidebar dots still show every finished session. The phone app also has
 its own Alert me for under Settings > Notifications, with the same choices, for
 its in-app attention sound and local Finished notifications. `ghostex sessions
@@ -9959,7 +9962,7 @@ Lock Screen Live Activity still go through, and your computer's own desktop noti
 are unchanged. Two computers paired to your phone that are not connected to
 each other cannot see each other's activity until they are linked.
 
-Related settings: `completionSound`, `needsYouSound`, `actionCompletionSound`, `copySound`,
+Related settings: `completionSound`, `needsYouSound`, `notificationSoundVolume`, `actionCompletionSound`, `copySound`,
 `showMacOSAttentionNotifications`, `attentionAlertsFor`, `workerNotifications`,
 `quietPhoneWhileActive`, `resetExpirySystemNotifications`,
 `showFinishedWorkBorder`, `finishedWorkBorderColor`,
@@ -12542,6 +12545,7 @@ terminalViewWidthMode match-chat`.
 - "Play a sound and notify me when an agent finishes": `completionSound`
   (any value except `off`), `needsYouSound` (optional separate sound when an
   agent needs you; `same` by default to match `completionSound`),
+  `notificationSoundVolume` (how loud, 0 to 100, 30 by default),
   `showMacOSAttentionNotifications true`, the
   tray icon (always on; remove it from the menu bar itself), and the
   sidebar bell (kept visible with `notificationsTitlebarButtonHidden false`)

@@ -6031,5 +6031,7 @@
  "Beta feature": "Fitur beta",
  "AI sites inside Ghostex": "Situs AI di dalam Ghostex",
  "Bots and automation": "Bot dan otomatisasi",
- "Beta": "Beta"
+ "Beta": "Beta",
+ "Sound volume": "Volume suara",
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Seberapa keras Ghostex memutar suaranya, dalam persen: 0 senyap, 100 volume penuh. Berlaku untuk suara agen selesai, agen perlu Anda, perintah selesai, tidak ada kemajuan, dan salin."
 }
