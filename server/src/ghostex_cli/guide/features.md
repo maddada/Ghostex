@@ -12096,7 +12096,8 @@ already locked, changes none of your system's own lock settings, and you can sti
 yourself. On Sway the screen still locks. Both end when Ghostex quits (`keepAwakeAlways`,
 `keepAwakeScreenUnlocked`).
 On macOS, Keep Awake in the sidebar's menu keeps the computer and its screen on for a chosen
-time, and Don't Keep Awake there also lets go of the two switches above until Ghostex restarts.
+time, and Don't Keep Awake there also lets go of the two switches above until Ghostex restarts,
+you change one of them, or you start Keep Awake again.
 With Always keep this computer awake off, Keep awake for working sessions keeps it awake only
 while sessions work and for 20 minutes after. Turn off automatically (Low Power Mode, low
 battery) applies to all of them (`keepAwakeWhileWorkingSessions`, `keepAwakeDeactivation`).

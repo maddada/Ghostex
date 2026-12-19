@@ -62,6 +62,9 @@ pub(super) struct MenuHostCache {
     /// them (primary_launcher.rs).
     agent_choices: AgentChoices,
     keep_awake_minutes: Option<i64>,
+    /// What Keep Awake runs right now, re-read on the same clock: Turn off automatically pauses and
+    /// resumes it on its own.
+    keep_awake_active: Option<i64>,
     /// The Open In targets, re-read from Settings on the same clock.
     open_targets: Vec<MenuOpenTarget>,
     /// The ready agentbox locations, re-read from the status cache on the same clock
@@ -137,11 +140,25 @@ fn read_menu_host_storage() -> (
 }
 
 impl GhostexGpuiApp {
+    /// The Keep Awake period that runs, in minutes. Without one, its two switches in Settings
+    /// count as Indefinitely.
+    fn gx_store_active_keep_awake_minutes(&self) -> Option<i64> {
+        if self.is_lead_window() {
+            self.keep_awake_runtime
+                .as_ref()
+                .map(|runtime| runtime.duration_minutes.minutes() as i64)
+        } else {
+            crate::app::workspace_windows::app_keep_awake_minutes()
+        }
+        .or_else(|| crate::app::os_integration::keep_awake_always::holding().then_some(0))
+    }
+
     /// Returns the menu host's generation, which moves only when a value really changed. The Open
     /// In targets and the agentbox locations are in-memory reads and are re-read here at most once
     /// a second; the two client-storage values are read on the background executor by
     /// [`Self::gx_store_poll_menu_host`] and only the first read, at startup, happens here.
     pub(super) fn gx_store_menu_host_generation(&mut self) -> u64 {
+        let keep_awake_active = self.gx_store_active_keep_awake_minutes();
         let cache = &mut self.gx_store.menu_host;
         if !cache.seeded {
             let (keep_awake, choices) = read_menu_host_storage();
@@ -155,6 +172,10 @@ impl GhostexGpuiApp {
             return cache.generation;
         }
         cache.read_at = Some(Instant::now());
+        if cache.keep_awake_active != keep_awake_active {
+            cache.keep_awake_active = keep_awake_active;
+            cache.generation += 1;
+        }
         let open_targets = open_targets();
         if cache.open_targets != open_targets {
             cache.open_targets = open_targets;
@@ -333,15 +354,7 @@ impl GhostexGpuiApp {
             // The Keep Awake period this app is running, which the More menu ticks; the lead
             // window holds it for every window (app/workspace_windows/).
             keep_awake_supported: cfg!(target_os = "macos"),
-            // Without a period, its two switches in Settings count as Indefinitely.
-            keep_awake_minutes: if self.is_lead_window() {
-                self.keep_awake_runtime
-                    .as_ref()
-                    .map(|runtime| runtime.duration_minutes.minutes() as i64)
-            } else {
-                crate::app::workspace_windows::app_keep_awake_minutes()
-            }
-            .or_else(|| crate::app::os_integration::keep_awake_always::holding().then_some(0)),
+            keep_awake_minutes: self.gx_store_active_keep_awake_minutes(),
             machine_connected,
             open_targets: self.gx_store.menu_host.open_targets.clone(),
             app_lifecycle: true,

@@ -100,6 +100,8 @@ impl Holder {
     pub(crate) fn apply(&mut self, hold: Hold) -> Result<(), String> {
         if !hold.awake() {
             self.release_except(&[]);
+            // Closing the connection also ends a request whose release a service did not answer.
+            self.session = None;
             self.compositor = None;
             return Ok(());
         }

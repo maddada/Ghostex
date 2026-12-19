@@ -48,11 +48,11 @@ fn update(change: impl FnOnce(&mut State)) {
     let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     change(&mut state);
     let hold = state.hold();
-    if hold != state.held {
+    if hold != state.held
+        && let Some(power) = power_hold()
+    {
+        power.set(hold);
         state.held = hold;
-        if let Some(power) = power_hold() {
-            power.set(hold);
-        }
     }
 }
 
@@ -81,6 +81,13 @@ pub(crate) fn set_power_rule(applies: bool) {
 /// Whether the computer is kept awake by one of the two switches right now.
 pub(crate) fn holding() -> bool {
     STATE.lock().unwrap_or_else(PoisonError::into_inner).held != Hold::Nothing
+}
+
+/// Whether the holds that start by themselves have nothing to add: a switch holds already, or
+/// Turn off automatically paused it, and then no other hold may take its place.
+pub(crate) fn stands_in_for_automatic_holds() -> bool {
+    let state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    state.held != Hold::Nothing || (state.power_rule && (state.always || state.screen))
 }
 
 fn power_hold() -> Option<&'static PowerHold> {
