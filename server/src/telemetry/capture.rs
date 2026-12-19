@@ -545,62 +545,88 @@ pub fn extension_toggled(extension: ExtensionRef, kind: &'static str, enabled: b
 /*
 CDXC:Telemetry 2026-11-20:
 A message went to an agent with Boosts on it. Ghostex's own Boosts are named by
-their id (gx-chat-core `extras::boosts::BOOSTS`, re-checked by the taxonomy);
-the user's own Boosts are only counted, so their label and prompt never leave.
+their id (gx-chat-core `extras::boosts::BOOSTS`, re-checked by the taxonomy).
 Sent beside `prompt.sent`, on the same success path, with the same agent and
 source.
 
 CDXC:Telemetry 2026-12-19:
 User: "lets please add stats to post hog about boost usage so we can tell which
-are being used. i wanna remove ones that aren't needed later."
-Alongside `boosts.used` (per-message list, kept for backward compatibility),
-emit one `boost.used` event per distinct built-in Boost (plus one `boost:
-"custom"` event when any user-created Boost is present) so PostHog Trends can
-rank every Boost directly by `boost` or `category` without HogQL array joins.
+are being used. i wanna remove ones that aren't needed later." and before merge:
+"dont log custom boost usage pls at all only ours".
+Only Ghostex's built-in Boosts emit usage events: a user-created Boost sends no
+PostHog event at all (not even `"custom"` or a count). Alongside `boosts.used`
+(per-message list of built-in Boosts, kept for backward compatibility), emit one
+`boost.used` event per distinct built-in Boost so PostHog Trends can rank every
+built-in Boost directly by `boost` or `category` without HogQL array joins.
 */
-fn boost_category(id: &str) -> &'static str {
+pub(super) fn boost_category(id: &str) -> Option<&'static str> {
     match ghostex_gx_chat_core::extras::boosts::boost(id).map(|boost| boost.category) {
-        Some("show") => "show",
-        Some("do") => "actions",
-        Some("work") => "work",
-        _ => "custom",
+        Some("show") => Some("show"),
+        Some("do") => Some("actions"),
+        Some("work") => Some("work"),
+        _ => None,
     }
 }
 
-pub fn boosts_used(
+/// Deferred Boost usage payload handed to async/spawned delivery paths so events fire only when
+/// prompt dispatch actually succeeds (never on launch acceptance alone). Built-in Boosts only.
+#[derive(Clone, Debug)]
+pub struct BoostUsage {
+    pub session: Value,
+    pub source: &'static str,
+    pub built_in: Vec<&'static str>,
+}
+
+impl BoostUsage {
+    pub fn record(self) {
+        boosts_used(&self.session, self.source, self.built_in);
+    }
+}
+
+pub(super) fn boost_usage_events(
     session: &Value,
     source: &'static str,
-    built_in: Vec<&'static str>,
-    custom_count: usize,
-) {
-    if built_in.is_empty() && custom_count == 0 {
-        return;
+    built_in: &[&'static str],
+) -> Vec<(&'static str, Vec<(&'static str, PropertyValue)>)> {
+    let resolved: Vec<(&'static str, &'static str)> = built_in
+        .iter()
+        .filter_map(|id| {
+            let boost = ghostex_gx_chat_core::extras::boosts::boost(id)?;
+            let category = boost_category(boost.id)?;
+            Some((boost.id, category))
+        })
+        .collect();
+    if resolved.is_empty() {
+        return Vec::new();
     }
-    note_active_usage();
     let agent = session_agent_id(session);
-    for id in &built_in {
+    let mut events = Vec::with_capacity(resolved.len() + 1);
+    for (id, category) in &resolved {
         let mut per_boost = agent_properties(agent);
         per_boost.push(("source", PropertyValue::Enum(source)));
         per_boost.push(("boost", PropertyValue::Enum(id)));
-        per_boost.push(("category", PropertyValue::Enum(boost_category(id))));
-        capture(taxonomy::EVENT_BOOST_USED, &per_boost);
+        per_boost.push(("category", PropertyValue::Enum(category)));
+        events.push((taxonomy::EVENT_BOOST_USED, per_boost));
     }
-    if custom_count > 0 {
-        let mut custom = agent_properties(agent);
-        custom.push(("source", PropertyValue::Enum(source)));
-        custom.push(("boost", PropertyValue::Enum(taxonomy::CUSTOM_BOOST_ID)));
-        custom.push(("category", PropertyValue::Enum("custom")));
-        capture(taxonomy::EVENT_BOOST_USED, &custom);
-    }
-    let mut properties = agent_properties(agent);
-    properties.push(("source", PropertyValue::Enum(source)));
-    // A range, not the number, and no raw total beside it that would give the number back.
-    properties.push((
-        "custom_boost_count",
-        PropertyValue::Enum(taxonomy::count_bucket(custom_count)),
+    let mut summary = agent_properties(agent);
+    summary.push(("source", PropertyValue::Enum(source)));
+    summary.push((
+        "boosts",
+        PropertyValue::EnumList(resolved.into_iter().map(|(id, _)| id).collect()),
     ));
-    properties.push(("boosts", PropertyValue::EnumList(built_in)));
-    capture(taxonomy::EVENT_BOOSTS_USED, &properties);
+    events.push((taxonomy::EVENT_BOOSTS_USED, summary));
+    events
+}
+
+pub fn boosts_used(session: &Value, source: &'static str, built_in: Vec<&'static str>) {
+    let events = boost_usage_events(session, source, &built_in);
+    if events.is_empty() {
+        return;
+    }
+    note_active_usage();
+    for (event, properties) in events {
+        capture(event, &properties);
+    }
 }
 
 /// The sidebar's layout changed (Settings), forwarded from

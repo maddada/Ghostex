@@ -3,6 +3,7 @@ use super::*;
 /// A chat send to a Claude cloud session: the text goes to claude.ai (claude_cloud/chat.rs)
 /// instead of being typed into the session's terminal, which runs Ghostex's cloud client. `None`
 /// for every other session.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn send_claude_cloud_message(
     state: &AppState,
     project_id: &str,
@@ -12,6 +13,7 @@ pub(super) async fn send_claude_cloud_message(
     composer_send: bool,
     draft_before_send: Option<&crate::session_chat_queue::SessionChatDraft>,
     draft_version: Option<&crate::session_chat_draft_versions::DraftVersion>,
+    boost_usage: crate::telemetry::BoostUsage,
 ) -> Option<std::result::Result<usize, DomainStateError>> {
     let blocking_state = state.clone();
     let (project, session, message) = (
@@ -27,6 +29,7 @@ pub(super) async fn send_claude_cloud_message(
             &session,
             &message,
             has_images,
+            boost_usage,
         )
     })
     .await;

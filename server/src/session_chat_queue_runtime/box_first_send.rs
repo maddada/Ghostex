@@ -9,6 +9,7 @@ use super::*;
 /// The send succeeds once the box launch is on its way: the draft is promoted (the chat hands the
 /// thread to its terminal, where the box boots) and the message rides the launch as the agent's
 /// first prompt, or, past the launch's inline limit, is typed once the box's agent shows its input.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn send_pending_box_first_message(
     state: &AppState,
     project_id: &str,
@@ -18,6 +19,7 @@ pub(super) async fn send_pending_box_first_message(
     composer_send: bool,
     draft_before_send: Option<&crate::session_chat_queue::SessionChatDraft>,
     draft_version: Option<&crate::session_chat_draft_versions::DraftVersion>,
+    boost_usage: crate::telemetry::BoostUsage,
 ) -> Option<std::result::Result<usize, DomainStateError>> {
     let pending = open_gxserver_database(&state.paths).ok().and_then(|db| {
         DomainRepository::new(&db, state.metadata.server_id.as_str())
@@ -94,7 +96,9 @@ pub(super) async fn send_pending_box_first_message(
             }))
         }
     };
-    if !launched.prompt_in_launch {
+    if launched.prompt_in_launch {
+        boost_usage.record();
+    } else {
         let (state, project_id, session_id, text) = (
             state.clone(),
             project_id.to_string(),
@@ -109,13 +113,14 @@ pub(super) async fn send_pending_box_first_message(
                 &session_id,
             )
             .await
-            {
-                crate::server::send_worktree_session_first_prompt(
+                && crate::server::send_worktree_session_first_prompt(
                     &state,
                     &project_id,
                     &session_id,
                     &text,
-                );
+                )
+            {
+                boost_usage.record();
             }
         });
     }
