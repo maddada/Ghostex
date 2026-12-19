@@ -1978,7 +1978,7 @@
  "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.": "Ghostex は CLI 自身のインストーラーを実行できます。ご自身でインストールすることもでき、Ghostex が見つけると行が更新されます。",
  "Ghostex can start sessions here and move a session here when another account hits its limit.": "別のアカウントが上限に達したとき、Ghostex がここでセッションを開始したり、セッションをここに移したりできます。",
  "Ghostex can't reach Grok Bot. Check this computer is online, then try again.": "Ghostex が Grok Bot に到達できません。このコンピューターがオンラインであることを確認して、もう一度お試しください。",
- "Ghostex can't run this update from here.": "Ghostex はここからこのアップデートを実行できません。",
+ "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.": "このマシンの Ghostex は古いため、このアップデートを実行できません。そのマシンの Ghostex をアップデートしてから、もう一度お試しください。",
  "Ghostex can't tell its version from outside.": "Ghostex は外部からバージョンを判別できません。",
  "Ghostex can't verify sign-in.": "Ghostex ではサインインの状態を確認できません。",
  "Ghostex checks and adds the connected account automatically, then opens Settings > Accounts with it selected. Turn on Show usage in the sidebar to keep its usage there. In chat context details, star Account limits to show usage in the status line.": "Ghostex が接続されたアカウントを自動で確認して追加し、それを選択した状態で「設定 > アカウント」を開きます。使用量をそこに表示するには、「サイドバーに使用量を表示」をオンにしてください。チャットのコンテキスト詳細で、「アカウントの上限」にスターを付けると、ステータスラインに使用量が表示されます。",

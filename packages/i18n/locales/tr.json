@@ -1975,7 +1975,7 @@
  "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.": "Ghostex, CLI'ın kendi yükleyicisini çalıştırabilir. Kendiniz de kurabilirsiniz; Ghostex bulduğunda satır güncellenir.",
  "Ghostex can start sessions here and move a session here when another account hits its limit.": "Ghostex burada oturum başlatabilir ve başka bir hesap sınırına ulaştığında bir oturumu buraya taşıyabilir.",
  "Ghostex can't reach Grok Bot. Check this computer is online, then try again.": "Ghostex Grok Bot'a ulaşamıyor. Bu bilgisayarın çevrimiçi olduğunu kontrol edin, ardından tekrar deneyin.",
- "Ghostex can't run this update from here.": "Ghostex bu güncellemeyi buradan çalıştıramaz.",
+ "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.": "Bu makinedeki Ghostex bu güncellemeyi çalıştırmak için çok eski. Oradaki Ghostex'i güncelleyip tekrar deneyin.",
  "Ghostex can't tell its version from outside.": "Ghostex sürümünü dışarıdan anlayamaz.",
  "Ghostex can't verify sign-in.": "Ghostex oturum açma durumunu doğrulayamıyor.",
  "Ghostex checks and adds the connected account automatically, then opens Settings > Accounts with it selected. Turn on Show usage in the sidebar to keep its usage there. In chat context details, star Account limits to show usage in the status line.": "Ghostex bağlı hesabı kontrol eder ve otomatik olarak ekler, ardından onu seçili olarak Ayarlar > Hesaplar'ı açar. Kullanımını orada tutmak için Kenar çubuğunda kullanımı göster'i açın. Sohbet bağlamı ayrıntılarında, kullanımı durum satırında göstermek için Hesap sınırları'nı yıldızlayın.",

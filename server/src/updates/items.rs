@@ -1106,6 +1106,10 @@ fn agent_item(agent: &Value, usage: &Usage) -> Option<Value> {
         ))
     } else if let Some(note) = agent["updateNote"].as_str() {
         Some(note.to_string())
+    } else if available && !can_run {
+        Some(format!(
+            "Ghostex can't tell how {name} was installed. Choose its install method in Settings > Agents and update it there."
+        ))
     } else if available && sessions > 0 {
         Some(if sessions == 1 {
             "1 session restarts on it when idle".to_string()
@@ -1157,8 +1161,8 @@ fn helper_item(tool: &Value, usage: &Usage) -> Option<Value> {
         _ => return None,
     };
     let detail = match tool["installMethod"].as_str() {
+        None | Some("unknown") => "Account switcher".to_string(),
         Some(method) => format!("Account switcher · {}", method_label(method)),
-        None => "Account switcher".to_string(),
     };
     let mut item = item(
         format!("helper:{provider}"),
@@ -1200,8 +1204,11 @@ fn helper_item(tool: &Value, usage: &Usage) -> Option<Value> {
     }
     let note = tool
         .pointer("/pendingSwitch/message")
-        .or(tool.get("checkError"))
-        .and_then(Value::as_str);
+        .and_then(Value::as_str)
+        .or(tool["checkError"].as_str())
+        .or(tool["updateBlocker"]
+            .as_str()
+            .filter(|_| settled == "available"));
     item.insert("note".into(), json!(note));
     item.insert("state".into(), json!(state));
     item.insert("canUpdate".into(), json!(can_update && state != "updating"));

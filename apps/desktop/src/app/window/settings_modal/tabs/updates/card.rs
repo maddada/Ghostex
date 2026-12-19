@@ -545,6 +545,14 @@ impl UpdatesTab {
         } else {
             let install = id.clone();
             let can_update = item["canUpdate"] == true;
+            // The card's line already says why, unless it shows a failure there; only a gxserver
+            // older than its `note`s leaves an update it can't run unexplained.
+            let blocked = match text(item, "note") {
+                Some(note) => text(item, "error").map(|_| note),
+                None => Some(
+                    "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.",
+                ),
+            };
             let update = settings_button_sized(
                 p,
                 SharedString::from(format!("updates-update-{id}")),
@@ -553,11 +561,7 @@ impl UpdatesTab {
                 ButtonVariant::Default,
                 ButtonSize::Xs,
                 !can_update,
-                Some(SharedString::from(
-                    text(item, "note")
-                        .unwrap_or("Ghostex can't run this update from here.")
-                        .to_string(),
-                )),
+                blocked.map(|reason| SharedString::from(reason.to_string())),
                 move |tab: &mut Self, _window, cx| tab.install(&install, cx),
                 cx,
             );
@@ -653,8 +657,10 @@ impl UpdatesTab {
             .children(line.map(|line| {
                 div()
                     .min_w_0()
-                    .line_clamp(2)
-                    .text_ellipsis()
+                    // What to do about an update Ghostex can't run is read in full.
+                    .when(item["canUpdate"] == true || updating, |line| {
+                        line.line_clamp(2).text_ellipsis()
+                    })
                     .text_size(px(12.0))
                     .line_height(px(16.5))
                     .text_color(hsla(p.foreground_alpha(0.7)))

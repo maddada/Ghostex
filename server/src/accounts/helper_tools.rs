@@ -66,8 +66,8 @@ enum Work {
     Wanted(WheelInstaller, Action),
 }
 
-/// What installs the wanted Claude Swap: the uv that owns the install (Ghostex installs uv
-/// first when there is none) or pipx.
+/// What installs the wanted Claude Swap: uv (`None`: Ghostex installs uv first, see
+/// `InstallMethod::Uv`) or pipx.
 enum WheelInstaller {
     Uv(Option<PathBuf>),
     Pipx(PathBuf),
@@ -75,7 +75,9 @@ enum WheelInstaller {
 
 /// How the helper on this computer was installed, read from where its executable lives.
 enum InstallMethod {
-    Uv(PathBuf),
+    /// CDXC:AgentProviders 2026-12-19 FIX:
+    /// User, of a Claude Swap card that said "unknown" and "Ghostex can't run this update from here": "let me upgrade claude swap easier". Ghostex had installed cswap with its own uv and that uv was gone (Settings > Integrations > Tools removes it and says cswap keeps working), so its own install looked unknown and could never update. `None` is a uv install whose uv is missing: each action installs uv first.
+    Uv(Option<PathBuf>),
     Pipx(PathBuf),
     Homebrew(PathBuf),
     Cargo {
@@ -113,7 +115,7 @@ impl InstallMethod {
         match (self, action) {
             (_, Action::Install) => None,
             // Running sessions hold the installed files open on Windows, so Uninstall waits too.
-            (Self::Uv(uv), Action::Uninstall) if !cfg!(windows) => Some(Work::Program(
+            (Self::Uv(Some(uv)), Action::Uninstall) if !cfg!(windows) => Some(Work::Program(
                 uv.clone(),
                 args(&["tool", "uninstall", "claude-swap"]),
             )),
@@ -123,9 +125,7 @@ impl InstallMethod {
             )),
             // `uv tool upgrade` keeps a tool on the source it came from, so an update always
             // installs the wanted Claude Swap over the installed one (PyPI's or a wheel).
-            (Self::Uv(uv), action) => {
-                Some(Work::Wanted(WheelInstaller::Uv(Some(uv.clone())), action))
-            }
+            (Self::Uv(uv), action) => Some(Work::Wanted(WheelInstaller::Uv(uv.clone()), action)),
             (Self::Pipx(pipx), action) => {
                 Some(Work::Wanted(WheelInstaller::Pipx(pipx.clone()), action))
             }
@@ -178,9 +178,7 @@ fn install_method(home: &Path, provider: Provider, executable: &Path) -> Install
         Provider::Claude => {
             let uv = helpers::executable(home, "uv");
             if normalized.contains("/uv/tools/claude-swap/") {
-                if let Some(uv) = uv {
-                    return InstallMethod::Uv(uv);
-                }
+                return InstallMethod::Uv(uv);
             }
             if normalized.contains("/pipx/venvs/claude-swap/") {
                 if let Some(pipx) = helpers::executable(home, "pipx") {
@@ -197,8 +195,10 @@ fn install_method(home: &Path, provider: Provider, executable: &Path) -> Install
                     .filter(|output| output.status.success())
                     .map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()));
                 if tool_dir.is_some_and(|dir| dir.join("claude-swap").is_dir()) {
-                    return InstallMethod::Uv(uv);
+                    return InstallMethod::Uv(Some(uv));
                 }
+            } else if claude_swap_switch::uv_wrote_launcher(home, executable) {
+                return InstallMethod::Uv(None);
             }
             InstallMethod::Unknown
         }
@@ -280,6 +280,52 @@ fn windows_installer(xswap: &Path) -> InstallMethod {
     } else {
         InstallMethod::Unknown
     }
+}
+
+/// What the user can do about an install Ghostex can't update itself: the owning tool to bring
+/// back, or how to remove this copy so Ghostex's own Install replaces it.
+fn update_blocker(provider: Provider, executable: &Path) -> String {
+    let name = helpers::tool_label(provider.helper());
+    let resolved = executable
+        .canonicalize()
+        .unwrap_or_else(|_| executable.to_path_buf());
+    let normalized = resolved.to_string_lossy().replace('\\', "/").to_lowercase();
+    if provider == Provider::Claude {
+        if normalized.contains("/pipx/venvs/claude-swap/") {
+            return format!("{name} was installed with pipx, which isn't on this machine anymore. Install pipx again, then Update works here.");
+        }
+        if let Some(python) = pip_install_python(&resolved) {
+            return format!("{name} was installed with pip, so Ghostex can't replace it. Run \"{}\" -m pip uninstall -y claude-swap in a terminal on this machine, then click Install next to {name} in Settings > Updates.", python.display());
+        }
+    }
+    format!("Ghostex can't tell what installed the {name} at {}. Uninstall it with the tool you installed it with, then click Install next to {name} in Settings > Updates.", executable.display())
+}
+
+/// The Python whose pip installed the script `cswap`: the one its first line names, when its
+/// package says pip wrote it.
+fn pip_install_python(cswap: &Path) -> Option<PathBuf> {
+    use std::io::Read as _;
+    let mut head = Vec::new();
+    std::fs::File::open(cswap)
+        .ok()?
+        .take(1024)
+        .read_to_end(&mut head)
+        .ok()?;
+    let head = String::from_utf8_lossy(&head);
+    let python = PathBuf::from(head.lines().next()?.strip_prefix("#!")?.trim());
+    if !python.is_absolute() || !python.is_file() {
+        return None;
+    }
+    let mut command = crate::platform::process::background_command(&python);
+    command.args([
+        "-c",
+        "import importlib.metadata as m; print(m.distribution('claude-swap').read_text('INSTALLER') or '')",
+    ]);
+    let installer = crate::agent_hooks::probing::run_command_stdout_with_timeout(
+        command,
+        managed_tools::run::PROBE_TIMEOUT,
+    )?;
+    (installer.trim() == "pip").then_some(python)
 }
 
 /// How Install sets up the helper on this computer: tooltip text, and why it cannot when so.
@@ -454,6 +500,10 @@ fn tool_view(home: &Path, provider: Provider, fresh: bool) -> Value {
         .filter(|action| pending.is_none() && method.work(*action).is_some())
         .map(Action::id)
         .collect();
+    let update_blocker = method
+        .work(Action::Update)
+        .is_none()
+        .then(|| update_blocker(provider, &executable));
     // A running update replaces the binary under us; its version is read again once it finishes.
     let version = (!running).then(|| installed_version(&executable)).flatten();
     let latest = latest_version(provider, fresh);
@@ -471,6 +521,7 @@ fn tool_view(home: &Path, provider: Provider, fresh: bool) -> Value {
         "installed": true,
         "path": executable,
         "installMethod": method.id(),
+        "updateBlocker": update_blocker,
         "actions": actions,
         "installPlan": plan,
         "version": version,
@@ -562,7 +613,9 @@ pub(crate) fn dispatch(
                     }
                 }
                 (_, None) => return Err(DomainStateError::bad_request("It isn't installed.")),
-                (_, Some(_)) if provider == Provider::Claude && claude_swap_switch::pending().is_some() => {
+                (_, Some(_))
+                    if provider == Provider::Claude && claude_swap_switch::pending().is_some() =>
+                {
                     let message = claude_swap_switch::pending()
                         .map(|pending| claude_swap_switch::waiting_message(&pending))
                         .unwrap_or_default();
@@ -571,9 +624,7 @@ pub(crate) fn dispatch(
                 (_, Some(executable)) => install_method(&home, provider, &executable)
                     .work(action)
                     .ok_or_else(|| {
-                        DomainStateError::bad_request(
-                            "Ghostex can't manage this install. Use the tool you installed it with.",
-                        )
+                        DomainStateError::bad_request(update_blocker(provider, &executable))
                     })?,
             };
             start_job(
@@ -631,12 +682,7 @@ pub(super) fn install_wanted_in_background(home: &Path) -> Result<(), String> {
         Some(executable) => install_method(home, Provider::Claude, &executable)
             .work(Action::Update)
             .filter(|work| matches!(work, Work::Wanted(..)))
-            .ok_or_else(|| {
-                format!(
-                    "Ghostex can't replace the Claude Swap at {}. Uninstall it with the tool you installed it with, then click Install next to Claude Swap in Settings > Accounts.",
-                    executable.display()
-                )
-            })?,
+            .ok_or_else(|| update_blocker(Provider::Claude, &executable))?,
     };
     let runtime = tokio::runtime::Handle::try_current()
         .map_err(|_| "Ghostex could not start the install. Click Update next to Claude Swap in Settings > Accounts.".to_string())?;
@@ -673,6 +719,16 @@ async fn run_work(
     log: &managed_tools::Log,
 ) -> Result<(), String> {
     let timeout = Duration::from_secs(20 * 60);
+    let work = match work {
+        // A uv install whose uv is gone: bring uv back, then do what its uv would have done.
+        Work::Wanted(WheelInstaller::Uv(None), action) if action != Action::Install => {
+            let uv = managed_tools::ensure_uv(home, log).await?;
+            InstallMethod::Uv(Some(uv))
+                .work(action)
+                .ok_or("Claude Swap can't be changed right now.")?
+        }
+        work => work,
+    };
     let installs_into_local_bin = matches!(
         &work,
         Work::UvInstall
@@ -819,7 +875,14 @@ mod tests {
     /// Claude Swap (claude_swap_build.rs) over it, through the side-by-side switch on Windows.
     #[test]
     fn a_uv_install_is_moved_to_the_wanted_claude_swap() {
-        let uv = InstallMethod::Uv(PathBuf::from("/bin/uv"));
+        // Its uv is gone: the same buttons, which install uv first.
+        for action in [Action::Update, Action::Reinstall, Action::Uninstall] {
+            assert!(matches!(
+                InstallMethod::Uv(None).work(action),
+                Some(Work::Wanted(WheelInstaller::Uv(None), a)) if a == action
+            ));
+        }
+        let uv = InstallMethod::Uv(Some(PathBuf::from("/bin/uv")));
         for action in [Action::Update, Action::Reinstall] {
             assert!(matches!(
                 uv.work(action),

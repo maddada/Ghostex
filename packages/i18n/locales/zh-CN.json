@@ -1973,7 +1973,7 @@
  "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.": "Ghostex 可以运行该 CLI 自带的安装程序。你也可以自行安装；Ghostex 找到后此行会更新。",
  "Ghostex can start sessions here and move a session here when another account hits its limit.": "当另一个账户达到限额时，Ghostex 可以在这里启动会话并将会话转移到这里。",
  "Ghostex can't reach Grok Bot. Check this computer is online, then try again.": "Ghostex 无法连接 Grok Bot。请检查这台电脑是否在线，然后重试。",
- "Ghostex can't run this update from here.": "Ghostex 无法在这里运行此更新。",
+ "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.": "这台机器上的 Ghostex 版本太旧,无法运行此更新。请先更新那里的 Ghostex,然后重试。",
  "Ghostex can't tell its version from outside.": "Ghostex 无法从外部判断其版本。",
  "Ghostex can't verify sign-in.": "Ghostex 无法确认登录状态。",
  "Ghostex checks and adds the connected account automatically, then opens Settings > Accounts with it selected. Turn on Show usage in the sidebar to keep its usage there. In chat context details, star Account limits to show usage in the status line.": "Ghostex 会自动检查并添加已连接的账户，然后打开 设置 > 账户 并选中它。开启“在侧边栏显示用量”即可在那里持续显示其用量。在聊天上下文详情中，给“账户限额”加星标可在状态栏显示用量。",

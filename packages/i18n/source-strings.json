@@ -2616,7 +2616,7 @@
  "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.",
  "Ghostex can set a hub up for you, or point at one you already run.",
  "Ghostex can't reach Grok Bot. Check this computer is online, then try again.",
- "Ghostex can't run this update from here.",
+ "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.",
  "Ghostex can't tell its version from outside.",
  "Ghostex can't verify sign-in.",
  "Ghostex checks and adds the connected account automatically, then opens Settings > Accounts with it selected. Turn on Show usage in the sidebar to keep its usage there. In chat context details, star Account limits to show usage in the status line.",
