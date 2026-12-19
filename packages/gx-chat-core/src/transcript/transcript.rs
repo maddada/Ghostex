@@ -142,13 +142,15 @@ pub struct TranscriptProjection {
 ///
 /// `interacted_message_ids` is the inline-diff opt-out React passed; the native projection always
 /// hands it an empty list, exactly as the TypeScript default did. `grouped` is Agent work Reduced
-/// or Quiet outside the Summary view (`completed_work_render_items`).
+/// or Quiet outside the Summary view (`completed_work_render_items`); in a `coordinator`'s chat the
+/// prompts Ghostex typed open no Summary turn (`internal_wake.rs`).
 pub fn project_chat_transcript(
     messages: &[ChatRow],
     working: bool,
     interacted_message_ids: &[String],
     live_side_question: Option<&str>,
     grouped: bool,
+    coordinator: bool,
 ) -> TranscriptProjection {
     let mut normalized = normalize_chat_transcript(messages);
     let hidden_rows = crate::transcript::question_forms::hide_redone_forms(&mut normalized);
@@ -161,6 +163,7 @@ pub fn project_chat_transcript(
         working,
         interacted_message_ids,
         grouped,
+        coordinator,
     )
 }
 
@@ -173,9 +176,10 @@ pub(crate) fn project_chat_segment(
     working: bool,
     prior_redone: &[(String, String)],
     grouped: bool,
+    coordinator: bool,
 ) -> (TranscriptProjection, Vec<(String, String)>) {
     let (projection, own, _) =
-        project_chat_segment_with(messages, working, prior_redone, None, grouped);
+        project_chat_segment_with(messages, working, prior_redone, None, grouped, coordinator);
     (projection, own)
 }
 
@@ -187,6 +191,7 @@ pub(crate) fn project_chat_segment_with(
     prior_redone: &[(String, String)],
     live_side_question: Option<&str>,
     grouped: bool,
+    coordinator: bool,
 ) -> (TranscriptProjection, Vec<(String, String)>, bool) {
     use crate::transcript::question_forms::{redone_forms, strip_redone_forms};
     let mut normalized = normalize_chat_transcript(messages);
@@ -199,7 +204,7 @@ pub(crate) fn project_chat_segment_with(
         crate::transcript::side_question::hide_newest_side_question(&mut normalized, question)
     });
     (
-        project_normalized(normalized, hidden_rows, working, &[], grouped),
+        project_normalized(normalized, hidden_rows, working, &[], grouped, coordinator),
         own,
         hid,
     )
@@ -211,6 +216,7 @@ fn project_normalized(
     working: bool,
     interacted_message_ids: &[String],
     grouped: bool,
+    coordinator: bool,
 ) -> TranscriptProjection {
     let rendered = fold_chat_transcript(&normalized);
     let mid_response = crate::transcript::turns::mid_response_rows(&normalized);
@@ -234,7 +240,7 @@ fn project_normalized(
     TranscriptProjection {
         live_ids,
         items,
-        summary_turns: summary_mode_turns(&rendered, &final_ids, working),
+        summary_turns: summary_mode_turns(&rendered, &final_ids, working, coordinator),
         final_ids,
         normalized,
         rendered,

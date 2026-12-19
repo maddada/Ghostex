@@ -282,14 +282,14 @@ fn order_is_ambiguous<'a>(sorted: impl Iterator<Item = &'a ChatMessage>) -> bool
 /// Whether a row can start a settled turn, or the stretch after the prefix: an accepted user
 /// prompt from the transcript, which ends the turn before it in every pass, that no marker before
 /// it merges into. In summary mode a message from another agent opens no turn there
-/// (`turns::is_agent_conversation`), nor does Ghostex's own prompt, so they start no settled turn either; nor, under Agent work
+/// (`turns::is_agent_conversation`), nor does Ghostex's own prompt in a coordinator's chat, so they start no settled turn either; nor, under Agent work
 /// Reduced and Quiet (`grouped`), does a subagent's report, whose turn folds into the line of the
 /// message before it (`turns::report_lands_mid_response`).
-fn opens_turn(message: &ChatMessage, summary: bool, grouped: bool) -> bool {
+fn opens_turn(message: &ChatMessage, summary: bool, grouped: bool, coordinator: bool) -> bool {
     use crate::transcript::noise::{is_hidden_message, suppressed_turn_label};
     !(summary
         && (crate::transcript::turns::is_agent_conversation(message)
-            || crate::transcript::internal_wake::is_system_prompt(message)))
+            || (coordinator && crate::transcript::internal_wake::is_system_prompt(message))))
         && !(grouped && crate::transcript::turns::is_subagent_report(message))
         && message.role == ChatRole::User
         && message.source == ChatSource::Transcript
@@ -344,9 +344,9 @@ fn asks_resend(rows: &[ChatRow]) -> bool {
 /// it sorts strictly after the row before it (two prompts delivered in the same millisecond do
 /// not), it has a byte offset (a row without one folds into a deferred turn before it), and it
 /// splits no `/btw` question from its answer and no two rows sharing an id.
-fn seams(rows: &[ChatRow], summary: bool, grouped: bool) -> Vec<usize> {
+fn seams(rows: &[ChatRow], summary: bool, grouped: bool, coordinator: bool) -> Vec<usize> {
     let mut seams = cuts(rows, |row| {
-        opens_turn(row, summary, grouped) && row.byte_offset.is_some()
+        opens_turn(row, summary, grouped, coordinator) && row.byte_offset.is_some()
     });
     // A message that reached the agent mid-response belongs to the turn before it
     // (`turns::mid_response_rows`), so a chunk never ends there.
@@ -565,6 +565,7 @@ impl SettledPrefix {
                 first,
                 self.key.summary,
                 self.key.grouped_work && !self.key.summary,
+                self.key.coordinator,
             ) && !(self.last_opener_deferred && first.byte_offset.is_none())
         };
         if order_key(first) <= self.order_max || !opens {
@@ -913,6 +914,7 @@ impl SettledPrefix {
             chunk.active,
             &self.redone,
             self.key.grouped_work && !self.key.summary,
+            self.key.coordinator,
         );
         if own_redone
             .iter()
@@ -1110,13 +1112,19 @@ impl SettledPrefix {
         }
         // The stretch after the prefix starts at the newest seam; with none (no turn closed yet) the
         // prefix starts empty, and the running turn's rows can still join it.
-        let mut cuts = seams(&sorted, summary, grouped);
+        let mut cuts = seams(&sorted, summary, grouped, scope.coordinator);
         let seam = cuts.pop().unwrap_or(0);
         let normalized = normalize_chat_transcript(&sorted[..seam]);
         let redone = redone_forms(&normalized);
         let question = scope.live_side_question.as_deref();
-        let (rest, rest_redone, rest_hides) =
-            project_chat_segment_with(&sorted[seam..], scope.working, &redone, question, grouped);
+        let (rest, rest_redone, rest_hides) = project_chat_segment_with(
+            &sorted[seam..],
+            scope.working,
+            &redone,
+            question,
+            grouped,
+            scope.coordinator,
+        );
         // A stretch that redoes a form, or a side-question card whose row is in the prefix, makes
         // every pass on the prefix fall back (`build_after`), so it is not settled at all.
         let prefix_asks = question.is_some_and(|question| {
@@ -1165,8 +1173,13 @@ impl SettledPrefix {
             if end == 0 {
                 break;
             }
-            let (projection, own_redone) =
-                project_chat_segment(&sorted[start..end], false, &settled.redone, grouped);
+            let (projection, own_redone) = project_chat_segment(
+                &sorted[start..end],
+                false,
+                &settled.redone,
+                grouped,
+                scope.coordinator,
+            );
             if own_redone
                 .iter()
                 .any(|redone| !settled.redone.contains(redone))

@@ -562,7 +562,8 @@ pub fn without_note_turns_after(
             // opened a turn is answered like a report; one that joined a running turn is a note.
             turns.in_note_turn = false;
             if !row.queued {
-                if opens_own_turn(&row, turns) {
+                // With nothing loaded before it, its bare "ok" would answer a row nobody sees.
+                if turns.previous.is_none() || opens_own_turn(&row, turns) {
                     turns.in_report_turn = true;
                     turns.replied = false;
                 } else {

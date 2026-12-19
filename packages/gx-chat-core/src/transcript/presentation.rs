@@ -1552,6 +1552,7 @@ pub fn build_scope(
         &[],
         scope.live_side_question.as_deref(),
         scope.grouped_work && !scope.summary,
+        scope.coordinator,
     );
     let summary = scope.summary;
     let worked_turn = latest_worked_turn(&projection.items, scope.working);
