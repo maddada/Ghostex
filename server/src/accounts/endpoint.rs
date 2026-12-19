@@ -235,6 +235,8 @@ pub(super) fn dispatch_checked(
             let _ = store::read(&db);
         }
     }
+    // Taken before the steps below (restarting sessions, refreshing usage), so a refusal recorded while they run still counts against the new login.
+    let registering_at = chrono::Utc::now().to_rfc3339();
     // A CLI sign-in (`ghostex account-login`) registers through this operation too: clear any
     // expired-login mark and drop the 15-second snapshot cache before refreshing so the freshly
     // saved slot is read as ready right away (GitHub #1311).
@@ -246,8 +248,6 @@ pub(super) fn dispatch_checked(
         }
         state.accounts.invalidate();
     }
-    // Taken before the usage refresh below, so a refusal recorded while it runs still counts against the new login.
-    let registering_at = chrono::Utc::now().to_rfc3339();
     let mut snapshot = if matches!(
         operation,
         "select"
