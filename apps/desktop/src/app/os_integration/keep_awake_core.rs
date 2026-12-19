@@ -129,6 +129,8 @@ impl GhostexGpuiApp {
         }
         keep_awake_always::let_go(true);
         self.stop_gpui_keep_awake_runtime_with_options(true);
+        // Also with no period running: a working session must not take the hold right back.
+        self.keep_awake_auto_start_suppressed = true;
         cx.notify();
     }
 
