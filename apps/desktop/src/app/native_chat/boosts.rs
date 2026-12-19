@@ -1530,11 +1530,11 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     ),
             )
             .into_any_element(),
-        "media-gen" => div()
+        "image-gen" => div()
             .size_full()
             .flex()
             .flex_col()
-            .child(bar(Some("Media Gen · $5 cap")))
+            .child(bar(Some("Image Gen · Media Gen")))
             .child(
                 div()
                     .flex_1()
@@ -1557,13 +1557,37 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                                             .size(px(11.0 * s))
                                             .text_color(tone),
                                     )
-                                    .child(small("Image", p.foreground)),
+                                    .child(small("Main", p.foreground)),
                             )
-                            .child(div().flex_1().rounded(px(3.0 * s)).bg(tone.opacity(0.26)))
-                            .child(small("Main · Fallback", tone)),
+                            .child(div().flex_1().rounded(px(3.0 * s)).bg(tone.opacity(0.28)))
+                            .child(small("Included / API", tone)),
                     )
                     .child(
                         tile()
+                            .child(small("Fallback", p.card_muted))
+                            .child(line(0.85, 4.0, strong))
+                            .child(line(0.65, 4.0, soft))
+                            .child(div().flex_1())
+                            .child(small("Saved to gallery", p.card_muted)),
+                    ),
+            )
+            .into_any_element(),
+        "video-gen" => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar(Some("Video Gen · 5s 720p")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(px(5.0 * s))
+                    .p(px(6.0 * s))
+                    .child(
+                        tile()
+                            .border(px(s))
+                            .border_color(tone)
                             .child(
                                 div()
                                     .flex()
@@ -1571,14 +1595,16 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                                     .gap(px(4.0 * s))
                                     .child(
                                         svg()
-                                            .path("titlebar/player-play.svg")
+                                            .path("titlebar/movie.svg")
                                             .size(px(11.0 * s))
-                                            .text_color(p.card_muted),
+                                            .text_color(tone),
                                     )
-                                    .child(small("Video", p.foreground)),
+                                    .child(small("Pick model", p.foreground)),
                             )
-                            .child(div().flex_1().rounded(px(3.0 * s)).bg(strong))
-                            .child(small("Pick model", p.card_muted)),
+                            .child(small("Veo 3.1 · ~$0.35", tone))
+                            .child(small("Kling 2.1 · ~$0.25", p.card_muted))
+                            .child(div().flex_1())
+                            .child(small("Respects $5 cap", p.card_muted)),
                     ),
             )
             .into_any_element(),

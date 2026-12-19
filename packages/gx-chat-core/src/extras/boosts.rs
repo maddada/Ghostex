@@ -101,9 +101,9 @@ pub struct Boost {
     /// One line on what the agent does, for the menu, the picker and the callout.
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
-    /// `triage`, `media-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`, `lead`, `workers`,
-    /// `swarm`, `balance`, `worktree`, `ship`, `docs`, `steps`, `needs-you`, `inbox`, `schedule`,
-    /// `notify`).
+    /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
+    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `ship`, `docs`, `steps`, `needs-you`,
+    /// `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
     pub prompt: &'static str,
@@ -120,7 +120,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 24] = [
+pub const BOOSTS: [Boost; 25] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -241,13 +241,22 @@ Check open requests in scope. For messages, read since the last successful triag
 Put everything on one Live page with Requests and Messages sections and one card per item. Open every card with who posted it: avatar, name and @login linked, their relation to the project (owner, member, contributor, first-time, bot), how many issues they opened here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and `gh api "search/issues?q=repo:<owner>/<repo>+type:issue+author:<login>"` their past issues. Then one plain sentence on what they hit. Keep that, your recommendation and the choices in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show the sender's avatar, name, handle and send time. Then give each card a link, short bullets on what it asks for, your recommendation and choices I can click to decide. Show a useful visual for a request where it helps. For messages, surface open mentions, DMs, promises and unanswered asks, drop settled items, group cards by urgency, and include a suggested reply and a note box. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it."#,
     },
     Boost {
-        id: "media-gen",
-        label: "Media Gen",
+        id: "image-gen",
+        label: "Image Gen",
         icon: "titlebar/photo.svg",
         category: "work",
-        description: "Generate images, edits, or video with your Media Gen models and spend limits.",
-        preview: "media-gen",
-        prompt: "Generate the requested image, image edit, or video using Ghostex's Media Gen CLI (`ghostex media`). Run `ghostex media status` first to see which providers, Main and Secondary fallback defaults, and spend limits are set on my Media Gen page (Settings > Media Gen). If this message does not make clear whether to make an image, edit an image, or make a video, ask which one first (as a quick Ghostex form or question) before generating. For images, run `ghostex media image \"<prompt>\" [--out <path>] --json` (uses my Main model and automatically falls back to Secondary if Main fails; if unset, Ghostex asks me in chat and saves my defaults). For image edits, run `ghostex media edit \"<prompt>\" --image <input> [--out <path>] --json`. For video, never guess a model or pass `--yes`: run `ghostex media video \"<prompt>\" [--duration 5|8] [--resolution 480p|720p|1080p] [--out <path>] --json` so Ghostex shows priced OpenRouter, fal.ai, and Google AI Studio options in chat (unless I explicitly named `--model` here). Always respect my spending guardrails (per-call confirmation and daily cap on the main computer): never bypass approval with `--yes` unless I explicitly asked you to in this message, and never read or print API keys. When finished, share the saved file path (or show it on a Live page if asked), which model ran (including any fallback), and note that it is saved in the Media Gen gallery. Run `ghostex media guide` if you need full flags.",
+        description: "Generate or edit images using your Media Gen models and spend limits.",
+        preview: "image-gen",
+        prompt: "Generate or edit the requested image using Ghostex's Media Gen CLI (`ghostex media`). Run `ghostex media status` first to see which image providers, Main and Secondary fallback defaults, and spend limits are set on my Media Gen page (Settings > Media Gen). For new images, run `ghostex media image \"<prompt>\" [--size <WxH>] [--aspect <ratio>] [--out <path>] --json` (uses my Main image model and automatically falls back to Secondary if Main fails; if unset, Ghostex asks me in chat with options + custom input and saves my defaults). For editing an existing image, run `ghostex media edit \"<prompt>\" --image <input-path> [--out <path>] --json`. Always respect my spending guardrails (per-call confirmation and daily cap on the main computer): never bypass approval with `--yes` unless I explicitly asked you to in this message, and never read or print API keys. When finished, share the saved file path (or show the image on a Live page if asked), which model ran (including any fallback), and note that it is saved in the Media Gen gallery. Run `ghostex media guide` if you need full flags.",
+    },
+    Boost {
+        id: "video-gen",
+        label: "Video Gen",
+        icon: "titlebar/movie.svg",
+        category: "work",
+        description: "Generate video clips with priced OpenRouter, fal.ai, and Google AI Studio models.",
+        preview: "video-gen",
+        prompt: "Generate the requested video using Ghostex's Media Gen CLI (`ghostex media`). Run `ghostex media status` first to see which video providers (OpenRouter, fal.ai, Google AI Studio) and spend limits are set on my Media Gen page (Settings > Media Gen). Because video models vary widely in cost and quality, never guess a model or pass `--yes`: run `ghostex media video \"<prompt>\" [--duration 5|8] [--resolution 480p|720p|1080p] [--image <start-frame>] [--out <path>] --json` so Ghostex shows priced OpenRouter, fal.ai, and Google AI Studio options in chat for me to pick (unless I explicitly named `--model` in this message). Always respect my spending guardrails (per-call confirmation and daily cap on the main computer): never bypass approval with `--yes` unless I explicitly asked you to in this message, and never read or print API keys. When finished, share the saved video path, duration and resolution, which model ran and its cost, and note that it is saved in the Media Gen gallery. Run `ghostex media guide` if you need full flags.",
     },
     Boost {
         id: "lead",
