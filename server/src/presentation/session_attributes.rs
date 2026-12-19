@@ -143,7 +143,10 @@ pub(crate) fn presentation_activity(session: &Value, generated_at: &str) -> Stri
     let running = effective_lifecycle_state(session) == "running";
     // CDXC:Connectors 2026-10-16 DECISION:
     // User (Q7): while Ghostex's connector card waits in a session, the session turns "waiting on you" in the sidebar. The agent is inside the tool call (its title still spins), so the card, not the stored activity, decides it, and the session is working again as soon as the card is answered.
-    if running && crate::connectors::waiting_connector_card(session).is_some() {
+    if running
+        && (crate::connectors::waiting_connector_card(session).is_some()
+            || crate::media::waiting_media_card(session).is_some())
+    {
         return "attention".to_string();
     }
     // CDXC:SessionStatus 2026-09-28 DECISION:
@@ -223,7 +226,8 @@ pub(crate) fn attention_state_with_local_lookups(
     let mut output = Map::new();
     // A waiting connector card is its own attention: never acknowledged, one event (and one
     // sound) per card.
-    let card = crate::connectors::waiting_connector_card(session);
+    let card = crate::connectors::waiting_connector_card(session)
+        .or_else(|| crate::media::waiting_media_card(session));
     output.insert(
         "acknowledged".to_string(),
         Value::Bool(
@@ -317,6 +321,7 @@ pub(crate) fn turn_end_waits_on_user(session: &Value, generated_at: &str) -> boo
         > 0
         || crate::session_approval::session_awaits_reported_approval(session, generated_at)
         || crate::connectors::waiting_connector_card(session).is_some()
+        || crate::media::waiting_media_card(session).is_some()
         || crate::agents::session_chat_prompt_setting(session).is_some()
 }
 

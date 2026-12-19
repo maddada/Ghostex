@@ -912,6 +912,19 @@ async fn answer_session_chat_prompt(
             Err(error) => domain_error_response(endpoint_path, request_id, error),
         };
     }
+    // A Media Gen model-picker or spend-approval card is answered in gxserver (crate::media::cards).
+    if let Some(answered) =
+        crate::media::answer_media_card_from_chat(state, &target.session, &params)
+    {
+        return match answered {
+            Ok(result) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            ),
+            Err(error) => domain_error_response(endpoint_path, request_id, error),
+        };
+    }
     // A notice action (Install OpenCode 2, Restart) is answered by gxserver, not by the OpenCode
     // conversation, which may not exist yet (session_chat_agent_restart.rs).
     if session_chat_agent_for_session(&target.session).as_deref() == Some("opencode")

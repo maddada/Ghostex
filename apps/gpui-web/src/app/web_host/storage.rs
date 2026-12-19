@@ -23,7 +23,10 @@ impl GhostexGpuiApp {
 
     pub(crate) fn web_toggle_storage(&mut self, cx: &mut Context<Self>) {
         self.storage_open = !self.storage_open;
-        if !self.storage_open {
+        if self.storage_open {
+            self.media_gen_open = false;
+            self.media_gen_takeover = None;
+        } else {
             self.storage_takeover = None;
         }
         cx.notify();

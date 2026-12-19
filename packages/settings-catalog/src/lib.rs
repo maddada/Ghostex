@@ -616,6 +616,27 @@ pub fn pin_storage_on_saved_rail_pins(
     true
 }
 
+/// Pins Media Gen on the rail's saved pins (`sidebarRailPins`), once, right after Storage (or at
+/// the end of the top group). Unpinning afterwards sticks.
+pub fn pin_media_gen_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("mediaGen")) {
+        return false;
+    }
+    let at = pins
+        .iter()
+        .position(|pin| pin.as_str() == Some("storage"))
+        .map(|index| index + 1)
+        .or_else(|| pins.iter().position(|pin| pin.as_str() == Some("slot:bottom")))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("mediaGen".to_string()));
+    true
+}
+
 /// Pins Autopilot on the rail's saved pins (`sidebarRailPins`), once: right after Hermes, else
 /// after Ask Ghostex AI, else at the end of the top group. Returns whether it changed anything.
 ///

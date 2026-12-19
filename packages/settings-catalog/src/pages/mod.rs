@@ -19,6 +19,7 @@ mod extensions;
 mod freefall;
 mod grok_bot;
 mod integrations;
+mod media_gen;
 mod open_targets;
 mod os_integration;
 mod permissions;
@@ -49,6 +50,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         collab::page(),
         agents::page(),
         background_model::page(),
+        media_gen::page(),
         integrations::page(),
         browser_use::page(),
         computer_use::page(),

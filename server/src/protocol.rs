@@ -1160,6 +1160,19 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
+        // Media Gen (server/src/media/): image, image-edit, and video generation across OpenRouter,
+        // Google AI Studio, fal.ai, and official Antigravity/Codex subscription workers. Keys and
+        // gallery live on the main computer (`/api/mediaRemote` for peer gxserver-to-gxserver calls).
+        crate::media::READ_MEDIA_GEN_ENDPOINT
+        | crate::media::SET_MEDIA_GEN_CONFIG_ENDPOINT
+        | crate::media::SET_MEDIA_MAIN_COMPUTER_ENDPOINT
+        | crate::media::LIST_MEDIA_MODELS_ENDPOINT
+        | crate::media::GENERATE_MEDIA_ENDPOINT
+        | crate::media::LIST_MEDIA_HISTORY_ENDPOINT
+        | crate::media::DELETE_MEDIA_ITEM_ENDPOINT
+        | crate::media::READ_MEDIA_FILE_ENDPOINT
+        | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
+        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
         // Freefall (freefall/): this computer's own clients only, since it acts on this computer's
         // screen; install, start and keys are the user's alone (server/security_gates.rs).
         "/api/readFreefall" | "/api/installFreefall" | "/api/startFreefall" | "/api/stopFreefall"

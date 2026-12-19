@@ -59,6 +59,9 @@ pub(crate) enum SettingsTabId {
     /// Background model (id `backgroundModel`): the small, fast model for automatic and on-demand
     /// background jobs (tabs/background_model.rs).
     BackgroundModel,
+    /// Media Gen (id `mediaGen`): image, image-edit, and video generation models, keys, spending
+    /// guardrails, and main computer gallery (tabs/media_gen.rs).
+    MediaGen,
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
     Coordinators,
@@ -230,7 +233,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 50] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 51] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -259,6 +262,7 @@ impl SettingsTabId {
         SettingsTabId::VoiceAgent,
         SettingsTabId::Agents,
         SettingsTabId::BackgroundModel,
+        SettingsTabId::MediaGen,
         // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts (since 2026-12-12 Accounts stands on the rail by itself below the Agents group, CDXC:Settings at `RailTier`, so Coordinators follows Agents).
         SettingsTabId::Coordinators,
         // CDXC:Permissions 2026-12-06 DECISION: the design page puts Permissions under Agents & accounts, between Agents and Autopilot (Coordinators keeps its place after Accounts). User: "I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for".
@@ -352,6 +356,7 @@ impl SettingsTabId {
             SettingsTabId::Accounts => RailTier::Accounts,
             SettingsTabId::Agents
             | SettingsTabId::BackgroundModel
+            | SettingsTabId::MediaGen
             | SettingsTabId::Coordinators
             | SettingsTabId::Permissions
             | SettingsTabId::Autopilot
@@ -443,6 +448,7 @@ impl SettingsTabId {
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
             SettingsTabId::BackgroundModel => "backgroundModel",
+            SettingsTabId::MediaGen => "mediaGen",
             SettingsTabId::Accounts => "accounts",
             SettingsTabId::Coordinators => "coordinators",
             SettingsTabId::Permissions => "permissions",
@@ -531,6 +537,7 @@ impl SettingsTabId {
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
             SettingsTabId::BackgroundModel => "Background model",
+            SettingsTabId::MediaGen => "Media Gen",
             SettingsTabId::Accounts => "Accounts",
             SettingsTabId::Coordinators => "Coordinators",
             SettingsTabId::Permissions => "Permissions",
@@ -588,6 +595,7 @@ impl SettingsTabId {
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
             SettingsTabId::BackgroundModel => "modals/settings/bolt.svg",
+            SettingsTabId::MediaGen => "modals/settings/photo.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
             SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
@@ -953,6 +961,7 @@ mod tests {
                     vec![
                         "Agents",
                         "Background model",
+                        "Media Gen",
                         "Coordinators",
                         "Permissions",
                         "Autopilot",

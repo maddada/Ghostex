@@ -112,6 +112,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // The main computer for connectors serving this computer's agents' connector calls
     // (connectors/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/connectorsRemote",
+    // The main computer for Media Gen serving keys, defaults, generations, and the unified gallery
+    // (media/main_computer/). Only gxserver itself sends it: the relay never forwards it.
+    "/api/mediaRemote",
     // Settings sync: one exchange trades both computers' synced settings (server/src/settings_sync/).
     "/api/settingsSyncExchange",
     // CDXC:ProjectStatus 2026-11-15: `ghostex project status` reads a project's checkout there

@@ -114,6 +114,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:Storage 2026-12-19 DECISION:
     // User: "also I don't see the way to check storage used". Until the scanner is installed, ⋯ lists Storage with "Install" (pinned or not) wherever this computer can install it; the row opens the Storage page, whose card installs it, and the button then takes its place on the rail.
     item("storage", "Storage", "General"),
+    item("mediaGen", "Media Gen", "General"),
     item("docs", "Docs", "General"),
     item("settings", "Settings", "General"),
     // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
@@ -156,6 +157,8 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "freefall",
     // Drawn only while the Storage scanner is installed (CDXC:Storage 2026-12-16 above).
     "storage",
+    // Media Gen gallery & quick generator (apps/desktop/src/app/native_media_gen/).
+    "mediaGen",
     "docs",
     "usage",
     "settings",

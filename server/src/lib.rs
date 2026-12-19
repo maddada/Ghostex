@@ -104,6 +104,7 @@ pub(crate) mod lru_map;
 pub(crate) mod machine_extensions;
 pub(crate) mod machine_integrations;
 pub(crate) mod managed_tools;
+pub(crate) mod media;
 pub(crate) mod memory_guard;
 pub mod multi_repo;
 pub(crate) mod native_mode_default;

@@ -72,6 +72,10 @@ impl GhostexGpuiApp {
                 state.available =
                     crate::app::native_storage::storage_installed_here(cx) || state.showing;
             }
+            "mediaGen" => {
+                state.available = true;
+                state.showing = self.takeover_page_on() == Some(TakeoverPage::MediaGen);
+            }
             "agentsHub" => {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::AgentsHub);
@@ -310,6 +314,7 @@ impl GhostexGpuiApp {
             "freefall" => self.toggle_freefall(cx),
             "usage" => self.toggle_usage_takeover(cx),
             "storage" => self.toggle_takeover_page(TakeoverPage::Storage, window, cx),
+            "mediaGen" => self.toggle_takeover_page(TakeoverPage::MediaGen, window, cx),
             "docs" => self.open_docs_window(None, None, cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.
             "settings" => {
