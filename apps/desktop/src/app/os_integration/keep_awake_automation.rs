@@ -148,7 +148,8 @@ impl GhostexGpuiApp {
         );
         // Always keep this computer awake already does it, but not with the lid closed
         // (keep_awake_always.rs).
-        let nothing_to_add = keep_awake_always::holding() && !settings.prevent_lid_sleep;
+        let nothing_to_add =
+            keep_awake_always::stands_in_for_automatic_holds() && !settings.prevent_lid_sleep;
         let should_run_automatic_keep_awake = settings.titlebar_control_visible()
             && !self.keep_awake_auto_start_suppressed
             && !nothing_to_add

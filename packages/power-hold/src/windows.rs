@@ -38,13 +38,29 @@ impl Request {
                     GetLastError()
                 ));
             }
-            if PowerSetRequest(handle, kind) == 0 {
-                let error = GetLastError();
-                CloseHandle(handle);
-                return Err(format!("Windows refused a power request (error {error})"));
-            }
-            Ok(Self { handle, kind })
+            let request = Self { handle, kind };
+            request.set()?;
+            Ok(request)
         }
+    }
+
+    fn set(&self) -> Result<(), String> {
+        unsafe {
+            if PowerSetRequest(self.handle, self.kind) == 0 {
+                return Err(format!(
+                    "Windows refused a power request (error {})",
+                    GetLastError()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// CDXC:KeepAwake 2026-12-19 WHY:
+    /// Windows ends power requests when the user puts the computer to sleep and, on battery with Modern Standby, five minutes after its sleep timeout, and tells nobody. So a held request is asked for again on every recheck; cleared first, because Windows counts the asks.
+    fn renew(&self) -> Result<(), String> {
+        unsafe { PowerClearRequest(self.handle, self.kind) };
+        self.set()
     }
 }
 
@@ -87,8 +103,13 @@ fn keep(
 ) -> Result<(), String> {
     if !wanted {
         *held = None;
-    } else if held.is_none() {
-        *held = Some(take()?);
+        return Ok(());
     }
-    Ok(())
+    match held {
+        Some(request) => request.renew(),
+        None => {
+            *held = Some(take()?);
+            Ok(())
+        }
+    }
 }
