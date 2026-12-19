@@ -873,6 +873,9 @@ impl StartWatchRun {
         else {
             return;
         };
+        // The opening words mark it as Ghostex's for the chat, which draws no row for it in a
+        // coordinator's chat (gx-chat-core `transcript/internal_wake.rs`).
+        let message = format!("Ghostex thread start: {message}");
         let line = clipped(&message.replace(['\n', '\r'], " "), MAX_ERROR_CHARS);
         let _ = crate::server::send_to_coordinator(
             &self.state,

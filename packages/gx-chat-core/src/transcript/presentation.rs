@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use crate::document::{TranscriptItem, WorkTally};
 use crate::state::{
@@ -1552,6 +1552,7 @@ pub fn build_scope(
         &[],
         scope.live_side_question.as_deref(),
         scope.grouped_work && !scope.summary,
+        scope.coordinator,
     );
     let summary = scope.summary;
     let worked_turn = latest_worked_turn(&projection.items, scope.working);
@@ -1583,7 +1584,7 @@ pub fn build_scope(
         latest_reply,
     );
 
-    drop_hidden_rows(&mut items, &projection.hidden_rows);
+    drop_hidden_rows(&mut items, &projection, scope.coordinator);
     resolve_recipients(
         &mut items,
         scope.agent_fleet,
@@ -2147,15 +2148,30 @@ fn turn_items(
     }
 }
 
-/// Takes the rows that keep their place in the turns but draw nothing out of the list.
-pub(crate) fn drop_hidden_rows(items: &mut Vec<TranscriptItem>, hidden: &[String]) {
+/// Takes the rows that keep their place in the turns but draw nothing out of the list: redone
+/// forms and, in a coordinator's chat, the prompts Ghostex typed for it (`internal_wake.rs`). Such
+/// a prompt still opens its turn, so the reply before it stays a reply of its own and the work
+/// gxserver holds under it still loads.
+pub(crate) fn drop_hidden_rows(
+    items: &mut Vec<TranscriptItem>,
+    projection: &TranscriptProjection,
+    coordinator: bool,
+) {
+    let prompts: std::collections::HashSet<&str> = projection
+        .normalized
+        .iter()
+        .filter(|row| coordinator && crate::transcript::internal_wake::is_system_prompt(row))
+        .map(|row| row.id.as_str())
+        .collect();
+    let mut hidden = prompts.clone();
+    hidden.extend(projection.hidden_rows.iter().map(String::as_str));
     if hidden.is_empty() {
         return;
     }
     let shown = |row: &Arc<Value>| {
         !row.get("id")
             .and_then(Value::as_str)
-            .is_some_and(|id| hidden.iter().any(|hidden| hidden == id))
+            .is_some_and(|id| hidden.contains(id))
     };
     items.retain(|item| match item {
         TranscriptItem::Message { message } => shown(message),
@@ -2164,12 +2180,29 @@ pub(crate) fn drop_hidden_rows(items: &mut Vec<TranscriptItem>, hidden: &[String
     for item in items.iter_mut() {
         match item {
             TranscriptItem::Summary {
+                user,
                 work,
                 outcome,
                 earlier_replies,
                 cards,
                 ..
             } => {
+                // Only the list's first turn can open with one (`turns::summary_mode_turns`), and
+                // its folds hang under the prompt: a quiet line stands in for the words.
+                if user["id"].as_str().is_some_and(|id| prompts.contains(id)) {
+                    *user = Arc::new(json!({
+                        "id": user["id"],
+                        "role": "user",
+                        "timestamp": user["timestamp"],
+                        "text": "",
+                        "copyText": "",
+                        "suppressed": {
+                            "kind": "inline",
+                            "label": "Ghostex checked in",
+                            "text": "",
+                        },
+                    }));
+                }
                 work.retain(shown);
                 outcome.retain(shown);
                 earlier_replies.retain(shown);

@@ -219,6 +219,7 @@ pub fn summary_mode_turns(
     messages: &[ChatRow],
     final_assistant_message_ids: &[String],
     is_working: bool,
+    coordinator: bool,
 ) -> Vec<SummaryModeTurn> {
     let mut turns: Vec<SummaryModeTurn> = Vec::new();
     let wakes: Vec<&str> = (0..messages.len())
@@ -229,7 +230,12 @@ pub fn summary_mode_turns(
         // A held prompt (agent-CLI queue row, mid-turn send echo) has not started its own response
         // yet: it stays inside the working turn's activeWork instead of opening a turn whose reply
         // would never come.
-        if opens_turn(message) && (turns.is_empty() || !is_agent_conversation(message)) {
+        if opens_turn(message)
+            && (turns.is_empty()
+                || !(is_agent_conversation(message)
+                    || (coordinator
+                        && crate::transcript::internal_wake::is_system_prompt(message))))
+        {
             turns.push(SummaryModeTurn {
                 active: false,
                 active_work: Vec::new(),
@@ -1078,7 +1084,12 @@ mod tests {
             row("u2", "user", "Thanks"),
             row("f2", "assistant", "You're welcome."),
         ];
-        let turns = summary_mode_turns(&messages, &["f1".to_string(), "f2".to_string()], false);
+        let turns = summary_mode_turns(
+            &messages,
+            &["f1".to_string(), "f2".to_string()],
+            false,
+            false,
+        );
         assert_eq!(turns.len(), 2);
         let ids: Vec<&str> = turns[0].cards.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(
@@ -1131,7 +1142,7 @@ mod tests {
             row("r3", "assistant", "Anything else?"),
         ];
         let finals = ["r1", "r2", "r3"].map(str::to_string);
-        let turns = summary_mode_turns(&messages, &finals, false);
+        let turns = summary_mode_turns(&messages, &finals, false, false);
         assert_eq!(turns.len(), 2, "the report opens no turn of its own");
         assert_eq!(turns[0].user.id, "u1");
         assert_eq!(
@@ -1156,7 +1167,7 @@ mod tests {
             agent_message("b1", "Task: fix the sidebar"),
             row("r1", "assistant", "On it."),
         ];
-        let turns = summary_mode_turns(&messages, &["r1".to_string()], false);
+        let turns = summary_mode_turns(&messages, &["r1".to_string()], false, false);
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].user.id, "b1");
         assert!(is_agent_conversation(&messages[0]));
