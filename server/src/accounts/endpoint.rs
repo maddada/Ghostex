@@ -245,6 +245,8 @@ pub(super) fn dispatch_checked(
         }
         state.accounts.invalidate();
     }
+    // Taken before the usage refresh below, so a refusal recorded while it runs still counts against the new login.
+    let registering_at = chrono::Utc::now().to_rfc3339();
     let mut snapshot = if matches!(
         operation,
         "select"
@@ -543,7 +545,7 @@ pub(super) fn dispatch_checked(
             }
             // A refusal or login error from before this never marks the account (disabled.rs, login_expired.rs). Also set by `login_expired::signed_in`, which runs before a new account is in the list.
             if let Some(saved) = registry.accounts.iter_mut().find(|a| a.id == id) {
-                saved.login_confirmed_at = Some(chrono::Utc::now().to_rfc3339());
+                saved.login_confirmed_at = Some(registering_at.clone());
             }
             store::write(&db, &registry)?;
             if reconnecting {
