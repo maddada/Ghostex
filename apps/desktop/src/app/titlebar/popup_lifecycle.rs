@@ -100,6 +100,7 @@ impl GhostexGpuiApp {
         let menu_scrollable = matches!(
             kind,
             GpuiTitlebarPopupKind::Actions
+                | GpuiTitlebarPopupKind::Broadcast
                 | GpuiTitlebarPopupKind::ContextMenu
                 | GpuiTitlebarPopupKind::BrowserActions(_)
                 | GpuiTitlebarPopupKind::BrowserDeviceView(_)
@@ -702,6 +703,16 @@ impl GhostexGpuiApp {
                 GpuiTitlebarPopupContent::Reading(
                     cx.new(|cx| GpuiTitlebarReadingPanel::notifications(main_app, feed, cx)),
                 )
+            }
+            GpuiTitlebarPopupKind::Broadcast => {
+                GpuiTitlebarPopupContent::Menu(PopupMenu::build(window, cx, |menu, _, _| {
+                    super::broadcast_menu::build_gpui_titlebar_broadcast_popup_menu(
+                        menu,
+                        menu_width,
+                        menu_max_height,
+                        menu_scrollable,
+                    )
+                }))
             }
             GpuiTitlebarPopupKind::HeaderMore => {
                 GpuiTitlebarPopupContent::Menu(PopupMenu::build(window, cx, |menu, _, _| {

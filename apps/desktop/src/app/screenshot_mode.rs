@@ -29,6 +29,12 @@ pub(crate) const SCREENSHOT_MODE_KEY: &str = "screenshotMode";
 /// hand clears it (`settle_auto_marker`).
 pub(crate) const SCREENSHOT_MODE_AUTO_KEY: &str = "screenshotModeAuto";
 
+/// Turn on Broadcast mode automatically: while it is off, nothing turns Broadcast mode on by itself
+/// (a Broadcast mode already on by itself still goes off when the sharing stops).
+///
+/// CDXC:ScreenshotMode 2026-12-19 DECISION: User: "let's please add a toggle for automatically enabling broadcast mode. enabled by default". A missing value is on. It syncs with the switch, so stopping it once stops it on the user's other computers and phone too.
+pub(crate) const BROADCAST_AUTO_ON_KEY: &str = "broadcastAutoOn";
+
 /// The source a settings save from settings sync carries (server/src/settings_sync/engine.rs).
 const SETTINGS_SYNC_SOURCE: &str = "settingsSync";
 
@@ -280,11 +286,43 @@ pub(crate) fn turned_on(previous: &Map<String, Value>, next: &Map<String, Value>
     !on(previous) && on(next)
 }
 
+/// Whether Turn on Broadcast mode automatically is on.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn auto_on_enabled() -> bool {
+    auto_on_enabled_in(crate::shared_settings::shared_sidebar_settings_snapshot().object())
+}
+
+fn auto_on_enabled_in(settings: &Map<String, Value>) -> bool {
+    settings.get(BROADCAST_AUTO_ON_KEY).and_then(Value::as_bool) != Some(false)
+}
+
+/// Whether a sharing that just started should turn Broadcast mode on.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn auto_on_wanted() -> bool {
+    auto_on_wanted_in(crate::shared_settings::shared_sidebar_settings_snapshot().object())
+}
+
+fn auto_on_wanted_in(settings: &Map<String, Value>) -> bool {
+    settings.get(SCREENSHOT_MODE_KEY).and_then(Value::as_bool) != Some(true)
+        && auto_on_enabled_in(settings)
+}
+
+/// What the Broadcasting pill's two menu rows save: Broadcast mode off, and with `stop_automatic`
+/// the automatic turning on too, in one save so no other computer sees one without the other.
+fn turn_off_settings(stop_automatic: bool) -> Value {
+    let mut patch = serde_json::json!({ SCREENSHOT_MODE_KEY: false });
+    if stop_automatic {
+        patch[BROADCAST_AUTO_ON_KEY] = Value::Bool(false);
+    }
+    patch
+}
+
 /// The patch that turns Broadcast mode on because `source` started sharing the screen, or `None`
-/// when it is already on (by hand or from another source), which it then leaves alone.
+/// when it is already on (by hand or from another source), which it then leaves alone, or when the
+/// user doesn't want it to turn on by itself.
 #[cfg_attr(ghostex_web, allow(dead_code))]
 pub(crate) fn auto_on_patch(source: &str) -> Option<Value> {
-    (!screenshot_mode_on()).then(|| {
+    auto_on_wanted().then(|| {
         serde_json::json!({
             "patch": { SCREENSHOT_MODE_KEY: true, SCREENSHOT_MODE_AUTO_KEY: source },
             "source": AUTO_SOURCE,
@@ -328,6 +366,23 @@ impl crate::GhostexGpuiApp {
         self.set_screenshot_mode(!screenshot_mode_on(), "commandPalette:screenshotMode", cx);
     }
 
+    /// A row of the Broadcasting pill's menu (titlebar/broadcast_menu.rs).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn turn_off_broadcast_mode(
+        &mut self,
+        stop_automatic: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.handle_gpui_app_modal_update_settings_patch_message(
+            &serde_json::json!({
+                "patch": turn_off_settings(stop_automatic),
+                "source": "header:broadcastMenu",
+                "type": "updateSettingsPatch",
+            }),
+            cx,
+        );
+    }
+
     /// Turns Broadcast mode on or off by hand (`settle_auto_marker` clears the auto-on marker).
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn set_screenshot_mode(
@@ -344,5 +399,69 @@ impl crate::GhostexGpuiApp {
             }),
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    /// `previous` after the app saves a hand-made `patch`, marker rules included.
+    fn saved(previous: &Map<String, Value>, patch: Value) -> Map<String, Value> {
+        let patch = settings(patch);
+        let mut next = previous.clone();
+        next.extend(patch.clone());
+        clear_auto_marker_for_patch(&patch, &mut next, "header:broadcastMenu");
+        settle_auto_marker(previous, &mut next, "header:broadcastMenu");
+        next
+    }
+
+    #[test]
+    fn turns_on_by_itself_by_default() {
+        assert!(auto_on_wanted_in(&settings(serde_json::json!({}))));
+        assert!(matches!(
+            ghostex_settings_catalog::default_value(BROADCAST_AUTO_ON_KEY),
+            Some(ghostex_settings_catalog::J::Bool(true))
+        ));
+    }
+
+    #[test]
+    fn never_turns_on_by_itself_while_the_setting_is_off_or_it_is_already_on() {
+        assert!(!auto_on_wanted_in(&settings(
+            serde_json::json!({ "broadcastAutoOn": false })
+        )));
+        assert!(!auto_on_wanted_in(&settings(
+            serde_json::json!({ "screenshotMode": true })
+        )));
+    }
+
+    #[test]
+    fn turning_off_for_now_keeps_the_setting_and_the_next_sharing_turns_it_on_again() {
+        let sharing = settings(serde_json::json!({
+            "screenshotMode": true,
+            "screenshotModeAuto": "remoteScreen:S1",
+            "broadcastAutoOn": true,
+        }));
+        let after = saved(&sharing, turn_off_settings(false));
+        assert_eq!(after["screenshotMode"], false);
+        assert_eq!(after["screenshotModeAuto"], "");
+        assert_eq!(after["broadcastAutoOn"], true);
+        assert!(auto_on_wanted_in(&after));
+    }
+
+    #[test]
+    fn turning_off_and_stopping_keeps_the_next_sharing_from_turning_it_on() {
+        let sharing = settings(serde_json::json!({
+            "screenshotMode": true,
+            "screenshotModeAuto": "remoteScreen:S1",
+        }));
+        let after = saved(&sharing, turn_off_settings(true));
+        assert_eq!(after["screenshotMode"], false);
+        assert_eq!(after["broadcastAutoOn"], false);
+        assert!(!auto_on_wanted_in(&after));
     }
 }

@@ -5019,13 +5019,17 @@ hidden value, turn Broadcast mode off; there is no
 hover or click reveal. Masking is only on screen: agents get the real text, Copy
 copies the real text, and files and logs are unchanged. It can't catch
 everything: pictures, other apps and passwords that look like words still show.
-A red Broadcasting pill shows in the header while it is on; click it to turn
-Broadcast mode off. It is off by default and syncs to your other computers and
-your phone. It turns on by itself while Ghostex shares this computer's screen
-(Remote screen) and while your phone records or mirrors its screen, and then off
-again when that stops, unless you changed it in between. While it is on, each
-agent turn carries a one-line note asking the agent not to print keys, emails or
-IPs in full. An agent can turn it on or off with `ghostex broadcast on|off` or
+A red Broadcasting pill shows in the header while it is on; click it and pick
+"Turn off for now", or "Turn off and stop turning on automatically". It is off
+by default and syncs to your other computers and your phone. It turns on by
+itself while Ghostex shares this computer's screen (Remote screen) and while
+your phone records or mirrors its screen, and then off again when that stops,
+unless you changed it in between; "Turn off for now" lets it turn on again the
+next time. To stop that, turn off "Turn on Broadcast mode automatically" in
+Settings > Accounts > Privacy (`broadcastAutoOn`, on by default); then a click
+on the pill turns Broadcast mode off right away. While it is on, each agent turn
+carries a one-line note asking the agent not to print keys, emails or IPs in
+full. An agent can turn it on or off with `ghostex broadcast on|off` or
 `ghostex settings set screenshotMode true` (or `false`), and check it with
 `ghostex broadcast status`.
 

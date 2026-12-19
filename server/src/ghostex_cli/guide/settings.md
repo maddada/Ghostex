@@ -499,7 +499,8 @@ How to use this file:
 ### Broadcast privacy
 
 - **Hide emails** `hideAccountEmails` (boolean, default false) [not agent-writable]: Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy.
-- **Broadcast mode** `screenshotMode` (boolean, default false): Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on, and it turns on by itself while Ghostex shares this computer's screen or your phone records its screen. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.
+- **Broadcast mode** `screenshotMode` (boolean, default false): Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.
+- **Turn on Broadcast mode automatically** `broadcastAutoOn` (boolean, default true) [not agent-writable]: Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone. Find it in Accounts > Privacy.
 ## Coordinators (tab `coordinators`)
 
 ### Thread models
