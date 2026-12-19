@@ -8941,7 +8941,10 @@ agents, a connection from either side is enough.
   the computer's name. Sign-ins in a remote project's Browser are saved on this
   computer, one set per remote computer and Browser profile, so they last
   through restarts and dropped connections; sign in once in each computer's
-  projects.
+  projects. The Profile button shows whose sign-ins a tab uses: it wears that
+  computer's small logo, and its tooltip and menu say "Sign-ins: <computer>".
+  A project in another workspace, such as Work, shows that workspace's icon and
+  name the same way.
   When a machine cannot connect, its tab's cloud turns red and its list says
   why in one line (hover it for the rest), with Reconnect and Details buttons.
   Details opens the machine in Settings > Devices, where its tile shows a short
