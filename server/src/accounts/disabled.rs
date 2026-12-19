@@ -169,14 +169,14 @@ fn session_refusals(session: &Value) -> Option<RefusalScan> {
     })
 }
 
-/// The refusal in `scan` that still stands: recorded after the session moved to the account (`since`) and after the account last signed in (`confirmed_at`), with no real reply after it.
+/// The refusal in `scan` that still stands: recorded after the session moved to the account (`since`) and after the account last signed in (`signed_in_at`), with no real reply after it.
 ///
 /// CDXC:AgentProviders 2026-12-19 WHY:
 /// GitHub #1881: a plan was renewed and its account reconnected, but the chat's old refusal marked the account disabled again on the next send, and the blocked send meant no reply could ever replace that refusal. Only a sign-in counts here, not a good usage reading as in login_expired.rs: usage still reads fine on an account Claude refuses.
-fn standing_refusal(scan: RefusalScan, since: i64, confirmed_at: Option<i64>) -> Option<Refusal> {
+fn standing_refusal(scan: RefusalScan, since: i64, signed_in_at: Option<i64>) -> Option<Refusal> {
     let (refused, refusal) = scan.refused?;
     (refused > since
-        && confirmed_at.is_none_or(|confirmed| refused > confirmed)
+        && signed_in_at.is_none_or(|signed_in| refused > signed_in)
         && scan.replied_at.is_none_or(|replied| replied < refused))
     .then_some(refusal)
 }
@@ -195,12 +195,12 @@ fn current_login_refused(
         .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
         .map(|t| t.timestamp_millis())
         .unwrap_or(i64::MIN);
-    let confirmed_at = account
+    let signed_in_at = account
         .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
-        .and_then(|a| a.login_confirmed_at.as_deref())
+        .and_then(|a| a.signed_in_at.as_deref())
         .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
         .map(|t| t.timestamp_millis());
-    let refusal = standing_refusal(scan, since, confirmed_at)?;
+    let refusal = standing_refusal(scan, since, signed_in_at)?;
     if account.is_some_and(|id| written_by_other_login(state, registry, session, id)) {
         return None;
     }
@@ -654,7 +654,7 @@ mod tests {
     fn only_a_refusal_after_the_last_sign_in_stands() {
         let scan = scan_refusals(&refusal(REFUSED_AT));
         let stands =
-            |since, confirmed: Option<&str>| standing_refusal(scan, since, confirmed.map(ms));
+            |since, signed_in: Option<&str>| standing_refusal(scan, since, signed_in.map(ms));
         assert_eq!(stands(i64::MIN, None), Some(Refusal::Plan));
         assert_eq!(stands(i64::MIN, Some(BEFORE)), Some(Refusal::Plan));
         assert_eq!(stands(i64::MIN, Some(AFTER)), None);
@@ -710,7 +710,9 @@ mod tests {
             registry.accounts = vec![serde_json::from_value(json!({
                 "id": "claude-1", "provider": "claude", "selector": "1", "identity": "a@example.com",
                 "name": "A", "color": "neutral", "eligible": true, "sharedHistory": true,
-                "loginConfirmedAt": signed_in_at,
+                "signedInAt": signed_in_at,
+                // A usage reading moved this one after the refusal; it never hides a refusal.
+                "loginConfirmedAt": AFTER,
             }))
             .unwrap()];
             store::write(&db, &registry).unwrap();

@@ -117,9 +117,16 @@ pub(crate) struct SavedAccount {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_expired_at: Option<String>,
     /// When the account last signed in through Ghostex or was last seen working after a mark: a
-    /// login error or a refusal (disabled.rs) from before then never marks it again.
+    /// login error from before then never marks it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_confirmed_at: Option<String>,
+    /// When the account last signed in through Ghostex, and only that: a refusal (disabled.rs)
+    /// from before then never marks it again. Never set from a reply or a usage reading.
+    ///
+    /// CDXC:AgentProviders 2026-12-19 DECISION:
+    /// User picked "Add the saved time" (Q2003, GitHub #1881) over reusing `login_confirmed_at`, which a good usage reading also moves and which could so hide a real refusal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in_at: Option<String>,
     /// Arrived through settings sync from another computer and not signed in here yet: it has no
     /// slot (`selector` is empty) until the user signs in on this computer (CDXC:SettingsSync
     /// 2026-11-07 in gx-core settings_sync/lists.rs). Cleared by that sign-in (`register`).
