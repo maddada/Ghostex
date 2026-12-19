@@ -231,7 +231,9 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
             let status = resp.status().as_u16();
             let body: Value = resp.body_mut().read_json().unwrap_or(Value::Null);
             if status == 401 || status == 403 {
-                return Err("OpenRouter rejected that API key. Double-check it and try again.".to_string());
+                return Err(
+                    "OpenRouter rejected that API key. Double-check it and try again.".to_string(),
+                );
             }
             if !(200..300).contains(&status) {
                 let msg = body
@@ -293,7 +295,9 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
                 .map_err(|e| format!("Couldn't reach fal.ai: {e}"))?;
             let status = resp.status().as_u16();
             if status == 401 || status == 403 {
-                return Err("fal.ai rejected that API key. Double-check it and try again.".to_string());
+                return Err(
+                    "fal.ai rejected that API key. Double-check it and try again.".to_string(),
+                );
             }
             if (200..300).contains(&status) {
                 return Ok(KeyCheckInfo {
@@ -310,7 +314,9 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
                     balance_usd: None,
                 })
             } else {
-                Err(format!("fal.ai returned HTTP {status}. Expected a fal.ai key (key_id:key_secret)."))
+                Err(format!(
+                    "fal.ai returned HTTP {status}. Expected a fal.ai key (key_id:key_secret)."
+                ))
             }
         }
         MediaProviderId::Antigravity | MediaProviderId::Codex => {
@@ -372,9 +378,15 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
                 h.join(".gemini/antigravity-cli").exists() || h.join(".antigravity").exists()
             });
             let detail = match (&binary_path, &version, signed_in_hint) {
-                (Some(_), Some(ver), true) => format!("{ver} installed · ready via built-in Nano Banana"),
-                (Some(_), None, true) => "agy installed · ready via built-in Nano Banana".to_string(),
-                (Some(_), _, false) => "agy installed · run `agy login` if not yet signed in".to_string(),
+                (Some(_), Some(ver), true) => {
+                    format!("{ver} installed · ready via built-in Nano Banana")
+                }
+                (Some(_), None, true) => {
+                    "agy installed · ready via built-in Nano Banana".to_string()
+                }
+                (Some(_), _, false) => {
+                    "agy installed · run `agy login` if not yet signed in".to_string()
+                }
                 (None, _, _) => "agy CLI not found on this computer".to_string(),
             };
             WorkerProbe {
@@ -406,9 +418,15 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
                 h.join(".codex/auth.json").is_file() || h.join(".codex/config.toml").is_file()
             });
             let detail = match (&binary_path, &version, signed_in_hint) {
-                (Some(_), Some(ver), true) => format!("{ver} installed · ready via built-in GPT Image"),
-                (Some(_), None, true) => "codex installed · ready via built-in GPT Image".to_string(),
-                (Some(_), _, false) => "codex installed · sign in with `codex login` first".to_string(),
+                (Some(_), Some(ver), true) => {
+                    format!("{ver} installed · ready via built-in GPT Image")
+                }
+                (Some(_), None, true) => {
+                    "codex installed · ready via built-in GPT Image".to_string()
+                }
+                (Some(_), _, false) => {
+                    "codex installed · sign in with `codex login` first".to_string()
+                }
                 (None, _, _) => "codex CLI not found on this computer".to_string(),
             };
             WorkerProbe {

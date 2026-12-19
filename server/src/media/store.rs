@@ -170,8 +170,7 @@ pub fn store_output_bytes(
         .map_err(|e| format!("Couldn't create Media Gen output folder: {e}"))?;
     let file_name = format!("{id}.{ext}");
     let file_path = files_dir.join(&file_name);
-    fs::write(&file_path, bytes)
-        .map_err(|e| format!("Couldn't save generated media file: {e}"))?;
+    fs::write(&file_path, bytes).map_err(|e| format!("Couldn't save generated media file: {e}"))?;
 
     let mut width = None;
     let mut height = None;

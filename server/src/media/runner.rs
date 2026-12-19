@@ -278,12 +278,16 @@ async fn save_defaults_on_main(
     .await
     {
         Ok(ForwardTarget::Remote(_)) => {
-            state.event_hub.broadcast(json!({ "type": "mediaGenChanged" }));
+            state
+                .event_hub
+                .broadcast(json!({ "type": "mediaGenChanged" }));
         }
         Ok(ForwardTarget::Local) => {
             let paths = state.paths.clone();
             let _ = tokio::task::spawn_blocking(move || local_set_config(&paths, &patch)).await;
-            state.event_hub.broadcast(json!({ "type": "mediaGenChanged" }));
+            state
+                .event_hub
+                .broadcast(json!({ "type": "mediaGenChanged" }));
         }
         Err(_) => {}
     }
@@ -305,14 +309,21 @@ pub(crate) async fn run_generate(
             MediaKind::Image
         }
     });
-    if kind == MediaKind::Edit && input.input_images.is_empty() && input.input_images_base64.is_empty()
+    if kind == MediaKind::Edit
+        && input.input_images.is_empty()
+        && input.input_images_base64.is_empty()
     {
         return Err(bad(
             "Image editing needs at least one input image (`--image <path>`).",
         ));
     }
 
-    let provider_filter = match input.provider.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let provider_filter = match input
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(raw) => Some(MediaProviderId::from_str_id(raw).ok_or_else(|| {
             bad(format!(
                 "Unknown provider `{raw}`. Choose openrouter, gemini, fal, antigravity, or codex."
@@ -322,20 +333,19 @@ pub(crate) async fn run_generate(
     };
 
     // 1. Read current state & ready models from the Main Computer.
-    let main_state = match call_main_if_remote(state, "readState", json!({}), REMOTE_CONFIG_TIMEOUT)
-        .await?
-    {
-        ForwardTarget::Remote(val) => val,
-        ForwardTarget::Local => {
-            let paths = state.paths.clone();
-            tokio::task::spawn_blocking(move || local_read_state(&paths))
-                .await
-                .map_err(|_| bad("Failed reading Media Gen state."))?
-        }
-    };
+    let main_state =
+        match call_main_if_remote(state, "readState", json!({}), REMOTE_CONFIG_TIMEOUT).await? {
+            ForwardTarget::Remote(val) => val,
+            ForwardTarget::Local => {
+                let paths = state.paths.clone();
+                tokio::task::spawn_blocking(move || local_read_state(&paths))
+                    .await
+                    .map_err(|_| bad("Failed reading Media Gen state."))?
+            }
+        };
 
-    let config: MediaConfig = serde_json::from_value(main_state["config"].clone())
-        .unwrap_or_default();
+    let config: MediaConfig =
+        serde_json::from_value(main_state["config"].clone()).unwrap_or_default();
     let today_spend = main_state["todaySpendUsd"].as_f64().unwrap_or(0.0);
 
     let ready_providers: Vec<MediaProviderId> = main_state["providers"]
@@ -343,7 +353,11 @@ pub(crate) async fn run_generate(
         .into_iter()
         .flatten()
         .filter(|p| p.get("ready").and_then(Value::as_bool) == Some(true))
-        .filter_map(|p| p.get("id").and_then(Value::as_str).and_then(MediaProviderId::from_str_id))
+        .filter_map(|p| {
+            p.get("id")
+                .and_then(Value::as_str)
+                .and_then(MediaProviderId::from_str_id)
+        })
         .collect();
 
     let all_models: Vec<CatalogModel> = serde_json::from_value(main_state["models"].clone())
@@ -360,8 +374,16 @@ pub(crate) async fn run_generate(
         .collect();
 
     let session_ctx = match (
-        input.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        input.session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        input
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        input
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
     ) {
         (Some(p), Some(s)) => Some((p.to_string(), s.to_string())),
         _ => None,
@@ -388,109 +410,108 @@ pub(crate) async fn run_generate(
 
     // 2. Resolve (primary, secondary) model pair — prompting interactively if unset or video-ask.
     let mut price_already_confirmed = input.spend_approved;
-    let (mut primary, mut secondary): (ModelRef, Option<ModelRef>) =
-        if let Some(explicit_raw) = input.model.as_deref().map(str::trim).filter(|s| !s.is_empty())
-        {
-            let parsed = ModelRef::parse(explicit_raw, provider_filter).ok_or_else(|| {
+    let (mut primary, mut secondary): (ModelRef, Option<ModelRef>) = if let Some(explicit_raw) =
+        input
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        let parsed = ModelRef::parse(explicit_raw, provider_filter).ok_or_else(|| {
                 bad(format!(
                     "Couldn't parse model `{explicit_raw}`. Use `provider:model`, e.g. `openrouter:google/gemini-3.1-flash-image-preview` or `fal:fal-ai/flux/schnell`."
                 ))
             })?;
+        let sec = config
+            .choice(kind)
+            .secondary
+            .clone()
+            .filter(|s| s != &parsed);
+        (parsed, sec)
+    } else if kind == MediaKind::Video
+        && (input.ask
+            || config.video_ask_before_pick
+            || config.video.primary.is_none()
+            || provider_filter.is_some())
+    {
+        // Video varies wildly in cost & quality across OpenRouter / fal.ai / Google AI Studio:
+        // ask the user with real model options & prices!
+        if let Some((ref pid, ref sid)) = session_ctx {
+            let picked = cards::ask_video_model(
+                state,
+                pid,
+                sid,
+                &prompt,
+                duration_secs.unwrap_or(5),
+                resolution.as_deref().unwrap_or("720p"),
+                &ready_models_for_kind,
+                today_spend,
+                config.daily_cap_usd,
+            )
+            .await
+            .map_err(bad)?;
+            if picked.save_as_default {
+                save_defaults_on_main(
+                    state,
+                    MediaKind::Video,
+                    &picked.model,
+                    config.video.secondary.as_ref(),
+                    Some(false),
+                )
+                .await;
+            }
+            price_already_confirmed = true;
             let sec = config
-                .choice(kind)
+                .video
                 .secondary
                 .clone()
-                .filter(|s| s != &parsed);
-            (parsed, sec)
-        } else if kind == MediaKind::Video
-            && (input.ask
-                || config.video_ask_before_pick
-                || config.video.primary.is_none()
-                || provider_filter.is_some())
-        {
-            // Video varies wildly in cost & quality across OpenRouter / fal.ai / Google AI Studio:
-            // ask the user with real model options & prices!
-            if let Some((ref pid, ref sid)) = session_ctx {
-                let picked = cards::ask_video_model(
-                    state,
-                    pid,
-                    sid,
-                    &prompt,
-                    duration_secs.unwrap_or(5),
-                    resolution.as_deref().unwrap_or("720p"),
-                    &ready_models_for_kind,
-                    today_spend,
-                    config.daily_cap_usd,
-                )
-                .await
-                .map_err(bad)?;
-                if picked.save_as_default {
-                    save_defaults_on_main(
-                        state,
-                        MediaKind::Video,
-                        &picked.model,
-                        config.video.secondary.as_ref(),
-                        Some(false),
-                    )
-                    .await;
-                }
-                price_already_confirmed = true;
-                let sec = config
-                    .video
-                    .secondary
-                    .clone()
-                    .filter(|s| s != &picked.model);
-                (picked.model, sec)
-            } else {
-                // Non-session CLI/API call: refuse to blindly guess a video model; print options!
-                return Err(format_video_options_error(
-                    &ready_models_for_kind,
-                    duration_secs.unwrap_or(5),
-                    resolution.as_deref().unwrap_or("720p"),
-                ));
-            }
-        } else if input.ask || config.choice(kind).primary.is_none() || provider_filter.is_some() {
-            // Unset default (or caller passed `--ask` or `--provider` without `--model`):
-            // ask the user to pick Main & Secondary (or write what they want) and save as default!
-            if let Some((ref pid, ref sid)) = session_ctx {
-                let picked = cards::ask_default_models(
-                    state,
-                    pid,
-                    sid,
-                    kind,
-                    &ready_models_for_kind,
-                )
-                .await
-                .map_err(bad)?;
-                if provider_filter.is_none() {
-                    save_defaults_on_main(
-                        state,
-                        kind,
-                        &picked.primary,
-                        picked.secondary.as_ref(),
-                        None,
-                    )
-                    .await;
-                }
-                (picked.primary, picked.secondary)
-            } else if let Some(first) = ready_models_for_kind
-                .iter()
-                .find(|m| m.recommended)
-                .or_else(|| ready_models_for_kind.first())
-                .filter(|_| provider_filter.is_some())
-            {
-                (ModelRef::new(first.provider, &first.id), None)
-            } else {
-                return Err(format_unset_defaults_error(kind, &ready_models_for_kind));
-            }
+                .filter(|s| s != &picked.model);
+            (picked.model, sec)
         } else {
-            let saved = config.choice(kind);
-            let p = saved.primary.clone().ok_or_else(|| {
-                format_unset_defaults_error(kind, &ready_models_for_kind)
-            })?;
-            let sec = saved.secondary.clone().filter(|s| s != &p);
-            (p, sec)
-        };
+            // Non-session CLI/API call: refuse to blindly guess a video model; print options!
+            return Err(format_video_options_error(
+                &ready_models_for_kind,
+                duration_secs.unwrap_or(5),
+                resolution.as_deref().unwrap_or("720p"),
+            ));
+        }
+    } else if input.ask || config.choice(kind).primary.is_none() || provider_filter.is_some() {
+        // Unset default (or caller passed `--ask` or `--provider` without `--model`):
+        // ask the user to pick Main & Secondary (or write what they want) and save as default!
+        if let Some((ref pid, ref sid)) = session_ctx {
+            let picked = cards::ask_default_models(state, pid, sid, kind, &ready_models_for_kind)
+                .await
+                .map_err(bad)?;
+            if provider_filter.is_none() {
+                save_defaults_on_main(
+                    state,
+                    kind,
+                    &picked.primary,
+                    picked.secondary.as_ref(),
+                    None,
+                )
+                .await;
+            }
+            (picked.primary, picked.secondary)
+        } else if let Some(first) = ready_models_for_kind
+            .iter()
+            .find(|m| m.recommended)
+            .or_else(|| ready_models_for_kind.first())
+            .filter(|_| provider_filter.is_some())
+        {
+            (ModelRef::new(first.provider, &first.id), None)
+        } else {
+            return Err(format_unset_defaults_error(kind, &ready_models_for_kind));
+        }
+    } else {
+        let saved = config.choice(kind);
+        let p = saved
+            .primary
+            .clone()
+            .ok_or_else(|| format_unset_defaults_error(kind, &ready_models_for_kind))?;
+        let sec = saved.secondary.clone().filter(|s| s != &p);
+        (p, sec)
+    };
 
     // Validate provider readiness for the chosen primary (or fall back immediately if secondary is ready).
     if !ready_providers.contains(&primary.provider) {
@@ -580,10 +601,11 @@ pub(crate) async fn run_generate(
     let mut inline_inputs = std::mem::take(&mut input.input_images_base64);
     if !input.input_images.is_empty() {
         let local_paths = input.input_images.clone();
-        let loaded = tokio::task::spawn_blocking(move || providers::load_inline_images(&local_paths))
-            .await
-            .map_err(|_| bad("Failed reading input images."))?
-            .map_err(bad)?;
+        let loaded =
+            tokio::task::spawn_blocking(move || providers::load_inline_images(&local_paths))
+                .await
+                .map_err(|_| bad("Failed reading input images."))?
+                .map_err(bad)?;
         inline_inputs.extend(loaded);
     }
 
@@ -628,7 +650,9 @@ pub(crate) async fn run_generate(
     .await?
     {
         ForwardTarget::Remote(val) => {
-            state.event_hub.broadcast(json!({ "type": "mediaGalleryChanged" }));
+            state
+                .event_hub
+                .broadcast(json!({ "type": "mediaGalleryChanged" }));
             val
         }
         ForwardTarget::Local => {
@@ -669,9 +693,17 @@ pub(crate) async fn run_generate(
         if let Some(ref b64) = returned_b64 {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(b64.trim())
-                .map_err(|e| bad(format!("Couldn't decode media file from main computer: {e}")))?;
-            fs::write(&dest, bytes)
-                .map_err(|e| bad(format!("Couldn't write output file {}: {e}", dest.display())))?;
+                .map_err(|e| {
+                    bad(format!(
+                        "Couldn't decode media file from main computer: {e}"
+                    ))
+                })?;
+            fs::write(&dest, bytes).map_err(|e| {
+                bad(format!(
+                    "Couldn't write output file {}: {e}",
+                    dest.display()
+                ))
+            })?;
         } else if let Some(ref src) = main_file_path {
             fs::copy(src, &dest)
                 .map_err(|e| bad(format!("Couldn't copy output to {}: {e}", dest.display())))?;
@@ -685,7 +717,11 @@ pub(crate) async fn run_generate(
         let dest = cache_dir.join(&file_name);
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(b64.trim())
-            .map_err(|e| bad(format!("Couldn't decode media file from main computer: {e}")))?;
+            .map_err(|e| {
+                bad(format!(
+                    "Couldn't decode media file from main computer: {e}"
+                ))
+            })?;
         fs::write(&dest, bytes)
             .map_err(|e| bad(format!("Couldn't save local media cache file: {e}")))?;
         dest.to_string_lossy().into_owned()
@@ -714,7 +750,10 @@ pub(crate) async fn execute_resolved_on_main(
     state: &Arc<AppState>,
     params: Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    let kind_str = params.get("kind").and_then(Value::as_str).unwrap_or("image");
+    let kind_str = params
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("image");
     let kind = MediaKind::from_str_id(kind_str).unwrap_or(MediaKind::Image);
     let prompt = params
         .get("prompt")
@@ -735,8 +774,14 @@ pub(crate) async fn execute_resolved_on_main(
         .and_then(|s| ModelRef::parse(s, None))
         .filter(|s| s != &primary);
 
-    let size = params.get("size").and_then(Value::as_str).map(str::to_string);
-    let aspect = params.get("aspect").and_then(Value::as_str).map(str::to_string);
+    let size = params
+        .get("size")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let aspect = params
+        .get("aspect")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let duration_secs = params
         .get("durationSecs")
         .and_then(Value::as_u64)
@@ -976,7 +1021,10 @@ fn format_video_options_error(
         .take(10)
         .map(|m| {
             let est = m.estimate_cost_usd(MediaKind::Video, Some(duration), Some(resolution));
-            format!("  - {}  (~${est:.2} for {duration}s {resolution} · {})", m.spec, m.quality_tier)
+            format!(
+                "  - {}  (~${est:.2} for {duration}s {resolution} · {})",
+                m.spec, m.quality_tier
+            )
         })
         .collect();
     DomainStateError {

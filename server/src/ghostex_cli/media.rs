@@ -57,17 +57,13 @@ Notes:
 ";
 
 fn flag_str(parsed: &ParsedArgs, key: &str) -> Option<String> {
-    parsed
-        .flags
-        .0
-        .get(key)
-        .and_then(|v| match v {
-            FlagValue::Text(s) => {
-                let t = s.trim();
-                (!t.is_empty()).then(|| t.to_string())
-            }
-            FlagValue::Bool(_) => None,
-        })
+    parsed.flags.0.get(key).and_then(|v| match v {
+        FlagValue::Text(s) => {
+            let t = s.trim();
+            (!t.is_empty()).then(|| t.to_string())
+        }
+        FlagValue::Bool(_) => None,
+    })
 }
 
 fn repeated_flag(args: &[String], flag_name: &str) -> Vec<String> {
@@ -137,11 +133,7 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
 
     match sub {
         "image" | "edit" | "video" => {
-            let prompt = parsed
-                .rest
-                .join(" ")
-                .trim()
-                .to_string();
+            let prompt = parsed.rest.join(" ").trim().to_string();
             let prompt = if prompt.is_empty() {
                 flag_str(&parsed, "prompt").unwrap_or_default()
             } else {
@@ -268,7 +260,9 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 .and_then(Value::as_f64)
                 .unwrap_or(0.25);
             println!("Media Gen (Main computer: {main_name} [{main_state}])");
-            println!("Spend today: ${today:.2} / ${cap:.2} daily cap (confirm above ${confirm:.2})");
+            println!(
+                "Spend today: ${today:.2} / ${cap:.2} daily cap (confirm above ${confirm:.2})"
+            );
             println!("\nProviders:");
             if let Some(providers) = answer["providers"].as_array() {
                 for p in providers {
@@ -289,7 +283,11 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 let sec = format_model_ref(answer.pointer(&format!("/config/{kind}/secondary")));
                 println!("  - {kind}: main={prim}, secondary={sec}");
             }
-            if answer.pointer("/config/videoAskBeforePick").and_then(Value::as_bool) != Some(false) {
+            if answer
+                .pointer("/config/videoAskBeforePick")
+                .and_then(Value::as_bool)
+                != Some(false)
+            {
                 println!("  - video prompt: asks with OpenRouter / fal.ai / Google AI Studio options each time");
             }
             Ok(())

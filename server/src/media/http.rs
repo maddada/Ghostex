@@ -165,23 +165,21 @@ async fn handle_set_key(
         });
     }
 
-    let result = match call_main_if_remote(
-        state,
-        "setKey",
-        Value::Object(params.clone()),
-        TIMEOUT_KEY,
-    )
-    .await?
-    {
-        ForwardTarget::Remote(val) => val,
-        ForwardTarget::Local => {
-            let paths = state.paths.clone();
-            let allow_ref = caller.has(Capability::OwnerSecrets);
-            tokio::task::spawn_blocking(move || runner::local_set_key(&paths, &params, allow_ref))
+    let result =
+        match call_main_if_remote(state, "setKey", Value::Object(params.clone()), TIMEOUT_KEY)
+            .await?
+        {
+            ForwardTarget::Remote(val) => val,
+            ForwardTarget::Local => {
+                let paths = state.paths.clone();
+                let allow_ref = caller.has(Capability::OwnerSecrets);
+                tokio::task::spawn_blocking(move || {
+                    runner::local_set_key(&paths, &params, allow_ref)
+                })
                 .await
                 .map_err(|_| bad("Key save task failed."))??
-        }
-    };
+            }
+        };
     state
         .event_hub
         .broadcast(json!({ "type": "mediaGenChanged" }));
@@ -255,7 +253,8 @@ async fn handle_list_models(
                     .get("refresh")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let models = catalog::list_models(&paths, &cfg, kind, provider, only_ready, refresh);
+                let models =
+                    catalog::list_models(&paths, &cfg, kind, provider, only_ready, refresh);
                 Ok(json!({ "models": models }))
             })
             .await
@@ -313,14 +312,8 @@ async fn handle_list_history(
                     .get("search")
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                let limit = params
-                    .get("limit")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(60) as usize;
-                let offset = params
-                    .get("offset")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
+                let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(60) as usize;
+                let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let items = store::list_history(&paths, kind, search.as_deref(), limit, offset)
                     .map_err(bad)?;
                 let total = store::total_count(&paths);
@@ -447,7 +440,10 @@ pub(crate) async fn serve_media_file(
         };
     }
     let thumb = query
-        .map(|q| q.split('&').any(|pair| pair == "thumb=1" || pair == "thumb=true"))
+        .map(|q| {
+            q.split('&')
+                .any(|pair| pair == "thumb=1" || pair == "thumb=true")
+        })
         .unwrap_or(false);
 
     let result: Result<(Vec<u8>, String), DomainStateError> = match call_main_if_remote(

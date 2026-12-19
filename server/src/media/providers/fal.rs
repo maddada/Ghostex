@@ -170,9 +170,8 @@ pub fn generate(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provider
             .and_then(Value::as_str)
     };
 
-    let url = media_url.ok_or_else(|| {
-        format!("fal.ai ({model_id}) completed without returning a media URL.")
-    })?;
+    let url = media_url
+        .ok_or_else(|| format!("fal.ai ({model_id}) completed without returning a media URL."))?;
     let default_mime = if call.kind == MediaKind::Video {
         "video/mp4"
     } else {

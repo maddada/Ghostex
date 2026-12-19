@@ -380,8 +380,7 @@ fn custom_boosts_emit_no_usage_events_and_only_builtin_boosts_track() {
     // 1. A message with ONLY a user-created Boost expands normally for the agent, but queues
     //    strictly 0 PostHog events (not even an anonymous or hashed one).
     let custom_only = "[My Private Workflow](boost:custom-secret123) please review this";
-    let (built_in, expanded) =
-        crate::boosts::expand_and_built_in(&paths, custom_only, custom_only);
+    let (built_in, expanded) = crate::boosts::expand_and_built_in(&paths, custom_only, custom_only);
     assert!(expanded.contains("Run my internal secret checklist"));
     assert!(built_in.is_empty());
     let events = super::capture::boost_usage_events(&session, "chat", &built_in);

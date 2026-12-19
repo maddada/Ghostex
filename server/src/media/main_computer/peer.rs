@@ -126,7 +126,8 @@ async fn dispatch_op(
                     .get("refresh")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let models = catalog::list_models(&paths, &cfg, kind, provider, only_ready, refresh);
+                let models =
+                    catalog::list_models(&paths, &cfg, kind, provider, only_ready, refresh);
                 Ok(json!({ "models": models }))
             })
             .await
@@ -144,15 +145,12 @@ async fn dispatch_op(
                     .get("kind")
                     .and_then(Value::as_str)
                     .and_then(types::MediaKind::from_str_id);
-                let search = params.get("search").and_then(Value::as_str).map(str::to_string);
-                let limit = params
-                    .get("limit")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(60) as usize;
-                let offset = params
-                    .get("offset")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
+                let search = params
+                    .get("search")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(60) as usize;
+                let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let items = store::list_history(&paths, kind, search.as_deref(), limit, offset)
                     .map_err(bad)?;
                 let total = store::total_count(&paths);

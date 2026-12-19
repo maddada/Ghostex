@@ -5,9 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
-use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Image, ImageFormat, WeakEntity, Window,
-};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, Image, ImageFormat, WeakEntity, Window};
 use gpui_component::input::InputState;
 use serde_json::{Value, json};
 
@@ -209,11 +207,13 @@ impl MediaGenPage {
                 .placeholder("Reference image path (required for Edit, optional for Video)")
         });
         let custom_model_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Or type any provider:model (e.g. openrouter:black-forest-labs/flux.2-pro)")
+            InputState::new(window, cx).placeholder(
+                "Or type any provider:model (e.g. openrouter:black-forest-labs/flux.2-pro)",
+            )
         });
         let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Filter gallery by prompt, model, or computer...")
+            InputState::new(window, cx)
+                .placeholder("Filter gallery by prompt, model, or computer...")
         });
 
         Self {
@@ -288,9 +288,11 @@ impl MediaGenPage {
                         if let Some(spend) = hist["todaySpendUsd"].as_f64() {
                             page.today_spend_usd = spend;
                         }
-                        if page.selected_id.as_ref().is_some_and(|sel| {
-                            !page.items.iter().any(|it| &it.id == sel)
-                        }) {
+                        if page
+                            .selected_id
+                            .as_ref()
+                            .is_some_and(|sel| !page.items.iter().any(|it| &it.id == sel))
+                        {
                             page.selected_id = None;
                         }
                         page.fetch_missing_thumbs(cx);
@@ -398,7 +400,9 @@ impl MediaGenPage {
         // workers are all represented in the quick-pick chips (especially important for Video!).
         let mut by_provider: Vec<(&str, Vec<&ModelOption>)> = Vec::new();
         for m in pool {
-            if let Some((_, list)) = by_provider.iter_mut().find(|(p, _)| *p == m.provider.as_str())
+            if let Some((_, list)) = by_provider
+                .iter_mut()
+                .find(|(p, _)| *p == m.provider.as_str())
             {
                 list.push(m);
             } else {
@@ -498,7 +502,10 @@ impl MediaGenPage {
         self.generating = true;
         self.banner = Some((
             true,
-            format!("Generating {} with {model_spec}...", kind.label().to_lowercase()),
+            format!(
+                "Generating {} with {model_spec}...",
+                kind.label().to_lowercase()
+            ),
         ));
         cx.notify();
 
@@ -529,24 +536,24 @@ impl MediaGenPage {
                 params["inputImages"] = json!([ref_img]);
             }
 
-            let res = gx_rpc_with_timeout(
-                None,
-                "/api/generateMedia",
-                params,
-                GENERATE_TIMEOUT,
-            )
-            .await;
+            let res =
+                gx_rpc_with_timeout(None, "/api/generateMedia", params, GENERATE_TIMEOUT).await;
 
             let _ = this.update(cx, |page, cx| {
                 page.generating = false;
                 match res {
                     Ok(val) => {
-                        let new_id = val.pointer("/item/id").and_then(Value::as_str).map(str::to_string);
+                        let new_id = val
+                            .pointer("/item/id")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
                         let fb = val.pointer("/item/fallbackFrom").and_then(Value::as_str);
                         page.banner = Some((
                             true,
                             match fb {
-                                Some(from) => format!("Generated using secondary fallback (primary failed: {from})."),
+                                Some(from) => format!(
+                                    "Generated using secondary fallback (primary failed: {from})."
+                                ),
                                 None => "Generated and saved to main computer gallery.".to_string(),
                             },
                         ));
@@ -626,7 +633,10 @@ impl MediaGenPage {
                 .await;
                 let decoded = res.ok().and_then(|val| {
                     let b64 = val.get("dataBase64")?.as_str()?;
-                    let mime = val.get("mimeType").and_then(Value::as_str).unwrap_or("image/png");
+                    let mime = val
+                        .get("mimeType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("image/png");
                     let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
                     let fmt = match mime {
                         "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,

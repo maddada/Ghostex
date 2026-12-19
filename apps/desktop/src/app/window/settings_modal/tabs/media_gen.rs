@@ -16,8 +16,8 @@ use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::{h_flex, v_flex};
@@ -39,7 +39,11 @@ const API_PROVIDERS: [(&str, &str, &str); 3] = [
         "Google AI Studio",
         "AIza... or op://vault/item/field",
     ),
-    ("fal", "fal.ai", "key_id:key_secret or op://vault/item/field"),
+    (
+        "fal",
+        "fal.ai",
+        "key_id:key_secret or op://vault/item/field",
+    ),
 ];
 
 pub(crate) fn media_gen_tab_view(
@@ -128,7 +132,11 @@ impl MediaGenTab {
             .into_iter()
             .map(|(id, _, placeholder)| KeyRowState {
                 provider_id: id,
-                input: cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(placeholder)),
+                input: cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .masked(true)
+                        .placeholder(placeholder)
+                }),
                 busy: false,
                 note: None,
             })
@@ -145,7 +153,11 @@ impl MediaGenTab {
             loading: false,
             read_error: None,
             keys,
-            custom_image_primary: mk_input("Or type provider:model (e.g. openrouter:...)", window, cx),
+            custom_image_primary: mk_input(
+                "Or type provider:model (e.g. openrouter:...)",
+                window,
+                cx,
+            ),
             custom_edit_primary: mk_input("Or type provider:model for editing", window, cx),
             custom_video_primary: mk_input("Or type provider:model for video", window, cx),
             confirm_above_input: mk_input("0.25", window, cx),
@@ -236,7 +248,10 @@ impl MediaGenTab {
         };
         let raw_key = row.input.read(cx).value().to_string();
         if !remove && raw_key.trim().is_empty() {
-            row.note = Some((false, "Paste an API key or op:// reference first.".to_string()));
+            row.note = Some((
+                false,
+                "Paste an API key or op:// reference first.".to_string(),
+            ));
             cx.notify();
             return;
         }
@@ -541,7 +556,11 @@ impl MediaGenTab {
                 move |page: &mut Self, window, cx| page.save_api_key(prov_id, false, window, cx),
                 cx,
             );
-            let mut controls = h_flex().gap(px(8.0)).items_center().child(input_el).child(save_btn);
+            let mut controls = h_flex()
+                .gap(px(8.0))
+                .items_center()
+                .child(input_el)
+                .child(save_btn);
             if configured || unreadable {
                 controls = controls.child(settings_button(
                     p,
@@ -589,7 +608,11 @@ impl MediaGenTab {
 
         // Subscription workers (Antigravity agy & OpenAI codex)
         for (prov_id, prov_label, cfg_key) in [
-            ("antigravity", "Antigravity worker (agy)", "antigravityEnabled"),
+            (
+                "antigravity",
+                "Antigravity worker (agy)",
+                "antigravityEnabled",
+            ),
             ("codex", "Codex worker (codex)", "codexEnabled"),
         ] {
             let info = providers
@@ -664,9 +687,17 @@ impl MediaGenTab {
         let mut rows: Vec<AnyElement> = Vec::new();
 
         for (kind, title, custom_input) in [
-            ("image", "Image generation", self.custom_image_primary.clone()),
+            (
+                "image",
+                "Image generation",
+                self.custom_image_primary.clone(),
+            ),
             ("edit", "Image editing", self.custom_edit_primary.clone()),
-            ("video", "Video generation", self.custom_video_primary.clone()),
+            (
+                "video",
+                "Video generation",
+                self.custom_video_primary.clone(),
+            ),
         ] {
             let cur_primary = model_spec_of(snap.pointer(&format!("/config/{kind}/primary")));
             let cur_secondary = model_spec_of(snap.pointer(&format!("/config/{kind}/secondary")));
@@ -760,45 +791,48 @@ impl MediaGenTab {
                 cx,
             );
 
-            let detail = v_flex()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(hsla(p.muted))
-                        .child("Main runs first; if it fails, Ghostex automatically tries Secondary."),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(10.0))
-                        .flex_wrap()
-                        .items_center()
-                        .child(
-                            v_flex()
-                                .gap(px(4.0))
-                                .child(div().text_size(px(11.5)).text_color(hsla(p.muted)).child("Main model"))
-                                .child(primary_sel),
-                        )
-                        .child(
-                            v_flex()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(hsla(p.muted))
-                                        .child("Secondary fallback"),
-                                )
-                                .child(secondary_sel),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(8.0))
-                        .items_center()
-                        .child(custom_el)
-                        .child(set_custom_btn),
-                )
-                .into_any_element();
+            let detail =
+                v_flex()
+                    .gap(px(8.0))
+                    .child(div().text_size(px(12.5)).text_color(hsla(p.muted)).child(
+                        "Main runs first; if it fails, Ghostex automatically tries Secondary.",
+                    ))
+                    .child(
+                        h_flex()
+                            .gap(px(10.0))
+                            .flex_wrap()
+                            .items_center()
+                            .child(
+                                v_flex()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(hsla(p.muted))
+                                            .child("Main model"),
+                                    )
+                                    .child(primary_sel),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(hsla(p.muted))
+                                            .child("Secondary fallback"),
+                                    )
+                                    .child(secondary_sel),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(8.0))
+                            .items_center()
+                            .child(custom_el)
+                            .child(set_custom_btn),
+                    )
+                    .into_any_element();
 
             rows.push(settings_list_item_wrapped_with_status(
                 p,
@@ -895,7 +929,8 @@ impl MediaGenTab {
             .unwrap_or("~/.ghostex/media/files")
             .to_string();
 
-        let confirm_el = settings_text_input(p, &self.confirm_above_input, Some(96.0), true, window, cx);
+        let confirm_el =
+            settings_text_input(p, &self.confirm_above_input, Some(96.0), true, window, cx);
         let cap_el = settings_text_input(p, &self.daily_cap_input, Some(96.0), true, window, cx);
         let out_el = settings_text_input(p, &self.output_dir_input, Some(280.0), true, window, cx);
 

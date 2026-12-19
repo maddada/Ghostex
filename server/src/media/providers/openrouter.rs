@@ -78,7 +78,10 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
             .and_then(Value::as_str)
             .or_else(|| body.get("message").and_then(Value::as_str))
             .unwrap_or("OpenRouter rejected the image request");
-        return Err(format!("OpenRouter ({}) returned HTTP {status}: {msg}", call.model));
+        return Err(format!(
+            "OpenRouter ({}) returned HTTP {status}: {msg}",
+            call.model
+        ));
     }
 
     let actual_cost_usd = body
@@ -143,11 +146,7 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
     if let Some(res) = call.resolution.filter(|s| !s.trim().is_empty()) {
         payload.insert("resolution".into(), json!(res.trim()));
     }
-    if let Some(aspect) = call
-        .aspect
-        .or(call.size)
-        .filter(|s| !s.trim().is_empty())
-    {
+    if let Some(aspect) = call.aspect.or(call.size).filter(|s| !s.trim().is_empty()) {
         payload.insert("aspect_ratio".into(), json!(aspect.trim()));
     }
     if let Some(first_img) = call.input_images.first() {
@@ -178,7 +177,10 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
             .and_then(Value::as_str)
             .or_else(|| body.get("message").and_then(Value::as_str))
             .unwrap_or("OpenRouter rejected the video request");
-        return Err(format!("OpenRouter ({}) returned HTTP {status}: {msg}", call.model));
+        return Err(format!(
+            "OpenRouter ({}) returned HTTP {status}: {msg}",
+            call.model
+        ));
     }
 
     let job_id = body
@@ -258,7 +260,12 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         download_bytes(&url, None, "video/mp4", 180)?
     } else {
         let content_url = format!("https://openrouter.ai/api/v1/videos/{job_id}/content");
-        download_bytes(&content_url, Some(("Authorization", &auth)), "video/mp4", 180)?
+        download_bytes(
+            &content_url,
+            Some(("Authorization", &auth)),
+            "video/mp4",
+            180,
+        )?
     };
 
     Ok(ProviderOutput {
