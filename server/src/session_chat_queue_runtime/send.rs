@@ -1175,6 +1175,14 @@ async fn send_session_chat_message_locked(
     )
     .await
     {
+        if sent.is_ok() {
+            crate::telemetry::boosts_used(
+                &target.session,
+                prompt_source_for_message_source(source),
+                boosts_built_in,
+                boosts_custom,
+            );
+        }
         return sent;
     }
     // A Claude cloud session's terminal runs Ghostex's cloud client, not an agent to type into.
@@ -1198,6 +1206,14 @@ async fn send_session_chat_message_locked(
         None
     };
     if let Some(sent) = cloud_send {
+        if sent.is_ok() {
+            crate::telemetry::boosts_used(
+                &target.session,
+                prompt_source_for_message_source(source),
+                boosts_built_in,
+                boosts_custom,
+            );
+        }
         return sent;
     }
     let agent = session_chat_agent_for_session(&target.session);
@@ -1424,6 +1440,12 @@ async fn send_session_chat_message_locked(
                         _ => "queue",
                     },
                 );
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
+                    boosts_custom,
+                );
                 promote_draft_session_after_send(state, &target.project_id, &target.session_id);
                 unpark_session_after_send(state, &target.project_id, &target.session_id);
                 crate::session_chat_returned_prompt::record_session_chat_send_submitted(
@@ -1474,6 +1496,14 @@ async fn send_session_chat_message_locked(
         )
         .await
         {
+            if sent.is_ok() {
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
+                    boosts_custom,
+                );
+            }
             return sent;
         }
     }
@@ -1493,6 +1523,14 @@ async fn send_session_chat_message_locked(
         )
         .await
         {
+            if sent.is_ok() {
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
+                    boosts_custom,
+                );
+            }
             return sent;
         }
     }

@@ -549,7 +549,24 @@ their id (gx-chat-core `extras::boosts::BOOSTS`, re-checked by the taxonomy);
 the user's own Boosts are only counted, so their label and prompt never leave.
 Sent beside `prompt.sent`, on the same success path, with the same agent and
 source.
+
+CDXC:Telemetry 2026-12-19:
+User: "lets please add stats to post hog about boost usage so we can tell which
+are being used. i wanna remove ones that aren't needed later."
+Alongside `boosts.used` (per-message list, kept for backward compatibility),
+emit one `boost.used` event per distinct built-in Boost (plus one `boost:
+"custom"` event when any user-created Boost is present) so PostHog Trends can
+rank every Boost directly by `boost` or `category` without HogQL array joins.
 */
+fn boost_category(id: &str) -> &'static str {
+    match ghostex_gx_chat_core::extras::boosts::boost(id).map(|boost| boost.category) {
+        Some("show") => "show",
+        Some("do") => "actions",
+        Some("work") => "work",
+        _ => "custom",
+    }
+}
+
 pub fn boosts_used(
     session: &Value,
     source: &'static str,
@@ -560,7 +577,22 @@ pub fn boosts_used(
         return;
     }
     note_active_usage();
-    let mut properties = agent_properties(session_agent_id(session));
+    let agent = session_agent_id(session);
+    for id in &built_in {
+        let mut per_boost = agent_properties(agent);
+        per_boost.push(("source", PropertyValue::Enum(source)));
+        per_boost.push(("boost", PropertyValue::Enum(id)));
+        per_boost.push(("category", PropertyValue::Enum(boost_category(id))));
+        capture(taxonomy::EVENT_BOOST_USED, &per_boost);
+    }
+    if custom_count > 0 {
+        let mut custom = agent_properties(agent);
+        custom.push(("source", PropertyValue::Enum(source)));
+        custom.push(("boost", PropertyValue::Enum(taxonomy::CUSTOM_BOOST_ID)));
+        custom.push(("category", PropertyValue::Enum("custom")));
+        capture(taxonomy::EVENT_BOOST_USED, &custom);
+    }
+    let mut properties = agent_properties(agent);
     properties.push(("source", PropertyValue::Enum(source)));
     // A range, not the number, and no raw total beside it that would give the number back.
     properties.push((

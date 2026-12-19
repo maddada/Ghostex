@@ -199,10 +199,11 @@ pub(crate) fn telemetry_summary(
     }
 }
 
-/// The Boosts a message carries, for the anonymous `boosts.used` event: Ghostex's own by id, and
-/// how many others (the user's own, or one since deleted), which are never named.
+/// The Boosts a message carries, for the anonymous `boost.used` and `boosts.used` events:
+/// Ghostex's own by id, and how many others (the user's own, or one since deleted), which are
+/// never named. Slash and shell commands are skipped to match `core::with_boosts`.
 pub(crate) fn used_in(text: &str) -> (Vec<&'static str>, usize) {
-    if !text.contains("](boost:") {
+    if !text.contains("](boost:") || text.trim_start().starts_with(['/', '!']) {
         return (Vec::new(), 0);
     }
     let mut built_in = Vec::new();
