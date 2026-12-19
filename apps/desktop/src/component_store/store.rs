@@ -301,12 +301,12 @@ impl ComponentStore {
     ) -> Result<(bool, PathBuf, String), String> {
         let component = self.current_component(name, platform)?;
         let (installed, path) =
-            self.installed_at(&component.name, &component.component_version, platform)?;
+            self.present_at(&component.name, &component.component_version, platform)?;
         Ok((installed, path, component.component_version.clone()))
     }
 
-    /// Whether the current version is installed, checked as `query_current` checks it but
-    /// without measuring its folder: for the plugin status rows, which never show a size.
+    /// Whether the current version is installed, for status rows and the Updates list. Unlike
+    /// `query_current` it never reads a Windows code-server archive's contents (`present_at`).
     pub fn installed_current(&self, name: &str) -> Result<bool, String> {
         self.installed_current_for_platform(name, &current_platform()?)
     }
@@ -318,7 +318,7 @@ impl ComponentStore {
         platform: &str,
     ) -> Result<bool, String> {
         let component = self.current_component(name, platform)?;
-        self.installed_at(&component.name, &component.component_version, platform)
+        self.present_at(&component.name, &component.component_version, platform)
             .map(|(installed, _)| installed)
     }
 
@@ -343,8 +343,39 @@ impl ComponentStore {
     }
 
     /// Whether `version` is installed on `platform` (its marker matches, and a Windows
-    /// code-server's payload checks out), and its folder.
+    /// code-server's payload checks out), and its folder. This reads the whole WSL editor
+    /// archive, which takes seconds: a status read uses `present_at`.
     fn installed_at(
+        &self,
+        name: &str,
+        version: &str,
+        platform: &str,
+    ) -> Result<(bool, PathBuf), String> {
+        let (installed, path) = self.marked_at(name, version, platform)?;
+        if installed && name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
+            verify_installed_windows_code_server(&path, version, platform)?;
+        }
+        Ok((installed, path))
+    }
+
+    /// `installed_at` for status reads: a Windows code-server's files only have to be there.
+    ///
+    /// CDXC:Updates 2026-12-19 WHY: GitHub #1885. The Updates list is built on the UI thread after every check (every 5 minutes) and when Settings > Updates opens, and this read verified the WSL editor's archive each time (a SHA-256 and two gunzip passes over about 240MB, twice per check), which froze the window for 9 to 28 seconds. The archive is verified when it is installed, when the VS Code view starts and before it is unpacked; a status row never does it.
+    fn present_at(
+        &self,
+        name: &str,
+        version: &str,
+        platform: &str,
+    ) -> Result<(bool, PathBuf), String> {
+        let (installed, path) = self.marked_at(name, version, platform)?;
+        if installed && name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
+            check_installed_windows_code_server_files(&path, version, platform)?;
+        }
+        Ok((installed, path))
+    }
+
+    /// Whether the install marker of `version` on `platform` matches, and its folder.
+    fn marked_at(
         &self,
         name: &str,
         version: &str,
@@ -366,9 +397,6 @@ impl ComponentStore {
             .and_then(|component| component.platforms.get(platform))
             .map(|asset| asset.sha256.as_str());
         let installed = installed_marker_matches(&path, name, version, platform, expected_sha256)?;
-        if installed && name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
-            verify_installed_windows_code_server(&path, version, platform)?;
-        }
         Ok((installed, path))
     }
 
