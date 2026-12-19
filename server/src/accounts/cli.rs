@@ -66,7 +66,10 @@ pub(super) fn roster(
         let status = row["status"].as_str().unwrap_or_default().to_string();
         row["number"] = row["selector"].clone();
         row["default"] = json!(defaults[row["provider"].as_str().unwrap_or_default()] == json!(id));
+        // Claude refused the login (disabled.rs) although its usage still reads fine.
+        let refused = !row["disabledReason"].is_null();
         row["state"] = json!(match status.as_str() {
+            "ready" if refused => "refused",
             "ready" if !limited.is_empty() => "limitReached",
             "ready" => "ready",
             "loginRequired" | "identityChanged" | "unavailable" => "needsSignIn",

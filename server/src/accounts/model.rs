@@ -117,7 +117,7 @@ pub(crate) struct SavedAccount {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_expired_at: Option<String>,
     /// When the account last signed in through Ghostex or was last seen working after a mark: a
-    /// login error from before then never marks it again.
+    /// login error or a refusal (disabled.rs) from before then never marks it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_confirmed_at: Option<String>,
     /// Arrived through settings sync from another computer and not signed in here yet: it has no

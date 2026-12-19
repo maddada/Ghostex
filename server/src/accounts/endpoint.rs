@@ -541,6 +541,10 @@ pub(super) fn dispatch_checked(
                 }
                 registry.accounts.push(new_saved_account(found));
             }
+            // A refusal or login error from before this never marks the account (disabled.rs, login_expired.rs). Also set by `login_expired::signed_in`, which runs before a new account is in the list.
+            if let Some(saved) = registry.accounts.iter_mut().find(|a| a.id == id) {
+                saved.login_confirmed_at = Some(chrono::Utc::now().to_rfc3339());
+            }
             store::write(&db, &registry)?;
             if reconnecting {
                 let account = registry.accounts.iter().find(|a| a.id == id).unwrap();

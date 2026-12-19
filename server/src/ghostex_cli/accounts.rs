@@ -15,7 +15,8 @@ const HELP: &str = "Usage: ghostex accounts [--all] [--refresh] [--json] [--serv
                                                       user explicitly asks for it)
 
 Lists every saved Claude (Claude Swap) and Codex (Codex Swap) account: its number, email,
-state (ready, limitReached, needsSignIn, disabled when turned off in Settings; a ready account
+state (ready, limitReached, needsSignIn, refused when Claude refuses its plan or
+organization, disabled when turned off in Settings; a ready account
 with no usage reading says so, noUsageReading in --json, and may be at its limit unseen), usage
 per window with reset times, available limit resets with their expiry times, which account new
 sessions use (default), and its running and sleeping sessions, with a count of stopped ones (--all
@@ -259,6 +260,7 @@ fn print_account(row: &Value, all_sessions: bool) {
         "ready" => "ready".to_string(),
         "limitReached" => "limit reached".to_string(),
         "needsSignIn" => "needs sign-in".to_string(),
+        "refused" => "refused by Claude".to_string(),
         other => other.to_string(),
     }];
     if row["default"] == true {
@@ -286,6 +288,9 @@ fn print_account(row: &Value, all_sessions: bool) {
     }
     if let Some(error) = row["usageError"].as_str().filter(|error| !error.is_empty()) {
         println!("        {error}");
+    }
+    if let Some(reason) = row["disabledReason"].as_str() {
+        println!("        {reason}");
     }
     if let Some(line) = resets_line(row) {
         println!("        {line}");
@@ -430,6 +435,13 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                 "sign-in",
                 "needs signing in".into(),
                 "no, the user must sign in".into(),
+            );
+        }
+        if let Some(reason) = row["disabledReason"].as_str() {
+            return (
+                "refused",
+                reason.trim_end_matches('.').to_string(),
+                "no, until the user reconnects it".into(),
             );
         }
         let room = account_windows_text(row);
