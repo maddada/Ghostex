@@ -594,14 +594,39 @@ pub fn adopt_scoped_outbox(state: &mut ChatState) {
     if state.pickers.model_outbox_key.as_deref() == Some(key.as_str()) {
         return;
     }
-    state.pickers.model_outbox_key = Some(key.clone());
-    state.pickers.model_selection.outbox = state
+    let previous_key = state.pickers.model_outbox_key.replace(key.clone());
+    let stored = state
         .pickers
         .model_outboxes
         .get(&key)
         .and_then(|record| record.get("selection").or(Some(record)))
         .filter(|record| record.is_object())
         .and_then(|record| serde_json::from_value(record.clone()).ok());
+    // When a brand-new draft receives its first `availableAgents` after the user already queued a
+    // model pick before `readSessionChat` returned, the key latches from `<sessionKey>` to
+    // `<sessionKey>#<agentId>` for the SAME agent. Migrate that active undelivered pick onto the
+    // newly latched key instead of dropping it and reverting the pill to the old launch default.
+    let latched_same_session = previous_key.as_deref().is_some_and(|prev| {
+        !prev.contains('#') && key.starts_with(prev) && key[prev.len()..].starts_with('#')
+    });
+    if stored.is_none() && latched_same_session {
+        if let Some(active) = state.pickers.model_selection.outbox.clone() {
+            if let Some(object) = state.pickers.model_outboxes.as_object_mut() {
+                if let Some(prev) = previous_key.as_deref() {
+                    object.remove(prev);
+                }
+                object.insert(
+                    key,
+                    serde_json::to_value(&active).unwrap_or(serde_json::Value::Null),
+                );
+            }
+            // Clear the old receipt handle so `settle_desired_receipt` immediately re-applies
+            // `begin_dispatch` onto the newly rebuilt `OptionStore` under the latched key.
+            state.pickers.model_selection.dispatch_receipt = None;
+            return;
+        }
+    }
+    state.pickers.model_selection.outbox = stored;
     // `receipt.current = null`: the pills stop showing the previous key's intent as dispatched.
     state.pickers.model_selection.dispatch_receipt = None;
 }

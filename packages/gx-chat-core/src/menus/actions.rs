@@ -274,7 +274,12 @@ fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatConte
     let releases_hold = (Some(descriptor.id.as_str()) == model_id.as_deref()
         || descriptor.id == "effort")
         && crate::menus::picker::hold_card::messages_held(state);
-    if !scoped && !releases_hold {
+    let force = action
+        .params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !force && !scoped && !releases_hold {
         if let Some(value) = &value {
             if options
                 .state

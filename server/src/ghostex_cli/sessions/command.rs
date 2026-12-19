@@ -118,6 +118,19 @@ fn fetch_mobile_sidebar_hud(flags: &Flags, actions_on: bool) -> CliResult<Value>
             insert_present(&mut map, "agentId", agent.get("agentId"));
             insert_present(&mut map, "icon", agent.get("icon"));
             insert_present(&mut map, "name", agent.get("name"));
+            insert_present(&mut map, "defaultModel", agent.get("defaultModel"));
+            insert_present(
+                &mut map,
+                "defaultModelLabel",
+                agent.get("defaultModelLabel"),
+            );
+            insert_present(&mut map, "defaultEffort", agent.get("defaultEffort"));
+            insert_present(
+                &mut map,
+                "defaultEffortLabel",
+                agent.get("defaultEffortLabel"),
+            );
+            insert_present(&mut map, "nonCliMode", agent.get("nonCliMode"));
             agents.push(Value::Object(map));
         }
     }

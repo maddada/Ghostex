@@ -258,15 +258,33 @@ impl GhostexGpuiApp {
         // when this computer runs the agent in Native (non-cli) mode (where hooks are not required
         // and `/api/createAgentSession` still checks CLI presence), or when this app run has
         // already verified hooks as installed/notRequired on this computer.
+        let hud_native_mode = hud
+            .as_deref()
+            .and_then(|hud| hud["agents"].as_array())
+            .and_then(|rows| rows.iter().find(|row| row["agentId"] == agent.agent_id))
+            .is_some_and(|row| row["nonCliMode"] == true);
         let local_native_mode = remote.is_none() && {
-            let settings = shared_settings::shared_sidebar_settings_snapshot();
-            settings
-                .object()
-                .get("agentSessionMode")
-                .and_then(Value::as_object)
-                .and_then(|modes| modes.get(hook_agent_id))
-                .and_then(Value::as_str)
-                .is_some_and(|mode| mode.eq_ignore_ascii_case("non-cli"))
+            hud_native_mode || {
+                let settings = shared_settings::shared_sidebar_settings_snapshot();
+                let explicit = settings
+                    .object()
+                    .get("agentSessionMode")
+                    .and_then(Value::as_object)
+                    .and_then(|modes| modes.get(hook_agent_id))
+                    .and_then(Value::as_str);
+                match explicit {
+                    Some(mode) => mode.eq_ignore_ascii_case("non-cli"),
+                    None => {
+                        settings
+                            .object()
+                            .get("agentAcpMode")
+                            .and_then(Value::as_object)
+                            .and_then(|modes| modes.get(hook_agent_id))
+                            .and_then(Value::as_bool)
+                            == Some(true)
+                    }
+                }
+            }
         };
         if agent_hooks_declined(hook_agent_id)
             || local_native_mode

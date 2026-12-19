@@ -203,7 +203,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     );
     // `chat.pendingModelSelection !== undefined && provider !== undefined`: absent means the
     // daemon never carried the field, which is the "cannot queue a model" state.
-    let can_pick_model = !state.session.pending_model_selection.is_absent() && provider.is_some();
+    // Before the first server read/snapshot arrives (`state.messages.snapshot.is_none()`), allow
+    // picking right away so a brand-new session's model picker is immediately interactive; the
+    // outbox holds the pick optimistically and delivers it once the server read confirms support.
+    let can_pick_model = (!state.session.pending_model_selection.is_absent()
+        || state.messages.snapshot.is_none())
+        && provider.is_some();
     let queued_controls = state.session.non_cli_mode
         || matches!(
             catalog.as_ref().map(|catalog| catalog.model_icon.as_str()),
@@ -384,12 +389,11 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
             option_labels.agent_icon = draft_agent.icon.clone();
             if let Some(model) = switch.model.as_deref().filter(|m| !m.trim().is_empty()) {
                 option_labels.model = Some(model.to_string());
-                option_labels.model_display = Some(
-                    crate::menus::catalog::truncate_agent_model_label(
+                option_labels.model_display =
+                    Some(crate::menus::catalog::truncate_agent_model_label(
                         model,
                         crate::menus::catalog::AGENT_MODEL_LABEL_MAX_CHARS,
-                    ),
-                );
+                    ));
             } else {
                 option_labels.model = Some(draft_agent.name.clone());
                 option_labels.model_display = Some(draft_agent.name.clone());
