@@ -1530,6 +1530,84 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     ),
             )
             .into_any_element(),
+        "image-gen" => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar(Some("Image Gen · Media Gen")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(px(5.0 * s))
+                    .p(px(6.0 * s))
+                    .child(
+                        tile()
+                            .border(px(s))
+                            .border_color(tone)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0 * s))
+                                    .child(
+                                        svg()
+                                            .path("titlebar/photo.svg")
+                                            .size(px(11.0 * s))
+                                            .text_color(tone),
+                                    )
+                                    .child(small("Main", p.foreground)),
+                            )
+                            .child(div().flex_1().rounded(px(3.0 * s)).bg(tone.opacity(0.28)))
+                            .child(small("Included / API", tone)),
+                    )
+                    .child(
+                        tile()
+                            .child(small("Fallback", p.card_muted))
+                            .child(line(0.85, 4.0, strong))
+                            .child(line(0.65, 4.0, soft))
+                            .child(div().flex_1())
+                            .child(small("Saved to gallery", p.card_muted)),
+                    ),
+            )
+            .into_any_element(),
+        "video-gen" => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar(Some("Video Gen · 5s 720p")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(px(5.0 * s))
+                    .p(px(6.0 * s))
+                    .child(
+                        tile()
+                            .border(px(s))
+                            .border_color(tone)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0 * s))
+                                    .child(
+                                        svg()
+                                            .path("titlebar/movie.svg")
+                                            .size(px(11.0 * s))
+                                            .text_color(tone),
+                                    )
+                                    .child(small("Pick model", p.foreground)),
+                            )
+                            .child(small("Veo 3.1 · ~$0.35", tone))
+                            .child(small("Kling 2.1 · ~$0.25", p.card_muted))
+                            .child(div().flex_1())
+                            .child(small("Respects $5 cap", p.card_muted)),
+                    ),
+            )
+            .into_any_element(),
         "second" => div()
             .size_full()
             .flex()
