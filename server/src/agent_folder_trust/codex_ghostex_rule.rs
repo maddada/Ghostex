@@ -105,27 +105,52 @@ fn written_by_ghostex(text: &str) -> bool {
         .is_some_and(|(rest, fingerprint)| fingerprint.trim() == sha256(rest))
 }
 
-/// Whether a rule in `text` lets Codex run every `ghostex` command without asking.
+/// `text` without its comments and spaces, with one kind of quotes.
+fn bare_rules(text: &str) -> String {
+    let mut bare = String::new();
+    for line in text.lines() {
+        let mut quote = None;
+        for letter in line.chars() {
+            match (quote, letter) {
+                (None, '#') => break,
+                (None, '"' | '\'') => quote = Some(letter),
+                (Some(open), _) if open == letter => quote = None,
+                _ => {}
+            }
+            if !letter.is_whitespace() {
+                bare.push(if letter == '\'' { '"' } else { letter });
+            }
+        }
+    }
+    bare
+}
+
+/// Whether the rules in `text` let Codex run every `ghostex` command without asking: one allows
+/// the bare word, and none asks or refuses for a `ghostex` command (Codex keeps the strictest).
 fn allows_every_command(text: &str) -> bool {
-    let code: String = text
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .flat_map(str::chars)
-        .filter(|letter| !letter.is_whitespace())
-        .map(|letter| if letter == '\'' { '"' } else { letter })
-        .collect();
-    let mut decisions = code
-        .split("prefix_rule(")
-        .skip(1)
-        .filter(|rule| {
-            rule.contains("pattern=[\"ghostex\"]") || rule.contains("pattern=[\"ghostex\",]")
-        })
-        .map(|rule| {
-            !rule.contains("decision=\"prompt\"") && !rule.contains("decision=\"forbidden\"")
-        })
-        .peekable();
-    // Codex keeps the strictest of the rules that match.
-    decisions.peek().is_some() && decisions.all(|allows| allows)
+    let bare = bare_rules(text);
+    let mut allowed = false;
+    for rule in bare.split("prefix_rule(").skip(1) {
+        let Some((_, pattern)) = rule.split_once("pattern=[") else {
+            continue;
+        };
+        // The first word: `"ghostex"`, or several to choose from, `["ghostex","gx"]`.
+        let (first, rest) = match pattern.strip_prefix('[') {
+            Some(several) => several.split_once(']'),
+            None => pattern
+                .split_once([',', ']'])
+                .map(|(word, _)| (word, &pattern[word.len()..])),
+        }
+        .unwrap_or_default();
+        if !first.split(',').any(|word| word == "\"ghostex\"") {
+            continue;
+        }
+        if rule.contains("decision=\"prompt\"") || rule.contains("decision=\"forbidden\"") {
+            return false;
+        }
+        allowed |= rest.starts_with(']') || rest.starts_with(",]");
+    }
+    allowed
 }
 
 /// The folders that hold a Codex home per saved account and per profile.

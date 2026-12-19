@@ -23,11 +23,12 @@ pub(crate) fn update_codex_ghostex_rules(state: &AppState) {
     let marker = state.paths.app_state_dir.join(MARKER_FILE);
     let told = std::fs::read_to_string(&marker).unwrap_or_default();
     let key = |rule: &ChangedRule| format!("{} {}", rule.fingerprint, rule.path.display());
-    let now: String = changed.iter().map(|rule| key(rule) + "\n").collect();
-    if changed
+    let news: Vec<String> = changed
         .iter()
-        .all(|rule| told.lines().any(|line| line == key(rule)))
-    {
+        .map(key)
+        .filter(|key| !told.lines().any(|line| line == key))
+        .collect();
+    if news.is_empty() {
         return;
     }
     let shown = |rule: &ChangedRule| match rule.path.strip_prefix(&home) {
@@ -65,7 +66,8 @@ pub(crate) fn update_codex_ghostex_rules(state: &AppState) {
         });
     match added {
         Ok(_) => {
-            let _ = std::fs::write(&marker, now);
+            // The older lines stay, for a file that could not be read this time.
+            let _ = std::fs::write(&marker, format!("{told}{}\n", news.join("\n")));
             crate::notification_feed::broadcast_notification_feed_changed(state);
         }
         Err(error) => eprintln!("Could not tell about a changed Codex rule file: {error}"),
