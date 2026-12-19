@@ -64,12 +64,15 @@ impl GhostexGpuiApp {
                 (!compact).then(|| ghostex_i18n::tr("Broadcasting")),
                 |pill, label| pill.child(label),
             )
-            .managed_tooltip(|window, cx| {
-                crate::app::native_sidebar::tooltips::sidebar_style_tooltip(
-                    ghostex_i18n::tr(TOOLTIP).to_string(),
-                    window,
-                    cx,
-                )
+            // The open menu says what a click does, so the tooltip doesn't cover it.
+            .when(!open, |pill| {
+                pill.managed_tooltip(|window, cx| {
+                    crate::app::native_sidebar::tooltips::sidebar_style_tooltip(
+                        ghostex_i18n::tr(TOOLTIP).to_string(),
+                        window,
+                        cx,
+                    )
+                })
             })
             .on_prepaint(|bounds, _, _| ANCHOR.with(|anchor| anchor.set(Some(bounds))))
             // On the press, as the header's other menus open, so a press on the pill closes an open

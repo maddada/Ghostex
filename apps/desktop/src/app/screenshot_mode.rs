@@ -287,6 +287,7 @@ pub(crate) fn turned_on(previous: &Map<String, Value>, next: &Map<String, Value>
 }
 
 /// Whether Turn on Broadcast mode automatically is on.
+#[cfg_attr(ghostex_web, allow(dead_code))]
 pub(crate) fn auto_on_enabled() -> bool {
     auto_on_enabled_in(crate::shared_settings::shared_sidebar_settings_snapshot().object())
 }
