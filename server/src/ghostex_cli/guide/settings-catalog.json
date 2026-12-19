@@ -2872,6 +2872,21 @@
       "agentWritable": true
     },
     {
+      "key": "notificationSoundVolume",
+      "title": "Sound volume",
+      "subtitle": "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.",
+      "tab": "notifications",
+      "tabTitle": "Notifications",
+      "section": "sounds",
+      "sectionTitle": "Sounds",
+      "type": "number",
+      "default": 30,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "showMacOSAttentionNotifications",
       "title": "System notification when a session needs you",
       "subtitle": "Show a system notification when a session needs attention.",

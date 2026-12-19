@@ -107,6 +107,7 @@ impl GhostexGpuiApp {
     pub(crate) fn play_gpui_completion_sound_preview(
         &mut self,
         sound: Option<&str>,
+        volume: Option<SoundVolume>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let resolved_sound = if sound == Some("same") {
@@ -120,7 +121,8 @@ impl GhostexGpuiApp {
             sound.map(str::to_string)
         };
         let normalized_sound = gpui_normalize_completion_sound(resolved_sound.as_deref());
-        match gpui_play_completion_sound(normalized_sound) {
+        let volume = volume.unwrap_or_else(SoundVolume::from_settings);
+        match gpui_play_completion_sound_at(normalized_sound, volume) {
             Ok(()) => true,
             Err(message) => {
                 self.dispatch_open_gpui_app_modal_sidebar_state_payload(
@@ -151,7 +153,7 @@ impl GhostexGpuiApp {
             json_bool_field(settings, "showMacOSAttentionNotifications").unwrap_or(true);
         let mut played_sound = false;
         if completion_sound_enabled {
-            played_sound = self.play_gpui_completion_sound_preview(completion_sound, cx);
+            played_sound = self.play_gpui_completion_sound_preview(completion_sound, None, cx);
         }
 
         if notifications_enabled {

@@ -6086,5 +6086,7 @@
  "Beta feature": "Función beta",
  "AI sites inside Ghostex": "Sitios de IA dentro de Ghostex",
  "Bots and automation": "Bots y automatización",
- "Beta": "Beta"
+ "Beta": "Beta",
+ "Sound volume": "Volumen de los sonidos",
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "El volumen al que Ghostex reproduce sus sonidos, en porcentaje: 0 es silencio y 100 es el volumen máximo. Se aplica a los sonidos de agente terminado, agente te necesita, comando terminado, sin avance y copia."
 }

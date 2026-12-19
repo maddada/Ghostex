@@ -6143,5 +6143,7 @@
  "Beta and off": "测试版，已关闭",
  "Beta feature": "测试版功能",
  "AI sites inside Ghostex": "Ghostex 内的 AI 网站",
- "Bots and automation": "机器人与自动化"
+ "Bots and automation": "机器人与自动化",
+ "Sound volume": "提示音音量",
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Ghostex 播放提示音的音量（百分比）：0 为静音，100 为最大音量。适用于智能体完成、智能体需要你、命令完成、没有进展和复制的提示音。"
 }

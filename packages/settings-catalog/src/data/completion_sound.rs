@@ -1,5 +1,8 @@
 use crate::json::J;
 
+/// The volume (0 to 100 percent) of every sound Ghostex plays on the computer.
+pub const NOTIFICATION_SOUND_VOLUME_KEY: &str = "notificationSoundVolume";
+
 pub const COMPLETION_SOUND_OPTIONS: J = J::Arr(&[
     J::Obj(&[
         ("fileName", J::Str("ping.mp3")),

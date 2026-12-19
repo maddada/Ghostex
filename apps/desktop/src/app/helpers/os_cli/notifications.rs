@@ -196,6 +196,13 @@ pub(crate) fn gpui_ghostex_folder_stats_error_message(message: &str) -> serde_js
 }
 
 pub(crate) fn gpui_play_completion_sound(sound: &str) -> Result<(), String> {
+    gpui_play_completion_sound_at(sound, SoundVolume::from_settings())
+}
+
+pub(crate) fn gpui_play_completion_sound_at(
+    sound: &str,
+    volume: SoundVolume,
+) -> Result<(), String> {
     /*
     CDXC:Settings 2026-06-24-11:59:
     GPUI sound preview may play only validated bundled completion sound filenames from the app bundle/sidebar resources or the repository media directory used by local GPUI runs. The command never accepts a path from React and falls back to an explicit unsupported status when the sound asset or platform playback command is unavailable.
@@ -204,7 +211,7 @@ pub(crate) fn gpui_play_completion_sound(sound: &str) -> Result<(), String> {
     let Some(sound_path) = gpui_completion_sound_path(file_name) else {
         return Err("Ghostex couldn't find a bundled completion sound asset.".to_string());
     };
-    gpui_spawn_completion_sound_player(&sound_path)
+    gpui_spawn_completion_sound_player(&sound_path, volume)
 }
 
 pub(crate) const GPUI_COPY_SOUND_FILE_NAME: &str = "copy.mp3";
@@ -243,7 +250,7 @@ pub(crate) fn gpui_play_not_moving_sound() {
     let Some(sound_path) = gpui_completion_sound_path(GPUI_NOT_MOVING_SOUND_FILE_NAME) else {
         return;
     };
-    let _ = gpui_spawn_completion_sound_player(&sound_path);
+    let _ = gpui_spawn_completion_sound_player(&sound_path, SoundVolume::from_settings());
 }
 
 /// CDXC:Clipboard 2026-09-15 DECISION:
@@ -264,7 +271,7 @@ pub(crate) fn gpui_play_copy_sound() {
     let Some(sound_path) = gpui_completion_sound_path(GPUI_COPY_SOUND_FILE_NAME) else {
         return;
     };
-    let _ = gpui_spawn_completion_sound_player(&sound_path);
+    let _ = gpui_spawn_completion_sound_player(&sound_path, SoundVolume::from_settings());
 }
 
 /// CDXC:Clipboard 2026-09-22 DECISION:

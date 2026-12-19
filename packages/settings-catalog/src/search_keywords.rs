@@ -205,6 +205,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "display off",
             "idle",
         ],
+        "notificationSoundVolume" => &[
+            "loudness",
+            "louder",
+            "quieter",
+            "loud",
+            "quiet",
+            "mute",
+            "notification volume",
+        ],
         "keepAwakeWhileWorkingSessions" => &["stay awake", "prevent sleep", "caffeinate"],
         _ => &[],
     }
