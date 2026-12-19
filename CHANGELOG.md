@@ -4,7 +4,7 @@
 
 ## 13.8.0 - 2026-12-19
 
-**Ghostex 13.8.0 is out.** The new Media Gen makes images and video from one place with the models you choose, the Ghostex docs open in a window with search and Ask Ghostex AI, settings can be set once on your main computer, Native Codex chats use Ghostex through tools, coordinator chats are much quieter, and Windows no longer freezes every few minutes.
+**Ghostex 13.8.0 is out.** The new Media Gen makes images and video from one place with the models you choose, the Ghostex docs open in a window with search and Ask Ghostex AI, settings can be set once on your main computer, Native Codex chats use Ghostex through tools, coordinator chats are much quieter, your computer stays awake while Ghostex is open, and Windows no longer freezes every few minutes.
 
 ### 🎨 Media Gen
 
@@ -41,7 +41,7 @@
 ### 💬 Chat and agents
 
 - **Native Codex chats use Ghostex through tools.** Showing you a page, asking you something or asking for a key runs at once. Messaging or starting another agent shows a card with Approve, Always allow in this project and Deny. A chat on Skip permissions doesn't ask.
-- **Codex in a terminal runs a short list of everyday Ghostex commands without asking**, such as showing a page or adding a to-do, and asks before the others.
+- **Codex in a terminal runs a short list of everyday Ghostex commands without asking**, such as showing a page, adding a to-do or reading another agent's chat, and asks before the others.
 - **Rovo Dev runs through Atlassian's new Rovo CLI** unless you set your own command, and Ghostex keeps your own Rovo hooks when it adds its own, thanks to @sraizada42.
 - **The Codex skills list shows only the skills Codex loads.**
 - **Native chats you never picked a permission level for follow the project's or computer's level**, so Skip permissions also covers older Native Antigravity chats from their next start.
@@ -73,6 +73,7 @@
 ### 🎥 Broadcast mode
 
 - **More is hidden while you stream:** secrets in commands such as `--password` and `--api-key`, values split by text formatting, and what you type in the chat box, thanks to @TheOrcDev.
+- **Choose whether Broadcast mode turns on by itself** in Settings > Accounts > Privacy. Click the red Broadcasting pill to turn it off for now, or to also stop it from turning on by itself.
 
 ### 📡 Remote screen
 
@@ -80,6 +81,11 @@
 - **Mac: the notice about control goes away by itself** a few seconds after you allow Accessibility, on the computer and the phone, and the Keys and Displays menus open at their button.
 - **Mac: a permission you just allowed shows right away** in Settings and on your other devices, and the screen then opens without restarting Ghostex.
 - **Linux: opening the screen from another device no longer closes other apps' windows** on Hyprland and Sway.
+
+### 🔋 Staying awake
+
+- **Your computer stays awake while Ghostex is open,** even with nothing running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep. A laptop on battery stays awake too. Turn it off in Settings > Power & Sleep > Always keep this computer awake.
+- **Keep the screen from locking** is a new switch next to it, off until you turn it on. Both work on macOS, Windows and Linux.
 
 ### 🪟 Windows and Linux
 
