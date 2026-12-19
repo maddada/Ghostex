@@ -148,7 +148,9 @@ impl GhostexGpuiApp {
         let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
         let settings = settings_snapshot.object();
         let completion_sound = json_string_field(settings, "completionSound");
-        let completion_sound_enabled = completion_sound != Some("off");
+        // At volume 0 no sound plays, so the result must not say one did.
+        let completion_sound_enabled =
+            completion_sound != Some("off") && !SoundVolume::from_settings().is_silent();
         let notifications_enabled =
             json_bool_field(settings, "showMacOSAttentionNotifications").unwrap_or(true);
         let mut played_sound = false;
