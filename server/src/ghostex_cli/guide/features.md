@@ -6836,8 +6836,9 @@ again. Terminal-based chats use the `ghostex` command.
 **Ghostex's commands in Terminal-based Codex chats**: unless the chat is set to
 Skip permissions, these run without asking: `ghostex show`, `ghostex needs-you`
 add, status, list, done and drop, `ghostex secret request`, `ghostex work item`
-(or `coordinator item`) now, step, ask, wait and done, `ghostex coordinator
-note` and `ghostex coordinator rename-self`. Codex asks before any other
+(or `coordinator item`) now, step, ask, wait, done, list and show, `ghostex
+coordinator note` and `rename-self`, and `ghostex read-session-chat`, which reads
+another agent's chat. Codex asks before any other
 `ghostex` command that needs Ghostex, such as messaging another agent or
 starting one; choose its "don't ask again" answer to allow that one for good. In
 a chat set to Ask for risky things, Codex's own reviewer decides instead of you.
