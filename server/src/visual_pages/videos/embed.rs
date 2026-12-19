@@ -129,6 +129,7 @@ pub(crate) fn embed_media(
     let converter = Converter::find();
     let mut step = Step {
         base_dir,
+        kept_out: crate::agents::KeptOut::for_page_in(base_dir),
         temp: temp.path(),
         converter: converter.as_ref(),
         inputs: HashMap::new(),
@@ -237,6 +238,7 @@ enum WebInput {
 
 struct Step<'a> {
     base_dir: &'a Path,
+    kept_out: crate::agents::KeptOut,
     temp: &'a Path,
     converter: Option<&'a Converter>,
     /// Each file read once, by the `src` it came from (`web:` and `data:` keyed by address).
@@ -287,7 +289,11 @@ impl Step<'_> {
                 if self.inputs.contains_key(&key) {
                     continue;
                 }
-                let file = match self.origin(&source.src) {
+                let origin = self.origin(&source.src);
+                let local = matches!(origin, Origin::Local(_));
+                let file = match origin {
+                    // `local_outcome` names the one that can't be read.
+                    Origin::Local(path) if self.local_file(&path).is_err() => continue,
                     Origin::Local(path) => path,
                     Origin::Data { bytes } => {
                         if !needs_work_data(&bytes) {
@@ -313,10 +319,17 @@ impl Step<'_> {
                     }
                     Origin::Other => continue,
                 };
-                let Some(input) = self.read_input(&file) else {
+                let Some(mut input) = self.read_input(&file) else {
                     continue;
                 };
                 let wants = self.wants_conversion(&input);
+                if wants && local {
+                    // The converter opens its file by path, so it gets a copy of the allowed one.
+                    let Ok(copy) = self.copy_local(&file) else {
+                        continue;
+                    };
+                    input.file = copy;
+                }
                 self.inputs.insert(key.clone(), input);
                 if wants {
                     jobs.push((key, element.is_video));
@@ -361,6 +374,27 @@ impl Step<'_> {
         if fresh {
             self.conversion_seconds += started.elapsed().as_secs_f64();
         }
+    }
+
+    fn local_file(&self, path: &Path) -> Result<fs::File, String> {
+        if !fs::metadata(path).map_err(|_| "not found")?.is_file() {
+            return Err("not a file".to_string());
+        }
+        self.kept_out.open(path).map_err(|error| error.to_string())
+    }
+
+    fn copy_local(&self, path: &Path) -> Result<PathBuf, String> {
+        let name = format!("local-{}", self.inputs.len());
+        let mut copy = self.temp.join(name);
+        // Some converters tell the kind of a file from its ending.
+        if let Some(ending) = path.extension() {
+            copy.set_extension(ending);
+        }
+        let mut from = self.local_file(path)?;
+        fs::File::create(&copy)
+            .and_then(|mut to| std::io::copy(&mut from, &mut to))
+            .map_err(|error| error.to_string())?;
+        Ok(copy)
     }
 
     fn read_input(&self, file: &Path) -> Option<Input> {
@@ -441,10 +475,8 @@ impl Step<'_> {
         max_total: usize,
         total: usize,
     ) -> Result<Outcome, String> {
-        let metadata = fs::metadata(path).map_err(|_| "not found")?;
-        if !metadata.is_file() {
-            return Err("not a file".to_string());
-        }
+        let mut file = self.local_file(path)?;
+        let length = file.metadata().map_err(|_| "unreadable")?.len();
         let Some(input) = self.inputs.get(src) else {
             return Err("unreadable".to_string());
         };
@@ -455,8 +487,9 @@ impl Step<'_> {
                 return Err("not a video or audio file".to_string());
             }
             let mime = mime_for(input.container, video);
-            if metadata.len() <= EMBED_READ_MAX_BYTES {
-                let bytes = fs::read(path).map_err(|_| "unreadable")?;
+            if length <= EMBED_READ_MAX_BYTES {
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes).map_err(|_| "unreadable")?;
                 let uri = data_uri(mime, &bytes);
                 if base + uri.len() <= max_total {
                     return Ok(Outcome::Replace(uri));

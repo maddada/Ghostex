@@ -14,11 +14,16 @@ mod session;
 
 pub(crate) use api::*;
 pub(crate) use cards::answer_from_chat as answer_connector_card_from_chat;
+pub(crate) use cards::has_waiting_card;
 pub(crate) use cards::waiting_card as waiting_connector_card;
 // A coordinator's chat relays a thread's card (coordinators/relay.rs).
 pub(crate) use cards::{
-    connector_card_outcome, is_connector_card, Answer as ConnectorCardAnswer,
-    CARD_LABELS as CONNECTOR_CARD_LABELS,
+    card_labels as connector_card_labels, connector_card_outcome, is_connector_card,
+    Answer as ConnectorCardAnswer,
+};
+// Ghostex's own tools ask with the same card (crate::ghostex_tools).
+pub(crate) use cards::{
+    ask as ask_with_card, cancel_call as cancel_card_of_call, CardLook, CARD_TIMEOUT,
 };
 #[cfg(test)]
 pub(crate) use cards::{

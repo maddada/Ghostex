@@ -713,6 +713,10 @@ pub fn usage() -> String {
             "List this computer's workspaces and their projects, read a workspace's instructions, or change workspaces. Creating, renaming, deleting, moving projects, and setting or clearing instructions only work in Settings > Workspaces, on your phone, or from a terminal outside Ghostex (agent sessions and Ghostex terminal panes are refused); a workspace is named by id or name",
         ),
         format_help_command(
+            "tools allowed [--project-id id] [--json] | forget <number>|--all --project-id id",
+            "List what each project's Native chats may always run through Ghostex's own tools (what you picked with Always allow in this project on a card), or take it back so they ask again",
+        ),
+        format_help_command(
             "connectors how <service> | setup <service> [--via server|composio|gh] [--name <name>] [--wait [minutes]] | check [<service>] | open [map|services|composio|executor|cli|rules] | guide",
             "Connect a service for the user the best way: how says where it stands and the best way in this workspace (Slack, Google, GitHub, Linear, Notion, Jira…), setup does it (the user signs in on the service's own page; inside a chat that step shows above the chat box as a to-do with the link, and --wait waits for it, then clears it), check says what works and the command that fixes the rest, open opens Settings > Connectors at that section for what only the user may do, and guide prints the Connectors chapter (which way for which service, and why). Inside a chat the workspace is the chat's own",
         ),

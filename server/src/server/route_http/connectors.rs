@@ -138,7 +138,7 @@ pub(super) async fn route_connectors_http(
             | "/api/cancelConnectorAgentToolCall"
     );
     if for_agent_session {
-        if let Err(error) = bind_connector_agent_caller(&caller, &mut params) {
+        if let Err(error) = bind_connector_agent_caller(&caller, &mut params, "Connector tools") {
             return Ok(domain_error_response(endpoint.path, request_id, error));
         }
     }

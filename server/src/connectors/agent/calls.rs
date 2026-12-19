@@ -178,6 +178,7 @@ async fn settle_rule(
                 &session.session_id,
                 call_id,
                 question,
+                cards::CONNECTOR_CARD,
                 timeout,
             )
             .await

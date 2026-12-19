@@ -63,6 +63,11 @@ pub(crate) fn gate(
                 return Some(forbidden(endpoint_path, request_id, message));
             }
             if let Some(message) =
+                super::own_call_card_gate::refusal(caller, endpoint_path, &params)
+            {
+                return Some(forbidden(endpoint_path, request_id, message));
+            }
+            if let Some(message) =
                 commandcode_mode_route_refusal(state, caller, endpoint_path, &params)
             {
                 return Some(forbidden(endpoint_path, request_id, message));

@@ -152,7 +152,7 @@ fn read_source(file: &str) -> CliResult<(String, bool)> {
             .read_to_end(&mut bytes)
             .map_err(|error| CliError::Other(format!("Could not read stdin: {error}")))?;
     } else {
-        fs::File::open(file)
+        super::named_files::open(std::path::Path::new(file))
             .and_then(|handle| handle.take(limit).read_to_end(&mut bytes))
             .map_err(|error| CliError::Other(format!("Could not read {file}: {error}")))?;
     }

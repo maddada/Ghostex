@@ -149,7 +149,7 @@ pub(crate) fn check_page_command(
         .collect(),
         (None, None) => DEFAULT_CHECKS.to_vec(),
     };
-    let source = std::fs::read_to_string(&path)
+    let source = super::named_files::read_to_string(&path)
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
     let base_dir = path.parent().unwrap_or(Path::new("/"));
     let named_screens = if screens {

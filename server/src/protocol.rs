@@ -1296,7 +1296,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/refreshConnectorServer"
         // The Claude logins helper (connectors/claude_logins/): runs this computer's Claude logins.
         | "/api/checkClaudeLoginConnectors"
-        | "/api/addServerToClaudeLogin" => full_local(path),
+        | "/api/addServerToClaudeLogin"
+        // Ghostex's own tools (crate::ghostex_tools): a chat's agent runs on this computer.
+        | "/api/callGhostexTool"
+        | "/api/cancelGhostexToolCall"
+        | "/api/ghostexToolRules" => full_local(path),
         // CDXC:Connectors 2026-12-11 WHY: the user's other computers send their agents' connector calls to the main computer for connectors (connectors/main_computer/); that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, and only while this computer is the main one.
         "/api/connectorsRemote" => remote_allowed(path),
         /*

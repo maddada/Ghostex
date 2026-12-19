@@ -564,11 +564,14 @@ fn send_gxserver_envelope(
                     .header("authorization", format!("Bearer {}", target.token))
                     .header("content-type", "application/json")
                     .header("x-request-id", &request_id)
-                    .header(REQUEST_ONCE_HEADER, &request_id)
                     .header(
                         GXSERVER_PROTOCOL_HEADER,
                         GXSERVER_PROTOCOL_VERSION.to_string(),
                     );
+                // Its card goes away with its caller, so it doesn't run on without one.
+                if pathname != "/api/callGhostexTool" {
+                    request = request.header(REQUEST_ONCE_HEADER, &request_id);
+                }
                 if let Some(session) = &caller_session {
                     request = request.header(crate::audit::CALLER_SESSION_HEADER, session.as_str());
                 }

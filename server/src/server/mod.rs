@@ -181,6 +181,7 @@ mod memory_guard_runtime;
 mod network_status_runtime;
 pub(crate) mod never_stop;
 mod open_conversation_http;
+mod own_call_card_gate;
 mod peer_http;
 mod phone_link_log;
 pub mod presentation_delta;

@@ -1,6 +1,8 @@
-use std::{collections::BTreeMap, fs, ops::Range, path::Path};
+use std::{collections::BTreeMap, fs, io::Read, ops::Range, path::Path};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+
+use crate::agents::KeptOut;
 
 use super::{
     builtin::current_block,
@@ -120,11 +122,12 @@ pub(super) fn inline_local_images(html: &str, base_dir: &Path) -> Result<String,
     if references.is_empty() {
         return Ok(html.to_string());
     }
-    let mut images: BTreeMap<&str, Result<(&'static str, Vec<u8>), &'static str>> = BTreeMap::new();
+    let kept_out = KeptOut::for_page_in(base_dir);
+    let mut images: BTreeMap<&str, Result<(&'static str, Vec<u8>), String>> = BTreeMap::new();
     for reference in &references {
         images
             .entry(reference.path.as_str())
-            .or_insert_with(|| load_image(&reference.path));
+            .or_insert_with(|| load_image(&reference.path, &kept_out));
     }
     let mut unreadable: Vec<String> = Vec::new();
     for reference in &references {
@@ -197,13 +200,19 @@ pub(super) fn embedded_image_sizes(html: &str, base_dir: &Path) -> Vec<(String, 
         }
         keep
     });
+    if references.is_empty() {
+        return Vec::new();
+    }
+    let kept_out = KeptOut::for_page_in(base_dir);
     let mut sizes: Vec<(String, usize)> = Vec::new();
     let mut loaded: BTreeMap<String, Option<usize>> = BTreeMap::new();
     for reference in &references {
         let size = *loaded.entry(reference.path.clone()).or_insert_with(|| {
-            load_image(&reference.path).ok().map(|(mime, bytes)| {
-                "data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4
-            })
+            load_image(&reference.path, &kept_out)
+                .ok()
+                .map(|(mime, bytes)| {
+                    "data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4
+                })
         });
         let Some(size) = size else { continue };
         let grows = size.saturating_sub(reference.end - reference.start);
@@ -526,15 +535,19 @@ fn css_urls(html: &str, span: Range<usize>) -> Vec<Range<usize>> {
     urls
 }
 
-fn load_image(path: &str) -> Result<(&'static str, Vec<u8>), &'static str> {
+fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>), String> {
     let metadata = fs::metadata(path).map_err(|_| "not found")?;
     if !metadata.is_file() {
-        return Err("not a file");
+        return Err("not a file".to_string());
     }
     if metadata.len() > IMAGE_MAX_BYTES {
-        return Err("larger than 10 MiB");
+        return Err("larger than 10 MiB".to_string());
     }
-    let bytes = fs::read(path).map_err(|_| "unreadable")?;
+    let mut bytes = Vec::new();
+    kept_out
+        .open(Path::new(path))
+        .and_then(|file| file.take(IMAGE_MAX_BYTES).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
     let mime = sniff_image_mime(&bytes).ok_or("not an image")?;
     Ok((mime, bytes))
 }

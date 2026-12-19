@@ -1073,13 +1073,34 @@ pub(super) fn decide_prompt(
                 let connector = questions
                     .iter()
                     .any(|question| question.tool_name.as_deref() == Some(CONNECTOR_CARD_TOOL));
-                if connector {
-                    let text = questions
-                        .first()
-                        .map(|question| question.question.clone())
-                        .unwrap_or_default();
+                // A card of Ghostex's own tools is judged as the command it would run, as the
+                // same command's approval in the shell is (crate::ghostex_tools).
+                let command = questions.first().and_then(|question| {
+                    crate::ghostex_tools::command_on_card(
+                        question.tool_name.as_deref(),
+                        &question.question,
+                    )
+                });
+                if connector || command.is_some() {
+                    let tool = if command.is_some() {
+                        "bash"
+                    } else {
+                        "connector"
+                    };
+                    let text = match command {
+                        Some(command) => command.to_string(),
+                        None => questions
+                            .first()
+                            .map(|question| question.question.clone())
+                            .unwrap_or_default(),
+                    };
                     let saw = format!(
-                        "A Connectors call waits for approval: {}",
+                        "{} waits for approval: {}",
+                        if command.is_some() {
+                            "A Ghostex command"
+                        } else {
+                            "A Connectors call"
+                        },
                         short(&text, 160)
                     );
                     let body = |index: usize| {
@@ -1089,7 +1110,7 @@ pub(super) fn decide_prompt(
                             "selections": [{ "indices": [index], "other": null }],
                         })
                     };
-                    let class = classify(config, "connector", &text, project_path);
+                    let class = classify(config, tool, &text, project_path);
                     memory.why = Some(approve_why(config, class, read_only, false));
                     return match rewrite_guard(
                         memory,

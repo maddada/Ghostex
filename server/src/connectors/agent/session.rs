@@ -49,7 +49,7 @@ fn forbidden(message: &str) -> DomainStateError {
     }
 }
 
-/// Puts the caller's own session in an agent-tool request (`projectId`, `sessionId`), from its
+/// Puts the caller's own session in a request of an agent's `tools` (`projectId`, `sessionId`), from its
 /// session token. A caller without one, or a request naming another session, is refused.
 ///
 /// CDXC:Connectors 2026-11-27 WHY:
@@ -57,6 +57,7 @@ fn forbidden(message: &str) -> DomainStateError {
 pub(crate) fn bind_caller(
     caller: &Principal,
     params: &mut Map<String, Value>,
+    tools: &str,
 ) -> Result<(), DomainStateError> {
     let Principal::Session {
         project_id,
@@ -64,9 +65,9 @@ pub(crate) fn bind_caller(
         ..
     } = caller
     else {
-        return Err(forbidden(
-            "Connector tools only work inside a Ghostex session, with its own token. Start or resume the session again.",
-        ));
+        return Err(forbidden(&format!(
+            "{tools} only work inside a Ghostex session, with its own token. Start or resume the session again.",
+        )));
     };
     for (key, own) in [("projectId", project_id), ("sessionId", session_id)] {
         let named = params

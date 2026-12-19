@@ -3432,11 +3432,12 @@ fn spawn_codex_stdout_reader(
                                         }
                                     }
                                 }
-                                s.live_tool_label = Some(itype.to_string());
+                                let tool = item.get("tool").and_then(Value::as_str);
+                                s.live_tool_label = Some(tool.unwrap_or(itype).to_string());
                                 s.live_tool_detail = item
                                     .get("command")
-                                    .or_else(|| item.get("tool"))
                                     .and_then(Value::as_str)
+                                    .or(tool)
                                     .map(str::to_string);
                                 s.live_tool_started_at = Some(now_iso_rfc3339());
                             }
@@ -3659,6 +3660,10 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         );
     }
     argv.extend(crate::connectors::native_connector_tool_args("codex"));
+    // A GBot chat opened through its API gets none: strangers write its messages.
+    if !parsed.profile.gbot_api_chat {
+        argv.extend(crate::ghostex_tools::native_tool_args("codex"));
+    }
     // Last, so what is read from the normal Codex folder above is, and the flags win.
     let chat = parsed.resume_session_id.as_deref();
     if argv.first().is_some_and(|word| word == "run") {
