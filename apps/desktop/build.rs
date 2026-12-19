@@ -514,6 +514,23 @@ fn build_libghostty_vt_with_zig(
             target => panic!("unsupported Windows libghostty-vt target: {target}"),
         };
         command.arg(format!("-Dtarget={zig_target}"));
+        if !cfg!(windows) {
+            // CDXC:Build 2026-12-19 WHY: cross-compiling on Linux (cargo-xwin, for the winvm VM),
+            // Zig cannot find the MSVC and Windows SDK headers in the registry as it does on
+            // Windows, so a Zig libc file names cargo-xwin's copies of them: `--libc` for the
+            // compile steps, GHOSTTY_WINDOWS_LIBC for the translate-c runs `--libc` does not
+            // reach (.dependencies/ghostty-patches/0009-translate-c-windows-cross-libc.patch).
+            println!("cargo:rerun-if-env-changed=GHOSTEX_ZIG_WINDOWS_LIBC");
+            let libc = env::var("GHOSTEX_ZIG_WINDOWS_LIBC").unwrap_or_else(|_| {
+                panic!(
+                    "cross-compiling libghostty-vt for {cargo_target} needs GHOSTEX_ZIG_WINDOWS_LIBC: a Zig libc file naming the MSVC and Windows SDK include and lib folders"
+                )
+            });
+            command
+                .env("GHOSTTY_WINDOWS_LIBC", &libc)
+                .arg("--libc")
+                .arg(&libc);
+        }
     }
     let status = command
         .arg(format!("-Dversion-string={version}"))
@@ -726,7 +743,7 @@ struct WindowsResourceSpec<'a> {
 
 fn compile_windows_resource(
     out_dir: &Path,
-    resource_compiler: &cc::Tool,
+    resource_compiler: &dyn Fn(&Path, &Path) -> Command,
     icon_resource_path: &str,
     package_version: &str,
     numeric_version: [u16; 4],
@@ -773,12 +790,7 @@ fn compile_windows_resource(
         )
     });
 
-    let status = resource_compiler
-        .to_command()
-        .arg("/nologo")
-        .arg("/fo")
-        .arg(&resource_path)
-        .arg(&resource_script_path)
+    let status = resource_compiler(&resource_path, &resource_script_path)
         .status()
         .unwrap_or_else(|error| panic!("failed to run rc.exe for {}: {error}", spec.stem));
     assert!(
@@ -789,6 +801,37 @@ fn compile_windows_resource(
     for bin in spec.bins {
         println!("cargo:rustc-link-arg-bin={bin}={}", resource_path.display());
     }
+}
+
+/// The command that compiles one resource script (`input`) into `output`.
+///
+/// CDXC:Build 2026-12-19 WHY: a Windows build cross-compiled on Linux (cargo-xwin, for the winvm
+/// VM) has no rc.exe and no Windows registry to find one, so it uses LLVM's resource compiler,
+/// which takes the same `/nologo /fo` arguments and script (`GHOSTEX_WINDOWS_RC` names another).
+/// Its `--` is needed because it reads a Unix path as an option (`/data/…` is `/d`, a define).
+/// Building on Windows still finds rc.exe in the Windows SDK.
+fn windows_resource_compiler(target: &str) -> Box<dyn Fn(&Path, &Path) -> Command> {
+    if cfg!(windows) {
+        let tool = cc::windows_registry::find_tool(target, "rc.exe")
+            .unwrap_or_else(|| panic!("could not find rc.exe for target {target}"));
+        return Box::new(move |output, input| {
+            let mut command = tool.to_command();
+            command.arg("/nologo").arg("/fo").arg(output).arg(input);
+            command
+        });
+    }
+    println!("cargo:rerun-if-env-changed=GHOSTEX_WINDOWS_RC");
+    let rc = env::var("GHOSTEX_WINDOWS_RC").unwrap_or_else(|_| "llvm-rc".to_string());
+    Box::new(move |output, input| {
+        let mut command = Command::new(&rc);
+        command
+            .arg("/nologo")
+            .arg("/fo")
+            .arg(output)
+            .arg("--")
+            .arg(input);
+        command
+    })
 }
 
 fn build_windows_app_resource(manifest_dir: &Path, package_version: &str) {
@@ -884,8 +927,7 @@ fn build_windows_app_resource(manifest_dir: &Path, package_version: &str) {
         });
     }
     let icon_resource_path = icon_path.to_string_lossy().replace('\\', "/");
-    let resource_compiler = cc::windows_registry::find_tool(&target, "rc.exe")
-        .unwrap_or_else(|| panic!("could not find rc.exe for target {target}"));
+    let resource_compiler = windows_resource_compiler(&target);
 
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let installer_arch = match target_arch.as_str() {
@@ -922,7 +964,7 @@ fn build_windows_app_resource(manifest_dir: &Path, package_version: &str) {
     for spec in &specs {
         compile_windows_resource(
             &out_dir,
-            &resource_compiler,
+            &*resource_compiler,
             &icon_resource_path,
             package_version,
             numeric_version,

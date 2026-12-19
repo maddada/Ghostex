@@ -40,6 +40,9 @@ patch_files() {
 	0008-embed-custom-shader-msl-api)
 		echo "src/apprt/embedded.zig"
 		;;
+	0009-translate-c-windows-cross-libc)
+		echo "pkg/translate-c/build.zig"
+		;;
 	*)
 		echo "unknown patch: $1" >&2
 		return 1
@@ -55,6 +58,7 @@ PATCH_NAMES=(
 	0006-mouse-cmd-click-encode-and-mod-dedupe
 	0007-teardown-deadlock-hardening
 	0008-embed-custom-shader-msl-api
+	0009-translate-c-windows-cross-libc
 )
 
 pinned_commit() {
