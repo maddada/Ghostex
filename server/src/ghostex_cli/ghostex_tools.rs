@@ -72,7 +72,7 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
     }
     let projects = result["projects"].as_array().cloned().unwrap_or_default();
     if projects.is_empty() {
-        println!("Nothing is always allowed: Ghostex's tools ask each time.");
+        println!("No project always allows anything.");
     }
     for project in projects {
         let (id, name) = (
@@ -82,7 +82,7 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
         println!("{name} ({id})");
         let allowed = project["allowed"].as_array().cloned().unwrap_or_default();
         if allowed.is_empty() {
-            println!("  Nothing: Ghostex's tools ask each time.");
+            println!("  Nothing is always allowed.");
         }
         for (index, rule) in allowed.iter().enumerate() {
             println!("  {}. {}", index + 1, first_line(&rule["command"]));

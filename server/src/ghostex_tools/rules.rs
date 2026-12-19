@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -83,12 +84,20 @@ pub(super) fn is_allowed(paths: &GxserverPaths, project_id: &str, rule: &str) ->
         .any(|allowed| allowed.rule == rule)
 }
 
+/// Held from reading a project's file to writing it, so a Forget and an Always allow at the same
+/// moment don't undo each other.
+fn changing() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(super) fn allow(
     paths: &GxserverPaths,
     project_id: &str,
     rule: &str,
     command: &Command,
 ) -> Result<(), String> {
+    let _changing = changing();
     let mut allowed = load(paths, project_id);
     if allowed.iter().any(|known| known.rule == rule) {
         return Ok(());
@@ -109,6 +118,7 @@ pub(super) fn forget(
     project_id: &str,
     number: Option<usize>,
 ) -> Result<(), String> {
+    let _changing = changing();
     let mut allowed = load(paths, project_id);
     match number {
         Some(number) => {

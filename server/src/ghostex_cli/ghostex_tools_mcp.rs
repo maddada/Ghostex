@@ -107,7 +107,8 @@ impl Server {
         Ok(envelope.get("result").cloned().unwrap_or(Value::Null))
     }
 
-    fn call_tool(&self, request_key: &str, params: &Value) -> Value {
+    /// Takes note of a call, before its thread starts, so a cancellation right behind it finds it.
+    fn register(&self, request_key: &str) -> String {
         let call_id = uuid::Uuid::new_v4().to_string();
         self.calls().insert(
             request_key.to_string(),
@@ -117,6 +118,10 @@ impl Server {
                 pid: None,
             },
         );
+        call_id
+    }
+
+    fn call_tool(&self, request_key: &str, call_id: &str, params: &Value) -> Value {
         let answer = self.post(
             "/api/callGhostexTool",
             json!({
@@ -293,8 +298,10 @@ fn handle(server: &Arc<Server>, message: &Value) {
         "prompts/list" => json!({ "prompts": [] }),
         "tools/call" => {
             let server = server.clone();
+            let key = id.to_string();
+            let call_id = server.register(&key);
             std::thread::spawn(move || {
-                let result = server.call_tool(&id.to_string(), &params);
+                let result = server.call_tool(&key, &call_id, &params);
                 server
                     .stdio
                     .send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
@@ -316,6 +323,12 @@ fn handle(server: &Arc<Server>, message: &Value) {
 }
 
 pub(super) fn run() -> CliResult<()> {
+    // A command that ends before it read its input must not end this server with it.
+    #[cfg(unix)]
+    // SAFETY: it only changes what this process does when a pipe it writes to is closed.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     let (project_id, session_id) = session_from_env();
     let server = Arc::new(Server {
         cli: std::env::current_exe()?,

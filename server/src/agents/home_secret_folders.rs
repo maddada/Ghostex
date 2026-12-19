@@ -342,6 +342,12 @@ fn expand_star(pattern: &str) -> Vec<String> {
         },
         None => (None, pattern.to_string()),
     };
+    // `C:\…` starts with its drive, everything else that isn't in the home folder with `/`.
+    let root = if rest.as_bytes().get(1) == Some(&b':') {
+        ""
+    } else {
+        "/"
+    };
     let mut found = vec![String::new()];
     for segment in rest
         .split(['/', '\\'])
@@ -352,7 +358,7 @@ fn expand_star(pattern: &str) -> Vec<String> {
             if segment.contains('*') {
                 let base = match &home {
                     Some(home) => home.join(prefix),
-                    None => std::path::PathBuf::from(format!("/{prefix}")),
+                    None => std::path::PathBuf::from(format!("{root}{prefix}/")),
                 };
                 for entry in std::fs::read_dir(&base).into_iter().flatten().flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
@@ -371,7 +377,7 @@ fn expand_star(pattern: &str) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .map(|path| match home {
             Some(_) => format!("~/{path}"),
-            None => format!("/{path}"),
+            None => format!("{root}{path}"),
         })
         .collect()
 }

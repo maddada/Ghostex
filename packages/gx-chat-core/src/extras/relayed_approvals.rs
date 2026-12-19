@@ -560,9 +560,10 @@ fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text:
     let notice = TerminalNotice::parse(card.get("notice"));
     match kind {
         "connector" => {
-            let question = prompt
+            let asked = prompt
                 .as_ref()
-                .and_then(|prompt| prompt.questions().first())
+                .and_then(|prompt| prompt.questions().first());
+            let question = asked
                 .map(|question| question.question.clone())
                 .unwrap_or_default();
             let (title, arguments) = match question.split_once("\n\n") {
@@ -570,12 +571,13 @@ fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text:
                 None => (question.trim().to_string(), String::new()),
             };
             // A Ghostex command's card has its own tool name (server/src/ghostex_tools/card.rs).
-            let (source, code) =
-                if card["prompt"]["toolName"].as_str() == Some("ghostex_command_approval") {
-                    ("Ghostex's tools", "Command")
-                } else {
-                    ("Connectors", "Arguments")
-                };
+            let (source, code) = if asked.and_then(|question| question.tool_name.as_deref())
+                == Some("ghostex_command_approval")
+            {
+                ("Ghostex's tools", "Command")
+            } else {
+                ("Connectors", "Arguments")
+            };
             (
                 (
                     "Needs your approval".to_string(),

@@ -64,6 +64,24 @@ static CARDS: Mutex<Vec<Card>> = Mutex::new(Vec::new());
 static ENDED: Mutex<Vec<(String, Answer)>> = Mutex::new(Vec::new());
 const ENDED_KEPT: usize = 64;
 
+/// The last calls cancelled without a card to take away, newest last: a cancellation can arrive
+/// before its call has asked, and that card must not show. Locked only while `CARDS` is.
+static CANCELLED_EARLY: Mutex<Vec<EarlyCancel>> = Mutex::new(Vec::new());
+const CANCELLED_EARLY_KEPT: usize = 64;
+
+#[derive(PartialEq, Eq)]
+struct EarlyCancel {
+    project_id: String,
+    session_id: String,
+    call_id: String,
+}
+
+fn cancelled_early() -> std::sync::MutexGuard<'static, Vec<EarlyCancel>> {
+    CANCELLED_EARLY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
 /// How the card `tool_use_id` (`connectorcard:<id>`) ended, while it is still remembered.
 pub(crate) fn connector_card_outcome(tool_use_id: &str) -> Option<Answer> {
     let card_id = tool_use_id.strip_prefix(TOOL_USE_PREFIX)?;
@@ -341,7 +359,18 @@ pub(crate) async fn ask(
     let mut shutdown = state.shutdown_tx.subscribe();
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, mut receiver) = oneshot::channel();
-    with_cards(|cards| {
+    let waits = with_cards(|cards| {
+        if let Some(call_id) = call_id {
+            let mut early = cancelled_early();
+            if let Some(index) = early.iter().position(|cancel| {
+                cancel.call_id == call_id
+                    && cancel.project_id == project_id
+                    && cancel.session_id == session_id
+            }) {
+                early.remove(index);
+                return false;
+            }
+        }
         cards.push(Card {
             id: id.clone(),
             project_id: project_id.to_string(),
@@ -350,8 +379,12 @@ pub(crate) async fn ask(
             look,
             call_id: call_id.map(str::to_string),
             sender: Some(sender),
-        })
+        });
+        true
     });
+    if !waits {
+        return Answer::Cancelled;
+    }
     let _guard = WaitGuard {
         state: state.clone(),
         card_id: id.clone(),
@@ -436,14 +469,28 @@ pub(crate) fn cancel_call(
     call_id: &str,
 ) -> bool {
     let card_id = with_cards(|cards| {
-        cards
+        let waiting = cards
             .iter()
             .find(|card| {
                 card.call_id.as_deref() == Some(call_id)
                     && card.project_id == project_id
                     && card.session_id == session_id
             })
-            .map(|card| card.id.clone())
+            .map(|card| card.id.clone());
+        if waiting.is_none() && !call_id.is_empty() {
+            let cancel = EarlyCancel {
+                project_id: project_id.to_string(),
+                session_id: session_id.to_string(),
+                call_id: call_id.to_string(),
+            };
+            let mut early = cancelled_early();
+            if !early.contains(&cancel) {
+                early.push(cancel);
+                let excess = early.len().saturating_sub(CANCELLED_EARLY_KEPT);
+                early.drain(..excess);
+            }
+        }
+        waiting
     });
     match card_id {
         Some(card_id) => {

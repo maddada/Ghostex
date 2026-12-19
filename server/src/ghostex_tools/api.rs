@@ -194,11 +194,14 @@ async fn permitted(
                 command.clone(),
             );
             // The user said yes to this one either way.
-            let _ = blocking(move || {
+            if let Err(error) = blocking(move || {
                 rules::allow(&paths, &project, &rule, &command)
                     .map_err(DomainStateError::bad_request)
             })
-            .await;
+            .await
+            {
+                eprintln!("Ghostex's tools: {}", error.message);
+            }
             Ok(())
         }
         Answer::Deny => Err("The user said no, so the command didn't run.".to_string()),
@@ -243,11 +246,15 @@ pub(crate) fn ghostex_tool_rules(
     let named = match text(params, "projectId") {
         "" => None,
         id => {
-            let project = repository
-                .get_project(id)?
-                .ok_or_else(|| DomainStateError::not_found("There is no such project."))?;
-            // A worktree follows its main project.
-            Some(crate::autopilot::main_project_of(&project).unwrap_or_else(|| id.to_string()))
+            Some(match repository.get_project(id)? {
+                // A worktree follows its main project.
+                Some(project) => {
+                    crate::autopilot::main_project_of(&project).unwrap_or_else(|| id.to_string())
+                }
+                // A removed project's list can still be read and taken back.
+                None if !rules::load(&state.paths, id).is_empty() => id.to_string(),
+                None => return Err(DomainStateError::not_found("There is no such project.")),
+            })
         }
     };
     if text(params, "op") == "forget" {
