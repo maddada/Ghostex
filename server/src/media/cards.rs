@@ -253,8 +253,9 @@ async fn ask_questions(
             Err(_) if tokio::time::Instant::now() >= deadline => {
                 let state = state.clone();
                 let id = id.clone();
-                let _ = tokio::task::spawn_blocking(move || finish(&state, &id, CardReply::Expired))
-                    .await;
+                let _ =
+                    tokio::task::spawn_blocking(move || finish(&state, &id, CardReply::Expired))
+                        .await;
                 return CardReply::Expired;
             }
             Err(_) => {
@@ -311,7 +312,12 @@ fn resolve_picked_model(
     fallback_provider: Option<MediaProviderId>,
 ) -> Option<ModelRef> {
     let sel = sel?;
-    if let Some(custom) = sel.other.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(custom) = sel
+        .other
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if custom.eq_ignore_ascii_case("none") || custom.eq_ignore_ascii_case("cancel") {
             return None;
         }
@@ -336,9 +342,7 @@ fn resolve_picked_model(
         return Some(ModelRef::new(prov, custom));
     }
     let idx = *sel.indices.first()?;
-    options
-        .get(idx)
-        .map(|m| ModelRef::new(m.provider, &m.id))
+    options.get(idx).map(|m| ModelRef::new(m.provider, &m.id))
 }
 
 /// Outcome of the unset-defaults Main + Secondary picker card.
@@ -368,7 +372,10 @@ pub(crate) async fn ask_default_models(
         .iter()
         .map(|m| SessionChatQuestionOption {
             label: m.label.clone(),
-            description: Some(format!("{} · {} · {}", m.price_label, m.quality_tier, m.notes)),
+            description: Some(format!(
+                "{} · {} · {}",
+                m.price_label, m.quality_tier, m.notes
+            )),
             preview: None,
         })
         .collect();
@@ -389,7 +396,11 @@ pub(crate) async fn ask_default_models(
 
     let rec_primary = capped.iter().position(|m| m.recommended).unwrap_or(0);
     let rec_secondary = if capped.len() > 1 {
-        if rec_primary == 0 { 1 } else { 0 }
+        if rec_primary == 0 {
+            1
+        } else {
+            0
+        }
     } else {
         capped.len()
     };
@@ -431,14 +442,17 @@ pub(crate) async fn ask_default_models(
                 Some(sel) if sel.other.is_none() && sel.indices.first() == Some(&capped.len()) => {
                     None
                 }
-                other => resolve_picked_model(other, &capped, None)
-                    .filter(|sec| sec != &primary),
+                other => resolve_picked_model(other, &capped, None).filter(|sec| sec != &primary),
             };
             Ok(DefaultPickOutcome { primary, secondary })
         }
         CardReply::Cancelled => Err("Media generation cancelled.".to_string()),
-        CardReply::Expired => Err("Timed out waiting for you to pick a Media Gen model.".to_string()),
-        CardReply::Restarting => Err("Ghostex restarted while waiting for your Media Gen model pick.".to_string()),
+        CardReply::Expired => {
+            Err("Timed out waiting for you to pick a Media Gen model.".to_string())
+        }
+        CardReply::Restarting => {
+            Err("Ghostex restarted while waiting for your Media Gen model pick.".to_string())
+        }
     }
 }
 
@@ -542,10 +556,8 @@ pub(crate) async fn ask_video_model(
             }
             let model = resolve_picked_model(selections.first(), &capped, None)
                 .ok_or_else(|| "Video generation cancelled.".to_string())?;
-            let save_as_default = selections
-                .get(1)
-                .and_then(|s| s.indices.first().copied())
-                == Some(1);
+            let save_as_default =
+                selections.get(1).and_then(|s| s.indices.first().copied()) == Some(1);
             Ok(VideoPickOutcome {
                 model,
                 save_as_default,
@@ -553,7 +565,9 @@ pub(crate) async fn ask_video_model(
         }
         CardReply::Cancelled => Err("Video generation cancelled.".to_string()),
         CardReply::Expired => Err("Timed out waiting for your video model pick.".to_string()),
-        CardReply::Restarting => Err("Ghostex restarted while waiting for your video model pick.".to_string()),
+        CardReply::Restarting => {
+            Err("Ghostex restarted while waiting for your video model pick.".to_string())
+        }
     }
 }
 
@@ -629,20 +643,22 @@ pub(crate) async fn ask_spend_approval(
     }];
 
     match ask_questions(state, project_id, session_id, questions).await {
-        CardReply::Answered(selections) => match selections
-            .first()
-            .and_then(|s| s.indices.first().copied())
-        {
-            Some(0) => Ok(SpendDecision::Approve),
-            idx if idx == switch_index => {
-                if let Some((alt, _)) = cheaper {
-                    Ok(SpendDecision::SwitchTo(ModelRef::new(alt.provider, &alt.id)))
-                } else {
-                    Ok(SpendDecision::Cancel)
+        CardReply::Answered(selections) => {
+            match selections.first().and_then(|s| s.indices.first().copied()) {
+                Some(0) => Ok(SpendDecision::Approve),
+                idx if idx == switch_index => {
+                    if let Some((alt, _)) = cheaper {
+                        Ok(SpendDecision::SwitchTo(ModelRef::new(
+                            alt.provider,
+                            &alt.id,
+                        )))
+                    } else {
+                        Ok(SpendDecision::Cancel)
+                    }
                 }
+                _ => Ok(SpendDecision::Cancel),
             }
-            _ => Ok(SpendDecision::Cancel),
-        },
+        }
         CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => {
             Ok(SpendDecision::Cancel)
         }

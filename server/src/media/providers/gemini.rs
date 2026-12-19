@@ -116,8 +116,12 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         .first()
         .and_then(|c| c.pointer("/content/parts/0/text"))
         .and_then(Value::as_str)
-        .unwrap_or("No image was returned (prompt may have been blocked or model returned text only).");
-    Err(format!("Google AI Studio did not return an image: {text_reply}"))
+        .unwrap_or(
+            "No image was returned (prompt may have been blocked or model returned text only).",
+        );
+    Err(format!(
+        "Google AI Studio did not return an image: {text_reply}"
+    ))
 }
 
 fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String> {
@@ -185,7 +189,9 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
     let started = Instant::now();
     let done_body = loop {
         if started.elapsed() > VIDEO_MAX_WAIT {
-            return Err(format!("Google Veo job `{op_name}` timed out after 12 minutes."));
+            return Err(format!(
+                "Google Veo job `{op_name}` timed out after 12 minutes."
+            ));
         }
         thread::sleep(VIDEO_POLL_EVERY);
         let mut poll = agent

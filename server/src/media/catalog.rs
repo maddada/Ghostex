@@ -435,8 +435,14 @@ pub fn fetch_live_openrouter_models(api_key: &str, force: bool) -> Vec<CatalogMo
 
     let mut out = Vec::new();
     for (url, kind) in [
-        ("https://openrouter.ai/api/v1/images/models", MediaKind::Image),
-        ("https://openrouter.ai/api/v1/videos/models", MediaKind::Video),
+        (
+            "https://openrouter.ai/api/v1/images/models",
+            MediaKind::Image,
+        ),
+        (
+            "https://openrouter.ai/api/v1/videos/models",
+            MediaKind::Video,
+        ),
     ] {
         let Ok(mut resp) = agent
             .get(url)

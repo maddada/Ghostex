@@ -30,10 +30,7 @@ fn is_image_ext(path: &Path) -> bool {
 }
 
 /// Writes inline input images to staging files so subscription CLIs can edit them cleanly.
-fn write_staging_inputs(
-    dir: &Path,
-    call: &ProviderCallParams<'_>,
-) -> Result<Vec<PathBuf>, String> {
+fn write_staging_inputs(dir: &Path, call: &ProviderCallParams<'_>) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     for (idx, img) in call.input_images.iter().enumerate() {
         let ext = crate::media::store::extension_for_mime(&img.mime_type, MediaKind::Image);
@@ -140,7 +137,11 @@ fn find_generated_image(
     // Fallback: extract an existing absolute image path mentioned in JSON / plain stdout
     // (e.g. Antigravity's image-generator saving into its brain artifacts folder).
     for token in stdout.split(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | '`')
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | '`'
+            )
     }) {
         let clean = token.trim().trim_start_matches("file://");
         if clean.len() < 6 || !(clean.starts_with('/') || clean.contains(":\\")) {
@@ -167,9 +168,9 @@ pub fn run_antigravity(call: &ProviderCallParams<'_>) -> Result<ProviderOutput, 
         );
     }
     let probe = probe_worker(MediaProviderId::Antigravity);
-    let bin = probe.binary_path.ok_or_else(|| {
-        "Antigravity CLI (`agy`) is not installed on this computer.".to_string()
-    })?;
+    let bin = probe
+        .binary_path
+        .ok_or_else(|| "Antigravity CLI (`agy`) is not installed on this computer.".to_string())?;
 
     let staging = TempDir::new().map_err(|e| format!("Couldn't create worker folder: {e}"))?;
     let inputs = write_staging_inputs(staging.path(), call)?;

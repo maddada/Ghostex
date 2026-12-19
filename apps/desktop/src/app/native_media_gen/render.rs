@@ -11,9 +11,7 @@ use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 
 use super::model::{GalleryFilter, GalleryItem, GenKind, MediaGenPage};
 use crate::app::helpers::workspace_column_background;
-use crate::app::window::native_modal_kit::{
-    ModalButtonTone, ModalPalette, hsla, modal_icon,
-};
+use crate::app::window::native_modal_kit::{ModalButtonTone, ModalPalette, hsla, modal_icon};
 
 fn truncate_words(text: &str, max_chars: usize) -> String {
     let trimmed = text.trim();
@@ -289,8 +287,12 @@ impl MediaGenPage {
             "Pick a video model (OpenRouter, fal.ai, Google AI Studio — prices shown for selected duration & resolution):".to_string()
         } else if let Some(ref def) = active_default {
             match active_secondary {
-                Some(sec) => format!("Main: {def} · Secondary fallback: {sec} (or pick another / type custom below):"),
-                None => format!("Main: {def} (pick another or type custom below; set a secondary fallback in Settings > Media Gen):"),
+                Some(sec) => format!(
+                    "Main: {def} · Secondary fallback: {sec} (or pick another / type custom below):"
+                ),
+                None => format!(
+                    "Main: {def} (pick another or type custom below; set a secondary fallback in Settings > Media Gen):"
+                ),
             }
         } else {
             "No default saved yet — pick a model below or type any provider:model:".to_string()
@@ -546,7 +548,7 @@ impl MediaGenPage {
                             .py(px(2.0))
                             .rounded(px(999.0))
                             .bg(hsla(p.raised))
-                            .text_size(px(10.5))
+                            .text_size(px(11.0))
                             .text_color(hsla(if item.included_in_plan {
                                 p.success
                             } else {
@@ -558,7 +560,7 @@ impl MediaGenPage {
             .when(!item.origin_computer.is_empty(), |el| {
                 el.child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(px(11.0))
                         .text_color(hsla(p.muted))
                         .child(format!("From {}", item.origin_computer)),
                 )

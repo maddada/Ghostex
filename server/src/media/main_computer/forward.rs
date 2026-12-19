@@ -31,12 +31,13 @@ pub(crate) async fn call_main_if_remote(
         }),
         Route::There(computer, main) => {
             let name = main.name.clone();
-            let res = tokio::task::spawn_blocking(move || link::call(&computer, op, params, timeout))
-                .await
-                .map_err(|_| DomainStateError {
-                    code: "internalError",
-                    message: format!("Failed calling Media Gen on {name}."),
-                })?;
+            let res =
+                tokio::task::spawn_blocking(move || link::call(&computer, op, params, timeout))
+                    .await
+                    .map_err(|_| DomainStateError {
+                        code: "internalError",
+                        message: format!("Failed calling Media Gen on {name}."),
+                    })?;
             match res {
                 Ok(val) => Ok(ForwardTarget::Remote(val)),
                 Err(Failed::Older) => Ok(ForwardTarget::Local),

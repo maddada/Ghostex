@@ -38,8 +38,8 @@ pub fn load_inline_images(paths: &[String]) -> Result<Vec<InlineImage>, String> 
     let mut out = Vec::new();
     for raw in paths {
         let p = Path::new(raw);
-        let bytes = fs::read(p)
-            .map_err(|e| format!("Couldn't read input image {}: {e}", p.display()))?;
+        let bytes =
+            fs::read(p).map_err(|e| format!("Couldn't read input image {}: {e}", p.display()))?;
         let mime_type = mime_for_path(p).to_string();
         let data_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
         let file_name = p.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -119,7 +119,13 @@ pub fn download_bytes(
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(';').next().unwrap_or(default_mime).trim().to_string())
+        .map(|s| {
+            s.split(';')
+                .next()
+                .unwrap_or(default_mime)
+                .trim()
+                .to_string()
+        })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_mime.to_string());
     let bytes = resp
@@ -142,8 +148,8 @@ pub fn execute_blocking(
 ) -> Result<ProviderOutput, String> {
     match model_ref.provider {
         MediaProviderId::Openrouter => {
-            let key = super::keys::read_key(paths, MediaProviderId::Openrouter)?
-                .ok_or_else(|| {
+            let key =
+                super::keys::read_key(paths, MediaProviderId::Openrouter)?.ok_or_else(|| {
                     "OpenRouter API key is not set. Add it in Settings > Media Gen.".to_string()
                 })?;
             openrouter::generate(&key, call)
