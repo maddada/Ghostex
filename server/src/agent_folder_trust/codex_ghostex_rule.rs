@@ -22,7 +22,7 @@
 //! CDXC:AgentSandbox 2026-12-19 DECISION:
 //! User (Q1994, Q1997, Q1998, Q1999): Native chats use Ghostex's tools (ghostex_tools/), Terminal-based chats keep the `ghostex` command, and for Codex in a terminal the rule is a short list of exact commands instead of `["ghostex"]`: Codex asks before any other one, as it does for every command. No rule for Skip permissions, where Codex has no sandbox to leave: only a launch that keeps the sandbox writes it. The file is shared by every chat on a Codex home, so a Skip permissions launch leaves one that is already there alone.
 //! CDXC:AgentSandbox 2026-12-19 WHY:
-//! A rule covers every word and flag after its prefix, so a command belongs in `RULE_COMMANDS` only when each of its flags is fine without a question. The list is what Ghostex's own notes tell an agent to run by itself, kept as short as it can be (`visual check` is not on it: `ghostex show` runs that check). A `"prompt"` entry is no way to make the others ask: Codex refuses such a command outright in a chat that never asks, Skip permissions included.
+//! A rule covers every word and flag after its prefix, so a command belongs in `RULE_COMMANDS` only when each of its flags is fine without a question. The list is what Ghostex's own notes tell an agent to run by itself, plus what a coordinator's thread reads to follow on from others (`read-session-chat`, `item list` and `item show`: they print and change nothing), kept as short as it can be (`visual check` is not on it: `ghostex show` runs that check). A `"prompt"` entry is no way to make the others ask: Codex refuses such a command outright in a chat that never asks, Skip permissions included.
 //! SEE-ALSO: server/src/ghostex_cli/codex_shell.rs (what a command outside the list tells Codex),
 //! server/src/agent_hooks/ancestor_session.rs (a `ghostex` command finds its session when Codex
 //! passes no GHOSTEX_* variable), server/src/agent_folder_trust/stores.rs (`codex_config_files`,
@@ -37,7 +37,7 @@ use super::files::{env_folder_or, write_atomically};
 const RULE_FILE_NAME: &str = "ghostex.rules";
 
 /// The commands Codex runs outside its sandbox without asking: the words after `ghostex`, each
-/// with its alternatives. They act for the chat that runs them.
+/// with its alternatives. They act for the chat that runs them, or only read.
 const RULE_COMMANDS: &[&[&[&str]]] = &[
     &[&["show"]],
     &[&["needs-you"], &["add", "status", "list", "done", "drop"]],
@@ -45,9 +45,10 @@ const RULE_COMMANDS: &[&[&[&str]]] = &[
     &[
         &["work", "coordinator"],
         &["item"],
-        &["now", "step", "ask", "wait", "done"],
+        &["now", "step", "ask", "wait", "done", "list", "show"],
     ],
     &[&["coordinator"], &["note", "rename-self"]],
+    &[&["read-session-chat"]],
 ];
 
 /// Whether the rule lets Codex run `ghostex <words>` outside its sandbox without asking.
