@@ -4770,6 +4770,10 @@ saved login instead of stopping at "Login expired", and on Windows no stuck
 Update in Settings > Accounts use it, and Ghostex moves any other Claude Swap on
 the computer to it on its own. Once those fixes are released, Ghostex goes back to
 the regular Claude Swap the same way.
+It is installed with uv; when uv is no longer on the computer, Update, Reinstall
+and Uninstall add it back first. A Claude Swap that Ghostex can't update (one
+installed with pip, for example) says in Settings > Updates how to remove it, and
+Install there then sets up Ghostex's.
 On Windows, running Claude sessions keep the installed Claude Swap in use, so an
 update, reinstall or uninstall is prepared at once and applied on its own as soon
 as they have all closed (after a restart of the computer at the latest); until

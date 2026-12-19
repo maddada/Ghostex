@@ -1923,7 +1923,7 @@
  "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.": "Ghostex dapat menjalankan pemasang bawaan CLI itu. Anda juga dapat memasangnya sendiri; barisnya diperbarui setelah Ghostex menemukannya.",
  "Ghostex can start sessions here and move a session here when another account hits its limit.": "Ghostex dapat memulai sesi di sini dan memindahkan sesi ke sini saat akun lain mencapai batasnya.",
  "Ghostex can't reach Grok Bot. Check this computer is online, then try again.": "Ghostex tidak dapat menjangkau Grok Bot. Pastikan komputer ini online, lalu coba lagi.",
- "Ghostex can't run this update from here.": "Ghostex tidak dapat menjalankan pembaruan ini dari sini.",
+ "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.": "Ghostex di mesin ini terlalu lama untuk menjalankan pembaruan ini. Perbarui Ghostex di sana, lalu coba lagi.",
  "Ghostex can't tell its version from outside.": "Ghostex tidak dapat mengetahui versinya dari luar.",
  "Ghostex can't verify sign-in.": "Ghostex tidak dapat memeriksa status login.",
  "Ghostex checks and adds the connected account automatically, then opens Settings > Accounts with it selected. Turn on Show usage in the sidebar to keep its usage there. In chat context details, star Account limits to show usage in the status line.": "Ghostex memeriksa dan menambahkan akun yang terhubung secara otomatis, lalu membuka Pengaturan > Akun dengan akun itu dipilih. Nyalakan Tampilkan penggunaan di bilah sisi untuk menjaga penggunaannya di sana. Di detail konteks chat, beri bintang Batas akun untuk menampilkan penggunaan di baris status.",

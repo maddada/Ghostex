@@ -1940,7 +1940,7 @@
  "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.": "O Ghostex pode executar o instalador da própria CLI. Você também pode instalá-la; a linha atualiza quando o Ghostex a encontra.",
  "Ghostex can start sessions here and move a session here when another account hits its limit.": "O Ghostex pode iniciar sessões aqui e mover uma sessão para cá quando outra conta atinge o limite.",
  "Ghostex can't reach Grok Bot. Check this computer is online, then try again.": "O Ghostex não consegue alcançar o Grok Bot. Verifique se este computador está online e tente de novo.",
- "Ghostex can't run this update from here.": "O Ghostex não consegue executar esta atualização daqui.",
+ "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.": "O Ghostex nesta máquina é antigo demais para executar esta atualização. Atualize o Ghostex nela e tente novamente.",
  "Ghostex can't tell its version from outside.": "O Ghostex não consegue saber a versão dele por fora.",
  "Ghostex can't verify sign-in.": "O Ghostex não consegue verificar o login.",
  "Ghostex checks and adds the connected account automatically, then opens Settings > Accounts with it selected. Turn on Show usage in the sidebar to keep its usage there. In chat context details, star Account limits to show usage in the status line.": "O Ghostex verifica e adiciona a conta conectada automaticamente e depois abre Configurações > Contas com ela selecionada. Ative Mostrar uso na barra lateral para manter o uso dela lá. Nos detalhes de contexto do chat, marque Limites da conta com estrela para mostrar o uso na linha de status.",

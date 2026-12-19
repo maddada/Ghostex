@@ -1971,7 +1971,7 @@
  "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.": "Ghostex может запустить собственный установщик CLI. Можно установить и самому; строка обновится, когда Ghostex его найдёт.",
  "Ghostex can start sessions here and move a session here when another account hits its limit.": "Ghostex может запускать сессии здесь и переносить сюда сессию, когда другой аккаунт достигает лимита.",
  "Ghostex can't reach Grok Bot. Check this computer is online, then try again.": "Ghostex не может связаться с Grok Bot. Проверьте, что этот компьютер в сети, и повторите попытку.",
- "Ghostex can't run this update from here.": "Ghostex не может выполнить это обновление отсюда.",
+ "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.": "Ghostex на этой машине слишком старый для этого обновления. Обновите на ней Ghostex и повторите попытку.",
  "Ghostex can't tell its version from outside.": "Ghostex не может определить свою версию снаружи.",
  "Ghostex can't verify sign-in.": "Ghostex не может проверить, выполнен ли вход.",
  "Ghostex checks and adds the connected account automatically, then opens Settings > Accounts with it selected. Turn on Show usage in the sidebar to keep its usage there. In chat context details, star Account limits to show usage in the status line.": "Ghostex проверяет и автоматически добавляет подключённый аккаунт, затем открывает Настройки > Аккаунты с ним выбранным. Включите «Показывать использование на боковой панели», чтобы оно оставалось там. В сведениях о контексте чата отметьте звездой «Лимиты аккаунта», чтобы показывать использование в строке состояния.",
