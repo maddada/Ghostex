@@ -3,7 +3,7 @@
 //! the Keep Awake periods of `keep_awake_core.rs`, which come and go and are macOS only.
 //!
 //! CDXC:KeepAwake 2026-12-19 DECISION:
-//! User: "add an option that's enabled by default that the app always stays awake (even if no running session) and also one where we keep lock screen unlocked on macos/windows/linux". Always is on for everyone. While it is on, the holds that start by themselves (Keep awake for working sessions, a waiting Delayed Send) have nothing left to add and stay away, except for somebody who turned on Prevent lid-close sleep: those holds are what keeps a closed laptop awake, and Always never does. Don't Keep Awake in the sidebar's menu lets go of both switches until Ghostex starts again or one of them is changed, and Turn off automatically (low battery, Low Power Mode) applies to Always too, until the battery is fine again.
+//! User: "add an option that's enabled by default that the app always stays awake (even if no running session) and also one where we keep lock screen unlocked on macos/windows/linux". Always is on for everyone. While it is on, the holds that start by themselves (Keep awake for working sessions, a waiting Delayed Send) have nothing left to add and stay away, except for somebody who turned on Prevent lid-close sleep: those holds are what keeps a closed laptop awake, and Always never does. Don't Keep Awake in the sidebar's menu lets go of both switches until Ghostex starts again or one of them is changed, and Turn off automatically (low battery, Low Power Mode) pauses both until the battery is fine again.
 //! SEE-ALSO: packages/power-hold (how each operating system is asked).
 
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -34,8 +34,8 @@ struct State {
 
 impl State {
     fn hold(&self) -> Hold {
-        match (self.always && !self.power_rule, self.screen) {
-            _ if self.let_go => Hold::Nothing,
+        match (self.always, self.screen) {
+            _ if self.let_go || self.power_rule => Hold::Nothing,
             (_, true) => Hold::AwakeAndScreen,
             (true, false) => Hold::Awake,
             (false, false) => Hold::Nothing,

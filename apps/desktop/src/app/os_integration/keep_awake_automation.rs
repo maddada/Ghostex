@@ -191,7 +191,7 @@ impl GhostexGpuiApp {
         let settings =
             shared_settings::shared_sidebar_settings_snapshot().keep_awake_titlebar_settings();
         self.keep_awake_runtime.is_some()
-            || always_follows_power_rules(settings)
+            || switches_follow_power_rules(settings)
             || (settings.titlebar_control_visible()
                 && !self.keep_awake_auto_start_suppressed
                 && settings.activate_on_external_display)
@@ -267,7 +267,7 @@ impl GhostexGpuiApp {
             && !self.keep_awake_auto_start_suppressed
             && settings.activate_on_external_display;
         let something_to_stop =
-            self.keep_awake_runtime.is_some() || always_follows_power_rules(settings);
+            self.keep_awake_runtime.is_some() || switches_follow_power_rules(settings);
         let include_battery = something_to_stop && settings.deactivate_below_battery_threshold;
         let include_low_power_mode = something_to_stop && settings.deactivate_on_low_power_mode;
         if !include_external_display && !include_battery && !include_low_power_mode {
@@ -356,7 +356,10 @@ impl GhostexGpuiApp {
     }
 }
 
-/// Whether Turn off automatically has Always keep this computer awake to stop or start again.
-fn always_follows_power_rules(settings: shared_settings::SharedKeepAwakeTitlebarSettings) -> bool {
-    cfg!(target_os = "macos") && settings.always && settings.follows_power_rules()
+/// Whether Turn off automatically has one of the two switches of keep_awake_always.rs to stop or
+/// start again.
+fn switches_follow_power_rules(settings: shared_settings::SharedKeepAwakeTitlebarSettings) -> bool {
+    cfg!(target_os = "macos")
+        && (settings.always || settings.screen_unlocked)
+        && settings.follows_power_rules()
 }
