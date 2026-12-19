@@ -3308,7 +3308,7 @@ place of Show screenshots, whose pill still works); Second opinion, where an age
 model checks the answer and, when code changed, reviews the diff), Work (Triage,
 which puts issues, pull requests, tickets and messages on one Live page in Requests and Messages
 sections, with a decision per item. Messages since the last successful read are grouped by urgency
-with suggested replies and a note box; Plan with workers (a hands-off Coordinator with Inbox, work board and structured reports); Lead (stay hands-on in this chat, discuss freely, and spin up cross-harness worker agents with `ghostex lead`; worker results, approvals, secret cards and Live pages route back to the lead chat while workers nest collapsed under the lead in the sidebar); Swarm, which asks for target
+with suggested replies and a note box; Media Gen, which tells the agent to generate images, edits, or video with `ghostex media` using the providers, Main/Secondary defaults, and spend limits set on your Media Gen page (asking image vs video if unclear and always showing priced video model options); Plan with workers (a hands-off Coordinator with Inbox, work board and structured reports); Lead (stay hands-on in this chat, discuss freely, and spin up cross-harness worker agents with `ghostex lead`; worker results, approvals, secret cards and Live pages route back to the lead chat while workers nest collapsed under the lead in the sidebar); Swarm, which asks for target
 computers, models and parallelism in a form, tracks each item in requirement files and a
 tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
 which spreads threads across reachable computers by picking the least busy one; Try

@@ -1530,6 +1530,58 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     ),
             )
             .into_any_element(),
+        "media-gen" => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar(Some("Media Gen · $5 cap")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(px(5.0 * s))
+                    .p(px(6.0 * s))
+                    .child(
+                        tile()
+                            .border(px(s))
+                            .border_color(tone)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0 * s))
+                                    .child(
+                                        svg()
+                                            .path("titlebar/photo.svg")
+                                            .size(px(11.0 * s))
+                                            .text_color(tone),
+                                    )
+                                    .child(small("Image", p.foreground)),
+                            )
+                            .child(div().flex_1().rounded(px(3.0 * s)).bg(tone.opacity(0.26)))
+                            .child(small("Main · Fallback", tone)),
+                    )
+                    .child(
+                        tile()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0 * s))
+                                    .child(
+                                        svg()
+                                            .path("titlebar/player-play.svg")
+                                            .size(px(11.0 * s))
+                                            .text_color(p.card_muted),
+                                    )
+                                    .child(small("Video", p.foreground)),
+                            )
+                            .child(div().flex_1().rounded(px(3.0 * s)).bg(strong))
+                            .child(small("Pick model", p.card_muted)),
+                    ),
+            )
+            .into_any_element(),
         "second" => div()
             .size_full()
             .flex()
