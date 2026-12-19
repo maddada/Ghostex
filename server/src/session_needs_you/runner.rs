@@ -359,14 +359,10 @@ pub(crate) fn handle_board_command_op(
 }
 
 fn build_ghostex_command(args: &[String]) -> Result<tokio::process::Command, String> {
-    let exe = std::env::current_exe().map_err(|err| format!("Could not locate ghostex: {err}"))?;
+    let exe = crate::ghostex_cli::launchers::running_program()
+        .map_err(|err| format!("Could not locate ghostex: {err}"))?;
     #[cfg(unix)]
-    let mut std_cmd = {
-        use std::os::unix::process::CommandExt;
-        let mut cmd = std::process::Command::new(&exe);
-        cmd.arg0("ghostex");
-        cmd
-    };
+    let mut std_cmd = crate::ghostex_cli::launchers::cli_command(&exe);
     #[cfg(windows)]
     let mut std_cmd = {
         let sibling = exe.with_file_name("ghostex.exe");
