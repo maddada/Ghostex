@@ -18,6 +18,9 @@
 //! file of its own in each Codex home, written before a Codex session starts, as the folder-trust
 //! entries are. A rule of the user's own for `ghostex` with "prompt" or "forbidden" still wins,
 //! since Codex keeps the strictest match.
+//!
+//! CDXC:AgentSandbox 2026-12-19 DECISION:
+//! User (Q1994): no rule for Skip permissions. Codex runs outside its sandbox there, so `ghostex` reaches gxserver without it; only a launch that keeps the sandbox writes the rule. The file is shared by every chat on a Codex home, so a Skip permissions launch leaves one that is already there alone.
 //! SEE-ALSO: server/src/agent_hooks/ancestor_session.rs (a `ghostex` command finds its session when
 //! Codex passes no GHOSTEX_* variable), server/src/agent_folder_trust/stores.rs (`codex_config_files`,
 //! the same Codex homes).
@@ -87,10 +90,21 @@ fn write_rule(codex_home: &Path) -> std::io::Result<()> {
     write_atomically(&path, RULE_TEXT)
 }
 
-/// Run right before a Codex session's command reaches its terminal. A box session's Codex keeps
-/// its config inside the box, so it is left alone.
-pub(crate) fn allow_ghostex_in_codex_before_launch(session: &serde_json::Value) {
-    if cfg!(test) || session.pointer("/runtimeSettings/agentbox").is_some() {
+/// Whether a launch or resume command starts Codex at Skip permissions, outside its sandbox: a
+/// Native host's approval level, or the bypass flag of a Terminal-based command.
+pub(crate) fn codex_launches_at_full_access(command: &str) -> bool {
+    if crate::acp::acp_family_from_launch_command(command).is_some() {
+        return crate::acp::acp_approval_level_from_launch_command(command)
+            == Some(crate::acp::AcpApprovalLevel::FullAccess);
+    }
+    crate::acp::spec::owner_command_requests_full_access("codex", Some(command))
+}
+
+/// Run right before a Codex session's command reaches its terminal, unless it starts at Skip
+/// permissions (`full_access`). A box session's Codex keeps its config inside the box, so it is
+/// left alone.
+pub(crate) fn allow_ghostex_in_codex_before_launch(session: &serde_json::Value, full_access: bool) {
+    if cfg!(test) || full_access || session.pointer("/runtimeSettings/agentbox").is_some() {
         return;
     }
     if crate::session_chat_composer::session_chat_composer_agent_id(session).as_deref()

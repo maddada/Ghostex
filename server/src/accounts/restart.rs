@@ -53,6 +53,7 @@ pub(crate) struct RestartPlan {
     agent: String,
     resume_command: String,
     launched_acp: Option<(String, Option<crate::acp::AcpApprovalLevel>)>,
+    codex_full_access: bool,
     cleanup_paths: TempFilesGuard,
     account_settings: Value,
     expected_identity: String,
@@ -130,6 +131,8 @@ pub(crate) fn plan(
                 crate::acp::acp_approval_level_from_launch_command(&routed_resume_command),
             )
         });
+    let codex_full_access =
+        crate::agent_folder_trust::codex_launches_at_full_access(&routed_resume_command);
     let (resume_command, cleanup_paths) =
         typed_resume_command(state, session, routed_resume_command)?;
     let zmx_name = crate::zmx::provider_zmx_session_name(session)?;
@@ -177,6 +180,7 @@ pub(crate) fn plan(
         agent,
         resume_command,
         launched_acp,
+        codex_full_access,
         cleanup_paths,
         account_settings: Value::Object(account_settings),
         expected_identity,
@@ -367,7 +371,10 @@ pub(crate) fn start(
         );
         crate::agent_folder_trust::carry_claude_folder_trust_for_switch(session, &cwd);
     }
-    crate::agent_folder_trust::allow_ghostex_in_codex_before_launch(session);
+    crate::agent_folder_trust::allow_ghostex_in_codex_before_launch(
+        session,
+        plan.codex_full_access,
+    );
     // Pending sends belong to the CLI that is about to exit; the new generation also makes this sequence the only writer until it finishes.
     crate::session_chat_send::cancel_session_chat_sends(&project_id, &session_id);
     // The switch reads the new agent's failed start (restart_verification.rs), never the old one's.
