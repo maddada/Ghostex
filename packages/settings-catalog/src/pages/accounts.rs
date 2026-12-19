@@ -27,7 +27,8 @@ fn screen_sharing() -> Section {
         "Broadcast privacy",
         vec![
             row("hideAccountEmails", "Hide emails", "Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy."),
-            row("screenshotMode", "Broadcast mode", "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on, and it turns on by itself while Ghostex shares this computer's screen or your phone records its screen. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy."),
+            row("screenshotMode", "Broadcast mode", "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy."),
+            row("broadcastAutoOn", "Turn on Broadcast mode automatically", "Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone. Find it in Accounts > Privacy."),
         ],
     )
 }

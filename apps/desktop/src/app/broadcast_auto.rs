@@ -3,7 +3,7 @@
 //!
 //! OrcDev's "Auto-on" decision is recorded once, in app/screenshot_mode.rs (CDXC:ScreenshotMode
 //! 2026-12-16); this is the computer's half of it, and the phone writes `phoneCapture:<phoneId>`
-//! the same way.
+//! the same way. Neither does while Turn on Broadcast mode automatically is off.
 //!
 //! CDXC:ScreenshotMode 2026-12-16 WHY: the marker names this computer by its gxserver's id, which
 //! is read off the UI thread. A start and a stop close together could finish their reads in either
@@ -66,7 +66,7 @@ impl GhostexGpuiApp {
     ) {
         let Some(server_id) = server_id else {
             // No id to own the marker: on as if by hand, and never off by itself.
-            if sharing && !crate::app::screenshot_mode::screenshot_mode_on() {
+            if sharing && crate::app::screenshot_mode::auto_on_wanted() {
                 self.set_screenshot_mode(true, "remoteScreen:noServerId", cx);
             }
             return;

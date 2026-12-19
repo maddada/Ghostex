@@ -14,6 +14,8 @@ use crate::*;
 pub(crate) enum GpuiTitlebarPopupKind {
     AccountUsage(ExtensionId),
     Actions,
+    /// The Broadcasting pill's menu (titlebar/broadcast_menu.rs).
+    Broadcast,
     BrowserActions(BrowserPaneId),
     BrowserDeviceView(BrowserPaneId),
     /// The chat header's Share popover (Ghostex Collab, window/collab_share.rs).
@@ -61,6 +63,7 @@ impl GpuiTitlebarPopupKind {
         match self {
             Self::AccountUsage(_) => "accountUsage",
             Self::Actions => "actions",
+            Self::Broadcast => "broadcast",
             Self::BrowserActions(_) => "browserActions",
             Self::BrowserDeviceView(_) => "browserDeviceView",
             Self::CollabShare => "collabShare",
@@ -136,6 +139,7 @@ impl GpuiTitlebarPopupWindow {
             window.set_window_title(match kind {
                 GpuiTitlebarPopupKind::AccountUsage(_) => "Ghostex Account Usage",
                 GpuiTitlebarPopupKind::Actions => "Ghostex Start",
+                GpuiTitlebarPopupKind::Broadcast => "Ghostex Broadcast",
                 GpuiTitlebarPopupKind::BrowserActions(_) => "Ghostex Browser Actions",
                 GpuiTitlebarPopupKind::BrowserDeviceView(_) => "Ghostex Browser Page Size",
                 GpuiTitlebarPopupKind::CollabShare => "Ghostex Collab",
@@ -596,6 +600,15 @@ impl Render for GpuiTitlebarPopupWindow {
                             GpuiTitlebarGitMenuActionId::SyncRemote.selector(),
                             cx,
                         );
+                    });
+                }),
+            )
+            .on_action(
+                cx.listener(|this, action: &TurnOffGpuiBroadcastMode, _window, cx| {
+                    let stop_automatic = action.stop_automatic;
+                    this.close_from_popup_window(cx);
+                    this.update_main_window(cx, move |app, _main_window, cx| {
+                        app.turn_off_broadcast_mode(stop_automatic, cx);
                     });
                 }),
             )

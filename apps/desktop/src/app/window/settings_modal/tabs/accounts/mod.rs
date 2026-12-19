@@ -800,11 +800,12 @@ impl AccountsTab {
     /// It was named Screen sharing until 2026-12-14 (Q1563), then Screenshot privacy; since 2026-12-16 it is Broadcast privacy, as OrcDev grew Screenshot mode into Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
     fn render_screen_sharing_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
-        let (hide_switch, screenshot_mode, values) = {
+        let (hide_switch, screenshot_mode, auto_on, values) = {
             let store = self.store.read(cx);
             (
                 store.bool("hideAccountEmails"),
                 store.bool("screenshotMode"),
+                store.bool("broadcastAutoOn"),
                 store.values(),
             )
         };
@@ -846,6 +847,25 @@ impl AccountsTab {
                             json!(next),
                             cx,
                         )
+                    });
+                },
+                cx,
+            ),
+            // CDXC:ScreenshotMode 2026-12-19 DECISION in app/screenshot_mode.rs.
+            toggle_field_with(
+                &p,
+                "broadcast-auto-on",
+                RowSpec::new("Turn on Broadcast mode automatically")
+                    .hint(
+                        "While Ghostex shares this computer's screen, or your phone records its screen. It turns off again when that stops.",
+                    )
+                    .keyed(&values, "broadcastAutoOn"),
+                auto_on,
+                Some(super::super::fields::reset_key::<Self>("broadcastAutoOn")),
+                |page: &mut Self, next, _window, cx| {
+                    let store = page.store.clone();
+                    store.update(cx, |store, cx| {
+                        store.update_setting("broadcastAutoOn", json!(next), cx)
                     });
                 },
                 cx,

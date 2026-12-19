@@ -557,6 +557,14 @@ pub(crate) struct RunGpuiTitlebarHelpQuestion {
     pub(crate) question_index: u64,
 }
 
+/// A row of the Broadcasting pill's menu: turns Broadcast mode off, and with `stop_automatic` also
+/// turns off Turn on Broadcast mode automatically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct TurnOffGpuiBroadcastMode {
+    pub(crate) stop_automatic: bool,
+}
+
 /// A row of the top bar's Updates list: Update all, or open Settings > Updates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
