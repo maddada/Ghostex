@@ -4234,6 +4234,30 @@
       "agentWritable": true
     },
     {
+      "key": "keepAwakeAlways",
+      "title": "Always keep this computer awake",
+      "subtitle": "It does not go to sleep by itself while Ghostex is open, even with no session running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep.",
+      "tab": "system",
+      "tabTitle": "Power & Sleep",
+      "section": "power",
+      "sectionTitle": "Power",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "keepAwakeScreenUnlocked",
+      "title": "Keep the screen from locking",
+      "subtitle": "The screen stays on and does not lock by itself while Ghostex is open, so anyone who walks up to this computer can use it. You can still lock it yourself.",
+      "tab": "system",
+      "tabTitle": "Power & Sleep",
+      "section": "power",
+      "sectionTitle": "Power",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "keepAwakeWhileWorkingSessions",
       "title": "Keep awake for working sessions",
       "subtitle": "Keep the computer awake while sessions are working and for 20 minutes after.",

@@ -29,7 +29,7 @@ fn agents_section(
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
     let s = "browserAgents";
-    if !g.search.subsection_visible(s, g.power_visible) {
+    if !g.search.subsection_visible(s) {
         return None;
     }
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -65,7 +65,7 @@ fn links_section(
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
     let s = "browserLinks";
-    if !g.search.subsection_visible(s, g.power_visible) {
+    if !g.search.subsection_visible(s) {
         return None;
     }
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -116,7 +116,7 @@ fn pages_section(
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
     let s = "browserPages";
-    if !g.search.subsection_visible(s, g.power_visible) {
+    if !g.search.subsection_visible(s) {
         return None;
     }
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -230,7 +230,7 @@ fn web_runtime_section(
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
     let s = "browserRuntime";
-    if !g.search.subsection_visible(s, g.power_visible) || !g.visible(s, "webRuntime") {
+    if !g.search.subsection_visible(s) || !g.visible(s, "webRuntime") {
         return None;
     }
     let rows = vec![page.web_runtime_status_row(&g.p, cx)];
@@ -254,7 +254,7 @@ fn sign_ins_section(
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
     let s = "browserSignIns";
-    if !g.search.subsection_visible(s, g.power_visible) {
+    if !g.search.subsection_visible(s) {
         return None;
     }
     let workspace_id = page.store.read(cx).request().window_workspace_id.clone();

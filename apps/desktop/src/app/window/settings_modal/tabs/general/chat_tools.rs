@@ -210,7 +210,7 @@ pub(super) fn grok_web_sections(
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
     let s = "grokWeb";
-    if !g.search.subsection_visible(s, g.power_visible) {
+    if !g.search.subsection_visible(s) {
         return Vec::new();
     }
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -260,10 +260,7 @@ fn dev_servers_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g
-        .search
-        .subsection_visible("terminalDevServers", g.power_visible)
-    {
+    if !g.search.subsection_visible("terminalDevServers") {
         return None;
     }
     let s = "terminalDevServers";
@@ -355,7 +352,7 @@ fn editor_section(
     g: &GeneralCx,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("editor", g.power_visible) {
+    if !g.search.subsection_visible("editor") {
         return None;
     }
     let s = "editor";
@@ -463,7 +460,7 @@ fn file_opening_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("fileOpening", g.power_visible) {
+    if !g.search.subsection_visible("fileOpening") {
         return None;
     }
     let s = "fileOpening";
@@ -688,10 +685,7 @@ fn marked_handovers_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g
-        .search
-        .subsection_visible("markedHandovers", g.power_visible)
-    {
+    if !g.search.subsection_visible("markedHandovers") {
         return None;
     }
     let s = "markedHandovers";

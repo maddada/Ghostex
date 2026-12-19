@@ -133,7 +133,6 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     let searching = store.is_searching();
     let active_tab = store.active_tab();
     let general = store.general_search();
-    let power_visible = store.keep_awake_on();
     let hotkey_sections = store.cached_hotkey_searches();
     let active_hotkey = store
         .active_section(SettingsTabId::Hotkeys)
@@ -154,12 +153,10 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
         }
         match tab {
             // The Interface pages: one catalog section each (CDXC:Settings 2026-11-18 in model.rs).
-            SettingsTabId::Theme => general.subsection_visible("theming", power_visible),
-            SettingsTabId::TextFonts => general.subsection_visible("textFonts", power_visible),
-            SettingsTabId::SizeZoom => general.subsection_visible("sizeZoom", power_visible),
-            SettingsTabId::WindowLayout => {
-                general.subsection_visible("windowLayout", power_visible)
-            }
+            SettingsTabId::Theme => general.subsection_visible("theming"),
+            SettingsTabId::TextFonts => general.subsection_visible("textFonts"),
+            SettingsTabId::SizeZoom => general.subsection_visible("sizeZoom"),
+            SettingsTabId::WindowLayout => general.subsection_visible("windowLayout"),
             SettingsTabId::Hotkeys => !sections.is_empty(),
             other => match other.general_group() {
                 Some(group) => general.group_visible(group),

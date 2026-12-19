@@ -17,7 +17,7 @@ fn auto_sleep_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("autoSleep", g.power_visible) {
+    if !g.search.subsection_visible("autoSleep") {
         return None;
     }
     let s = "autoSleep";
@@ -186,7 +186,7 @@ fn power_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("power", g.power_visible) {
+    if !g.search.subsection_visible("power") {
         return None;
     }
     let s = "power";
@@ -194,12 +194,32 @@ fn power_section(
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829). Keep awake for
     // working sessions, Let the display sleep and Keep Awake lasts show as everyday Power rows on
     // macOS; the finer-grained triggers and menu toggle stay under Power User Flags.
+    // Since 2026-12-19 Keep awake for working sessions comes under Always keep this computer awake
+    // and shows where it adds something to it (store.rs `hidden_keep_awake_keys`).
+    rows.extend(page.toggle(
+        g,
+        s,
+        "keepAwakeAlways",
+        "Always keep this computer awake",
+        "It does not go to sleep by itself while Ghostex is open, even with no session running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep.",
+        false,
+        cx,
+    ));
     rows.extend(page.toggle(
         g,
         s,
         "keepAwakeWhileWorkingSessions",
         "Keep awake for working sessions",
         "Keep the computer awake while sessions are working and for 20 minutes after.",
+        true,
+        cx,
+    ));
+    rows.extend(page.toggle(
+        g,
+        s,
+        "keepAwakeScreenUnlocked",
+        "Keep the screen from locking",
+        "The screen stays on and does not lock by itself while Ghostex is open, so anyone who walks up to this computer can use it. You can still lock it yourself.",
         false,
         cx,
     ));
@@ -393,7 +413,7 @@ fn sounds_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("sounds", g.power_visible) {
+    if !g.search.subsection_visible("sounds") {
         return None;
     }
     let s = "sounds";
@@ -643,10 +663,7 @@ pub(super) fn sleeping_sessions_section(
     g: &GeneralCx,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g
-        .search
-        .subsection_visible("sleepingSessions", g.power_visible)
-    {
+    if !g.search.subsection_visible("sleepingSessions") {
         return None;
     }
     let mut rows: Vec<AnyElement> = Vec::new();

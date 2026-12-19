@@ -1075,6 +1075,7 @@ impl SettingsStore {
         if super::tabs::general::web_runtime::built_in_browser_removed() {
             hidden_keys.extend(super::tabs::general::web_runtime::BUILT_IN_BROWSER_SETTING_KEYS);
         }
+        hidden_keys.extend(self.hidden_keep_awake_keys());
         let tab_hidden_keys = hidden_keys.clone();
         let debugging_mode = self.bool("debuggingMode");
         let collab_installed = self.collab_installed();
@@ -1165,9 +1166,17 @@ impl SettingsStore {
         ghostex_settings_catalog::built_in_extensions::enabled_with(id, |key| Some(self.bool(key)))
     }
 
-    /// Settings > Power & Sleep > Power: Keep Awake's own settings, shown on macOS.
-    pub(crate) fn keep_awake_on(&self) -> bool {
-        ghostex_settings_catalog::Platform::current() == ghostex_settings_catalog::Platform::MacOs
+    /// The Power rows that change nothing while one of its two switches is on
+    /// (os_integration/keep_awake_always.rs).
+    fn hidden_keep_awake_keys(&self) -> Vec<&'static str> {
+        let mut keys = Vec::new();
+        if self.bool("keepAwakeAlways") && !self.bool("keepAwakePreventLidSleep") {
+            keys.push("keepAwakeWhileWorkingSessions");
+        }
+        if self.bool("keepAwakeScreenUnlocked") {
+            keys.push("keepAwakeAllowDisplaySleep");
+        }
+        keys
     }
 
     /// CDXC:Connectors 2026-10-16 DECISION:

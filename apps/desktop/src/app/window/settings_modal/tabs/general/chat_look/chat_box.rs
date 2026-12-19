@@ -88,7 +88,7 @@ pub(in super::super) fn sections(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
-    if !g.search.subsection_visible(SECTION, g.power_visible) {
+    if !g.search.subsection_visible(SECTION) {
         return Vec::new();
     }
     #[cfg(ghostex_web)]

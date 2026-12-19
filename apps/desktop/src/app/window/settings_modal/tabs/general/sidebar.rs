@@ -19,7 +19,7 @@ fn sidebar_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("sidebar", g.power_visible) {
+    if !g.search.subsection_visible("sidebar") {
         return None;
     }
     let s = "sidebar";
@@ -227,7 +227,7 @@ fn spaces_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("spaces", g.power_visible) {
+    if !g.search.subsection_visible("spaces") {
         return None;
     }
     let s = "spaces";
@@ -266,7 +266,7 @@ fn session_cards_section(
     _window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("sessionCards", g.power_visible) {
+    if !g.search.subsection_visible("sessionCards") {
         return None;
     }
     let s = "sessionCards";
@@ -344,7 +344,7 @@ fn sidebar_tags_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("sidebarTags", g.power_visible) {
+    if !g.search.subsection_visible("sidebarTags") {
         return None;
     }
     let mut rows: Vec<AnyElement> = Vec::new();

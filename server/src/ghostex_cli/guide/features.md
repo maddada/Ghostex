@@ -9223,8 +9223,8 @@ Linux stores saved SSH passwords in the desktop keyring; Windows uses Windows
 Credential Manager.
 
 Related settings: Settings > Devices (all rows are user-only; open them with
-`ghostex settings open --tab remote`), `hideKeepAwakeTitlebarControl` and the
-Keep Awake rows for machines that must stay reachable.
+`ghostex settings open --tab remote`) and `keepAwakeAlways` (on by default), which
+keeps a machine that must stay reachable from going to sleep by itself.
 
 ### Remote screen (off by default)
 
@@ -12085,8 +12085,21 @@ Windows' own rounding.
 Show behind (on macOS, Windows and Linux) is two small tiles: Fully transparent shows everything behind Ghostex; on macOS, in full screen (where nothing sits behind the window) it shows your desktop wallpaper blurred and tinted the same way, and leaving full screen shows everything behind Ghostex again (a solid color wallpaper stays black in full screen). Wallpaper shows just your desktop wallpaper, so other windows never show through; built-in wallpapers such as Sequoia show as a still picture of that wallpaper, and a solid color wallpaper shows everything behind the window. A picture chosen for the glass before Settings offered Your image keeps showing (Show behind says so; pick a tile to switch). Animated (picked as the last tile of Artwork) shows something moving behind the glass, the same on every platform, chosen for dark mode (Aurora at first) and for light mode (Ink at first): one of eight calm animations drawn in your theme's colours (Aurora, Ink, Drift, Nebula, Silk, Bokeh, Waves, Mesh), so switching themes or Colourfulness recolours it at once, or, on macOS and Linux, Your video, a .mov, .mp4 or .m4v file you choose, which plays muted, looping and blurred (a mode set to Your video with no file shows everything behind the window). On Windows, Animated pauses when Show animations is off in Windows Settings > Accessibility > Visual effects (showing a still frame) and in battery saver. Its controls sit directly under its previews: Strength sets how much of it shows through the sidebar and the work area, Speed sets how fast the animation moves (a quarter of its pace to twice as fast; 1 by default) and Brightness how bright it glows (50% by default; every animation is about as bright as the others at the same setting); your own video plays as it is (with Blur and Video position under it). An animation loops every two minutes without a seam, and changing the animation, theme or brightness, or switching between an animation and your video, fades rather than jumping. Nothing is downloaded. Animated pauses whenever Ghostex is in the background, hidden or minimized, while the display sleeps and in Low Power Mode; Reduce Motion shows a still frame; and Play only when plugged in (on by default) pauses it on battery. For Wallpaper, Picture and Your video, Picture position picks Moves with the window (the picture covers the window and moves with it) or Stays with the desktop (the default: the picture stays put while the window moves over it, and can trail the window while you drag it) (`windowGlassSource`, `windowGlassImagePlacement`, `windowGlassImageDark`, `windowGlassImageLight`, `windowGlassLiveStyleDark`, `windowGlassLiveStyleLight`, `windowGlassVideoDark`, `windowGlassVideoLight`, `windowGlassLiveSpeed`, `windowGlassLiveBrightness`, `windowGlassVideoOnlyOnPower`).
 On Linux, transparency works on Xorg and Wayland desktops (the desktop app currently uses XWayland for its embedded pages). Fully transparent uses your compositor's blur: on Hyprland, keep background blur enabled; on Xorg, run a compositor with transparency and blur support. The compositor controls the blur's strength. Where the desktop does not blur windows (Hyprland with blur off, which is Omarchy's default, and GNOME), Ghostex keeps the window solid instead of showing what is behind it sharp, and the Transparency row's info says so; on Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity) and the glass comes back at once. Wallpaper and Animated backgrounds work without compositor blur. Wallpaper reads the picture reported by Hyprpaper, swww/awww, GNOME, Cinnamon, MATE or a single-screen Plasma desktop; when no readable picture is available it shows Fully transparent. Stays with the desktop works on X11 and Hyprland; other native Wayland compositors cannot report the position needed for this mode, so use Moves with the window. Your video requires FFmpeg (included as a Linux package dependency). Animated respects battery power, the power-saver profile, and disabled desktop animations (`windowGlass`, `windowGlassSource`, `windowGlassImagePlacement`, `windowGlassVideoOnlyOnPower`).
 While glass is on, four sliders tune it, each in dark mode and in light mode: Sidebar tint and Work area tint set how much of the desktop each area hides, independently, so either can be the darker one; lower shows more of your desktop.
-Keep Awake (Settings > Power & Sleep > Power, and the sidebar's menu, macOS)
-prevents sleep while agents work or for a chosen duration.
+Always keep this computer awake (Settings > Power & Sleep > Power, on by default on macOS,
+Windows and Linux) stops the computer from going to sleep by itself while Ghostex is open, even
+with no session running, so your phone and other computers can always reach it. The screen still
+turns off and locks as usual, closing a laptop's lid still puts it to sleep, and you can still
+put it to sleep yourself. A laptop on battery stays awake too, which uses more battery; turn the
+switch off if you do not want that. Keep the screen from locking (off by default, same place)
+also keeps the screen on and stops it from locking by itself; it never unlocks a screen that is
+already locked, changes none of your system's own lock settings, and you can still lock it
+yourself. On Sway the screen still locks. Both end when Ghostex quits (`keepAwakeAlways`,
+`keepAwakeScreenUnlocked`).
+On macOS, Keep Awake in the sidebar's menu keeps the computer and its screen on for a chosen
+time, and Don't Keep Awake there also lets go of the two switches above until Ghostex restarts.
+With Always keep this computer awake off, Keep awake for working sessions keeps it awake only
+while sessions work and for 20 minutes after. Turn off automatically (Low Power Mode, low
+battery) applies to all of them (`keepAwakeWhileWorkingSessions`, `keepAwakeDeactivation`).
 Draw web pages in the window (Settings > Browser > Pages, off by default; also called Windowless web views) draws every web
 page (the Browser and its side panel, Files, Live pages, extension pages and DevTools) as part
 of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and
