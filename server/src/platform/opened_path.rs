@@ -6,8 +6,15 @@ use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 pub(crate) fn of(file: &File) -> io::Result<PathBuf> {
+    use std::ffi::OsStr;
     use std::os::fd::AsRawFd;
-    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+    // Linux writes this behind the name of a file that was removed while it was open.
+    match path.as_os_str().as_bytes().strip_suffix(b" (deleted)") {
+        Some(name) if !path.exists() => Ok(PathBuf::from(OsStr::from_bytes(name))),
+        _ => Ok(path),
+    }
 }
 
 #[cfg(target_os = "macos")]
