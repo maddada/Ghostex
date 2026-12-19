@@ -82,6 +82,8 @@ struct SettledKey {
     /// Sent quote pills turned back into their plain quotes (Expand text, `quote_pills.rs`); the
     /// list only grows, so its length tells a change.
     expanded_quotes: usize,
+    /// A coordinator's chat leaves Ghostex's own prompts out (`internal_wake.rs`).
+    coordinator: bool,
 }
 
 /// What one row tells the question scans (`scope`'s askers, `questionForms`, `pageAnswers`).
@@ -280,12 +282,14 @@ fn order_is_ambiguous<'a>(sorted: impl Iterator<Item = &'a ChatMessage>) -> bool
 /// Whether a row can start a settled turn, or the stretch after the prefix: an accepted user
 /// prompt from the transcript, which ends the turn before it in every pass, that no marker before
 /// it merges into. In summary mode a message from another agent opens no turn there
-/// (`turns::is_agent_conversation`), so it starts no settled turn either; nor, under Agent work
+/// (`turns::is_agent_conversation`), nor does Ghostex's own prompt, so they start no settled turn either; nor, under Agent work
 /// Reduced and Quiet (`grouped`), does a subagent's report, whose turn folds into the line of the
 /// message before it (`turns::report_lands_mid_response`).
 fn opens_turn(message: &ChatMessage, summary: bool, grouped: bool) -> bool {
     use crate::transcript::noise::{is_hidden_message, suppressed_turn_label};
-    !(summary && crate::transcript::turns::is_agent_conversation(message))
+    !(summary
+        && (crate::transcript::turns::is_agent_conversation(message)
+            || crate::transcript::internal_wake::is_system_prompt(message)))
         && !(grouped && crate::transcript::turns::is_subagent_report(message))
         && message.role == ChatRole::User
         && message.source == ChatSource::Transcript
@@ -509,6 +513,7 @@ impl SettledPrefix {
             hidden_work: view.hidden_work(),
             picture_digests_revision: view.picture_digests_revision,
             expanded_quotes: view.expanded_quotes.len(),
+            coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         }
     }
 
@@ -625,7 +630,7 @@ impl SettledPrefix {
         let used = std::mem::take(&mut builder.used);
         let (last_queued, off_cache) = (builder.last_queued, builder.off_cache);
         drop(builder);
-        drop_hidden_rows(&mut items, &projection.hidden_rows);
+        drop_hidden_rows(&mut items, projection, scope.coordinator);
         // Before the hide, as the rows after the prefix are read (`build_after`).
         let learned = learn_names(&items);
         hide_running_work(&mut items, scope, projection);

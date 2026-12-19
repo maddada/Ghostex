@@ -229,7 +229,11 @@ pub fn summary_mode_turns(
         // A held prompt (agent-CLI queue row, mid-turn send echo) has not started its own response
         // yet: it stays inside the working turn's activeWork instead of opening a turn whose reply
         // would never come.
-        if opens_turn(message) && (turns.is_empty() || !is_agent_conversation(message)) {
+        if opens_turn(message)
+            && (turns.is_empty()
+                || !(is_agent_conversation(message)
+                    || crate::transcript::internal_wake::is_system_prompt(message)))
+        {
             turns.push(SummaryModeTurn {
                 active: false,
                 active_work: Vec::new(),

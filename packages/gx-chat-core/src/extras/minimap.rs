@@ -64,7 +64,8 @@ pub fn minimap_shows(turn_count: usize) -> bool {
 /// CDXC:SessionChat 2026-11-02 DECISION:
 /// User: "please don't show the question answers and the incoming messages as lines in the scroll points on the right side of chat". The rail lists only messages the user wrote: a message that is nothing but a page or ```questions form's answers envelope, and a message from another agent or a Ghostex thread report pasted in as the user's turn ([`is_agent_conversation`]), get no dash. Answers sent with the user's own words still count, and their preview shows those words.
 pub fn is_own_prompt(message: &ChatMessage) -> bool {
-    if is_agent_conversation(message) {
+    if is_agent_conversation(message) || crate::transcript::internal_wake::is_system_prompt(message)
+    {
         return false;
     }
     let (envelopes, rest) = split_all_page_answers(&prose_markdown(&message.blocks));

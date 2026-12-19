@@ -431,7 +431,7 @@ fn build_after(
     let tail_queued = std::mem::take(&mut builder.backfill);
     let tail_used = std::mem::take(&mut builder.used);
     drop(builder);
-    drop_hidden_rows(&mut items, &projection.hidden_rows);
+    drop_hidden_rows(&mut items, &projection, scope.coordinator);
     let tail_learned = learn_names(&items);
     settled.name_chunks(
         fresh,

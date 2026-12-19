@@ -16,6 +16,8 @@
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 
+use crate::transcript::internal_wake::is_system_prompt;
+
 /// Under a coordinator's next message after its shipped guide changed (a Ghostex update, or the
 /// Marked handovers setting, which picks the guide's reply format). It names no change: the guide
 /// says what holds now. Every client, the phone apps already out included, recognises this text.
@@ -354,6 +356,8 @@ pub fn without_note_turns(rows: Vec<crate::state::ChatRow>) -> Vec<crate::state:
 /// be read on their own (`session/composition.rs` `refresh_boundaried`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteTurns {
+    /// A coordinator's chat, which draws no row for a prompt Ghostex typed (`internal_wake.rs`).
+    coordinator: bool,
     /// The role of the last row read that was not a system row.
     previous: Option<ChatRole>,
     /// That row's time, when it has one.
@@ -369,6 +373,16 @@ pub struct NoteTurns {
     note_joined: bool,
     /// Whether the agent wrote a real reply (more than an acknowledgement) since that message.
     replied: bool,
+}
+
+impl NoteTurns {
+    /// Nothing read yet, in a coordinator's chat or another one.
+    pub fn in_chat(coordinator: bool) -> Self {
+        Self {
+            coordinator,
+            ..Self::default()
+        }
+    }
 }
 
 /// What an agent answers a message that needs nothing of it: a bare acknowledgement, matched
@@ -498,7 +512,9 @@ pub fn without_note_turns_after(
     if !turns.in_note_turn
         && !turns.in_report_turn
         && !turns.note_joined
-        && !rows.iter().any(|row| is_system_only(row) || is_report(row))
+        && !rows.iter().any(|row| {
+            is_system_only(row) || is_report(row) || (turns.coordinator && is_system_prompt(row))
+        })
     {
         for row in &rows {
             if row.role == ChatRole::User {
@@ -541,7 +557,19 @@ pub fn without_note_turns_after(
             turns.previous_turn.clone_from(&row.turn_id);
             continue;
         }
-        if row.role == ChatRole::User {
+        if turns.coordinator && is_system_prompt(&row) {
+            // Its row stays in the list, undrawn (`presentation::drop_hidden_rows`). One that
+            // opened a turn is answered like a report; one that joined a running turn is a note.
+            turns.in_note_turn = false;
+            if !row.queued {
+                if opens_own_turn(&row, turns) {
+                    turns.in_report_turn = true;
+                    turns.replied = false;
+                } else {
+                    turns.note_joined = true;
+                }
+            }
+        } else if row.role == ChatRole::User {
             // Any user row ends a note's turn, a report included: the report card always shows.
             turns.in_note_turn = false;
             turns.note_joined = false;
