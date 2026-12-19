@@ -63,6 +63,7 @@ pub(crate) fn relay_forwards(forwarded: &str) -> bool {
         && forwarded != super::probe::ENDPOINT
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
         && forwarded != crate::connectors::CONNECTORS_REMOTE_ENDPOINT
+        && forwarded != crate::media::MEDIA_REMOTE_ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT

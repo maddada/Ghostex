@@ -12435,7 +12435,38 @@ share it. Keep crash reports is on by default; turning it off deletes the saved
 reports, after asking when there are any, and the phone saves none until you
 turn it on again.
 
+## Media Gen (images, image edits, and video)
+
+**Media Gen** lets you and any coding agent (Claude, Codex, Antigravity, OpenCode, and others)
+generate images, edit images, and generate video from one place. Open the **Media Gen** page from
+the left rail to browse every generation and run quick generations, or open **Settings > Media Gen**
+(`ghostex settings open --tab mediaGen`) to manage providers, API keys, default models, and
+spending caps.
+
+Providers include direct APIs (**OpenRouter**, **Google AI Studio / Gemini** — usable with monthly
+Google AI Pro/Ultra Cloud credits — and **fal.ai**) plus ToS-clean subscription CLI workers
+(**Antigravity `agy`** with built-in Nano Banana and **Codex `codex`** with built-in GPT Image,
+included in your plan at $0 direct API spend). API keys are sealed in Ghostex Vault (or read from
+1Password `op://` references) on your main computer and are never shown to agents.
+
+For each kind (Image, Image edit, Video) you can pick a **Main** model and a **Secondary**
+fallback model; if Main fails, Ghostex automatically tries Secondary. If no default is set yet,
+Ghostex asks you in chat with options and a custom input box and saves your pick. Because video
+cost and quality vary widely across OpenRouter, fal.ai, and Google AI Studio, **Ask which video
+model each time** is on by default. Paid single calls above **$0.25** or exceeding the **$5.00**
+daily cap ask for confirmation first.
+
+Your keys, defaults, spending ledger, and unified gallery live on your **main computer** (by
+default the main computer of Settings > Sync). Secondary computers and your phone forward Media Gen
+setup and generations there automatically, so you only configure providers once and see every
+generation from every computer in one gallery. Agents use `ghostex media image|edit|video|models|status|history|defaults` (`ghostex media guide`).
+
+Related settings: Settings > Media Gen (`mediaGen`), `ghostex media --help`.
+
 ## Answering the common questions
+
+- "Generate images or video from an agent": configure providers in Settings > Media Gen, open the
+  Media Gen rail page for the unified gallery, or run `ghostex media image|edit|video` (`ghostex media guide`).
 
 - "Make Claude control Codex": see Agents, actions, and orchestration.
 - "Match the terminal width to the chat": `ghostex settings set

@@ -46,7 +46,7 @@ Steps only the user can do
 - Link a local file in `--detail` as `[Report](</abs/path with spaces/report.html>)`; a bare absolute path also links.
 
 Guides (read the one for the job)
-- `ghostex agents guide` (other agents, threads, renaming), `ghostex coordinator guide` (if you are one), `ghostex help guide` (explaining Ghostex, its settings), `ghostex board guide` (Project Board beads), `ghostex secret guide`, `ghostex spaceo guide` (a Mac app on a hidden display), `ghostex connectors guide` (connecting the user's apps).
+- `ghostex agents guide` (threads, renaming), `ghostex coordinator guide`, `ghostex help guide` (Ghostex & settings), `ghostex board guide` (Project Board), `ghostex secret guide`, `ghostex media guide` (images/video), `ghostex spaceo guide` (Mac hidden display), `ghostex connectors guide` (connected apps).
 - Chrome, Edge, Electron or desktop apps: read the `cua-driver` skill.
 
 Anything else

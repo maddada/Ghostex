@@ -67,6 +67,15 @@ impl GhostexGpuiApp {
                     window,
                 );
             }
+            Some(super::place::TakeoverPage::MediaGen) => {
+                let media_gen = self.media_gen_takeover_view(window, cx);
+                return self.render_takeover_native_column(
+                    "ghostex-gpui-media-gen-takeover",
+                    gpui::AnyView::from(media_gen).into_any_element(),
+                    layout,
+                    window,
+                );
+            }
             Some(super::place::TakeoverPage::Web(_)) | None => {}
         }
         if let Some(place) = self.web_place_on() {

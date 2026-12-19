@@ -980,7 +980,7 @@ fn owner_secret_refused(
     params: &Map<String, Value>,
 ) -> bool {
     let owner_only = match endpoint_path {
-        "/api/setVoiceAgentKey" => {
+        "/api/setVoiceAgentKey" | "/api/setMediaGenKey" => {
             text(params, "apiKey").is_some_and(|key| key.starts_with("op://"))
         }
         "/api/cloudBoxes" => text(params, "action") == Some("cloudKit"),

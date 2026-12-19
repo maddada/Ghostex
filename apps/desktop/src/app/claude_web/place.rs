@@ -120,13 +120,19 @@ pub(crate) enum TakeoverPage {
     Usage,
     /// Storage (app/native_storage/), from the rail's Storage button while its scanner is installed.
     Storage,
+    /// Media Gen (app/native_media_gen/), from the rail's Media Gen button.
+    MediaGen,
 }
 
 impl TakeoverPage {
     pub(crate) fn web(self) -> Option<WebPlace> {
         match self {
             Self::Web(place) => Some(place),
-            Self::AgentsHub | Self::AllAutomations | Self::Usage | Self::Storage => None,
+            Self::AgentsHub
+            | Self::AllAutomations
+            | Self::Usage
+            | Self::Storage
+            | Self::MediaGen => None,
         }
     }
 
@@ -138,6 +144,7 @@ impl TakeoverPage {
             Self::AllAutomations => "allAutomations",
             Self::Usage => "usage",
             Self::Storage => "storage",
+            Self::MediaGen => "mediaGen",
         }
     }
 
@@ -147,10 +154,9 @@ impl TakeoverPage {
     /// CDXC:Sidebar 2026-12-05 DECISION:
     /// User: "when i click on usage in the rail please show it in the main chat area without a sidepanel there but keep the sidebar please dont hide the sidebar". Usage alone keeps the sidebar: the side panel and the Commands pane still step aside, the sidebar's toggle only shows or hides the sidebar, and turning Usage off puts the rest back as before. The other pages keep the 2026-11-20 decision above.
     ///
-    /// Storage is a hub page like Usage (CDXC:Storage 2026-12-16 in gx-core sidebar_rail.rs), so
-    /// it keeps the sidebar the same way.
+    /// Storage and Media Gen are hub pages like Usage, so they keep the sidebar the same way.
     pub(crate) fn keeps_sidebar(self) -> bool {
-        matches!(self, Self::Usage | Self::Storage)
+        matches!(self, Self::Usage | Self::Storage | Self::MediaGen)
     }
 
     pub(crate) fn from_slug(slug: &str) -> Option<Self> {
@@ -159,6 +165,7 @@ impl TakeoverPage {
             "allAutomations" => Some(Self::AllAutomations),
             "usage" => Some(Self::Usage),
             "storage" => Some(Self::Storage),
+            "mediaGen" => Some(Self::MediaGen),
             _ => WebPlace::from_slug(slug).map(Self::Web),
         }
     }

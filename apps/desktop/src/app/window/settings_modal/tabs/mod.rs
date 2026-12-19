@@ -24,6 +24,7 @@ pub(crate) mod grok_bot;
 pub(crate) mod hotkeys;
 pub(crate) mod integrations;
 pub(crate) mod machine_picker;
+pub(crate) mod media_gen;
 pub(crate) mod open_forms;
 pub(crate) mod open_targets;
 pub(crate) mod os_integration;
@@ -81,6 +82,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::BackgroundModel => {
             background_model::background_model_tab_view(store, window, cx)
         }
+        SettingsTabId::MediaGen => media_gen::media_gen_tab_view(store, window, cx),
         SettingsTabId::Actions => actions::actions_tab_view(store, window, cx),
         SettingsTabId::About => about::about_tab_view(store, cx),
         SettingsTabId::Debugging => debugging::debugging_tab_view(store, cx),

@@ -69,6 +69,7 @@ mod import_chats;
 pub mod launchers;
 mod lead;
 mod mcp_stdio;
+mod media;
 mod message;
 mod move_project_folder;
 mod needs_you;
@@ -302,6 +303,7 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "work",
     "secret",
     "secrets",
+    "media",
     "image",
     "visual",
     "h",
@@ -650,6 +652,7 @@ fn is_known_command(name: &str) -> bool {
         "work",
         "secret",
         "secrets",
+        "media",
         "image",
         "show",
         "page",
@@ -1274,6 +1277,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "board" => board::board_command(args),
         "notify" => notify::notify_command(args),
         "secret" | "secrets" => secret::secret_command(args),
+        "media" => media::media_command(args),
         "image" => image_peek::image_command(args),
         "needs-you" => needs_you::needs_you_command(args),
         "reminder" | "reminders" => reminders::reminder_command(args),

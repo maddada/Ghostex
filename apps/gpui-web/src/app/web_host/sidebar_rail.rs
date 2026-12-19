@@ -44,6 +44,10 @@ impl GhostexGpuiApp {
                 state.available =
                     crate::app::native_storage::storage_installed_here(cx) || state.showing;
             }
+            "mediaGen" => {
+                state.available = true;
+                state.showing = self.media_gen_open;
+            }
             _ => {}
         }
         state
@@ -76,6 +80,7 @@ impl GhostexGpuiApp {
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "storage" => self.web_toggle_storage(cx),
+            "mediaGen" => self.web_toggle_media_gen(cx),
             "docs" => crate::app::helpers::gpui_open_external_url("https://ghostex.dev/docs", cx),
             _ => {}
         }

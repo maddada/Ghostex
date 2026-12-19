@@ -670,6 +670,28 @@ How to use this file:
 
 - **Custom background command** `customTitleCommand` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer.
 - **Custom background command** `customSessionTitleGenerationCommand` (text, default (empty)) [power user flag]: Custom command run with the prompt on stdin when the Background model is custom. It should print only the answer.
+## Media Gen (tab `mediaGen`)
+
+### Main computer
+
+- **Main computer for Media Gen** `mediaGenMainComputer` (Settings UI row without a settings key; use `ghostex settings open`): One computer holds your Media Gen API keys, default models, spending ledger, and gallery. Other computers forward generations there so you only set up once and see all outputs in one gallery.
+### Providers & API keys
+
+- **OpenRouter API key** `mediaGenOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image). Supports 1Password op:// references.
+- **Google AI Studio API key** `mediaGenGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.
+- **fal.ai API key** `mediaGenFalKey` (Settings UI row without a settings key; use `ghostex settings open`): Paid per-use key for fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video. Supports 1Password op:// references.
+- **Antigravity worker (agy)** `mediaGenAntigravityWorker` (Settings UI row without a settings key; use `ghostex settings open`): Uses the official agy CLI with built-in Nano Banana image generation. Included in your Antigravity plan ($0 direct API spend).
+- **Codex worker (codex)** `mediaGenCodexWorker` (Settings UI row without a settings key; use `ghostex settings open`): Uses the official codex CLI with built-in GPT Image generation. Included in your ChatGPT / Codex plan ($0 direct API spend).
+### Default models (Main & Secondary)
+
+- **Image generation** `mediaGenImageModels` (Settings UI row without a settings key; use `ghostex settings open`): Main model and optional secondary fallback if the main model fails. Unset defaults prompt you in chat and save your pick.
+- **Image editing** `mediaGenEditModels` (Settings UI row without a settings key; use `ghostex settings open`): Main model and optional secondary fallback for editing an existing image.
+- **Video generation** `mediaGenVideoModels` (Settings UI row without a settings key; use `ghostex settings open`): Main and secondary video models, or ask with OpenRouter / fal.ai / Google AI Studio options and prices every time.
+### Spending guardrails & gallery
+
+- **Confirm paid calls above ($)** `mediaGenConfirmAbove` (Settings UI row without a settings key; use `ghostex settings open`): Show a confirmation card in chat before running a paid generation estimated above this amount (default $0.25). Plan-included workers never trip this limit.
+- **Daily spending cap ($)** `mediaGenDailyCap` (Settings UI row without a settings key; use `ghostex settings open`): Maximum daily paid Media Gen spend before asking for explicit approval (default $5.00).
+- **Gallery save folder** `mediaGenOutputDir` (Settings UI row without a settings key; use `ghostex settings open`): Where the main computer stores generated images and videos.
 ## Integrations (tab `integrations`)
 
 ### Integrations

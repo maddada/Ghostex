@@ -615,6 +615,7 @@ impl Render for GhostexGpuiApp {
         let changes = self.render_web_changes_panel(window, cx);
         let beads = self.render_web_beads_panel(window, cx);
         let storage = self.render_web_storage_page(window, cx);
+        let media_gen = self.render_web_media_gen_page(window, cx);
         let side_chat = self.render_web_side_chat_panel(cx);
         let terminal_bar = (shows_terminal
             && surface.is_some()
@@ -644,8 +645,10 @@ impl Render for GhostexGpuiApp {
             } else {
                 gpui::transparent_black()
             });
-        // The rail's Storage page takes the whole column while open (web_host/storage.rs).
-        let column = if let Some(storage) = storage {
+        // The rail's Storage or Media Gen page takes the whole column while open.
+        let column = if let Some(media_gen) = media_gen {
+            column.child(media_gen)
+        } else if let Some(storage) = storage {
             column.child(storage)
         } else {
             column

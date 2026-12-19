@@ -13251,6 +13251,138 @@
       "agentWritable": true
     },
     {
+      "key": "mediaGenMainComputer",
+      "title": "Main computer for Media Gen",
+      "subtitle": "One computer holds your Media Gen API keys, default models, spending ledger, and gallery. Other computers forward generations there so you only set up once and see all outputs in one gallery.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenMainComputer",
+      "sectionTitle": "Main computer",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenOpenrouterKey",
+      "title": "OpenRouter API key",
+      "subtitle": "Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image). Supports 1Password op:// references.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenGeminiKey",
+      "title": "Google AI Studio API key",
+      "subtitle": "Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenFalKey",
+      "title": "fal.ai API key",
+      "subtitle": "Paid per-use key for fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video. Supports 1Password op:// references.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenAntigravityWorker",
+      "title": "Antigravity worker (agy)",
+      "subtitle": "Uses the official agy CLI with built-in Nano Banana image generation. Included in your Antigravity plan ($0 direct API spend).",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenCodexWorker",
+      "title": "Codex worker (codex)",
+      "subtitle": "Uses the official codex CLI with built-in GPT Image generation. Included in your ChatGPT / Codex plan ($0 direct API spend).",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenImageModels",
+      "title": "Image generation",
+      "subtitle": "Main model and optional secondary fallback if the main model fails. Unset defaults prompt you in chat and save your pick.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Default models (Main & Secondary)",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenEditModels",
+      "title": "Image editing",
+      "subtitle": "Main model and optional secondary fallback for editing an existing image.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Default models (Main & Secondary)",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenVideoModels",
+      "title": "Video generation",
+      "subtitle": "Main and secondary video models, or ask with OpenRouter / fal.ai / Google AI Studio options and prices every time.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Default models (Main & Secondary)",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenConfirmAbove",
+      "title": "Confirm paid calls above ($)",
+      "subtitle": "Show a confirmation card in chat before running a paid generation estimated above this amount (default $0.25). Plan-included workers never trip this limit.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenSpending",
+      "sectionTitle": "Spending guardrails & gallery",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenDailyCap",
+      "title": "Daily spending cap ($)",
+      "subtitle": "Maximum daily paid Media Gen spend before asking for explicit approval (default $5.00).",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenSpending",
+      "sectionTitle": "Spending guardrails & gallery",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenOutputDir",
+      "title": "Gallery save folder",
+      "subtitle": "Where the main computer stores generated images and videos.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenSpending",
+      "sectionTitle": "Spending guardrails & gallery",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "ghostexCapture",
       "title": "Floating Capture",
       "subtitle": "A small button that floats over every app and shows how many agents are working, waiting for you, or asking a question. Screenshot an area, an app or the whole screen, mark it up, and send a prompt to any project or session without switching to Ghostex. Cmd+Ctrl+Shift+S (Alt+Ctrl+Shift+S on Windows and Linux) opens it; A, Space, F or T instead of S capture an area, the current app or the full screen, or write a prompt, right away.",

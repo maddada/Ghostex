@@ -296,6 +296,23 @@ async fn route_http_unboxed(
         .await;
     }
 
+    // Authenticated binary GET `/api/media/file/<id>[?thumb=1]` for Media Gen images & videos.
+    if method == Method::GET && path.starts_with(crate::media::MEDIA_FILE_ROUTE_PREFIX) {
+        let authorized = is_authorized_headers(&parts.headers, &state.auth_token)
+            || bearer_token(&parts.headers).is_some_and(|token| {
+                state.security.session_tokens.resolve(token).is_some()
+                    || state.device_api_tokens.entry_for(token).is_some()
+            });
+        if !authorized {
+            return routed_json(
+                Some(crate::media::MEDIA_FILE_ROUTE_PREFIX.to_string()),
+                StatusCode::UNAUTHORIZED,
+                rpc_error("unauthorized", "Authorization required.", Some(request_id)),
+            );
+        }
+        return crate::media::serve_media_file(state.clone(), &path, parts.uri.query()).await;
+    }
+
     let endpoint = endpoint_for(&path);
 
     /*
@@ -910,6 +927,10 @@ async fn route_http_unboxed(
         Err(request) => request,
     };
     let request = match route_connectors_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
+    let request = match route_media_http(request).await {
         Ok(response) => return response,
         Err(request) => request,
     };
