@@ -6825,6 +6825,19 @@ says what Always allow covers. In a chat set to Skip permissions nothing asks.
 `ghostex tools forget <number> --project-id <id>` (or `--all`) makes it ask
 again. Terminal-based chats use the `ghostex` command.
 
+**Ghostex's commands in Terminal-based Codex chats**: unless the chat is set to
+Skip permissions, these run without asking: `ghostex show`, `ghostex needs-you`
+add, status, list, done and drop, `ghostex secret request`, `ghostex work item`
+(or `coordinator item`) now, step, ask, wait and done, `ghostex coordinator
+note` and `ghostex coordinator rename-self`. Codex asks before any other
+`ghostex` command that needs Ghostex, such as messaging another agent or
+starting one; choose its "don't ask again" answer to allow that one for good. In
+a chat set to Ask for risky things, Codex's own reviewer decides instead of you.
+The list is the file `rules/ghostex.rules` in your Codex folder (`~/.codex`,
+and the folder of each saved account or profile). Change the file and Ghostex
+leaves it alone; delete it to get Ghostex's list back. A Codex chat that is
+already open keeps the list it started with until you restart it.
+
 Pairing a phone or computer, Easy Connect, Collab shares and private secret
 cards always ask, whatever the level; how you approve them (one click, or Touch
 ID or your password first) and the activity log are at the bottom of the same

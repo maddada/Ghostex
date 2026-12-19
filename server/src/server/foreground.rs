@@ -896,7 +896,10 @@ pub async fn run_gxserver_foreground(
     };
     {
         let post_start_paths = state.paths.clone();
+        let post_start_state = state.clone();
         tokio::task::spawn_blocking(move || {
+            // Codex's rule files get today's list of `ghostex` commands.
+            crate::agent_folder_trust::update_codex_ghostex_rules(&post_start_state);
             // Secret request files are deleted a day after they were saved, even when no agent asks again.
             crate::secret_requests::sweep_saved_files(&post_start_paths);
             // Grok Bot notes a restart left waiting go out again (grokbot/delivery.rs).
