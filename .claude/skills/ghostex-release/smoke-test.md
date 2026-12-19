@@ -587,7 +587,9 @@ check `spaceo_list_windows` first). Without SpaceO: `invoke_menu
 `list_windows({pid})`), with a 24 by 24 companion window whose `Close`
 button closes it (Escape only clears the search). There is no General name box. The field that takes background
 focus is Settings' own search box (others, like Accounts > Name, need a real
-click). Type `smoke-field-5.1`.
+click). Type `smoke-field-5.1`; when typing by token is refused ("focus
+unconfirmed", 13.8.0), `type_text` with x,y of the field works, here and in the
+terminal.
 **Pass:** the same text reads back (`spaceo_find` TextField shows its value).
 Press Escape and check the old value is back.
 
@@ -607,17 +609,18 @@ as stray text (clear them and check `read-session-chat-queue` `.draft`).
 although the field offers SetValue and a SetValue fires the same change
 event typing does (gpui-component `handle_accessibility_set_value`; the web
 build's mirror lists `Focus SetValue` on its text boxes); the cause wasn't
-found. **What works (11.11.1 run):** `hotkey` cmd+p on the main window,
-`list_windows({pid})` for the palette (about 692 by 510), then straight
-away `get_window_state({pid, window_id:<palette>, query:"Search sessions",
-tree_format:"elements"})`, `set_value({element_token, value:"term"})`: the
-box read back `term` and the list narrowed to matching sessions. Clear it
-with `set_value` `""` and close the palette with the `Close` button of its
-24 by 24 companion window. Don't try `type_text` first: it is still refused
-(`window_not_key`, also after a zero-length `drag` on the box) and the
-palette closes after the refusal. Report this half as PASS (AX SetValue,
-not keystrokes); Settings' search, the chat box (5.4) and the terminal
-(4.1) cover native typing.
+found. **What works (13.8.0 run, cua-driver 0.76.8):** make sure the laptop is
+idle, then `bring_to_front` the app, `hotkey` cmd+p on the main window,
+`list_windows({pid})` for the palette's id (about 692 by 510; listing never
+closed it), then `press_key` one letter at a time with `delivery_mode:
+"foreground"` and `window_id` = the PALETTE's id, and only then a full-display
+picture (`get_desktop_state`; move the window to the main display first, since it
+doesn't capture a virtual one). The box shows the letters and the list narrows;
+`press_key escape` to the palette's id closes it. Foreground mode fronts the
+window you name before every key, so naming the main window closes the palette
+and the letters land in the terminal or chat. `get_window_state`, `type_text`
+and `set_value` on the palette all close it or are refused (the 11.11.1
+`set_value` route is gone).
 
 **5.3 An inline HTML page with inputs.**
 1. `$S page`: it writes the throwaway fixture `$W/smoke-page.html` (the
