@@ -289,7 +289,9 @@ impl Step<'_> {
                 if self.inputs.contains_key(&key) {
                     continue;
                 }
-                let file = match self.origin(&source.src) {
+                let origin = self.origin(&source.src);
+                let local = matches!(origin, Origin::Local(_));
+                let file = match origin {
                     // `local_outcome` names the one that can't be read.
                     Origin::Local(path) if self.local_file(&path).is_err() => continue,
                     Origin::Local(path) => path,
@@ -317,10 +319,17 @@ impl Step<'_> {
                     }
                     Origin::Other => continue,
                 };
-                let Some(input) = self.read_input(&file) else {
+                let Some(mut input) = self.read_input(&file) else {
                     continue;
                 };
                 let wants = self.wants_conversion(&input);
+                if wants && local {
+                    // The converter opens its file by path, so it gets a copy of the allowed one.
+                    let Ok(copy) = self.copy_local(&file) else {
+                        continue;
+                    };
+                    input.file = copy;
+                }
                 self.inputs.insert(key.clone(), input);
                 if wants {
                     jobs.push((key, element.is_video));
@@ -372,6 +381,20 @@ impl Step<'_> {
             return Err("not a file".to_string());
         }
         self.kept_out.open(path).map_err(|error| error.to_string())
+    }
+
+    fn copy_local(&self, path: &Path) -> Result<PathBuf, String> {
+        let name = format!("local-{}", self.inputs.len());
+        let mut copy = self.temp.join(name);
+        // Some converters tell the kind of a file from its ending.
+        if let Some(ending) = path.extension() {
+            copy.set_extension(ending);
+        }
+        let mut from = self.local_file(path)?;
+        fs::File::create(&copy)
+            .and_then(|mut to| std::io::copy(&mut from, &mut to))
+            .map_err(|error| error.to_string())?;
+        Ok(copy)
     }
 
     fn read_input(&self, file: &Path) -> Option<Input> {

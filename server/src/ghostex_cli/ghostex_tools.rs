@@ -9,9 +9,9 @@ use super::output::print_json;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 const HELP: &str =
-    "Agents in Native chats have Ghostex's commands as tools. A tool asks you before it messages or
-starts another agent or changes something, and \"Always allow in this project\" on that card is kept
-here.
+    "Agents in Native chats have Ghostex's commands as tools. Reading, showing you something and
+keeping track of the chat's own work run without asking. Anything else asks you first, unless the
+chat skips permissions, and \"Always allow in this project\" on that card is kept here.
 
 USAGE
   ghostex tools allowed [--project-id <id>] [--json]   List what each project always allows
