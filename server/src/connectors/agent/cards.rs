@@ -51,6 +51,7 @@ struct Card {
     project_id: String,
     session_id: String,
     question: String,
+    look: CardLook,
     call_id: Option<String>,
     sender: Option<oneshot::Sender<Answer>>,
 }
@@ -80,8 +81,44 @@ pub(crate) fn is_connector_card(prompt: &SessionChatInteractivePrompt) -> bool {
     card_id_of(prompt).is_some()
 }
 
-/// The card's buttons in order, which a relayed answer names by position.
-pub(crate) const CARD_LABELS: [&str; 3] = [APPROVE_LABEL, ALWAYS_LABEL, DENY_LABEL];
+/// What differs between the cards of the connector tools and of Ghostex's own tools
+/// (crate::ghostex_tools).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CardLook {
+    /// The name its question carries, by which Autopilot tells the two apart.
+    pub(crate) tool_name: &'static str,
+    /// The second button, which says what it lasts for.
+    pub(crate) always_label: &'static str,
+}
+
+pub(super) const CONNECTOR_CARD: CardLook = CardLook {
+    tool_name: CARD_TOOL_NAME,
+    always_label: ALWAYS_LABEL,
+};
+
+impl CardLook {
+    /// The card's buttons in order, which an answer names by position.
+    fn labels(self) -> [&'static str; 3] {
+        [APPROVE_LABEL, self.always_label, DENY_LABEL]
+    }
+}
+
+/// The buttons of a card's stored chat prompt, in order.
+pub(crate) fn card_labels(prompt: &SessionChatInteractivePrompt) -> Vec<String> {
+    match prompt {
+        SessionChatInteractivePrompt::Question { questions, .. } => questions
+            .first()
+            .map(|question| {
+                question
+                    .options
+                    .iter()
+                    .map(|option| option.label.clone())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
 
 fn with_cards<T>(f: impl FnOnce(&mut Vec<Card>) -> T) -> T {
     f(&mut CARDS.lock().unwrap_or_else(PoisonError::into_inner))
@@ -91,17 +128,27 @@ fn is_waiting(card_id: &str) -> bool {
     with_cards(|cards| cards.iter().any(|card| card.id == card_id))
 }
 
-fn chat_prompt(card_id: &str, question: &str) -> SessionChatInteractivePrompt {
+/// Whether a call of this session waits on a card.
+pub(crate) fn has_waiting_card(project_id: &str, session_id: &str) -> bool {
+    with_cards(|cards| {
+        cards
+            .iter()
+            .any(|card| card.project_id == project_id && card.session_id == session_id)
+    })
+}
+
+fn chat_prompt(card_id: &str, question: &str, look: CardLook) -> SessionChatInteractivePrompt {
     SessionChatInteractivePrompt::Question {
         questions: vec![SessionChatQuestion {
             question: question.to_string(),
             header: Some(HEADER.to_string()),
             multi_select: false,
             allow_custom: Some(false),
-            tool_name: Some(CARD_TOOL_NAME.to_string()),
+            tool_name: Some(look.tool_name.to_string()),
             recommended: None,
             preview_layout: false,
-            options: CARD_LABELS
+            options: look
+                .labels()
                 .into_iter()
                 .map(|label| SessionChatQuestionOption {
                     label: label.to_string(),
@@ -220,14 +267,14 @@ fn show_next(state: &AppState, project_id: &str, session_id: &str) {
         cards
             .iter()
             .find(|card| card.project_id == project_id && card.session_id == session_id)
-            .map(|card| (card.id.clone(), card.question.clone()))
+            .map(|card| (card.id.clone(), card.question.clone(), card.look))
     });
-    if let Some((id, question)) = next {
+    if let Some((id, question, look)) = next {
         set_session_prompt(
             state,
             project_id,
             session_id,
-            Some(&chat_prompt(&id, &question)),
+            Some(&chat_prompt(&id, &question, look)),
             None,
         );
     }
@@ -287,6 +334,7 @@ pub(crate) async fn ask(
     session_id: &str,
     call_id: Option<&str>,
     question: String,
+    look: CardLook,
     timeout: Duration,
 ) -> Answer {
     // Subscribed before anything can wait, so a shutdown while the card shows wakes it.
@@ -299,6 +347,7 @@ pub(crate) async fn ask(
             project_id: project_id.to_string(),
             session_id: session_id.to_string(),
             question,
+            look,
             call_id: call_id.map(str::to_string),
             sender: Some(sender),
         })
@@ -358,13 +407,15 @@ pub(crate) fn waiting_card(session: &Value) -> Option<String> {
 #[cfg(test)]
 pub(crate) fn hold_waiting_card(project_id: &str, session_id: &str) -> (String, String) {
     let id = uuid::Uuid::new_v4().to_string();
-    let prompt = serde_json::to_string(&chat_prompt(&id, "Send the email?")).expect("card prompt");
+    let prompt = serde_json::to_string(&chat_prompt(&id, "Send the email?", CONNECTOR_CARD))
+        .expect("card prompt");
     with_cards(|cards| {
         cards.push(Card {
             id: id.clone(),
             project_id: project_id.to_string(),
             session_id: session_id.to_string(),
             question: "Send the email?".to_string(),
+            look: CONNECTOR_CARD,
             call_id: None,
             sender: None,
         })

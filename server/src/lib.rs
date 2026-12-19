@@ -85,6 +85,7 @@ pub use ghostex_apps::icon::{run_draw_icon_child, DRAW_ICON_COMMAND};
 pub(crate) mod computer_load;
 pub(crate) mod freefall;
 pub mod ghostex_cli;
+pub(crate) mod ghostex_tools;
 pub mod git_ship_workflow;
 pub mod global_project_defaults;
 pub(crate) mod grokbot;

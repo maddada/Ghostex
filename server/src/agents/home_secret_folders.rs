@@ -254,6 +254,19 @@ fn codex_paths(folders: &[String]) -> Vec<String> {
     paths
 }
 
+/// The real path of everything on the list that exists now.
+pub(crate) fn home_secret_paths() -> Vec<std::path::PathBuf> {
+    let home = crate::accounts::launch::home().ok();
+    codex_paths(&home_secret_folders())
+        .iter()
+        .filter_map(|path| match path.strip_prefix("~/") {
+            Some(rest) => Some(home.as_ref()?.join(rest)),
+            None => Some(std::path::PathBuf::from(path)),
+        })
+        .filter_map(|path| path.canonicalize().ok())
+        .collect()
+}
+
 /// `folders` as the paths a Codex permission profile denies: [`codex_paths`], and on Linux only
 /// the ones that exist, each by its real path.
 ///

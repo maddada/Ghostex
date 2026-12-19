@@ -59,6 +59,8 @@ mod gbots_routine_cli;
 mod gbots_team_cli;
 mod gbots_voice_cli;
 mod ghostex_app;
+mod ghostex_tools;
+mod ghostex_tools_mcp;
 mod grokbot_cli;
 pub mod guide;
 mod help_ask;
@@ -72,6 +74,7 @@ mod mcp_stdio;
 mod media;
 mod message;
 mod move_project_folder;
+mod named_files;
 mod needs_you;
 pub mod notify;
 pub mod output;
@@ -322,9 +325,25 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "server",
     "settings",
     "tailcat",
+    "tools",
     "voice",
     "web",
 ];
+
+/// Whether `ghostex <command> [<subcommand>…] --help` only prints help: the gate in [`dispatch`]
+/// does it, or the command was read to look for `--help` before it does anything.
+pub(crate) fn only_prints_help(command: &str) -> bool {
+    const PRINT_THEIR_OWN: &[&str] = &[
+        "agents",
+        "needs-you",
+        "work",
+        "coordinator",
+        "settings",
+        "secret",
+    ];
+    PRINT_THEIR_OWN.contains(&command)
+        || is_known_command(command) && !HELP_GATE_EXCLUDED.contains(&command)
+}
 
 fn dispatch(argv: &[String]) -> CliResult<i32> {
     if argv.is_empty() {
@@ -614,6 +633,7 @@ fn is_known_command(name: &str) -> bool {
         "resources",
         "project",
         "projects",
+        "tools",
         "computer-code",
         "computers",
         "chief",
@@ -709,6 +729,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "computers" => computers::run(args),
         "project" => project_status::run(args),
         "projects" => projects::run(args),
+        "tools" => ghostex_tools::run(args),
         "chief" => chief::run(args),
         "cleanup" => cleanup::run(args),
         "role" => role::run(args),

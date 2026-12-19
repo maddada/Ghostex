@@ -823,7 +823,7 @@ pub(super) fn read_source(path: &Path) -> CliResult<String> {
             usize::try_from(metadata.len()).unwrap_or(usize::MAX),
         )));
     }
-    let bytes = fs::read(path)
+    let bytes = super::named_files::read(path)
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
     String::from_utf8(bytes).map_err(|_| {
         CliError::Other(
