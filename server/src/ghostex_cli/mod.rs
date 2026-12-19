@@ -28,6 +28,7 @@ mod cleanup;
 mod clear_command;
 mod cloud_attach;
 mod cloud_cli;
+mod codex_shell;
 mod compact_command;
 mod computer_code;
 mod computers;
@@ -166,7 +167,7 @@ pub fn run() -> i32 {
     if let Some(warning) = crate::paths::migrate_legacy_storage() {
         eprintln!("{warning}");
     }
-    let result = dispatch(&argv);
+    let result = codex_shell::check_address(&argv).and_then(|()| dispatch(&argv));
     rpc::stop_all_gxserver_tunnels();
     match result {
         Ok(code) => code,

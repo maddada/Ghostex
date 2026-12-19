@@ -3,6 +3,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use serde_json::{Map, Value};
@@ -70,9 +71,12 @@ pub(crate) fn write_atomically(path: &Path, contents: &str) -> io::Result<()> {
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_default();
+    // Two writers of one file in this process each get their own.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
     let temporary = parent.join(format!(
-        ".{file_name}.ghostex-trust.{}.tmp",
-        std::process::id()
+        ".{file_name}.ghostex-trust.{}-{}.tmp",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
     ));
     fs::write(&temporary, contents)?;
     if let Ok(metadata) = fs::metadata(&target) {

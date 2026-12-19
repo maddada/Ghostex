@@ -855,20 +855,6 @@ pub(super) fn append_send_retry_hint(message: &mut String, pathname: &str, body:
     }
 }
 
-/// Whether this command runs inside a Codex sandbox that has the network off: Codex marks the
-/// commands it sandboxes with these variables.
-///
-/// CDXC:AgentSandbox 2026-11-26 WHY:
-/// GitHub #755: in a Native Codex's `workspace-write` sandbox, `ghostex needs-you add` failed with
-/// "Could not connect to local gxserver … Start it with gx server start", while gxserver was up.
-/// Codex's Ghostex rule (agent_folder_trust/codex_ghostex_rule.rs) runs only a command that starts
-/// with `ghostex` outside the sandbox, so `cd <folder> && ghostex …` stayed inside it (reproduced
-/// on a test copy, 26 Nov). The error now says what cut it off and the shape that gets through,
-/// instead of sending the agent to start a server that is running.
-fn in_codex_sandbox_without_network() -> bool {
-    std::env::var("CODEX_SANDBOX_NETWORK_DISABLED").is_ok_and(|value| value.trim() == "1")
-}
-
 fn connection_error_for_target(target: &Target, _detail: &str) -> CliError {
     let message = if target.kind == "tailcat" {
         format!(
@@ -887,11 +873,8 @@ fn connection_error_for_target(target: &Target, _detail: &str) -> CliError {
             target.profile_suffix(),
             target.base_url
         )
-    } else if is_local_gxserver_target(target) && in_codex_sandbox_without_network() {
-        format!(
-            "Could not connect to local gxserver at {}: Codex's sandbox cuts this command off from Ghostex. Run the ghostex command as a command of its own that starts with `ghostex` (not after `cd … &&`, with variables set in front, in a pipe or `$(…)`, or by its full path), so Codex runs it outside the sandbox.",
-            target.base_url
-        )
+    } else if is_local_gxserver_target(target) && super::codex_shell::in_sandbox_without_network() {
+        super::codex_shell::sandbox_error(&target.base_url)
     } else if is_local_gxserver_target(target) {
         format!(
             "Could not connect to local gxserver at {}. Start it with \"gx server start\" and retry.",

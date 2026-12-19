@@ -190,10 +190,11 @@ pub(crate) fn target_coordinator(parsed: &ParsedArgs) -> CliResult<(Value, Flags
     {
         Some(reference) => resolve_session(&reference, &base),
         None => {
-            let caller = agents::caller().map_err(|error| {
-                CliError::Other(format!(
+            let caller = agents::caller().map_err(|error| match error {
+                CliError::Connection(_) => error,
+                error => CliError::Other(format!(
                     "{error} Outside an agent session, pass --session <ref> (or --coordinator <ref>)."
-                ))
+                )),
             })?;
             let flags = agents::inventory_flags(&base, agents::text(&caller, "globalRef"))?;
             Ok((caller, flags))
