@@ -523,6 +523,10 @@ pub(crate) fn handle(
         }
         Ok(response)
     };
+    // Before the read, so the revision it returns already counts the new card's tag.
+    if matches!(op, "read" | "show" | "ruleList") {
+        post_missing_confirm_cards(state, db, repo, &k);
+    }
     let mut answer = if matches!(
         op,
         "read" | "show" | "resolve" | "preview" | "validate" | "ruleList"
@@ -532,44 +536,22 @@ pub(crate) fn handle(
         in_write_transaction(db, run)?
     };
     // Post-transaction Inbox/chat 1-click confirmation card management (`smart-confirm`, W181).
-    if op == "ruleAdd"
-        && answer["needsConfirm"] == true
-        && answer["rule"]["confirmTag"]
-            .as_str()
-            .unwrap_or_default()
-            .is_empty()
-    {
-        let rule_id = answer["rule"]["id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let when_raw = answer["rule"]["when"].as_str().unwrap_or("always");
-        let when_label = super::standing_rules::RuleTrigger::parse(when_raw)
-            .map(|t| t.label())
-            .unwrap_or("Always");
-        let rule_text = answer["rule"]["text"].as_str().unwrap_or_default();
-        let detail = format!(
-            "When: {when_label}\nRule: {rule_text}\n\nClick Confirm rule to activate this standing rule for this coordinator, or Reject to discard it. Hard safety guards (real running UI approval before merge, serial health-checked restarts, sign-in safety checks, and Autopilot draft-only locks) always stay enforced."
-        );
-        if let Ok(tag) = crate::session_needs_you::add_question_item(
-            state,
-            db,
-            repo,
-            &k.0,
-            &k.1,
-            "Save standing rule?",
-            &detail,
-            vec!["Confirm rule".to_string(), "Reject".to_string()],
-            "Confirm rule",
-        ) {
-            super::standing_rules::attach_confirm_tag(db, &k, &rule_id, &tag);
-            answer["confirmTag"] = json!(tag);
-            if let Some(obj) = answer["rule"].as_object_mut() {
-                obj.insert("confirmTag".to_string(), json!(tag));
+    if op == "ruleAdd" && answer["needsConfirm"] == true {
+        let rule_id = text_of(&answer["rule"]["id"]);
+        match post_confirm_card(state, db, repo, &k, &rule_id) {
+            Ok(tag) => {
+                answer["confirmTag"] = json!(tag);
+                answer["rule"]["confirmTag"] = json!(tag);
+                answer["message"] = json!(
+                    "Confirmation card posted in chat and Inbox. Rule activates once the user clicks Confirm rule."
+                );
             }
-            answer["message"] = json!(
-                "Confirmation card posted in chat and Inbox. Rule activates once the user clicks Confirm rule."
-            );
+            Err(error) => {
+                answer["confirmError"] = json!(error.message);
+                answer["message"] = json!(
+                    "Rule saved as pending, but its confirmation card could not be posted. Add the same rule again to retry."
+                );
+            }
         }
     } else if op == "ruleRemove" {
         if let Some(tag) = answer["removed"]["confirmTag"]
@@ -593,6 +575,61 @@ pub(crate) fn handle(
     }
     Ok(answer)
 }
+fn text_of(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_string()
+}
+
+/// Posts the "Save standing rule?" card of a pending rule and records its tag on the rule, or
+/// returns the tag of the card it already has.
+fn post_confirm_card(
+    state: &AppState,
+    db: &Connection,
+    repo: &DomainRepository<'_>,
+    k: &SessionKey,
+    rule_id: &str,
+) -> Result<String> {
+    // Two requests at once must not post two cards for one rule.
+    static POSTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _posting = POSTING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let rule = super::standing_rules::read_standing_rules(db, k)
+        .into_iter()
+        .find(|rule| !rule.confirmed && rule.id == rule_id)
+        .ok_or_else(|| bad("This standing rule no longer waits for confirmation."))?;
+    if !rule.confirm_tag.is_empty() {
+        return Ok(rule.confirm_tag);
+    }
+    let tag = crate::session_needs_you::add_ghostex_question_item(
+        state,
+        db,
+        repo,
+        &k.0,
+        &k.1,
+        "Save standing rule?",
+        &super::standing_rules::confirm_card_detail(&rule),
+        &["Confirm rule", "Reject"],
+        "Confirm rule",
+    )?;
+    super::standing_rules::attach_confirm_tag(db, k, rule_id, &tag);
+    Ok(tag)
+}
+
+/// Posts the card of every pending rule that has none: one refused by 13.7.0 and older (#1884),
+/// or carried onto a restored coordinator. A failure leaves the rule as it is for the next read.
+fn post_missing_confirm_cards(
+    state: &AppState,
+    db: &Connection,
+    repo: &DomainRepository<'_>,
+    k: &SessionKey,
+) {
+    for rule in super::standing_rules::read_standing_rules(db, k) {
+        if !rule.confirmed && rule.confirm_tag.is_empty() {
+            let _ = post_confirm_card(state, db, repo, k, &rule.id);
+        }
+    }
+}
+
 fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> Result<Value> {
     let case = text(p, "rule");
     let inherited = c.rules.is_empty() && case.is_empty();

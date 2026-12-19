@@ -97,7 +97,8 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
                 } else {
                     let tag = r["confirmTag"].as_str().unwrap_or_default();
                     if tag.is_empty() {
-                        "pending confirmation".to_string()
+                        "pending, no confirmation card: add the same rule again to retry"
+                            .to_string()
                     } else {
                         format!("pending confirmation ({tag})")
                     }
@@ -138,9 +139,16 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
             let trigger = reply["rule"]["when"].as_str().unwrap_or("always");
             if reply["needsConfirm"] == true {
                 let tag = reply["confirmTag"].as_str().unwrap_or_default();
-                println!(
-                    "Saved {id} [{trigger}] as pending confirmation ({tag}). It activates once the user clicks Confirm rule."
-                );
+                if tag.is_empty() {
+                    let reason = reply["confirmError"].as_str().unwrap_or("unknown reason");
+                    println!(
+                        "Saved {id} [{trigger}] as pending, but its confirmation card could not be posted: {reason} The rule stays off. Fix that, then add the same rule again to retry."
+                    );
+                } else {
+                    println!(
+                        "Saved {id} [{trigger}] as pending confirmation ({tag}). It activates once the user clicks Confirm rule."
+                    );
+                }
             } else {
                 println!("Activated standing rule {id} [{trigger}].");
             }

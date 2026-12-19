@@ -595,6 +595,16 @@ pub fn add_standing_rule(
     Ok((rule, needs_confirm))
 }
 
+/// Description of a pending rule's "Save standing rule?" card. `restore_rejected_rule` reads the
+/// `When:` and `Rule:` lines back, so each stays on one line of its own.
+pub fn confirm_card_detail(rule: &StandingRule) -> String {
+    format!(
+        "When: {}\n\nRule: {}\n\nClick Confirm rule to activate this standing rule for this coordinator, or Reject to discard it. Hard safety guards (real running UI approval before merge, serial health-checked restarts, sign-in safety checks, and Autopilot draft-only locks) always stay enforced.",
+        rule.when.label(),
+        rule.text
+    )
+}
+
 /// Stores the 1-click confirmation card tag (`Q<n>`) on a newly added pending rule.
 pub fn attach_confirm_tag(db: &Connection, coord: &SessionKey, rule_id: &str, tag: &str) {
     let mut store = read_store(db, coord);

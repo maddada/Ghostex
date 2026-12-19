@@ -938,6 +938,50 @@ pub(crate) fn add_question_item(
         holds: false,
     }
     .checked()?;
+    file_question_item(state, db, repository, project_id, session_id, new)
+}
+
+/// A question Ghostex words itself around text the user is asked about (the standing-rule
+/// confirmation card). Returns its tag.
+///
+/// CDXC:Coordinators 2026-12-19 WHY:
+/// It skips `NewItem::checked`: those guards tell an agent to reword its own question, and nobody
+/// can reword this one. Running them over the user's rule refused the card for any rule of about
+/// 330 characters or one that mentions a Live page, so the rule stayed pending for good (#1884).
+/// Agents' questions keep every guard through [`add_question_item`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_ghostex_question_item(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+    answers: &[&str],
+    recommended: &str,
+) -> Result<String, DomainStateError> {
+    let new = NewItem {
+        title: title.to_string(),
+        detail: detail.to_string(),
+        command: String::new(),
+        answers: answers.iter().map(|answer| answer.to_string()).collect(),
+        recommended: recommended.to_string(),
+        answer_details: Vec::new(),
+        free_text: false,
+        holds: false,
+    };
+    file_question_item(state, db, repository, project_id, session_id, new)
+}
+
+fn file_question_item(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    new: NewItem,
+) -> Result<String, DomainStateError> {
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
