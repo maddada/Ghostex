@@ -4,6 +4,10 @@
 //!
 //! CDXC:CefRuntime 2026-11-29 WHY:
 //! Pictures are taken ahead of time, because an overlay opening must not wait for a capture: a few hundred milliseconds after the page first shows, every few seconds while it stays on screen and uncovered, and at most once a second while the pointer moves over the window outside the page (it usually leaves the page to open a menu). Each is the page's own view at its own scale (DevTools `Page.captureScreenshot`), decoded off the main thread. The page goes off screen only after the frame with the picture and the cover is on screen, and the picture stays under the page for a moment after it comes back, so neither edge shows an empty area. Live content (video, animation) stands still under a cover; the user chose this knowing (Q229). A picture is drawn only when its size and scale still match the page's (within a pixel), never squeezed; without one the page's own background shows under the cover. The page goes the frame the cover comes either way: waiting for a fresh picture first kept a dialog invisible under the page for a few hundred milliseconds (Mac check of #887). A page hidden for a moment (a reconcile pass, a view switch and back) keeps its picture; one hidden for `FORGET_AFTER` drops it. Hiding a view drops the keyboard on every system, so a page that had it just before a cover came gets it back when the cover goes, unless GPUI focused something outside the page meanwhile. "Just before" is the page's last check while uncovered: a dialog moves GPUI focus to its own field as it opens, before its first frame, and on macOS that already takes the first responder from the page.
+#[cfg(target_os = "macos")]
+#[path = "cef_picture_idle.rs"]
+mod idle;
+
 use super::CefSurface;
 use crate::app::element::page_cover;
 use crate::cef::CefBrowser;
@@ -194,6 +198,10 @@ impl CefSurface {
             || self.browser.is_covered()
             || !self.picture.borrow().due(every)
         {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if idle::paused() {
             return;
         }
         let Some(shot) = self.browser.capture_viewport() else {
