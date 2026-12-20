@@ -32,9 +32,9 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{
-    gpui_remote_gxserver_post_typed_operation, gxserver_post_typed_operation,
-    parse_gpui_gxserver_rpc_result, titlebar_active_text_color, titlebar_inactive_text_color,
-    titlebar_popup_menu_hover_color,
+    gpui_gxserver_rpc_result_with_code, gpui_remote_gxserver_post_typed_operation,
+    gxserver_post_typed_operation, parse_gpui_gxserver_rpc_result, titlebar_active_text_color,
+    titlebar_inactive_text_color, titlebar_popup_menu_hover_color,
 };
 use crate::app::window::remote_screen::shared_bar::{SharedBarColors, shared_screen_bar};
 use crate::app::window::toast::{
@@ -407,16 +407,23 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let params = json!({ "approvalId": approval_id, "decision": decision.wire() });
-        let answer = cx
-            .background_executor()
-            .spawn(async move { post(None, "/api/remoteScreenApprove", &params) });
+        let answer = cx.background_executor().spawn(async move {
+            gpui_gxserver_rpc_result_with_code("/api/remoteScreenApprove", &params, RPC_TIMEOUT)
+        });
         cx.spawn(async move |this, cx| {
             if let Err(error) = answer.await {
+                let message = match error.code.as_deref() {
+                    Some("unauthorized" | "forbidden") => {
+                        "Ghostex couldn't verify your answer. Try Open screen again on the other device."
+                    }
+                    Some("notFound" | "remoteScreenOff") => &error.message,
+                    _ => "Try Open screen again on the other device.",
+                };
                 let _ = this.update(cx, |this, cx| {
                     this.dispatch_gpui_workspace_action_toast(
                         "warning",
                         "Answer did not go through",
-                        &error,
+                        message,
                         cx,
                     );
                 });

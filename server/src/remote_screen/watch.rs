@@ -68,10 +68,11 @@ pub(crate) fn note_settings_changed(state: &AppState) {
         super::helper::sync_sound(paths);
         super::helper::sync_quality(paths);
     }
+    let cancelled = !enabled && super::approvals::cancel_pending();
     if !enabled && super::helper::stop() {
         LAST_RUNNING.store(false, Ordering::Relaxed);
     }
-    if moved {
+    if moved || cancelled {
         super::endpoint::broadcast_state_changed(state);
     }
 }

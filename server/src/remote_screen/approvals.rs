@@ -187,6 +187,15 @@ pub(crate) fn remove_pending(approval_id: &str) {
     guard.retain(|entry| entry.info.approval_id != approval_id);
 }
 
+/// Turning sharing off invalidates every outstanding prompt. Dropping the senders wakes
+/// waiting viewers immediately, including multiple requests from the same device.
+pub(super) fn cancel_pending() -> bool {
+    let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    let had_requests = !guard.is_empty();
+    guard.clear();
+    had_requests
+}
+
 /// Resolves a pending approval request by ID, persisting the device when `decision == Always`.
 pub(crate) fn resolve_approval(
     paths: &GxserverPaths,

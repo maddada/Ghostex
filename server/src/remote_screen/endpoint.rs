@@ -220,6 +220,13 @@ pub(crate) async fn handle_remote_screen_http(
             rpc_error(code, message, Some(request_id.clone())),
         )
     };
+    let screen_off = || {
+        fail(
+            StatusCode::FORBIDDEN,
+            "remoteScreenOff",
+            "Remote screen is off on this computer.".to_string(),
+        )
+    };
     let is_agent_route = matches!(
         endpoint_path.as_str(),
         REMOTE_SCREEN_DISPLAYS_ENDPOINT
@@ -288,6 +295,14 @@ pub(crate) async fn handle_remote_screen_http(
                     "forbidden",
                     "Only the Ghostex app on this computer can answer screen requests.".to_string(),
                 );
+            }
+            // An answer can arrive before the settings watcher sees the switch go off.
+            // In particular, never remember a device from a stale Always allow.
+            if !enabled {
+                if approvals::cancel_pending() {
+                    broadcast_state_changed(state);
+                }
+                return screen_off();
             }
             let Some(approval_id) = params
                 .get("approvalId")
@@ -381,11 +396,7 @@ pub(crate) async fn handle_remote_screen_http(
         }
         REMOTE_SCREEN_DISPLAYS_ENDPOINT => {
             if !enabled {
-                return fail(
-                    StatusCode::FORBIDDEN,
-                    "remoteScreenOff",
-                    "Remote screen is off on this computer.".to_string(),
-                );
+                return screen_off();
             }
             if matches!(caller, Principal::Session { .. })
                 && !gate::remote_screen_agent_access_enabled(&state.paths)
@@ -558,11 +569,7 @@ pub(crate) async fn handle_remote_screen_http(
         }
         REMOTE_SCREEN_START_ENDPOINT => {
             if !enabled {
-                return fail(
-                    StatusCode::FORBIDDEN,
-                    "remoteScreenOff",
-                    "Remote screen is off on this computer.".to_string(),
-                );
+                return screen_off();
             }
 
             let viewer_name_param = params
@@ -615,7 +622,12 @@ pub(crate) async fn handle_remote_screen_http(
                                 ),
                             );
                         }
-                        match tokio::time::timeout(approvals::APPROVAL_TIMEOUT, rx).await {
+                        let answer = tokio::time::timeout(approvals::APPROVAL_TIMEOUT, rx).await;
+                        // Sharing may have stopped during the wait, even after an Allow.
+                        if !gate::remote_screen_enabled(&state.paths) {
+                            return screen_off();
+                        }
+                        match answer {
                             Ok(Ok(ApprovalDecision::Always | ApprovalDecision::Once)) => {}
                             Ok(Ok(ApprovalDecision::Decline)) => {
                                 return fail(

@@ -103,6 +103,8 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT,
     // The owner's same-click Approve of a server link's way back (remote_access/server_link_back.rs).
     crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT,
+    // The desktop answers "Allow screen control?" with its door session (is_door_call).
+    crate::remote_screen::REMOTE_SCREEN_APPROVE_ENDPOINT,
     // Settings > Connectors: Executor CLI install/sign-in/sign-out/cleanup, connector rules and
     // adding a remote MCP server (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
     "/api/executorSetup",
