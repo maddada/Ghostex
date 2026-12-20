@@ -65,7 +65,10 @@ pub struct PingsState {
     pub read: BTreeSet<String>,
     /// Pings an Undo made unread again here before gxserver's frame drops them from its list.
     pub unread: BTreeSet<String>,
-    pub read_requests: BTreeSet<u64>,
+    /// In-flight `pingsRead` / `pingsUnread` RPCs mapped to `(is_mark_read, keys)` for rollback
+    /// on genuine server/network failure (while staying silent on older daemons that do not know
+    /// the kind).
+    pub read_requests: std::collections::BTreeMap<u64, (bool, Vec<String>)>,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -243,7 +246,7 @@ pub(crate) fn mark_keys_read(
     }
     panel.read.extend(fresh.iter().cloned());
     (
-        vec![send_pings(state, "pingsRead", &fresh, request_id)],
+        vec![send_pings(state, "pingsRead", &fresh, true, request_id)],
         fresh,
     )
 }
@@ -264,16 +267,22 @@ pub(crate) fn mark_keys_unread(
         panel.read.remove(key);
         panel.unread.insert(key.clone());
     }
-    Some(send_pings(state, "pingsUnread", keys, request_id))
+    Some(send_pings(state, "pingsUnread", keys, false, request_id))
 }
 
-fn send_pings(state: &mut ChatState, kind: &str, keys: &[String], request_id: u64) -> Effect {
+fn send_pings(
+    state: &mut ChatState,
+    kind: &str,
+    keys: &[String],
+    mark_read: bool,
+    request_id: u64,
+) -> Effect {
     state
         .extras
         .panels
         .inbox_pings
         .read_requests
-        .insert(request_id);
+        .insert(request_id, (mark_read, keys.to_vec()));
     state.core.request_publish();
     Effect::SendRpc {
         request_id,
@@ -311,19 +320,24 @@ fn snooze_all(
     let mut effects = Vec::new();
     for command in commands {
         match text(&command, "type") {
-            "snoozeWorkAsk" => effects.push(super::actions::snooze_work_ask(
-                state,
-                context,
-                text(&command, "key"),
-                text(&command, "item"),
-                text(&command, "ask"),
-                hours,
-                next_request_id(),
-            )),
-            "snoozeQuestion" => effects.extend(crate::questions::later::snooze(
+            "snoozeWorkAsk" => {
+                if let Some(effect) = super::actions::snooze_work_ask(
+                    state,
+                    context,
+                    text(&command, "key"),
+                    text(&command, "item"),
+                    text(&command, "ask"),
+                    hours,
+                    next_request_id(),
+                ) {
+                    effects.push(effect);
+                }
+            }
+            "snoozeQuestion" => effects.extend(crate::questions::later::snooze_at(
                 state,
                 text(&command, "id"),
                 hours,
+                context.now_millis(),
             )),
             _ => {}
         }
@@ -331,26 +345,87 @@ fn snooze_all(
     effects
 }
 
-/// The answer to a `pingsRead` or `pingsUnread` call. Silent either way: a refusal (an older gxserver does not know
-/// the kind) keeps the mark on this client for as long as the app runs. `None` when `request_id`
-/// is not one of these.
+/// Reconciles local `read` / `unread` overlays once gxserver's `read_ping_keys` agrees and no
+/// ping-read RPC is in flight.
+pub fn reconcile(state: &mut ChatState) {
+    if !state.extras.panels.inbox_pings.read_requests.is_empty()
+        || state.session.server_inbox_version.is_none()
+    {
+        return;
+    }
+    let wire: BTreeSet<&str> = state
+        .session
+        .read_ping_keys
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let has_settled_read = state
+        .extras
+        .panels
+        .inbox_pings
+        .read
+        .iter()
+        .any(|key| wire.contains(key.as_str()));
+    let has_settled_unread = state
+        .extras
+        .panels
+        .inbox_pings
+        .unread
+        .iter()
+        .any(|key| !wire.contains(key.as_str()));
+    if !has_settled_read && !has_settled_unread {
+        return;
+    }
+    let panel = &mut state.extras.panels.inbox_pings;
+    panel.read.retain(|key| !wire.contains(key.as_str()));
+    panel.unread.retain(|key| wire.contains(key.as_str()));
+}
+
+/// The answer to a `pingsRead` or `pingsUnread` call. Against an older gxserver that does not know
+/// the kind, keeps the local mark quietly; on a real error (offline/timeout/5xx), rolls back the
+/// keys and shows a short error toast. `None` when `request_id` is not one of these.
 pub fn settle(
     state: &mut ChatState,
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<Effect>> {
-    if !state
+    let (mark_read, keys) = state
         .extras
         .panels
         .inbox_pings
         .read_requests
-        .remove(&request_id)
-    {
-        return None;
+        .remove(&request_id)?;
+    let Err(message) = answer else {
+        reconcile(state);
+        return Some(Vec::new());
+    };
+    state.core.claim_refusal();
+    let lower = message.to_ascii_lowercase();
+    let unsupported_by_old_server = lower.contains("unknown")
+        || lower.contains("unsupported")
+        || lower.contains("invalid kind")
+        || lower.contains("not supported");
+    if unsupported_by_old_server {
+        return Some(Vec::new());
     }
-    if answer.is_err() {
-        // Claimed, so the chat box shows no error card for it either.
-        state.core.refusal_claimed = true;
+    let panel = &mut state.extras.panels.inbox_pings;
+    if mark_read {
+        for key in &keys {
+            panel.read.remove(key);
+        }
+    } else {
+        for key in &keys {
+            panel.unread.remove(key);
+        }
     }
-    Some(Vec::new())
+    state.core.request_publish();
+    let prefix = if mark_read {
+        "Not marked read"
+    } else {
+        "Not marked unread"
+    };
+    Some(vec![Effect::Toast {
+        level: "error".to_string(),
+        message: crate::session::error_card::failure_toast_message(prefix, &message),
+    }])
 }

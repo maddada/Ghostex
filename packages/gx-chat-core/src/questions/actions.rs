@@ -178,7 +178,12 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let hours = action.param("hours").and_then(Value::as_u64).unwrap_or(1);
-            effects.extend(crate::questions::later::snooze(state, id, hours));
+            effects.extend(crate::questions::later::snooze_at(
+                state,
+                id,
+                hours,
+                context.now_millis(),
+            ));
         }
         ActionKind::CancelQuestion => {
             let id = action

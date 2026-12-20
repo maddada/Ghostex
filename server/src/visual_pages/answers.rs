@@ -209,10 +209,14 @@ async fn submit_inner(
             )
         }
         Ok(Err(StoreAnswersError::AlreadyAnswered(answered_at))) => {
+            let at_ms = chrono::DateTime::parse_from_rfc3339(&answered_at)
+                .map(|dt| dt.timestamp_millis())
+                .unwrap_or(0);
+            crate::session_chat_resources::note_page_answered_immediately(&id, seen_only, at_ms);
             return reply(
                 StatusCode::CONFLICT,
                 json!({"ok": false, "error": "These answers were already sent.", "answeredAt": answered_at}),
-            )
+            );
         }
         Ok(Err(StoreAnswersError::Io(error))) => {
             return reply(
@@ -228,6 +232,27 @@ async fn submit_inner(
         }
     };
     let answered_at = record["answeredAt"].clone();
+    // Synchronously mark the page settled in the resource index overlay and bump the owning
+    // session's monotonic inboxVersion BEFORE returning 200 OK or spawning delivery/refresh tasks.
+    // This guarantees no concurrent or intermediate sessionChatState frame (such as queue drain
+    // racing ahead of delivery::refresh) can ever report status="waiting" again.
+    {
+        let at_ms = answered_at
+            .as_str()
+            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+        crate::session_chat_resources::note_page_answered_immediately(&id, seen_only, at_ms);
+        for key_name in ["sessionRef", "replyToSessionRef"] {
+            if let Some(reference) = record.get(key_name).and_then(Value::as_str) {
+                if let (Some(project), Some(session)) =
+                    crate::agent_hooks::probing::parse_global_session_ref(reference)
+                {
+                    crate::session_chat_queue::bump_inbox_version(&project, &session);
+                }
+            }
+        }
+    }
     {
         let mut details = serde_json::Map::new();
         details.insert("pageId".to_string(), json!(id));

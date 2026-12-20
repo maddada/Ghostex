@@ -4196,6 +4196,7 @@ pub(crate) async fn send_to_coordinator(
 /// delivery watch, its settled agent messages); the same frame a queue change sends, without its
 /// presentation delta.
 pub(crate) fn republish_session_chat(state: &AppState, project_id: &str, session_id: &str) {
+    crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     let key = session_observer_key(project_id, session_id);
     let options = state
         .session_chat_option_cache

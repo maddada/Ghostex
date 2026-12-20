@@ -159,6 +159,8 @@ state frames, never `appended`. Their omission semantics differ:
 pub struct SessionChatQueueSnapshot {
     pub queue: Vec<SessionChatQueuedPrompt>,
     pub queue_version: Option<u64>,
+    /// Monotonic per-session Inbox mutation version captured before reading snapshot DB state.
+    pub inbox_version: Option<u64>,
     pub draft: Option<SessionChatDraft>,
     pub account_switch: Option<Value>,
     /// A switch to another account waiting for the agent's task to finish, or one that could not
@@ -334,6 +336,9 @@ impl SessionChatQueueSnapshot {
         );
         if let Some(queue_version) = self.queue_version {
             target.insert("queueVersion".to_string(), json!(queue_version));
+        }
+        if let Some(inbox_version) = self.inbox_version {
+            target.insert("inboxVersion".to_string(), json!(inbox_version));
         }
         if let Some(draft) = self.draft.as_ref() {
             if let Ok(value) = serde_json::to_value(draft) {
@@ -1396,11 +1401,49 @@ pub(crate) fn bump_queue_version(
     Ok(u64::try_from(version).unwrap_or(0))
 }
 
+fn inbox_versions() -> &'static Mutex<HashMap<(String, String), u64>> {
+    static VERSIONS: OnceLock<Mutex<HashMap<(String, String), u64>>> = OnceLock::new();
+    VERSIONS.get_or_init(Default::default)
+}
+
+/// Current monotonic Inbox mutation version for `(project_id, session_id)` in this gxserver
+/// process (starts at 1 so `Some(1)` is always emitted on frames).
+pub(crate) fn current_inbox_version(project_id: &str, session_id: &str) -> u64 {
+    inbox_versions()
+        .lock()
+        .ok()
+        .and_then(|map| {
+            map.get(&(project_id.to_string(), session_id.to_string()))
+                .copied()
+        })
+        .unwrap_or(1)
+}
+
+/// Bumps the monotonic Inbox mutation version for `(project_id, session_id)`.
+/// Called after committing any Inbox/open-questions/work/needs-you/resource/secret/approval
+/// change, before broadcasting, while `read_snapshot` captures `current_inbox_version` BEFORE
+/// reading DB rows so no pre-mutation snapshot can ever carry a version >= a post-mutation one.
+pub(crate) fn bump_inbox_version(project_id: &str, session_id: &str) -> u64 {
+    if project_id.is_empty() || session_id.is_empty() {
+        return 1;
+    }
+    let Ok(mut map) = inbox_versions().lock() else {
+        return 1;
+    };
+    let entry = map
+        .entry((project_id.to_string(), session_id.to_string()))
+        .or_insert(1);
+    *entry = entry.saturating_add(1);
+    *entry
+}
+
 fn read_snapshot(
     db: &Connection,
     project_id: &str,
     session_id: &str,
 ) -> Result<SessionChatQueueSnapshot, DomainStateError> {
+    // Capture BEFORE reading DB rows (linearizable version barrier against concurrent mutations).
+    let inbox_version = current_inbox_version(project_id, session_id);
     with_read_tx(db, |db| {
         let pending_model_selection =
             crate::session_chat_model_selection::read_pending(db, project_id, session_id);
@@ -1520,6 +1563,7 @@ fn read_snapshot(
             api_retry: read_api_retry(db, project_id, session_id),
             queue,
             queue_version: u64::try_from(queue_version).ok(),
+            inbox_version: Some(inbox_version),
             draft,
             pending_model_selection,
             first_message: crate::session_chat_first_message::read(db, project_id, session_id),

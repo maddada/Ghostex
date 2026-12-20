@@ -601,6 +601,17 @@ fn snoozed_at(ask: &Value, now_ms: i64) -> bool {
 
 /// [`work_board`] read at `now_ms`, so snoozes that have ended are back where they belong.
 pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
+    work_board_inner(work, None, now_ms)
+}
+
+/// [`work_board_at`] overlaid with the chat's optimistic `board_answers` and `work_snoozed` state
+/// so the Work panel, `coordinatorBoard`, and Inbox header `pillCounts` update in the exact same
+/// frame as the Inbox rows (`workDock`).
+pub fn work_board_for_chat(work: &Value, state: &crate::state::ChatState, now_ms: i64) -> Value {
+    work_board_inner(work, Some(state), now_ms)
+}
+
+fn work_board_inner(work: &Value, state: Option<&crate::state::ChatState>, now_ms: i64) -> Value {
     let mut groups: Map<String, Value> = WORK_GROUPS
         .iter()
         .map(|(id, _)| (id.to_string(), json!([])))
@@ -639,28 +650,62 @@ pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
         let reference = text(item, "ref");
         mentions.insert(reference.to_string(), json!(text(item, "title")));
         mentions.insert(reference.replacen('W', "B", 1), json!(text(item, "title")));
-        let open_asks: Vec<&Value> = item["asks"]
+        let raw_open_asks: Vec<&Value> = item["asks"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|ask| ask["open"] == true)
             .collect();
+        let open_asks: Vec<&Value> = raw_open_asks
+            .iter()
+            .copied()
+            .filter(|ask| {
+                let Some(chat) = state else { return true };
+                let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
+                chat.extras
+                    .panels
+                    .board_answer_for(&key, text(ask, "askedAt"))
+                    .is_none()
+            })
+            .collect();
+        let answered_all_asks = !raw_open_asks.is_empty() && open_asks.is_empty();
+        let done_here = state.is_some_and(|chat| {
+            crate::extras::work_cards::done_answer_key(item).is_some_and(|key| {
+                chat.extras
+                    .panels
+                    .board_answer_for(&key, "")
+                    .is_some()
+            })
+        });
         // Against an older remote gxserver that kept `status == "needs"` with `saidDone: true`
-        // after the user pressed Done on an item with no open ask or waiting thread, treat it as
-        // finished so the dock, Work panel and Needs you count all clear it together.
+        // after the user pressed Done on an item with no open ask or waiting thread, or when the
+        // user just pressed Done / answered the open ask(s) optimistically here, update the
+        // group in the same frame so Work panel, Inbox bar counts, and dock agree.
         let status = if raw_status == "needs"
             && open_asks.is_empty()
-            && item["saidDone"] == true
+            && (item["saidDone"] == true || done_here)
             && crate::extras::work_cards::waiting_user_thread(item).is_none()
         {
             "finished"
+        } else if matches!(raw_status, "needs" | "blocked")
+            && answered_all_asks
+            && crate::extras::work_cards::waiting_user_thread(item).is_none()
+        {
+            "moving"
         } else {
             raw_status
         };
         let group = group_of(status);
         for ask in &open_asks {
+            let ask_snoozed = match state {
+                Some(chat) => {
+                    let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
+                    crate::extras::work_cards::snoozed(ask, &key, chat, now_ms)
+                }
+                None => snoozed_at(ask, now_ms),
+            };
             push(
-                if snoozed_at(ask, now_ms) {
+                if ask_snoozed {
                     "later"
                 } else if ask["holds"] == true {
                     "blocked"

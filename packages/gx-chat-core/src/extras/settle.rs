@@ -263,6 +263,7 @@ fn settle_with_ids(
         _ => {}
     }
     crate::extras::session_details::settle::prune_stopping(state);
+    reconcile_inbox_optimistic(state);
     effects.extend(crate::extras::where_pill::read_if_due(
         state,
         &mut next_request_id,
@@ -303,6 +304,190 @@ fn settle_with_ids(
     crate::extras::dock_approvals::settle(state, context);
     arm_timers(state, context);
     effects
+}
+
+/// Prunes settled optimistic Inbox overlays once gxserver's own state confirms them (and only when
+/// `server_inbox_version` is active so no strictly older frame can arrive after pruning).
+fn reconcile_inbox_optimistic(state: &mut ChatState) {
+    crate::extras::inbox_pings::reconcile(state);
+    if state.session.server_inbox_version.is_none() {
+        return;
+    }
+    let has_in_flight_answer = |panels: &crate::state::PanelsState, key: &str| -> bool {
+        panels
+            .board_answer_requests
+            .values()
+            .any(|(k, _, _, _)| k == key)
+            || panels
+                .board_answer_sends
+                .values()
+                .any(|(k, _, _)| k == key)
+            || panels
+                .board_answer_waiting
+                .iter()
+                .any(|(k, _, _, _, _, _)| k == key)
+            || panels.board_change_requests.values().any(|req| match req {
+                crate::state::PendingBoardChange::MarkNoteSeen { key: k, .. }
+                | crate::state::PendingBoardChange::AnswerSuggestion { key: k, .. }
+                | crate::state::PendingBoardChange::ReopenTodo { key: k, .. } => k == key,
+                _ => false,
+            })
+    };
+
+    // 1. Reconcile settled `board_answers` when server confirms the item is settled/gone.
+    let confirmed_answers: Vec<String> = state
+        .extras
+        .panels
+        .board_answers
+        .keys()
+        .filter(|key| !has_in_flight_answer(&state.extras.panels, key))
+        .filter(|key| is_board_answer_confirmed_by_server(state, key))
+        .cloned()
+        .collect();
+    if !confirmed_answers.is_empty() {
+        let panels = &mut state.extras.panels;
+        for key in confirmed_answers {
+            panels.board_answers.remove(&key);
+            panels.board_answer_versions.remove(&key);
+        }
+    }
+
+    // 2. Reconcile `status_note_reopening` once server clears `seenAt` on the status note.
+    let reopened_done: Vec<String> = state
+        .extras
+        .panels
+        .status_note_reopening
+        .iter()
+        .filter(|id_lower| {
+            !state
+                .extras
+                .panels
+                .board_change_requests
+                .values()
+                .any(|req| {
+                    matches!(
+                        req,
+                        crate::state::PendingBoardChange::MarkNoteSeen { id_lower: k, .. }
+                            if k == *id_lower
+                    )
+                })
+        })
+        .filter(|id_lower| {
+            let note = state
+                .session
+                .needs_you
+                .as_ref()
+                .and_then(|v| v["statuses"].as_array())
+                .and_then(|rows| {
+                    rows.iter().find(|n| {
+                        n.get("id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s.eq_ignore_ascii_case(id_lower))
+                    })
+                });
+            note.is_none_or(|n| {
+                n.get("seenAt")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or_default()
+                    .is_empty()
+            })
+        })
+        .cloned()
+        .collect();
+    if !reopened_done.is_empty() {
+        for id in reopened_done {
+            state.extras.panels.status_note_reopening.remove(&id);
+        }
+    }
+
+    // 3. Reconcile `work_snoozed` once RPC finished and server confirms snooze/unsnooze.
+    let confirmed_snoozes: Vec<String> = state
+        .extras
+        .panels
+        .work_snoozed
+        .iter()
+        .filter(|(_, entry)| !entry.in_flight)
+        .filter(|(key, entry)| {
+            let (_, server_until) = crate::extras::work_cards::ask_snooze_meta(state, key);
+            match entry.until_ms {
+                Some(_) => server_until.is_some(),
+                None => server_until.is_none(),
+            }
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    if !confirmed_snoozes.is_empty() {
+        for key in confirmed_snoozes {
+            state.extras.panels.work_snoozed.remove(&key);
+        }
+    }
+}
+
+fn is_board_answer_confirmed_by_server(state: &ChatState, key: &str) -> bool {
+    fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+        v.get(k).and_then(Value::as_str).unwrap_or_default()
+    }
+    if let Some(tag) = key.strip_prefix("needs-you:") {
+        let still_open = state
+            .session
+            .needs_you
+            .as_ref()
+            .and_then(|v| v["items"].as_array())
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    text(item, "tag") == tag
+                        && item["open"] == true
+                        && state
+                            .extras
+                            .panels
+                            .board_answer_for(key, text(item, "askedAt"))
+                            .is_some()
+                })
+            });
+        return !still_open;
+    }
+    if let Some(id) = key.strip_prefix("status-note:") {
+        let note = state
+            .session
+            .needs_you
+            .as_ref()
+            .and_then(|v| v["statuses"].as_array())
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|n| text(n, "id").eq_ignore_ascii_case(id))
+            });
+        return note.is_none_or(|n| !text(n, "seenAt").trim().is_empty());
+    }
+    if let Some(rest) = key.strip_prefix("work-ask:") {
+        if let Some((reference, tag)) = rest.split_once(':') {
+            let still_open = crate::extras::work_source::work_of(state)
+                .and_then(|work| work["items"].as_array())
+                .and_then(|items| items.iter().find(|item| text(item, "ref") == reference))
+                .and_then(|item| item["asks"].as_array())
+                .is_some_and(|asks| {
+                    asks.iter().any(|ask| {
+                        text(ask, "tag") == tag
+                            && ask["open"] == true
+                            && state
+                                .extras
+                                .panels
+                                .board_answer_for(key, text(ask, "askedAt"))
+                                .is_some()
+                    })
+                });
+            return !still_open;
+        }
+    }
+    if let Some(reference) = key.strip_prefix("work-done:") {
+        let reference = reference.split(':').next().unwrap_or(reference);
+        let item = crate::extras::work_source::work_of(state)
+            .and_then(|work| work["items"].as_array())
+            .and_then(|items| items.iter().find(|item| text(item, "ref") == reference));
+        return item
+            .is_none_or(|item| item["saidDone"] == true || text(item, "status") != "needs");
+    }
+    false
 }
 
 /// Settles transcript search against the rows `transcript::rows::refresh` just produced, then

@@ -113,6 +113,7 @@ fn write_entries(
         ],
     )?;
     EPOCH.fetch_add(1, Ordering::Relaxed);
+    crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     Ok(())
 }
 
@@ -120,6 +121,91 @@ fn write_entries(
 /// transcript re-write (W172).
 pub(crate) fn invalidate_cache() {
     EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+const SETTLED_PAGES_LIMIT: usize = 2_000;
+
+/// Synchronous in-memory settled-pages overlay populated the instant `POST /visual/<id>/answers`
+/// stores answers (before async `delivery::start` / `delivery::refresh` finish). Prevents any
+/// concurrent `sessionChatState` frame from emitting `status: "waiting"` for an already-answered
+/// page while `session_chat_resources` is still refreshing.
+fn settled_pages_overlay() -> &'static Mutex<HashMap<String, (bool, i64)>> {
+    static OVERLAY: OnceLock<Mutex<HashMap<String, (bool, i64)>>> = OnceLock::new();
+    OVERLAY.get_or_init(Default::default)
+}
+
+/// Records `page_id` as immediately settled (`seen_only` -> `"seen"`, else `"answered"`) and
+/// invalidates the composed index cache.
+pub(crate) fn note_page_answered_immediately(page_id: &str, seen_only: bool, answered_at_ms: i64) {
+    let key = page_id.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = settled_pages_overlay().lock() {
+        if map.len() >= SETTLED_PAGES_LIMIT && !map.contains_key(&key) {
+            if let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest);
+            }
+        }
+        map.entry(key)
+            .and_modify(|(prev_seen, prev_at)| {
+                // Real answers win over seen-only.
+                *prev_seen = *prev_seen && seen_only;
+                *prev_at = (*prev_at).max(answered_at_ms);
+            })
+            .or_insert((seen_only, answered_at_ms));
+    }
+    invalidate_cache();
+}
+
+/// Removes `page_id` from the synchronous settled-pages overlay (used when restoring a dismissed
+/// seen-only page).
+pub(crate) fn forget_page_answered_immediately(page_id: &str) {
+    let key = page_id.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return;
+    }
+    let removed = settled_pages_overlay()
+        .lock()
+        .ok()
+        .is_some_and(|mut map| map.remove(&key).is_some());
+    if removed {
+        invalidate_cache();
+    }
+}
+
+fn snapshot_settled_pages_overlay() -> HashMap<String, (bool, i64)> {
+    settled_pages_overlay()
+        .lock()
+        .map(|map| map.clone())
+        .unwrap_or_default()
+}
+
+fn apply_immediate_page_settlement(
+    entry: &mut ResourceEntry,
+    overlay: &HashMap<String, (bool, i64)>,
+    sent_ids: &HashSet<String>,
+) {
+    if entry.kind != "page" || entry.status != "waiting" {
+        return;
+    }
+    let lower = entry.id.to_ascii_lowercase();
+    if let Some(&(seen_only, answered_at_ms)) = overlay.get(&lower) {
+        entry.status = if seen_only {
+            "seen".to_string()
+        } else {
+            "answered".to_string()
+        };
+        if answered_at_ms > 0 {
+            entry.settled_at_ms = Some(entry.settled_at_ms.unwrap_or(0).max(answered_at_ms));
+        }
+    } else if sent_ids.contains(&lower) {
+        entry.status = "answered".to_string();
+    }
 }
 
 /// Merges what the transcript was just read to hold into the session's stored index (`stored` is
@@ -352,6 +438,12 @@ pub(crate) fn frame_index_with_digest(
     }
     let settled_map =
         crate::session_chat_open_questions::read_settled_timestamps(db, project_id, session_id);
+    let overlay = snapshot_settled_pages_overlay();
+    let sent_ids: HashSet<String> =
+        crate::session_chat_open_questions::read_answers_sent_ids(db, project_id, session_id)
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
     let root_dir = crate::paths::get_gxserver_paths(None).root_dir;
     let mut entries: Vec<Value> = read_entries(db, project_id, session_id)
         .into_iter()
@@ -363,6 +455,7 @@ pub(crate) fn frame_index_with_digest(
                     entry.from_thread = Some(legacy_thread);
                 }
             }
+            apply_immediate_page_settlement(&mut entry, &overlay, &sent_ids);
             let local_settled = settled_map.get(&entry.id.to_ascii_lowercase()).copied();
             let answered_at = if entry.kind == "page" && entry.status == "answered" {
                 entry
@@ -382,7 +475,7 @@ pub(crate) fn frame_index_with_digest(
         .map(str::to_ascii_lowercase)
         .collect();
     entries.extend(
-        thread_pages(db, project_id, session_id)
+        thread_pages_with_overlay(db, project_id, session_id, &overlay)
             .into_iter()
             .filter(|entry| !is_coordinators_own(entry, &own_ids)),
     );
@@ -402,6 +495,16 @@ pub(crate) fn frame_index_with_digest(
 /// The pages the threads of coordinator `project_id`/`session_id` posted, each tagged with its
 /// thread. Empty for a session that is no coordinator.
 fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Vec<Value> {
+    let overlay = snapshot_settled_pages_overlay();
+    thread_pages_with_overlay(db, project_id, session_id, &overlay)
+}
+
+fn thread_pages_with_overlay(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    overlay: &HashMap<String, (bool, i64)>,
+) -> Vec<Value> {
     let Ok(threads) = crate::coordinators::list_threads_for(db, project_id, session_id) else {
         return Vec::new();
     };
@@ -443,7 +546,17 @@ fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -
             project_id: thread.project_id.clone(),
             session_id: thread.session_id.clone(),
         };
-        for entry in entries {
+        let thread_sent: HashSet<String> =
+            crate::session_chat_open_questions::read_answers_sent_ids(
+                db,
+                &thread.project_id,
+                &thread.session_id,
+            )
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
+        for mut entry in entries {
+            apply_immediate_page_settlement(&mut entry, overlay, &thread_sent);
             let entry = ResourceEntry {
                 thread: Some(reference.clone()),
                 ..entry

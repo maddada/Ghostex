@@ -72,8 +72,36 @@ pub fn apply_state_frame(
     if let Some(ids) = frame.state.retired_async_question_ids.clone() {
         state.session.retired_async_question_ids = ids;
     }
-    if let Some(ids) = frame.state.later_question_ids.clone() {
-        *state.session.later_question_ids = ids;
+    let stale_inbox = crate::session::fold::inbox_version_is_stale(
+        state.session.server_inbox_epoch,
+        state.session.server_inbox_version,
+        frame.base.epoch,
+        frame.state.inbox_version,
+    );
+    if !stale_inbox {
+        if let Some(version) = frame.state.inbox_version {
+            if state.session.server_inbox_epoch > 0
+                && frame.base.epoch > state.session.server_inbox_epoch
+            {
+                state.session.server_inbox_epoch = frame.base.epoch;
+                state.session.server_inbox_version = Some(version);
+            } else {
+                if frame.base.epoch > state.session.server_inbox_epoch {
+                    state.session.server_inbox_epoch = frame.base.epoch;
+                }
+                state.session.server_inbox_version = Some(
+                    state
+                        .session
+                        .server_inbox_version
+                        .map_or(version, |prev| prev.max(version)),
+                );
+            }
+        }
+    }
+    if !stale_inbox {
+        if let Some(ids) = frame.state.later_question_ids.clone() {
+            *state.session.later_question_ids = ids;
+        }
     }
     if let Some(times) = frame.state.agent_restarted_at.clone() {
         state.session.agent_restarted_at = times;
@@ -97,43 +125,45 @@ pub fn apply_state_frame(
         state.session.switch_to_native_queued = queued;
         state.session.switch_to_native_wait = frame.state.switch_to_native_wait.clone();
     }
-    if let Some(ids) = frame.state.removed_question_ids.clone() {
-        *state.session.removed_question_ids = ids;
-    }
-    if let Some(ids) = frame.state.retired_page_ids.clone() {
-        state.session.retired_page_ids = ids;
-    }
-    if let Some(ids) = frame.state.starred_page_ids.clone() {
-        state.session.starred_page_ids = ids;
-    }
-    if let Some(ids) = frame.state.opened_page_ids.clone() {
-        state.session.opened_page_ids = ids;
-    }
-    if let Some(keys) = frame.state.read_ping_keys.clone() {
-        state.session.read_ping_keys = keys;
-    }
-    if let Some(ids) = frame.state.reminded_question_ids.clone() {
-        state.session.reminded_question_ids = ids;
-    }
-    if let Some(until) = frame.state.later_question_until.clone() {
-        state.session.later_question_until = until;
-    }
-    // An index equal to the one held keeps its lookups (`ResourceIndex`). The fold already took
-    // the frame's index, or kept its own equal one (`fold::carried`), so the session takes that
-    // same allocation and compares by address.
-    if let Some(index) = frame
-        .state
-        .resource_index
-        .as_ref()
-        .map(|index| folded_side(state, |side| side.resource_index.as_ref()).unwrap_or(index))
-        .cloned()
-    {
-        if !state
-            .session
+    if !stale_inbox {
+        if let Some(ids) = frame.state.removed_question_ids.clone() {
+            *state.session.removed_question_ids = ids;
+        }
+        if let Some(ids) = frame.state.retired_page_ids.clone() {
+            state.session.retired_page_ids = ids;
+        }
+        if let Some(ids) = frame.state.starred_page_ids.clone() {
+            state.session.starred_page_ids = ids;
+        }
+        if let Some(ids) = frame.state.opened_page_ids.clone() {
+            state.session.opened_page_ids = ids;
+        }
+        if let Some(keys) = frame.state.read_ping_keys.clone() {
+            state.session.read_ping_keys = keys;
+        }
+        if let Some(ids) = frame.state.reminded_question_ids.clone() {
+            state.session.reminded_question_ids = ids;
+        }
+        if let Some(until) = frame.state.later_question_until.clone() {
+            state.session.later_question_until = until;
+        }
+        // An index equal to the one held keeps its lookups (`ResourceIndex`). The fold already took
+        // the frame's index, or kept its own equal one (`fold::carried`), so the session takes that
+        // same allocation and compares by address.
+        if let Some(index) = frame
+            .state
             .resource_index
-            .share_with(|held| held.share_if_equal(index.clone()))
+            .as_ref()
+            .map(|index| folded_side(state, |side| side.resource_index.as_ref()).unwrap_or(index))
+            .cloned()
         {
-            *state.session.resource_index = index.into();
+            if !state
+                .session
+                .resource_index
+                .share_with(|held| held.share_if_equal(index.clone()))
+            {
+                *state.session.resource_index = index.into();
+            }
         }
     }
     apply_selected_options(state, frame.state.selected_options.as_ref());
@@ -155,15 +185,17 @@ pub fn apply_state_frame(
     if let Some(prompt) = frame.state.returned_prompt.clone() {
         apply_returned_prompt(state, &prompt);
     }
-    if let Some(threads) = frame.state.coordinator_threads.as_ref() {
-        let threads = folded_side(state, |side| side.coordinator_threads.as_ref())
-            .unwrap_or(threads)
-            .clone();
-        state
-            .session
-            .coordinator_threads
-            .set_if_changed(Some(threads));
-        crate::extras::relayed_approvals::receive(state);
+    if !stale_inbox {
+        if let Some(threads) = frame.state.coordinator_threads.as_ref() {
+            let threads = folded_side(state, |side| side.coordinator_threads.as_ref())
+                .unwrap_or(threads)
+                .clone();
+            state
+                .session
+                .coordinator_threads
+                .set_if_changed(Some(threads));
+            crate::extras::relayed_approvals::receive(state);
+        }
     }
     if let Some(side_chats) = frame.state.side_chats.clone() {
         state.session.side_chats = Some(side_chats);
@@ -171,17 +203,21 @@ pub fn apply_state_frame(
     if let Some(parent) = frame.state.side_chat_of.clone() {
         state.session.side_chat_of = Some(parent);
     }
-    if let Some(requests) = frame.state.secret_requests.clone() {
-        crate::extras::secret_requests::receive(state, requests);
-    }
-    if let Some(needs_you) = frame.state.needs_you.clone() {
-        state.session.needs_you = Some(needs_you);
+    if !stale_inbox {
+        if let Some(requests) = frame.state.secret_requests.clone() {
+            crate::extras::secret_requests::receive(state, requests);
+        }
+        if let Some(needs_you) = frame.state.needs_you.clone() {
+            state.session.needs_you = Some(needs_you);
+        }
     }
     if let Some(branch_change) = frame.state.branch_change.clone() {
         state.session.branch_change = Some(branch_change);
     }
-    if let Some(work) = frame.state.session_work.clone() {
-        state.session.session_work.set_if_changed(Some(work));
+    if !stale_inbox {
+        if let Some(work) = frame.state.session_work.clone() {
+            state.session.session_work.set_if_changed(Some(work));
+        }
     }
     if let Some(answers) = frame.state.relayed_answers.clone() {
         state.session.relayed_answers = Some(answers);
@@ -240,7 +276,6 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
         session.async_questions_since = None;
         session.forked_at = None;
         session.retired_async_question_ids = Vec::new();
-        *session.later_question_ids = Vec::new();
         session.agent_restarted_at = Vec::new();
         session.unavailable_modes = Vec::new();
         session.claude_chrome = Default::default();
@@ -249,14 +284,22 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
         session.quote_pills = false;
         session.switch_to_native_queued = false;
         session.switch_to_native_wait = None;
-        *session.removed_question_ids = Vec::new();
-        session.retired_page_ids = Vec::new();
-        session.starred_page_ids = Vec::new();
-        session.opened_page_ids = Vec::new();
-        session.read_ping_keys = Vec::new();
-        session.reminded_question_ids = Vec::new();
-        session.later_question_until = Default::default();
-        *session.resource_index = Default::default();
+        // Ghostex-owned session Inbox state (later/removed/opened/read_pings/resource_index)
+        // belongs to the Ghostex session row in SQLite, not to a single underlying agent
+        // transcript UUID: wiping it on a reconnect/compaction `agent_session_id` change when a
+        // deduped state frame omits `resourceIndex` unmasked removed/snoozed items and flickered
+        // them back into the Inbox. Only clear on an explicit agent/account replacement.
+        if account_changed {
+            *session.later_question_ids = Vec::new();
+            *session.removed_question_ids = Vec::new();
+            session.retired_page_ids = Vec::new();
+            session.starred_page_ids = Vec::new();
+            session.opened_page_ids = Vec::new();
+            session.read_ping_keys = Vec::new();
+            session.reminded_question_ids = Vec::new();
+            session.later_question_until = Default::default();
+            *session.resource_index = Default::default();
+        }
     }
     if patch.agent.is_some() {
         session.agent = patch.agent.clone();
@@ -737,8 +780,34 @@ pub fn apply_authoritative(
     if let Some(ids) = result.state.retired_async_question_ids.clone() {
         state.session.retired_async_question_ids = ids;
     }
-    if let Some(ids) = result.state.later_question_ids.clone() {
-        *state.session.later_question_ids = ids;
+    let stale_inbox = crate::session::fold::inbox_version_is_stale(
+        state.session.server_inbox_epoch,
+        state.session.server_inbox_version,
+        result.epoch,
+        result.state.inbox_version,
+    );
+    if !stale_inbox {
+        if let Some(version) = result.state.inbox_version {
+            if state.session.server_inbox_epoch > 0
+                && result.epoch > state.session.server_inbox_epoch
+            {
+                state.session.server_inbox_epoch = result.epoch;
+                state.session.server_inbox_version = Some(version);
+            } else {
+                if result.epoch > state.session.server_inbox_epoch {
+                    state.session.server_inbox_epoch = result.epoch;
+                }
+                state.session.server_inbox_version = Some(
+                    state
+                        .session
+                        .server_inbox_version
+                        .map_or(version, |prev| prev.max(version)),
+                );
+            }
+        }
+        if let Some(ids) = result.state.later_question_ids.clone() {
+            *state.session.later_question_ids = ids;
+        }
     }
     if let Some(times) = result.state.agent_restarted_at.clone() {
         state.session.agent_restarted_at = times;
@@ -762,34 +831,36 @@ pub fn apply_authoritative(
         state.session.switch_to_native_queued = queued;
         state.session.switch_to_native_wait = result.state.switch_to_native_wait.clone();
     }
-    if let Some(ids) = result.state.removed_question_ids.clone() {
-        *state.session.removed_question_ids = ids;
-    }
-    if let Some(ids) = result.state.retired_page_ids.clone() {
-        state.session.retired_page_ids = ids;
-    }
-    if let Some(ids) = result.state.starred_page_ids.clone() {
-        state.session.starred_page_ids = ids;
-    }
-    if let Some(ids) = result.state.opened_page_ids.clone() {
-        state.session.opened_page_ids = ids;
-    }
-    if let Some(keys) = result.state.read_ping_keys.clone() {
-        state.session.read_ping_keys = keys;
-    }
-    if let Some(ids) = result.state.reminded_question_ids.clone() {
-        state.session.reminded_question_ids = ids;
-    }
-    if let Some(until) = result.state.later_question_until.clone() {
-        state.session.later_question_until = until;
-    }
-    if let Some(index) = result.state.resource_index.clone() {
-        if !state
-            .session
-            .resource_index
-            .share_with(|held| held.share_if_equal(index.clone()))
-        {
-            *state.session.resource_index = index.into();
+    if !stale_inbox {
+        if let Some(ids) = result.state.removed_question_ids.clone() {
+            *state.session.removed_question_ids = ids;
+        }
+        if let Some(ids) = result.state.retired_page_ids.clone() {
+            state.session.retired_page_ids = ids;
+        }
+        if let Some(ids) = result.state.starred_page_ids.clone() {
+            state.session.starred_page_ids = ids;
+        }
+        if let Some(ids) = result.state.opened_page_ids.clone() {
+            state.session.opened_page_ids = ids;
+        }
+        if let Some(keys) = result.state.read_ping_keys.clone() {
+            state.session.read_ping_keys = keys;
+        }
+        if let Some(ids) = result.state.reminded_question_ids.clone() {
+            state.session.reminded_question_ids = ids;
+        }
+        if let Some(until) = result.state.later_question_until.clone() {
+            state.session.later_question_until = until;
+        }
+        if let Some(index) = result.state.resource_index.clone() {
+            if !state
+                .session
+                .resource_index
+                .share_with(|held| held.share_if_equal(index.clone()))
+            {
+                *state.session.resource_index = index.into();
+            }
         }
     }
     // The status machine decides whether this becomes the working strip's activity, a transient
@@ -810,12 +881,14 @@ pub fn apply_authoritative(
     if let Some(prompt) = result.state.returned_prompt.clone() {
         apply_returned_prompt(state, &prompt);
     }
-    if let Some(threads) = result.state.coordinator_threads.clone() {
-        state
-            .session
-            .coordinator_threads
-            .set_if_changed(Some(threads));
-        crate::extras::relayed_approvals::receive(state);
+    if !stale_inbox {
+        if let Some(threads) = result.state.coordinator_threads.clone() {
+            state
+                .session
+                .coordinator_threads
+                .set_if_changed(Some(threads));
+            crate::extras::relayed_approvals::receive(state);
+        }
     }
     if let Some(side_chats) = result.state.side_chats.clone() {
         state.session.side_chats = Some(side_chats);
@@ -823,17 +896,21 @@ pub fn apply_authoritative(
     if let Some(parent) = result.state.side_chat_of.clone() {
         state.session.side_chat_of = Some(parent);
     }
-    if let Some(requests) = result.state.secret_requests.clone() {
-        crate::extras::secret_requests::receive(state, requests);
-    }
-    if let Some(needs_you) = result.state.needs_you.clone() {
-        state.session.needs_you = Some(needs_you);
+    if !stale_inbox {
+        if let Some(requests) = result.state.secret_requests.clone() {
+            crate::extras::secret_requests::receive(state, requests);
+        }
+        if let Some(needs_you) = result.state.needs_you.clone() {
+            state.session.needs_you = Some(needs_you);
+        }
     }
     if let Some(branch_change) = result.state.branch_change.clone() {
         state.session.branch_change = Some(branch_change);
     }
-    if let Some(work) = result.state.session_work.clone() {
-        state.session.session_work.set_if_changed(Some(work));
+    if !stale_inbox {
+        if let Some(work) = result.state.session_work.clone() {
+            state.session.session_work.set_if_changed(Some(work));
+        }
     }
     if let Some(answers) = result.state.relayed_answers.clone() {
         state.session.relayed_answers = Some(answers);

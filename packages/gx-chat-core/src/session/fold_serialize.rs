@@ -296,6 +296,7 @@ pub(crate) mod tests {
             agent_gone: Some(!flag),
             queue: Some(vec![json!(tag)]),
             queue_version: Some(number as u64),
+            inbox_version: Some(number as u64),
             draft: some(tag, "draft").map(Into::into),
             app_commands: Some(vec![json!(tag)]),
             returned_prompt: some(tag, "returnedPrompt"),
