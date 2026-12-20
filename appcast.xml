@@ -8,6 +8,67 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/maddada/Ghostex/releases</link>
         <description>Sparkle appcast for Ghostex macOS releases.</description>
         <item>
+            <title>13.9.0</title>
+            <pubDate>Sun, 20 Dec 2026 17:22:23 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.9.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>130900</sparkle:version>
+            <sparkle:shortVersionString>13.9.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Ghostex 13.9.0
+
+## 13.9.0 - 2026-12-20
+
+**Ghostex 13.9.0 is out.** Ghostex tools work again in Native Codex chats on Linux. You can also set how loud notifications sound on your computer.
+
+### 🐧 Codex on Linux
+
+- **Codex can use Ghostex tools again.** If a chat you started before updating still says “Unknown gxserver command”, start a new Native Codex chat.
+
+### 🔊 Notification sounds
+
+- **Set the volume in Settings > Notifications.** Sounds start at 30% on Mac, Windows and Linux. Press Play to hear how loud they’ll be.
+
+### 📂 Project groups
+
+- **Removing a project from a group now syncs correctly when both computers have a copy.** The project stays out of the group after the next sync.
+
+### 👤 Codex accounts and models
+
+- **The Codex Swap dashboard updates when your main login changes.** Separate labels show which account is signed in and which one new chats use by default.
+- **Coordinator thread rules list all available Codex models.** You can choose GPT 6.2 Sol even when a newer model is the default.
+
+### 💬 Chat
+
+- **Choose a default agent in Settings > Agents.** New chats on your computer and phone use it unless you picked another agent for that project. Leave it unset to keep using the last agent you picked.
+- **The sidebar badge counts only messages you queued.** Automatic messages no longer inflate the count, and the 99+ badge stays clear of the chat icon and title.
+- **The model picker opens right away in New Session.** You can choose a model on your computer or phone while the chat loads.
+- **The model picker stays in place when you choose reasoning effort.** The list opens on the right by default and switches to the left if opening on the right would move the picker.
+- **Interrupting Antigravity clears “Thinking” again.** You can send a follow-up while Antigravity works, stop it, and start a new message without getting stuck.
+- **Antigravity on Linux explains when usage is unavailable.** Ghostex tells you when it can’t read usage because Antigravity keeps your login in a file.
+
+### 🖥️ Tray menu
+
+- **The tray menu is shorter on Mac, Linux and Windows.** Chats that need you come first. Open a computer to see its projects, or use the “more” rows to find the rest.
+- **Long names end in “…” so the menu stays narrow.** On Omarchy, point at a name to see it in full and scroll to reach the bottom of long menus.
+
+### 🧩 Extensions
+
+- **Right-clicking a row in the right panel opens its menu there.** The menu stays beside the row, even near the edge of the window.
+
+### 🍎 Remote screen on Mac
+
+- **macOS asks to let GhostexScreen record your screen.** When you set up Remote screen, the permission request now names the helper that shares your screen.
+
+### 📱 Android
+
+- **Show only chats that need you in the ongoing notification.** In Settings > Notifications, set Ongoing notification to Needs you only. Your other alerts keep their own settings.
+
+If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
+]]></description>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.9.0/ghostex-13.9.0-arm64.dmg" length="87134806" type="application/octet-stream" sparkle:edSignature="3DZqZ8fnv4AXrJZYXGi4PGvpJzH1q4do5r3ku8K2U/GbDsr6Lv2Jy81wdbEVqXg7YiwHFEqfuTtRyTOkFUTGAw=="/>
+        </item>
+        <item>
             <title>13.8.0</title>
             <pubDate>Sat, 19 Dec 2026 09:25:38 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.8.0</sparkle:fullReleaseNotesLink>
@@ -474,61 +535,6 @@ If anything goes wrong after updating, you can go back to the version you have n
             <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.4.0/ghostex-13.4.0-arm64.dmg" length="81214255" type="application/octet-stream" sparkle:edSignature="lf9dZCwSGIBeZT+va4Ay/i1Q2GGIjhNJhOiag7Pwc+Tn73hAZDSsF/mtvokoXKD7lEw7/tcR+g6dXJ5yjjDKCQ=="/>
         </item>
         <item>
-            <title>13.3.0</title>
-            <pubDate>Sat, 12 Dec 2026 14:47:39 +0000</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.3.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>130300</sparkle:version>
-            <sparkle:shortVersionString>13.3.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Ghostex 13.3.0
-
-## 13.3.0 - 2026-12-12
-
-**Ghostex 13.3.0 is out.** Manage accounts across computers, check why a computer is unreachable and change how a coordinator works from its chat.
-
-### 🔑 Accounts and connections
-
-- **Codex keeps messages queued when your sign-in expires.** The sign-in prompt stays visible while Ghostex tries to reconnect.
-- **Accounts has its own page in Settings.** Add a login, check usage and queue an account switch for when a busy chat is free. Cancel a queued switch from the chat. On your computer, Edit name & badge opens both fields directly below the account name.
-- **Finish sign-in from the device you’re using** when the agent runs on another computer. On your phone, open the sign-in page from the code card or choose Sign in another way.
-- **Device checks shows when Ghostex last reached each computer** and what to try next. Open it from the sidebar.
-- **Connectors groups apps by workspace or agent account.** Check which apps an account can reach and open Add app for setup instructions.
-- **Codex Web opens in the sidebar with an account switcher.** Turn it on in Settings > Extensions > Built-in, thanks to @konton-developers. ([#1568](https://github.com/maddada/Ghostex/pull/1568))
-
-### 🧭 Coordinators and Inbox
-
-- **Coordinator chats are quieter.** You see fewer routine acknowledgments and repeated links to Live pages. Use Control panel to customize your coordinator. Older global instructions no longer apply to v2 coordinators.
-- **Control panel sits beside Boost in coordinator chats.** Choose how a coordinator starts threads and review changes to its instructions while it works.
-- **Inbox keeps a task’s result together with its Live page.** Finished cards say whether a button opens a preview, report, approved design or original request.
-- **Mark all as read works by section, with Undo.** On your phone, touch and hold a Work or Inbox title for more actions. Expand the card for requests and child tasks.
-- **See what each answer means** by opening the info button beside it. A read-only page explains why you can’t submit answers.
-
-### 💬 Chats and Live pages
-
-- **Disconnecting from a terminal on Mac or Linux no longer runs a command you were still typing.** On desktop, a disconnected local terminal stays selected so you can choose Retry to reconnect.
-- **Codex progress updates no longer appear as duplicate replies** when a thread reports back mid-answer.
-- **Pause a queued message** to hold it while other messages go through. Resume it when you’re ready.
-- **Your saved Boosts follow you across computers.** Type `*` in the message box to use one.
-- **Claude Code question cards accept answers from chat again**, thanks to @roypadina. ([#1579](https://github.com/maddada/Ghostex/pull/1579))
-- **Answered Live pages collapse into compact previews.** Use Find to search a page, or open its link in your default browser. On a phone, touch and hold the link.
-- **Play videos inside Live pages** or choose Open in video player when a clip needs another player.
-- **Web terminals open as terminals, including from a link.** Opening one leaves your next agent’s chat view alone.
-
-### 🖥️ Setup and everyday use
-
-- **The Quick tasks model picker explains what to do when no agents are available.** Sign in from the terminal or turn on another agent in Settings > Agents.
-- **Setup resumes after a restart.** Your Quick tasks preferences stay intact. When Ghostex can’t check sign-in, setup explains when the agent may ask you to sign in. On Mac, a floating window guides you through permissions. Spaces starts off on fresh installs. Existing profiles keep their choices.
-- **Use Grok Build for new chats in place of Cursor CLI.** An open Cursor session keeps running until you close it. Its history stays searchable and exportable.
-- **Settings labels have more room.** Choose Customize from the Work header menu to change its buttons. Shortcuts stay visible in tooltips without repeating button text.
-- **Look for Update Ghostex in the header.** Agent updates that need a password open in a terminal on the computer running that agent.
-- **Find shows saved results while it refreshes.** Large chats and file changes scroll more smoothly. On phones, you can move between chats more quickly, and the message box opens more reliably.
-
-If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
-]]></description>
-            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.3.0/ghostex-13.3.0-arm64.dmg" length="80734619" type="application/octet-stream" sparkle:edSignature="amJfvMoIGWHpmGCJdFqloxY36SPVvvxIRbOL4NvYpu5fb4vB0pS2x+Sb0E2CPgGn+uUgPlv5Hg0xZmUnRylcDg=="/>
-        </item>
-        <item>
             <title>12.4.0</title>
             <pubDate>Fri, 27 Nov 2026 00:32:14 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.4.0</sparkle:fullReleaseNotesLink>
@@ -971,6 +977,6 @@ If anything goes wrong after updating, you can go back to the version you have n
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: OvheVQ9v8mv8farcItKheiqWz3YQ/iFgUxagoS74zWbhdZQktNdcLSECRT2Eig2squyKYYlf7qZ0T3nbUt24Cg==
-length: 89315
+edSignature: E1a2W8tVfQRhV0p2zVJGWUNbo6A1PspOmM5F8Brrujf5bUuEA5uofLq4eC8HI9wc7yaRcYGNkNDcDyivvsVhDg==
+length: 87938
 -->
