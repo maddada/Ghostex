@@ -1,4 +1,4 @@
-//! The Agents page: the Agent roles card at the top (Default Prompt Agent, Quick tasks model and
+//! The Agents page: the Agent roles card at the top (Default agent, the agent for Ghostex's own prompts, Quick tasks model and
 //! its custom command, Remember the agent you pick), the Agents card (a summary line when
 //! something needs fixing, one row per agent with an on/off switch, drag to order, the "More
 //! agents" grid of agents that are off and never used, the one-time tidy-up offer and "Add custom
@@ -16,6 +16,7 @@ mod claude_context;
 mod cli;
 mod cli_switch;
 mod config;
+mod default_agent;
 mod default_model_picker;
 mod editor;
 mod hooks_card;
@@ -170,6 +171,8 @@ pub(crate) struct AgentsTab {
     remote_hooks_loading: bool,
     /// Each agent's Default model picker, by agent id (default_model_picker.rs).
     default_model_pickers: HashMap<String, default_model_picker::DefaultModelPicker>,
+    /// The agent new chats start with and the projects that keep another one (default_agent.rs).
+    default_agent_facts: super::super::model::DefaultAgentFacts,
     /// Which rows the Agent roles, Defaults, Home folder and hooks cards draw on this pass: the
     /// page body's (no Power User Flags) or the flags fold's. `None` draws every row (a remote
     /// machine's page).
@@ -181,7 +184,15 @@ impl AgentsTab {
         cx.observe_in(&store, window, |page: &mut Self, _, window, cx| {
             page.sync_active(window, cx);
             page.follow_machine(cx);
+            page.default_agent_refresh(cx);
             cx.notify();
+        })
+        .detach();
+        // Chats started while Settings is behind the main window can change a project's agent.
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() {
+                page.default_agent_refresh(cx);
+            }
         })
         .detach();
         cx.subscribe(
@@ -258,6 +269,7 @@ impl AgentsTab {
             remote_hooks_error: None,
             remote_hooks_loading: false,
             default_model_pickers: HashMap::new(),
+            default_agent_facts: Default::default(),
         };
         page.follow_machine(cx);
         page.sync_active(window, cx);
@@ -322,6 +334,7 @@ impl AgentsTab {
                     page.request_hook_status(cx);
                 }
                 page.cli_list_refresh(cx);
+                page.default_agent_refresh(cx);
                 page.roster_refresh(cx);
                 machine_picker::request_machine_states(&page.store, cx);
             });
@@ -461,6 +474,9 @@ impl AgentsTab {
                 self.pending_open_dropdown = Some("agent-works-like-custom-my-agent".to_string());
             }
             "agents-acp-turned-plain" => self.expanded = vec!["custom-my-agent".into()],
+            "agents-default-dropdown" => {
+                self.pending_open_dropdown = Some("defaultAgentId".to_string())
+            }
             "agents-prompt-dropdown" => {
                 self.pending_open_dropdown = Some("defaultPromptAgent".to_string())
             }

@@ -1,5 +1,6 @@
 //! What the onboarding reads and writes: the four agents it offers, the More agents list, what the
 //! agent scan found, and the few settings it shows.
+use ghostex_settings_catalog::default_agent::DEFAULT_AGENT_SETTING_KEY;
 use serde_json::{Map, Value};
 
 /// One agent card on the first screen: its id, the name on the card, its logo and what the info
@@ -225,7 +226,11 @@ pub(crate) struct OnboardingSettings {
     /// True when `preferredAgentInterface` was explicitly saved in the user's settings file.
     pub(crate) preferred_interface_explicit: bool,
     pub(crate) quick_tasks_explicit: bool,
-    pub(crate) default_prompt_agent_id: String,
+    /// The star: Settings > Agents > Default agent, or before one is picked the agent of
+    /// Ghostex's own prompts, which an earlier setup saved the star as.
+    pub(crate) default_agent_id: String,
+    /// `default_agent_id` is a saved Default agent.
+    pub(crate) default_agent_saved: bool,
     /// The computer's permission level (`agentPermissionLevel`, read the way gxserver counts it).
     pub(crate) permission_level: ghostex_settings_catalog::permission_level::PermissionLevel,
     /// Anonymous usage analytics (`analyticsEnabled`): default true.
@@ -270,7 +275,11 @@ impl OnboardingSettings {
             ]
             .iter()
             .any(|key| object.contains_key(*key)),
-            default_prompt_agent_id: text("defaultPromptAgentId")
+            default_agent_saved: text(DEFAULT_AGENT_SETTING_KEY)
+                .is_some_and(|value| !value.is_empty()),
+            default_agent_id: text(DEFAULT_AGENT_SETTING_KEY)
+                .filter(|value| !value.is_empty())
+                .or_else(|| text("defaultPromptAgentId"))
                 .filter(|value| !value.is_empty())
                 .unwrap_or("claude")
                 .chars()
@@ -300,8 +309,9 @@ impl OnboardingSettings {
         if let Some(modes) = patch.get("agentSessionMode").and_then(Value::as_object) {
             self.agent_session_mode = modes.clone();
         }
-        if let Some(value) = patch.get("defaultPromptAgentId").and_then(Value::as_str) {
-            self.default_prompt_agent_id = value.to_string();
+        if let Some(value) = patch.get(DEFAULT_AGENT_SETTING_KEY).and_then(Value::as_str) {
+            self.default_agent_saved = true;
+            self.default_agent_id = value.to_string();
         }
         if let Some(level) = patch
             .get(ghostex_settings_catalog::permission_level::PERMISSION_LEVEL_SETTING)

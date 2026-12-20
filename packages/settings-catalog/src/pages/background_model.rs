@@ -51,7 +51,7 @@ pub(crate) fn jobs() -> Section {
             row(
                 "backgroundModelCommitMessages",
                 "Git commit messages",
-                "Write commit messages with the Background model when you commit without typing one. Off uses your Default Prompt Agent instead.",
+                "Write commit messages with the Background model when you commit without typing one. Off uses the agent for Ghostex's own prompts instead.",
             ),
         ],
     )

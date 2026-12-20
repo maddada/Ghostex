@@ -70,6 +70,7 @@ mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
+mod default_agent;
 mod delayed_send_seed;
 mod diagnostics;
 mod diagnostics_open;

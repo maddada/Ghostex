@@ -1,4 +1,5 @@
-//! Settings > Agents' Agent roles card at the top of the page (Default Prompt Agent, Quick tasks
+//! Settings > Agents' Agent roles card at the top of the page (Default agent in default_agent.rs,
+//! the agent for Ghostex's own prompts, Quick tasks
 //! model with the exact command in its info tooltip, Custom Title Command, Remember the agent you
 //! pick; CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs) and the
 //! Defaults card below the agents (Lean Codex workers, Compact chats above). Agent approvals, Never stop for approvals
@@ -12,6 +13,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
 use super::AgentsTab;
+use super::default_agent::PROMPT_AGENT_LABEL;
 use super::model::agents_from_hud;
 use super::select::DropdownOption;
 
@@ -91,7 +93,7 @@ impl AgentsTab {
             (store.values(), agents_from_hud(store.hud()))
         };
         let mut rows: Vec<AnyElement> = Vec::new();
-        // The Default Prompt Agent, then the Quick tasks model, then how a pick is remembered
+        // The Default agent, the agent for Ghostex's own prompts, then the Quick tasks model, then how a pick is remembered
         // (the order of the user's pick, Q975 option A).
         let mut scope_row: Option<AnyElement> = None;
         if should_show_setting(&section, NEW_SESSION_AGENT_SCOPE, self.row_tier) {
@@ -105,7 +107,7 @@ impl AgentsTab {
                 NEW_SESSION_AGENT_SCOPE,
                 RowSpec::new("Remember the agent you pick")
                     .description(
-                        "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last.",
+                        "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent.",
                     )
                     .modified(scope != default_text(NEW_SESSION_AGENT_SCOPE)),
                 Some(reset_to(NEW_SESSION_AGENT_SCOPE)),
@@ -119,8 +121,12 @@ impl AgentsTab {
                 cx,
             ));
         }
+        if should_show_setting(&section, super::default_agent::DEFAULT_AGENT, self.row_tier) {
+            rows.extend(self.render_default_agent(p, &values, &agents, window, cx));
+        }
         if should_show_setting(&section, "defaultPromptAgent", self.row_tier) {
-            let description = "Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection.";
+            let description = "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here.";
+            let default_agent = values.string(super::default_agent::DEFAULT_AGENT);
             let prompt_options: Vec<DropdownOption> = agents
                 .iter()
                 .filter(|agent| {
@@ -131,12 +137,17 @@ impl AgentsTab {
                 })
                 .map(|agent| {
                     let name = agent.name.trim();
+                    let name = if name.is_empty() {
+                        agent.agent_id.clone()
+                    } else {
+                        name.to_string()
+                    };
                     DropdownOption::plain(
                         agent.agent_id.clone(),
-                        if name.is_empty() {
-                            agent.agent_id.clone()
+                        if agent.agent_id == default_agent {
+                            format!("Default ({name})")
                         } else {
-                            name.to_string()
+                            name
                         },
                     )
                 })
@@ -145,8 +156,8 @@ impl AgentsTab {
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
-                    RowSpec::new("Default Prompt Agent").description(
-                        "Configure at least one CLI agent before selecting a default prompt agent.",
+                    RowSpec::new(PROMPT_AGENT_LABEL).description(
+                        "Configure at least one CLI agent before selecting the agent for Ghostex's own prompts.",
                     ),
                     None,
                     static_note(p, "Not available", true),
@@ -215,10 +226,21 @@ impl AgentsTab {
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
-                    RowSpec::new("Default Prompt Agent")
+                    RowSpec::new(PROMPT_AGENT_LABEL)
                         .description(description)
-                        .modified(raw != default),
-                    Some(reset_to(DEFAULT_PROMPT_AGENT)),
+                        .modified(if default_agent.is_empty() {
+                            raw != default
+                        } else {
+                            raw != default_agent
+                        }),
+                    Some(Rc::new(move |page: &mut Self, _window, cx| {
+                        let reset = if default_agent.is_empty() {
+                            default_text(DEFAULT_PROMPT_AGENT)
+                        } else {
+                            default_agent.clone()
+                        };
+                        page.save(DEFAULT_PROMPT_AGENT, json!(reset), cx);
+                    })),
                     control,
                     cx,
                 ));

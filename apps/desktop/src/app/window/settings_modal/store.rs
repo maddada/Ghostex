@@ -1055,7 +1055,37 @@ impl SettingsStore {
         }
         self.search_query = query;
         self.refresh_search();
+        self.open_page_of_named_row(cx);
         self.notify_content(cx);
+    }
+
+    /// CDXC:Settings 2026-12-20 WHY: typing only filters the page that is open, so "default agent"
+    /// stayed on Chat, whose "Default view for compatible agents" holds the same words, and the row
+    /// with that very name went unseen on Agents ("when i search i can't find the option"). A query
+    /// that is a row's whole name opens that row's page; every other query stays where it is.
+    fn open_page_of_named_row(&mut self, cx: &mut Context<Self>) {
+        let shown = |tab: SettingsTabId, section: &str, key: &str| {
+            self.resolve_tab(tab) == tab
+                && if settings_catalog().extra_tab(tab.id()).is_some() {
+                    self.tab_searches
+                        .get(tab.id())
+                        .and_then(|search| search.sections.get(section))
+                        .is_some_and(|result| result.visible_keys.contains(key))
+                } else {
+                    self.general_search
+                        .section(section)
+                        .visible_keys
+                        .contains(key)
+                }
+        };
+        let pages = super::search::pages_with_row_named(&self.search_query, shown);
+        // Devices is the app's own page and hears the words another way (`forward_devices_search`).
+        if let Some(page) = pages.first().copied()
+            && !pages.contains(&self.active_tab)
+            && page != SettingsTabId::Remote
+        {
+            self.set_active_tab_from_group(page, true, cx);
+        }
     }
 
     fn refresh_search(&mut self) {

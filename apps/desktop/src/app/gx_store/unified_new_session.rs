@@ -412,10 +412,9 @@ impl GhostexGpuiApp {
             cx,
         );
         let menu_host = self.gx_store_menu_host();
-        let place = ghostex_gx_core::AgentChoicePlace {
-            project: Some(machine.project_id.clone()),
-            ..Default::default()
-        };
+        let place = ProjectKey::parse_sidebar_group_id(&group_id)
+            .map(|project| self.gx_store_project_agent_choice_place(&project))
+            .unwrap_or_default();
         let primary_id = menu_host
             .for_group(&group_id)
             .primary_agent_at(&place)
@@ -441,10 +440,9 @@ impl GhostexGpuiApp {
         let machine = choice.selected_machine()?;
         let group_id = group_id_of(&machine.machine_id, &machine.project_id);
         let menu_host = self.gx_store_menu_host();
-        let place = ghostex_gx_core::AgentChoicePlace {
-            project: Some(machine.project_id.clone()),
-            ..Default::default()
-        };
+        let place = ProjectKey::parse_sidebar_group_id(&group_id)
+            .map(|project| self.gx_store_project_agent_choice_place(&project))
+            .unwrap_or_default();
         let items = ghostex_gx_core::agent_launcher_items(&group_id, &place, &menu_host);
         Some(ghostex_gx_core::menu_to_json(&items))
     }

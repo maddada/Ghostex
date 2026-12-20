@@ -32,29 +32,30 @@ pub(crate) fn read_primary_agent_launcher_id() -> Option<String> {
 }
 
 /// The agents the user picked, last anywhere, per project and per Space, with Settings > Agents
-/// "Remember the picked agent" (CDXC:AgentLauncher 2026-10-30 in gx-core's `agent_choice.rs`).
+/// "Remember the agent you pick" (CDXC:AgentLauncher 2026-10-30 in gx-core's `agent_choice.rs`).
 pub(crate) fn read_agent_choices() -> AgentChoices {
-    try_read_agent_choices()
-        .unwrap_or_else(|_| AgentChoices::from_storage(read_agent_choice_scope(), None, None))
+    try_read_agent_choices().unwrap_or_else(|_| with_settings(None, None))
 }
 
 /// [`read_agent_choices`], with a storage read failure reported rather than read as no choices.
 pub(crate) fn try_read_agent_choices() -> Result<AgentChoices, &'static str> {
     let last = read_preference_value(PRIMARY_AGENT_LAUNCHER_KEY)?;
     let document = read_preference_value(AGENT_CHOICES_STORAGE_KEY)?;
-    Ok(AgentChoices::from_storage(
-        read_agent_choice_scope(),
-        last.as_deref(),
-        document.as_deref(),
-    ))
+    Ok(with_settings(last.as_deref(), document.as_deref()))
 }
 
-fn read_agent_choice_scope() -> AgentChoiceScope {
-    AgentChoiceScope::from_setting(
-        crate::shared_settings::shared_sidebar_settings_snapshot()
-            .object()
+/// The stored choices with the settings that pick among them: Remember the agent you pick and the
+/// Default agent.
+fn with_settings(last: Option<&str>, document: Option<&str>) -> AgentChoices {
+    let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let settings = snapshot.object();
+    let scope = AgentChoiceScope::from_setting(
+        settings
             .get(AGENT_CHOICE_SCOPE_SETTING_KEY)
             .and_then(serde_json::Value::as_str),
+    );
+    AgentChoices::from_storage(scope, last, document).with_default(
+        ghostex_settings_catalog::default_agent::default_agent_id(settings),
     )
 }
 
