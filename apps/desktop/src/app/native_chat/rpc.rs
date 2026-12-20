@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::Duration;
 
 /// Async so the browser build (apps/gpui-web), which has no blocking sockets, can share both call sites; here the body still blocks, on the background thread every caller already runs it on.
-pub(super) async fn request(
+pub(crate) async fn request(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     endpoint: &str,
     params: &Value,
@@ -153,8 +153,12 @@ fn shared_read_key(
     params: &Value,
 ) -> Option<String> {
     let remote = remote?;
-    (endpoint == "/api/readSessionChat")
-        .then(|| format!("{}|{endpoint}|{params}", remote.local_port))
+    (endpoint == "/api/readSessionChat").then(|| {
+        format!(
+            "{}|{}|{endpoint}|{params}",
+            remote.machine_id, remote.local_port
+        )
+    })
 }
 
 type TransportResult = Result<(u16, String), String>;
@@ -263,6 +267,15 @@ mod tests {
         assert!(shared_read_key(Some(&target), "/api/readSessionChat", &params).is_some());
         assert!(shared_read_key(None, "/api/readSessionChat", &params).is_none());
         assert!(shared_read_key(Some(&target), "/api/sendSessionChatMessage", &params).is_none());
+        let mut first = target.clone();
+        first.local_port = 0;
+        first.machine_id = "remote-link-S01".into();
+        let mut second = first.clone();
+        second.machine_id = "remote-link-S90".into();
+        assert_ne!(
+            shared_read_key(Some(&first), "/api/readSessionChat", &params),
+            shared_read_key(Some(&second), "/api/readSessionChat", &params)
+        );
         // A page of older history asks with other parameters, so it never waits on the window.
         let page = json!({"projectId":"p","sessionId":"s","limit":200,"beforeOffset":9});
         assert_ne!(

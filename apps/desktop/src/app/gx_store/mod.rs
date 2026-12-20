@@ -88,6 +88,7 @@ mod indicators;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;
+pub(crate) mod linked;
 mod live_snapshot;
 mod local_delayed_sends;
 mod local_focus;

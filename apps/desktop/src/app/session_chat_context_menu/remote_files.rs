@@ -57,6 +57,10 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        #[cfg(not(ghostex_web))]
+        if self.offer_link_access(&key.remote_machine_id, cx) {
+            return;
+        }
         let scoped_project_id =
             gpui_remote_scoped_project_id(&key.remote_machine_id, &key.project_id);
         let Some(snapshot) = self

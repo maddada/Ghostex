@@ -496,18 +496,7 @@ impl RemoteTab {
                 dialog went back to the old one (for m7-arch, the penguin) on Save. The saved
                 machine's own icon fields are kept instead.
                 */
-                if let Some(fields) = machine.as_object_mut() {
-                    for key in ["icon", "iconKeptHere", "logo"] {
-                        match machines[index].get(key) {
-                            Some(value) => {
-                                fields.insert(key.to_string(), value.clone());
-                            }
-                            None => {
-                                fields.remove(key);
-                            }
-                        }
-                    }
-                }
+                keep_independent_settings(&mut machine, &machines[index]);
                 machines[index] = machine;
             }
             None => machines.push(machine),
@@ -852,7 +841,10 @@ fn machine_tile(
     let open_machine = machine.clone();
     let switch_id = id.clone();
     let forget = id.clone();
-    h_flex()
+    let menu = format!("saved-{id}");
+    let editable = !tab.this_computer.contains(&id) && id != ghostex_gx_core::LOCAL_MACHINE_ID;
+    let on = machine.get("agentAccess").and_then(Value::as_bool) != Some(false);
+    let row = h_flex()
         .id(SharedString::from(format!("remote-machine-tile-{id}")))
         .w_full()
         .min_w_0()
@@ -893,7 +885,11 @@ fn machine_tile(
                 ))
                 .child(tile_text_with_dot(
                     t,
-                    name,
+                    if editable && !on {
+                        format!("{name} · Agents off")
+                    } else {
+                        name
+                    },
                     // A failing machine's short status, or that it is this computer, comes first;
                     // then a connected machine's Ghostex version (and its update) stands in for
                     // the SSH target. The reason is in the machine's sheet, never in the tile.
@@ -909,23 +905,9 @@ fn machine_tile(
                 )),
         )
         .children(super::app_update::tile_update_button(tab, t, &id, cx))
-        .when(
-            !tab.this_computer.contains(&id) && id != ghostex_gx_core::LOCAL_MACHINE_ID,
-            |tile| {
-                tile.child(settings_button_sized(
-                    &t.p,
-                    SharedString::from(format!("remote-remove-{id}")),
-                    "Remove",
-                    Some(icon::TRASH),
-                    ButtonVariant::Outline,
-                    ButtonSize::Sm,
-                    false,
-                    None,
-                    move |tab: &mut RemoteTab, _, cx| tab.remove_machine(forget.clone(), cx),
-                    cx,
-                ))
-            },
-        )
+        .when(editable, |tile| {
+            tile.child(super::computer_menu::trigger(t, menu.clone(), false, cx))
+        })
         .child(
             div()
                 .id(SharedString::from(format!("remote-machine-switch-{id}")))
@@ -937,6 +919,49 @@ fn machine_tile(
                 }))
                 .child(small_switch(&t.p, visible)),
         )
+        .into_any_element();
+    if !editable || tab.computer_menu.as_ref() != Some(&menu) {
+        return row;
+    }
+    let remove = settings_button_sized(
+        &t.p,
+        SharedString::from(format!("remote-remove-{id}")),
+        "Remove",
+        Some(icon::TRASH),
+        ButtonVariant::Outline,
+        ButtonSize::Sm,
+        false,
+        None,
+        move |tab: &mut RemoteTab, _, cx| {
+            tab.computer_menu = None;
+            tab.remove_machine(forget.clone(), cx);
+        },
+        cx,
+    );
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .child(row)
+        .child(super::computer_menu::actions(
+            t,
+            &menu,
+            on,
+            remove,
+            move |tab, enabled, cx| {
+                let mut machines = tab.remote_machines(cx);
+                if let Some(machine) = machines
+                    .iter_mut()
+                    .find(|m| m["id"].as_str() == Some(id.as_str()))
+                {
+                    machine["agentAccess"] = json!(enabled);
+                    tab.save_remote_machines(
+                        normalize_remote_machines(&Value::Array(machines)),
+                        cx,
+                    );
+                }
+            },
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -1174,5 +1199,39 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
                     .child(message.clone()),
             )
             .into_any_element(),
+    }
+}
+
+// The tile menu and icon picker save independently of an open Edit draft.
+fn keep_independent_settings(machine: &mut Value, saved: &Value) {
+    if let Some(fields) = machine.as_object_mut() {
+        for key in ["icon", "iconKeptHere", "logo", "agentAccess"] {
+            match saved.get(key) {
+                Some(value) => {
+                    fields.insert(key.to_string(), value.clone());
+                }
+                None => {
+                    fields.remove(key);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod agent_menu_tests {
+    use super::*;
+
+    #[test]
+    fn editing_a_name_never_undoes_the_latest_menu_choice() {
+        for (saved, stale) in [
+            (json!({"agentAccess": false}), json!(true)),
+            (json!({}), json!(false)),
+        ] {
+            let mut draft = json!({"name":"Renamed", "agentAccess":stale});
+            keep_independent_settings(&mut draft, &saved);
+            assert_eq!(draft.get("agentAccess"), saved.get("agentAccess"));
+            assert_eq!(draft["name"], "Renamed");
+        }
     }
 }

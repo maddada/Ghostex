@@ -766,6 +766,12 @@ impl GhostexGpuiApp {
         if !self.agents_chat_mode_sessions.contains(&session_id) {
             return;
         }
+        #[cfg(not(ghostex_web))]
+        if let Some(key) = self.agents_chat_remote_key_for_session(session_id)
+            && self.offer_link_access(&key.remote_machine_id, cx)
+        {
+            return;
+        }
         if self.ask_and_switch_non_cli_session_to_terminal(session_id, true, cx) {
             return;
         }

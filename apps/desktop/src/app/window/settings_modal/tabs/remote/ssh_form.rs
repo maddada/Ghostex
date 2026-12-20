@@ -68,8 +68,6 @@ pub(crate) mod words {
     pub(crate) const IDENTITY_INFO: &str =
         "Optional. Use an SSH private key instead of a password.";
     pub(crate) const WSL_INFO: &str = "Optional. Enter a distribution to use WSL2. Leave blank to follow Windows Environment on the remote computer, which defaults to native PowerShell.";
-    pub(crate) const AGENT_ACCESS_TITLE: &str = "Agent access";
-    pub(crate) const AGENT_ACCESS_INFO: &str = "Agents on this computer can start, message and read sessions on this machine, and its agents can do the same here.";
     pub(crate) const REUSE_SSH_TITLE: &str = "Reuse an existing SSH connection";
     pub(crate) const REUSE_SSH_INFO: &str = "For computers that ask for a verification code each time you sign in. Sign in once in a terminal with ControlMaster on in your SSH config, and Ghostex uses that connection instead of signing in again.";
     /// The new computer's form says what it takes; Ghostex installs gxserver on it when it
@@ -358,14 +356,6 @@ impl SshComputerForm {
 
     pub(crate) fn can_save(&self) -> (bool, &'static str) {
         save_check(&self.draft)
-    }
-
-    pub(crate) fn agent_access(&self) -> bool {
-        !self.draft.agent_access_off
-    }
-
-    pub(crate) fn toggle_agent_access(&mut self) {
-        self.draft.agent_access_off = !self.draft.agent_access_off;
     }
 
     pub(crate) fn reuse_ssh_connection(&self) -> bool {

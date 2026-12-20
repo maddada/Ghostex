@@ -661,6 +661,28 @@ pub(crate) fn relayed_user_header(
     .then_some(crate::machine_extensions::RELAYED_FROM_USER_HEADER)
 }
 
+// A busy agent can take three five-minute waits to accept a message.
+// Keep the extra minute the native chat client budgets for the answer.
+fn post_timeout(url: &str) -> Duration {
+    Duration::from_secs(if url.ends_with("/api/sendSessionChatMessage") {
+        16 * 60
+    } else {
+        15 * 60
+    })
+}
+
+#[test]
+fn only_message_delivery_gets_the_busy_agent_budget() {
+    assert_eq!(
+        post_timeout("https://peer/api/sendSessionChatMessage"),
+        Duration::from_secs(960)
+    );
+    assert_eq!(
+        post_timeout("https://peer/api/readSessionChat"),
+        Duration::from_secs(900)
+    );
+}
+
 fn forward(
     method: &Method,
     url: &str,
@@ -702,7 +724,7 @@ fn forward(
         // leaves the time limit to the CLI that asked.
         request
             .config()
-            .timeout_global(Some(Duration::from_secs(15 * 60)))
+            .timeout_global(Some(post_timeout(url)))
             .build()
             .send(&body[..])?
     };

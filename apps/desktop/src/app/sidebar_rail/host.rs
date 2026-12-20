@@ -50,7 +50,13 @@ impl GhostexGpuiApp {
             }
             // Drawn while another computer is saved (CDXC:RemoteScreen 2026-12-14 in gx-core
             // sidebar_rail.rs); its menu says which ones have Remote screen on.
-            "remoteScreen" => state.available = remote_computer_saved(),
+            "remoteScreen" => {
+                state.available = remote_computer_saved();
+                #[cfg(not(ghostex_web))]
+                {
+                    state.available |= self.linked_computers().next().is_some();
+                }
+            }
             // The Usage takeover (app/window/usage_window/): on while it is on screen.
             "usage" => {
                 state.available = true;
@@ -261,7 +267,11 @@ impl GhostexGpuiApp {
                 "command": {"type": "turnOnRemoteScreen", "machineId": id},
             }));
         }
-        if open.is_empty() && off.is_empty() {
+        #[cfg(not(ghostex_web))]
+        for (_, name, _) in self.linked_computers() {
+            items.push(json!({"label":name,"suffix":"Connect for screen access…","command":{"type":"connectForScreen"}}));
+        }
+        if items.len() == 1 {
             items.push(json!({"label": "No computer has Remote screen on", "disabled": true}));
         }
         items.push(json!({"separator": true}));
