@@ -83,10 +83,11 @@ pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResul
         ghostex_settings_catalog::built_in_extensions::ACTIONS,
     );
     let hud = fetch_mobile_sidebar_hud(flags, actions_on).ok();
-    let mut merged = match to_mobile_session_list(&result, &settings) {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    };
+    let mut merged =
+        match mobile_session_list_with_preview(&result, &settings, flags.truthy("recentPreview")) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
     if let Some(Value::Object(hud_map)) = hud {
         for (key, value) in hud_map {
             merged.insert(key, value);
