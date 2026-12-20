@@ -6,9 +6,8 @@
 //! a message telling the user what he needs to approve on the other machine so remote control works
 //! well when he enabled remote control on that other machine?? we have to fix this". So the status
 //! carries `permissions` (Screen Recording, Accessibility) on macOS; when Remote screen turns on
-//! with either off, gxserver shows macOS's own prompts on that Mac (which also list GhostexScreen
-//! in System Settings) and leaves a bell row there saying which switches to turn on; Settings >
-//! Devices on that Mac shows each permission with a button to its System Settings pane, and the
+//! with either off, gxserver asks the Mac to show the floating guide and leaves a bell row there saying which switches to turn on; Settings >
+//! Devices on that Mac shows each permission with a button to reopen the guide, and the
 //! computer's card on your other computers says what is still off there.
 //! SEE-ALSO: apps/screen-helper/src/main.rs (`--ghostex-permissions`), apps/desktop/src/app/window/settings_modal/tabs/remote/remote_screen.rs, apps/desktop/src/app/remote_screen_state.rs, packages/gx-protocol/src/remote_screen.rs (`RemoteScreenPermissions`).
 
@@ -28,28 +27,7 @@ use crate::server::AppState;
 const CACHE_FOR: Duration = Duration::from_secs(10);
 /// A check that takes longer than this answers nothing.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
-/// macOS's prompts wait for the person; gxserver doesn't.
-const ASK_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// What macOS allows GhostexScreen to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Permissions {
-    pub(crate) screen_recording: bool,
-    pub(crate) accessibility: bool,
-}
-
-impl Permissions {
-    pub(crate) fn all_on(self) -> bool {
-        self.screen_recording && self.accessibility
-    }
-
-    pub(crate) fn json(self) -> Value {
-        json!({
-            "screenRecording": self.screen_recording,
-            "accessibility": self.accessibility,
-        })
-    }
-}
+pub(super) use ghostex_gx_protocol::remote_screen::RemoteScreenPermissions as Permissions;
 
 static CACHE: Mutex<Option<(Instant, Permissions)>> = Mutex::new(None);
 
@@ -75,7 +53,7 @@ pub(crate) fn current() -> Option<Permissions> {
             return Some(permissions);
         }
     }
-    run_helper(false, CHECK_TIMEOUT)
+    run_helper()
 }
 
 /// Checks now, whatever the last check said (blocking: run off the async threads).
@@ -83,45 +61,43 @@ pub(crate) fn check_now() -> Option<Permissions> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    run_helper(false, CHECK_TIMEOUT)
+    run_helper()
 }
 
-/// Shows macOS's prompts for what is off and answers what is on now.
-pub(crate) fn ask() -> Option<Permissions> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    super::helper::trail("asking macOS to show its prompts for what is off for GhostexScreen");
-    let answer = run_helper(true, ASK_TIMEOUT);
-    if answer.is_none() {
-        super::helper::trail("macOS's prompt is still open; checking again without it");
-    }
-    answer.or_else(|| run_helper(false, CHECK_TIMEOUT))
+/// Only the local Settings/guide call needs the signed bundle path.
+pub(super) fn guide_probe() -> Value {
+    let Some(now) = check_now() else {
+        return Value::Null;
+    };
+    let Some(binary) = super::helper::helper_binary() else {
+        return Value::Null;
+    };
+    let Some(app) = binary
+        .ancestors()
+        .find(|path| path.ends_with("GhostexScreen.app"))
+    else {
+        return Value::Null;
+    };
+    json!({"bundle": app, "permissions": now, "changedSignature": signature_changed(app, now)})
 }
 
-fn run_helper(ask: bool, timeout: Duration) -> Option<Permissions> {
+fn run_helper() -> Option<Permissions> {
     let binary = super::helper::helper_binary()?;
     let mut child = crate::platform::process::background_command(&binary)
-        .arg(if ask {
-            "--ghostex-permissions=ask"
-        } else {
-            "--ghostex-permissions"
-        })
+        .arg("--ghostex-permissions")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now() + CHECK_TIMEOUT;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             _ => {
-                // Still asking (a prompt is up) or gone wrong: leave the prompt, take no answer.
-                if !ask {
-                    let _ = child.kill();
-                }
+                let _ = child.kill();
+                let _ = child.wait();
                 return None;
             }
         }
@@ -133,15 +109,22 @@ fn run_helper(ask: bool, timeout: Duration) -> Option<Permissions> {
         screen_recording: value.get("screenRecording")?.as_bool()?,
         accessibility: value.get("accessibility")?.as_bool()?,
     };
+    if permissions.all_on() {
+        if let Some(app) = binary
+            .ancestors()
+            .find(|path| path.ends_with("GhostexScreen.app"))
+        {
+            signature_changed(app, permissions);
+        }
+    }
     let before = CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .replace((Instant::now(), permissions))
         .map(|(_, before)| before);
-    if ask || before != Some(permissions) {
+    if before != Some(permissions) {
         super::helper::trail(&format!(
-            "GhostexScreen {}: Screen & System Audio Recording {}, Accessibility {}",
-            if ask { "after asking macOS" } else { "checked" },
+            "GhostexScreen checked: Screen & System Audio Recording {}, Accessibility {}",
             on_off(permissions.screen_recording),
             on_off(permissions.accessibility),
         ));
@@ -157,34 +140,16 @@ fn on_off(on: bool) -> &'static str {
     }
 }
 
-/// What is still off, in words for a person, as System Settings names it.
-///
-/// CDXC:RemoteScreen 2026-12-17 WHY: since macOS 15 (the oldest Ghostex runs on) Screen Recording is
-/// called "Screen & System Audio Recording", and that one switch covers the screen's picture and its
-/// sound, so hearing a Mac needs no permission of its own.
-/// SEE-ALSO: packages/gx-protocol/src/remote_screen.rs (`RemoteScreenPermissions::missing_words`).
-pub(crate) fn missing_words(permissions: Permissions) -> Option<&'static str> {
-    match (permissions.screen_recording, permissions.accessibility) {
-        (true, true) => None,
-        (false, false) => Some("Screen & System Audio Recording and Accessibility"),
-        (false, true) => Some("Screen & System Audio Recording"),
-        (true, false) => Some("Accessibility"),
-    }
-}
-
-/// Remote screen just turned on: on a Mac with a permission off, show macOS's prompts and leave a
+/// Remote screen just turned on: on a Mac with a permission off, show the floating guide and leave a
 /// bell row saying what to turn on. Runs off the async threads.
 pub(crate) fn note_turned_on(state: &AppState) {
-    let Some(before) = current() else {
+    let Some(missing) = check_now().and_then(Permissions::missing_words) else {
         return;
     };
-    if before.all_on() {
+    if !super::gate::remote_screen_enabled(&state.paths) {
         return;
     }
-    let now = ask().unwrap_or(before);
-    let Some(missing) = missing_words(now) else {
-        return;
-    };
+    super::endpoint::broadcast_screen(state, true);
     let name = crate::connected_computers::this_computer_name();
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
@@ -198,7 +163,7 @@ pub(crate) fn note_turned_on(state: &AppState) {
             title: format!("Allow screen sharing on {name}"),
             subtitle: name.clone(),
             body: format!(
-                "Remote screen is on, but {missing} is off for GhostexScreen. Open System Settings > Privacy & Security and turn on GhostexScreen under {missing}, or your other devices can't see, hear or control this Mac."
+                "Remote screen is on, but {missing} is off for GhostexScreen. In Ghostex, open Settings > Devices > Remote screen > Set up permissions and drag GhostexScreen into the list."
             ),
             agent_name: None,
             attention_event_id: None,
@@ -211,3 +176,80 @@ pub(crate) fn note_turned_on(state: &AppState) {
 /// row with no session behind it (as the Storage notices do, notification_feed/store.rs).
 const SESSION_ID: &str = "account:remote-screen:permissions";
 const PROJECT_ID: &str = "remote-screen";
+
+// CDXC:RemoteScreen 2026-12-20 WHY: macOS can keep a checked row for the old
+// signing identity. Compare designated requirements (a normal rebuild changes
+// the binary hash). A failed preflight alone cannot tell us what the switch says.
+fn requirement(app: &std::path::Path) -> Option<String> {
+    let out = crate::platform::process::background_command("/usr/bin/codesign")
+        .arg("-dr-")
+        .arg(app)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    [out.stdout, out.stderr].iter().find_map(|bytes| {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .find_map(|line| line.strip_prefix("designated => ").map(str::to_owned))
+    })
+}
+
+fn previous_file() -> std::path::PathBuf {
+    crate::ghostex_cli::rpc::ghostex_data_home()
+        .join("remote-screen.noindex/last-granted-requirement")
+}
+
+pub(super) fn remember_previous(app: &std::path::Path) {
+    let path = previous_file();
+    if !path.exists() {
+        if let Some(value) = requirement(app) {
+            let _ = std::fs::write(path, value);
+        }
+    }
+}
+
+fn stale(now: Permissions, previous: Option<&str>, current: &str) -> bool {
+    !now.all_on() && previous.is_some_and(|old| old != current)
+}
+
+fn signature_changed(app: &std::path::Path, now: Permissions) -> bool {
+    static IDENTITY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let Some(current) = IDENTITY.get_or_init(|| requirement(app)) else {
+        return false;
+    };
+    let path = previous_file();
+    let previous = std::fs::read_to_string(&path).ok();
+    if now.all_on() && previous.as_ref() != Some(current) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, current);
+    }
+    stale(now, previous.as_deref(), current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_entry_requires_changed_identity_and_denied_access() {
+        let denied = Permissions {
+            screen_recording: false,
+            accessibility: true,
+        };
+        assert!(stale(denied, Some("development"), "release"));
+        assert!(!stale(denied, None, "release"));
+        assert!(!stale(denied, Some("release"), "release"));
+        assert!(!stale(
+            Permissions {
+                screen_recording: true,
+                ..denied
+            },
+            Some("development"),
+            "release"
+        ));
+    }
+}

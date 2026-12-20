@@ -43,6 +43,20 @@ pub(crate) async fn handle_remote_screen_proxy(
             return response;
         }
     };
+    if cfg!(target_os = "macos") && helper::waiting(ticket) {
+        if rest.is_empty() {
+            // Same URL after the grant, so mobile WebView and desktop keep their existing
+            // approved link. The native notice above the page names the host and the pane.
+            return ([
+                (header::CACHE_CONTROL, "no-store"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ], axum::response::Html(r#"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="2"><style>body{background:#161719;color:#eee;font:16px system-ui;display:grid;place-content:center;height:90vh;text-align:center}p{max-width:32em;line-height:1.5}</style><main><h2>Waiting for screen access</h2><p>On the Mac, drag GhostexScreen into the list in System Settings. This screen will open automatically.</p></main>"#)).into_response();
+        }
+        return plain(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Waiting for screen access.",
+        );
+    }
     let Some(target) = helper::target_for_ticket(ticket) else {
         return plain(
             StatusCode::NOT_FOUND,

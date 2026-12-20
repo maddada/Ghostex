@@ -21,6 +21,9 @@
 //! from its `remoteScreenStateChanged` frames.
 //! SEE-ALSO: packages/gx-protocol/src/remote_screen.rs, server/src/remote_screen/watch.rs.
 
+#[cfg(target_os = "macos")]
+mod guide;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -152,6 +155,10 @@ impl GhostexGpuiApp {
         let key = machine_key(&machine);
         if machine.is_local() {
             self.remote_screen_sync_asks(&status, cx);
+            #[cfg(target_os = "macos")]
+            if status.open_permission_guide {
+                guide::open(cx);
+            }
             // Broadcast mode follows this computer's screen being shared (broadcast_auto.rs). The
             // first status after a start also turns off a Broadcast mode this computer turned on
             // for a sharing that ended while the app was closed.

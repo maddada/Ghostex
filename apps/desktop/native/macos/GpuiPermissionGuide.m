@@ -174,6 +174,7 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 
 @interface GhostexSetupIcon : NSImageView
 @property(nonatomic, weak) NSPanel *hint;
+@property(nonatomic, strong) NSURL *bundle;
 @property(nonatomic) BOOL tracking;
 @end
 
@@ -181,7 +182,7 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)needsPanelToBecomeKey { return NO; }
 - (void)resetCursorRects {
-  [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
+  if (self.bundle) [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
 }
 - (void)mouseDown:(NSEvent *)event {
   [self.hint orderOut:nil];
@@ -191,7 +192,7 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 - (void)mouseDragged:(NSEvent *)event {
   if (!self.tracking) return;
   self.tracking = NO;
-  NSURL *app = NSBundle.mainBundle.bundleURL;
+  NSURL *app = self.bundle;
   if ([app.pathExtension.lowercaseString isEqualToString:@"app"]) {
     GhostexGpuiPermissionGuideBeginFileDrag((__bridge void *)self, app.fileSystemRepresentation);
   }
@@ -204,6 +205,9 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 @property(nonatomic, strong) GhostexSetupPanel *hint;
 @property(nonatomic, strong) GhostexSetupIcon *icon;
 @property(nonatomic, strong) NSTimer *timer;
+@property(nonatomic, strong) NSURL *screenBundle;
+@property(nonatomic) BOOL stale;
+@property(nonatomic) BOOL ready;
 @property(nonatomic) BOOL recording;
 @property(nonatomic) BOOL reduceMotion;
 @property(nonatomic) BOOL demonstrated;
@@ -213,8 +217,12 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 @implementation GhostexSetupGuide
 - (void)dismiss {
   [self.timer invalidate];
+  self.timer = nil;
   [self.hint orderOut:nil];
   [self.panel orderOut:nil];
+  self.panel = nil;
+  self.icon = nil;
+  self.hint = nil;
 }
 
 - (void)addText:(NSString *)text rect:(NSRect)rect size:(CGFloat)size bold:(BOOL)bold {
@@ -281,9 +289,11 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
   CGFloat left = NSMinX(target) - NSMinX(screen);
   CGFloat right = NSMaxX(screen) - NSMaxX(target);
   BOOL onLeft = left >= right;
-  BOOL compact = MAX(left, right) < 242;
+  BOOL remote = self.screenBundle != nil;
+  BOOL compact = !remote && MAX(left, right) < 242;
   CGFloat width = compact ? 92 : 224;
-  CGFloat height = compact ? 144 : 242;
+  CGFloat height = remote ? (self.ready ? 218 : (self.stale ? 284 : 258)) : (compact ? 144 : 242);
+  if (remote && MAX(left, right) < 242) onLeft = NSApp.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight;
   // In full screen the only clear strip is the leading edge of the sidebar.
   if (compact && MAX(left, right) < 104) onLeft = self.owner.contentView.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight;
   CGFloat x = onLeft ? NSMinX(target) - width - 12 : NSMaxX(target) + 12;
@@ -302,14 +312,31 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
   card.layer.backgroundColor = [NSColor.windowBackgroundColor colorWithAlphaComponent:1].CGColor;
   self.panel.hasShadow = YES;
   GhostexSetupIcon *icon = [[GhostexSetupIcon alloc] initWithFrame:NSMakeRect(width / 2 - 32, height - 79, 64, 64)];
-  icon.image = [NSWorkspace.sharedWorkspace iconForFile:NSBundle.mainBundle.bundlePath];
+  icon.bundle = self.screenBundle ?: NSBundle.mainBundle.bundleURL;
+  icon.image = [NSWorkspace.sharedWorkspace iconForFile:icon.bundle.path];
   icon.imageScaling = NSImageScaleProportionallyUpOrDown;
-  icon.toolTip = @"Drag Ghostex into the list in System Settings";
+  icon.toolTip = remote ? @"Drag GhostexScreen into the list in System Settings" : @"Drag Ghostex into the list in System Settings";
   [icon setAccessibilityLabel:icon.toolTip];
   self.icon = icon;
   [card addSubview:icon];
   NSString *arrow = onLeft ? @"→" : @"←";
-  if (compact) {
+  if (remote) {
+    NSString *title = self.ready ? @"All set" : (self.recording ? @"Screen Recording" : @"Accessibility");
+    NSString *body = self.ready ? @"GhostexScreen can now share and control this Mac." :
+        (self.stale ? @"This Mac may still list an older GhostexScreen, even with its switch on. Select the old entry, click −, then drag this icon into the list and turn it on."
+                    : @"Drag GhostexScreen into the list and turn it on. Already on? Select the old entry, click −, then drag this icon back in.");
+    if (self.ready) {
+      icon.image = [NSImage imageWithSystemSymbolName:@"checkmark.circle.fill" accessibilityDescription:@"Ready"];
+      icon.contentTintColor = NSColor.systemGreenColor;
+      icon.bundle = nil;
+      icon.toolTip = nil;
+      [icon setAccessibilityLabel:@"Ready"];
+    } else {
+      [self addText:arrow rect:NSMakeRect(onLeft ? 148 : 28, height - 64, 48, 38) size:28 bold:YES];
+    }
+    [self addText:title rect:NSMakeRect(6, height - 108, width - 12, 22) size:16 bold:YES];
+    [self addText:body rect:NSMakeRect(12, 54, width - 24, height - 164) size:13 bold:NO];
+  } else if (compact) {
     [self addText:[NSString stringWithFormat:@"Drag %@", arrow] rect:NSMakeRect(0, 40, width, 24) size:14 bold:YES];
   } else {
     [self addText:arrow rect:NSMakeRect(onLeft ? 148 : 28, height - 64, 48, 38) size:28 bold:YES];
@@ -319,11 +346,12 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
                                  : @"Drag this icon into the list and switch Ghostex on. Choose Later if offered, then set up Screen Recording."
               rect:NSMakeRect(14, 50, width - 28, 78) size:13 bold:NO];
   }
-  NSButton *back = [NSButton buttonWithTitle:compact ? @"Setup" : @"Back to setup"
+  NSButton *back = [NSButton buttonWithTitle:remote ? (self.ready ? @"Done" : @"Close") : (compact ? @"Setup" : @"Back to setup")
                                      target:self action:@selector(backToSetup:)];
   back.frame = compact ? NSMakeRect(6, 7, 80, 30) : NSMakeRect(37, 12, 150, 32);
   [card addSubview:back];
   [self.panel orderFrontRegardless];
+  if (self.ready) return;
   CGFloat listX = NSMinX(target) + target.size.width *
       (card.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft ? 0.34 : 0.66);
   [self demonstrateTo:NSMakePoint(MAX(NSMinX(screen) + 26, MIN(listX, NSMaxX(screen) - 26)),
@@ -336,11 +364,16 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
   NSString *front = app.bundleIdentifier;
   // The recording prompt can briefly return focus before Settings opens.
   // Retire the helper only after it has actually appeared beside Settings.
-  if (!self.owner || (self.panel && app.processIdentifier == NSProcessInfo.processInfo.processIdentifier)) {
+  if (self.screenBundle && self.panel && (!app || ![NSRunningApplication
+      runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"].count)) {
     [self dismiss];
     return;
   }
-  if (!self.owner.visible || self.owner.miniaturized ||
+  if (!self.screenBundle && (!self.owner || (self.panel && app.processIdentifier == NSProcessInfo.processInfo.processIdentifier))) {
+    [self dismiss];
+    return;
+  }
+  if ((!self.screenBundle && (!self.owner.visible || self.owner.miniaturized)) ||
       ![front isEqualToString:@"com.apple.systempreferences"] ||
       !GhostexGpuiSystemSettingsWindowFrame(&x, &y, &w, &h) ||
       !GhostexGpuiPermissionGuideScreenFrame(x, y, w, h, &sx, &sy, &sw, &sh)) {
@@ -356,6 +389,13 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 }
 @end
 
+static void followSettings(GhostexSetupGuide *guide) {
+  __weak GhostexSetupGuide *weakGuide = guide;
+  guide.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer * __unused timer) {
+    [weakGuide update];
+  }];
+}
+
 void *GhostexSetupGuideCreate(void *native_view, bool recording, bool reduce_motion) {
   NSView *view = (__bridge NSView *)native_view;
   if (!view.window) return NULL;
@@ -363,11 +403,35 @@ void *GhostexSetupGuideCreate(void *native_view, bool recording, bool reduce_mot
   guide.owner = view.window;
   guide.recording = recording;
   guide.reduceMotion = reduce_motion;
-  __weak GhostexSetupGuide *weakGuide = guide;
-  guide.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer * __unused timer) {
-    [weakGuide update];
-  }];
+  followSettings(guide);
   return (__bridge_retained void *)guide;
+}
+
+// CDXC:RemoteScreen 2026-12-20 DECISION: use onboarding's floating drag window,
+// but the standalone signed GhostexScreen.app owns both grants.
+static GhostexSetupGuide *screenGuide;
+
+bool GhostexScreenGuideOpen(void) {
+  return screenGuide.timer.valid;
+}
+
+void GhostexScreenGuideClose(void) {
+  [screenGuide dismiss];
+  screenGuide = nil;
+}
+
+void GhostexScreenGuideShow(const char *bundle, bool recording, bool stale, bool ready) {
+  if (!GhostexScreenGuideOpen()) {
+    screenGuide = [GhostexSetupGuide new];
+    followSettings(screenGuide);
+  }
+  screenGuide.target = NSZeroRect;
+  screenGuide.demonstrated = NO;
+  screenGuide.screenBundle = [NSURL fileURLWithFileSystemRepresentation:bundle isDirectory:YES relativeToURL:nil];
+  screenGuide.recording = recording;
+  screenGuide.stale = stale;
+  screenGuide.ready = ready;
+  [screenGuide update];
 }
 
 void GhostexSetupGuideDismiss(void *handle) {
