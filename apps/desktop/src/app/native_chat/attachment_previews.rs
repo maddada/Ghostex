@@ -123,6 +123,159 @@ impl NativeChatView {
         (images, index)
     }
 
+    // Q2058 D. Both placements use the same tile. Only the draft owns a
+    // removable text range. The only action on the file is copying its path.
+    pub(super) fn secret_tiles(
+        &self,
+        message: Option<&Value>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = p.scale;
+        let mut tiles = Vec::new();
+        let mut tile = |name: &str, path: &str, range: Option<std::ops::Range<usize>>| {
+            let index = tiles.len();
+            let hover = p.muted.opacity(0.15);
+            let remove_path = path.to_owned();
+            let path = path.to_owned();
+            let name = crate::app::screenshot_mode::masked_string(name.to_owned());
+            let label = div()
+                .id(("secret-file", index))
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap(px(8.0 * s))
+                .chat_cursor_pointer()
+                .child(
+                    div()
+                        .size(px(32.0 * s))
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .items_center()
+                        .rounded(px(6.0 * s))
+                        .bg(p.background)
+                        .child(
+                            gpui::svg()
+                                .path("titlebar/lock.svg")
+                                .size(px(17.0 * s))
+                                .text_color(p.success()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .gap(px(1.0 * s))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(p.foreground)
+                                .text_size(px(13.0 * s))
+                                .line_height(px(17.0 * s))
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_color(p.muted)
+                                .text_size(px(11.0 * s))
+                                .line_height(px(14.0 * s))
+                                .child("Secret"),
+                        ),
+                )
+                .file_menu(Some(path.clone()), cx)
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.show_reference_menu(path.clone(), event.position(), window, cx);
+                    }),
+                );
+            let mut card = div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .max_w_full()
+                .rounded(px(9.0 * s))
+                .p(px(6.0 * s))
+                .gap(px(6.0 * s))
+                .border_1()
+                .border_color(p.input_border)
+                .bg(p.input)
+                .child(label);
+            if let Some(range) = range {
+                card = card.child(
+                    div()
+                        .id(("remove-secret", index))
+                        .role(gpui::Role::Button)
+                        .aria_label("Remove secret from message")
+                        .size(px(22.0 * s))
+                        .flex_none()
+                        .chat_cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.0 * s))
+                        .hover(move |style| style.bg(hover))
+                        .child(
+                            gpui::svg()
+                                .path("titlebar/x.svg")
+                                .size(px(13.0 * s))
+                                .text_color(p.muted),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            if this.composer_references.iter().any(|r| {
+                                r.kind == "secret" && r.range == range && r.path == remove_path
+                            }) {
+                                this.remove_composer_attachment(range.clone(), window, cx);
+                            }
+                        })),
+                );
+            }
+            tiles.push(card);
+        };
+        if let Some(message) = message {
+            for row in message["secretAttachments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if let (Some(name), Some(path)) = (row["name"].as_str(), row["path"].as_str()) {
+                    tile(name, path, None);
+                }
+            }
+        } else {
+            for r in self
+                .composer_references
+                .iter()
+                .filter(|r| r.kind == "secret")
+            {
+                tile(&r.label, &r.path, Some(r.range.clone()));
+            }
+        }
+        if tiles.is_empty() {
+            return None;
+        }
+        let mut row = div()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0 * s))
+            .children(tiles);
+        if message.is_none() {
+            row = row.px(px(12.0 * s)).pt(px(8.0 * s));
+        } else {
+            if message.is_some_and(|m| m["text"].as_str().is_some_and(|t| !t.trim().is_empty())) {
+                row = row.mt(px(6.0 * s));
+            }
+            if !p.left_aligned() {
+                row = row.justify_end();
+            }
+        }
+        Some(row.into_any_element())
+    }
+
     /// The composer's pasted and dropped image thumbnails, with the uploading tile React showed.
     ///
     /// CDXC:SessionChat 2026-09-18 SEE-ALSO:

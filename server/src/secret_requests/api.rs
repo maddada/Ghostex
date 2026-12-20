@@ -105,6 +105,7 @@ pub(crate) fn insert_secret_requests(
     session_id: &str,
     owner_view: bool,
 ) {
+    frame.insert("canAttachSecret".into(), json!(owner_view));
     let mut views = store::list_for_session(project_id, session_id);
     if !owner_view {
         for view in &mut views {
@@ -388,7 +389,7 @@ async fn answer(
     let reply = match answer.get("type").and_then(Value::as_str) {
         Some("decline") => SecretAnswer::Decline,
         Some("dismiss") => SecretAnswer::Dismiss,
-        Some("save") => SecretAnswer::Save(
+        Some("save" | "attach") => SecretAnswer::Save(
             answer
                 .get("secret")
                 .and_then(Value::as_str)
@@ -404,11 +405,23 @@ async fn answer(
         ),
         _ => {
             return Err(DomainStateError::bad_request(
-                "answer.type must be save, decline or dismiss.",
+                "answer.type must be save, attach, decline or dismiss.",
             ))
         }
     };
     let paths = state.paths.clone();
+    // Attach is an owner-only write on this chat's server. No provider lookup,
+    // waiter, public card, caller-supplied filename or agent input.
+    if answer.get("type").and_then(Value::as_str) == Some("attach") {
+        let SecretAnswer::Save(value, keep) = reply else {
+            unreachable!()
+        };
+        let file = tokio::task::spawn_blocking(move || store::attach(&paths, &value, keep))
+            .await
+            .map_err(|_| request_error(SecretRequestError::StoreFailed))?
+            .map_err(request_error)?;
+        return Ok(json!({"file":file}));
+    }
     let (answer_project, answer_session, answer_id) =
         (project_id.clone(), session_id.clone(), id.clone());
     let (republish_owner, republish_forwarded) = tokio::task::spawn_blocking(move || {
