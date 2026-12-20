@@ -47,6 +47,8 @@ BarWidget {
     }
     return found
   }
+  // A submenu that went away stays closed when it comes back.
+  onLevelChanged: if (level.depth < path.length) Qt.callLater(function() { if (level.depth < path.length) show(path.slice(0, level.depth)) })
   // Through text, so an update that changes nothing on this level leaves its rows alone.
   readonly property string rowsText: JSON.stringify(level.entries)
   readonly property var rows: JSON.parse(rowsText)
