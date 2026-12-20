@@ -41,7 +41,8 @@ pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex c
 /// `allow_implicit_invocation: false`), so no session outside Ghostex reaches for it. A session
 /// Ghostex starts learns the verb here instead; threads, which take no note, from their brief
 /// (coordinators/brief.rs `thread_brief`).
-pub const SECRETS_NOTE: &str = "When a task needs a secret only the user has (a password, a sudo password, an API key or token), run `ghostex secret request --label <what> --reason <why>`: the user types it on a private card and you get a private file holding it. Never ask for it in chat. A lock link to secret-requests is a private file. Read it only inside the command that needs it. Never print, copy, log or repeat its contents or put the value in arguments.";
+pub const SECRETS_NOTE: &str = "When a task needs a secret only the user has (a password, a sudo password, an API key or token), run `ghostex secret request --label <what> --reason <why>`: the user types it on a private card and you get a private file holding it. Never ask for it in chat.";
+pub const PRIVATE_LINK_NOTE: &str = "A lock link to secret-requests is a private file. Read it only inside the command that needs it. Never print, copy, log or repeat its contents or put the value in arguments.";
 
 /// The paragraph after the Secrets one that has agents start lasting processes where the user sees
 /// them.
@@ -124,9 +125,9 @@ pub(crate) fn ghostex_note_text(browser: PreviewBrowser, images_dir: &Path) -> S
     let links = links_note(images_dir);
     match browser.note_sentence() {
         Some(sentence) => {
-            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}")
+            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}")
         }
-        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}"),
+        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}"),
     }
 }
 
@@ -258,7 +259,7 @@ mod tests {
         assert_eq!(
             ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES)),
             format!(
-                "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{}",
+                "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{}",
                 links_note(Path::new(IMAGES))
             )
         );

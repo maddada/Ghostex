@@ -322,17 +322,17 @@ pub fn composer_suggestions(
         ),
         _ => (Vec::new(), Vec::new()),
     };
-    if sources.can_attach_secret
-        && !dismissed.slash
-        && slash_query
-            .as_deref()
-            .is_some_and(|q| "secret".starts_with(q))
-    {
-        slash_matches.push(&SlashCommand {
-            name: "secret",
-            description: "Add a private key or password",
-            insert_text: Some(""),
-        });
+    if sources.can_attach_secret && !dismissed.slash {
+        if let Some(query) = &slash_query {
+            slash_matches.extend(filter_slash_commands(
+                &[SlashCommand {
+                    name: "secret",
+                    description: "Add a private key or password",
+                    insert_text: Some(""),
+                }],
+                query,
+            ));
+        }
     }
     let slash_commands_first = slash_query.as_deref().is_some_and(|query| {
         slash_matches.iter().any(|command| command.name == query)

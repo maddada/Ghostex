@@ -117,6 +117,15 @@ pub(crate) fn has_open_forwarded_from(
 // request. Only the renderer holds pasted bytes until the owner chooses Save.
 const ATTACH: &str = "composer-secret";
 
+pub(crate) fn saving_attachment(state: &ChatState) -> bool {
+    state
+        .extras
+        .panels
+        .secret_request_calls
+        .values()
+        .any(|id| id == ATTACH)
+}
+
 pub fn open_attachment(state: &mut ChatState) {
     if state.session.can_attach_secret {
         state.extras.panels.attaching_secret = true;
@@ -423,6 +432,8 @@ pub fn settle_attachment(
         "[🔒 {}]({})",
         panels.secret_attachment_name,
         path.replace('\\', "/")
+            .replace('(', "\\(")
+            .replace(')', "\\)")
     );
     close_attachment(panels);
     // Keep typing at the original caret. The attachment belongs to the
@@ -446,6 +457,7 @@ pub(crate) fn split_attachments(markdown: &str) -> (std::borrow::Cow<'_, str>, V
     let mut rows = Vec::new();
     let mut body = String::new();
     let indexed = Utf16Text::new(markdown);
+    let code = crate::transcript::native_markdown::code_ranges(markdown);
     let mut cursor = 0;
     for row in composer_references(markdown)
         .into_iter()
@@ -453,6 +465,12 @@ pub(crate) fn split_attachments(markdown: &str) -> (std::borrow::Cow<'_, str>, V
     {
         let start = indexed.index_of_offset(row.start);
         let end = indexed.index_of_offset(row.end);
+        if !code.is_empty() {
+            let byte = indexed.slice(0, start).len();
+            if code.iter().any(|&(from, to)| from <= byte && byte < to) {
+                continue;
+            }
+        }
         body.push_str(&indexed.slice(cursor, start));
         if body.ends_with(' ') && indexed.at(end) == Some(' ') {
             body.pop();
@@ -611,6 +629,7 @@ mod attachment_tests {
             1
         );
         assert!(attachment_reference_paths(&format!("[File #1]({file})")).is_empty());
+        assert!(crate::composer::document::send_refused(&state).is_some());
         let effects = settle_attachment(&mut state, 7, Ok(&json!({"file":file}))).unwrap();
         let [Effect::SetComposerText { content, .. }] = effects.as_slice() else {
             panic!()
@@ -621,6 +640,17 @@ mod attachment_tests {
         let row = &composer_references(content)[0];
         assert_eq!(row.label, "DEMO_KEY");
         assert_eq!(row.kind.as_str(), "secret");
+        assert!(!saving_attachment(&state));
+        assert!(attachment_reference_paths(&format!(
+            "[File #1]({})",
+            file.replace("requests/", "requests//./")
+        ))
+        .is_empty());
+        let literal = format!("`{content}`");
+        assert_eq!(split_attachments(&literal).0, literal);
+        assert!(split_attachments(&literal).1.is_empty());
+        let unfinished = format!("arr[0 {content}");
+        assert_eq!(composer_references(&unfinished)[0].label, "DEMO_KEY");
         assert_eq!(
             crate::composer::references::remove_reference(content, row.start, row.end).text,
             "use now"

@@ -133,7 +133,17 @@ impl Retained {
         let session_key = identity.storage_session_key();
         Self {
             identity,
-            core: ChatCore::new(),
+            core: {
+                let core = ChatCore::new();
+                #[cfg(target_arch = "wasm32")]
+                let core = {
+                    let mut core = core;
+                    core.state_mut().core.private_attachments_blocked =
+                        !web_sys::window().is_some_and(|window| window.is_secure_context());
+                    core
+                };
+                core
+            },
             session_key,
             listeners: 0,
             touched_at: Instant::now(),

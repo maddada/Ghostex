@@ -119,12 +119,6 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 from_history: false,
             }]
         }
-        ActionKind::EditDraft
-            if state.session.can_attach_secret && text_param(action) == "/secret" =>
-        {
-            crate::extras::secret_requests::open_attachment(state);
-            apply_suggestion_completion(state, String::new(), 0, true)
-        }
         ActionKind::EditDraft => edit_draft(state, action, context),
         ActionKind::SaveDraft => save_draft(state, action),
         ActionKind::RecallHistory => recall_history(state, action),

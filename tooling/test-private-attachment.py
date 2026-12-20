@@ -137,6 +137,7 @@ def main():
             port = sock.getsockname()[1]
         env = {k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT", "WINDIR")}
         env.update(HOME=root, GHOSTEX_HOME=root, GHOSTEX_GXSERVER_DEV_PORT=str(port),
+                   ZMX_DIR=str(home / "zmx"), GHOSTEX_OWNER_KEYS_STORE="file",
                    GHOSTEX_AGENT_SKILLS_REMOTE="off", GHOSTEX_TELEMETRY_DISABLED="1")
         with (home / "output").open("wb") as output:
             server = subprocess.Popen([str(args.server.resolve()), "--foreground"],

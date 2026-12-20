@@ -730,6 +730,15 @@ fn next_label(text: &Utf16Text, from: usize) -> Option<(usize, String, usize)> {
                     index += 2;
                     empty = false;
                 }
+                // A scratch draft may contain an unfinished bracket before a saved file.
+                Some('[')
+                    if text.at(index + 1) == Some('🔒') && text.at(index + 2) == Some(' ') =>
+                {
+                    start = index;
+                    label.clear();
+                    empty = true;
+                    index += 1;
+                }
                 Some(']') => break,
                 Some('\r') | Some('\n') | None => break,
                 Some(character) => {
