@@ -718,6 +718,14 @@ impl ChatOptionMenu {
         if let Some(place) = side_list {
             self.side_list_place = place;
         }
+        // Over the picker, the list scrolls rather than cover the row it belongs to.
+        let height = if side_list == Some(SideListPlace::Over) {
+            let above = anchor.top() - px(4.0 * scale) - (available.top() + margin);
+            let below = available.bottom() - margin - (anchor.bottom() + px(4.0 * scale));
+            height.min(above.max(below))
+        } else {
+            height
+        };
         let x = if let Some(place) = side_list {
             match place {
                 SideListPlace::Left => anchor.left() - width - px(4.0 * scale),
