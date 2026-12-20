@@ -654,7 +654,9 @@ pub(crate) async fn handle_remote_screen_http(
                         }
                         let answer = tokio::time::timeout(approvals::APPROVAL_TIMEOUT, rx).await;
                         // Sharing may have stopped during the wait, even after an Allow.
-                        if !gate::remote_screen_enabled(&state.paths) {
+                        if !gate::remote_screen_enabled(&state.paths)
+                            || approvals::generation(&state.paths) != pending.generation
+                        {
                             return screen_off();
                         }
                         match answer {

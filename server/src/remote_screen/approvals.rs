@@ -50,6 +50,8 @@ impl ApprovalDecision {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingApprovalInfo {
+    #[serde(skip)]
+    pub(super) generation: u64,
     pub(crate) approval_id: String,
     pub(crate) device_id: String,
     pub(crate) device_name: String,
@@ -151,6 +153,20 @@ pub(crate) fn list_pending() -> Vec<PendingApprovalInfo> {
     guard.iter().map(|entry| entry.info.clone()).collect()
 }
 
+// CDXC:RemoteScreen 2026-12-21 WHY: an off/on cycle between two watcher ticks must
+// invalidate the old prompt. The file lock also orders an Always grant against a
+// simultaneous desktop settings save, including the rename that publishes the grant.
+fn sharing_guard(paths: &GxserverPaths) -> Result<Option<(std::fs::File, u64)>, String> {
+    let path = crate::shared_settings_file::shared_settings_path(paths);
+    ghostex_paths::settings_file::lock_enabled_switch(&path, super::gate::REMOTE_SCREEN_SETTING)
+        .map_err(|e| format!("check screen sharing: {e}"))
+}
+
+pub(super) fn generation(paths: &GxserverPaths) -> u64 {
+    let path = crate::shared_settings_file::shared_settings_path(paths);
+    ghostex_paths::settings_file::switch_offs(&path, super::gate::REMOTE_SCREEN_SETTING)
+}
+
 /// Registers (or joins an already-open) pending approval request for `device_id`, returning its
 /// public metadata and a waiter that resolves when the owner answers.
 pub(crate) fn request_approval(
@@ -163,9 +179,8 @@ pub(crate) fn request_approval(
     bool,
 )> {
     let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    if !super::gate::remote_screen_enabled(paths) {
-        return None;
-    }
+    let (_settings, generation) = sharing_guard(paths).ok()??;
+    guard.retain(|entry| entry.info.generation == generation);
     let now = now_ms();
     let (tx, rx) = oneshot::channel();
     prune_expired(&mut guard, now);
@@ -174,6 +189,7 @@ pub(crate) fn request_approval(
         return Some((existing.info.clone(), rx, false));
     }
     let info = PendingApprovalInfo {
+        generation,
         approval_id: random_id(),
         device_id: device_id.to_string(),
         device_name: device_name.to_string(),
@@ -197,11 +213,12 @@ pub(crate) fn remove_pending(approval_id: &str) {
 pub(super) fn sync_sharing(paths: &GxserverPaths) -> (bool, bool) {
     let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     let enabled = super::gate::remote_screen_enabled(paths);
-    let cancelled = !enabled && !guard.is_empty();
-    if cancelled {
-        guard.clear();
+    let before = guard.len();
+    if before > 0 {
+        let current = generation(paths);
+        guard.retain(|entry| enabled && entry.info.generation == current);
     }
-    (enabled, cancelled)
+    (enabled, before != guard.len())
 }
 
 pub(super) enum ApprovalResolution {
@@ -217,10 +234,11 @@ pub(super) fn resolve_approval(
     decision: ApprovalDecision,
 ) -> Result<ApprovalResolution, String> {
     let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    if !super::gate::remote_screen_enabled(paths) {
+    let Some((_settings, generation)) = sharing_guard(paths)? else {
         guard.clear();
         return Ok(ApprovalResolution::SharingOff);
-    }
+    };
+    guard.retain(|entry| entry.info.generation == generation);
     prune_expired(&mut guard, now_ms());
     let Some(idx) = guard.iter().position(|e| e.info.approval_id == approval_id) else {
         return Ok(ApprovalResolution::NotFound);
@@ -228,12 +246,6 @@ pub(super) fn resolve_approval(
     if decision == ApprovalDecision::Always {
         let info = &guard[idx].info;
         let staged = stage_device_approval(paths, &info.device_id, &info.device_name)?;
-        // The desktop can change the settings file during disk I/O. Check again at
-        // publication, before the grant becomes visible or any waiter gets an Allow.
-        if !super::gate::remote_screen_enabled(paths) {
-            guard.clear();
-            return Ok(ApprovalResolution::SharingOff);
-        }
         if info.expires_at_ms <= now_ms() {
             guard.remove(idx);
             return Ok(ApprovalResolution::NotFound);

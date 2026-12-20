@@ -24,7 +24,7 @@
 #[cfg(target_os = "macos")]
 mod guide;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -52,6 +52,7 @@ const ASK_ID_PREFIX: &str = "remote-screen-ask-";
 thread_local! {
     /// Each computer's last status (`""` is this computer, else the saved machine id).
     static STATUS: RefCell<HashMap<String, RemoteScreenStatus>> = RefCell::new(HashMap::new());
+    static LOCAL_STATUS_REVISION: Cell<u64> = const { Cell::new(0) };
     /// An answer and its status read both lost contact. Recheck on the next local status.
     static RECHECK_ASKS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// The connected computers whose Turn on is on its way.
@@ -167,6 +168,7 @@ impl GhostexGpuiApp {
     ) {
         let key = machine_key(&machine);
         if machine.is_local() {
+            LOCAL_STATUS_REVISION.set(LOCAL_STATUS_REVISION.get().wrapping_add(1));
             self.remote_screen_sync_asks(&status, cx);
             #[cfg(target_os = "macos")]
             if status.open_permission_guide {
@@ -435,11 +437,13 @@ impl GhostexGpuiApp {
         &mut self,
         approval_id: String,
         refreshed: Option<RemoteScreenStatus>,
+        revision: u64,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if !status_of("").is_some_and(|current| {
-            answerable_asks(&current).any(|pending| pending.approval_id == approval_id)
-        }) {
+        let Some(current) = status_of("") else {
+            return false;
+        };
+        if !answerable_asks(&current).any(|pending| pending.approval_id == approval_id) {
             return false;
         }
         let Some(refreshed) = refreshed else {
@@ -451,7 +455,13 @@ impl GhostexGpuiApp {
         else {
             return false;
         };
-        self.show_remote_screen_ask(pending, refreshed.sound_enabled, cx);
+        // A status event during the RPC may already have changed the notice’s sound wording.
+        let sound = if LOCAL_STATUS_REVISION.get() == revision {
+            refreshed.sound_enabled
+        } else {
+            current.sound_enabled
+        };
+        self.show_remote_screen_ask(pending, sound, cx);
         true
     }
 
@@ -462,6 +472,7 @@ impl GhostexGpuiApp {
         decision: RemoteScreenDecision,
         cx: &mut gpui::Context<Self>,
     ) {
+        let revision = LOCAL_STATUS_REVISION.get();
         let params = json!({ "approvalId": approval_id, "decision": decision.wire() });
         let answer = cx.background_executor().spawn(async move {
             let error = gpui_gxserver_rpc_result_with_code(
@@ -488,7 +499,7 @@ impl GhostexGpuiApp {
                     let message = match error.code.as_deref() {
                         Some("notFound" | "remoteScreenOff") => &error.message,
                         _ => {
-                            if this.retry_remote_screen_ask(approval_id, refreshed, cx) {
+                            if this.retry_remote_screen_ask(approval_id, refreshed, revision, cx) {
                                 "Ghostex couldn't verify your answer. Choose again on this computer."
                             } else {
                                 "Ghostex couldn't verify your answer. Try Open screen again on the other device."
