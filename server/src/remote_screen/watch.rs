@@ -76,36 +76,6 @@ pub(crate) fn note_settings_changed(state: &AppState) {
     }
 }
 
-/// A stream that opened without control on a Mac where Accessibility was off for GhostexScreen:
-/// asks the Mac again, and once it is on takes the problem off the stream. Whether it did.
-///
-/// CDXC:RemoteScreen 2026-12-18 DECISION: the user, after allowing GhostexScreen under
-/// Accessibility while viewing: "i gave it access already but this notice stayed shown. it should
-/// go away if possible once we detect we gave it access already." So while a stream carries the
-/// Accessibility problem, every shared-screen check here asks the helper again (a fresh process,
-/// so the answer is never a cached one), and the status frame then carries the stream's problems
-/// without it; the viewers drop the strip on that frame. macOS applies an Accessibility switch to
-/// a running program at once (System Settings asks to quit and reopen only for Screen Recording),
-/// so the helper keeps running and control works from then on.
-/// SEE-ALSO: apps/desktop/src/app/window/remote_screen/window.rs (the desktop's strip), the phone's
-/// src/screens/RemoteScreenScreen.tsx.
-async fn accessibility_turned_on(session: &super::helper::ScreenSessionInfo) -> bool {
-    use super::diagnose::NEEDS_ACCESSIBILITY;
-    if !session
-        .problems
-        .iter()
-        .any(|problem| problem.code == NEEDS_ACCESSIBILITY)
-    {
-        return false;
-    }
-    let now = tokio::task::spawn_blocking(super::permissions::check_now)
-        .await
-        .ok()
-        .flatten();
-    now.is_some_and(|permissions| permissions.accessibility)
-        && super::helper::clear_problem(&session.ticket, NEEDS_ACCESSIBILITY)
-}
-
 pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
     let _ = STATE.set(state.clone());
     super::helper::use_logs_dir(&state.paths);
@@ -130,10 +100,18 @@ pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
                 false
             };
             let was_locked = LAST_LOCKED.swap(locked, Ordering::Relaxed);
-            let control_allowed = match &session {
-                Some(session) => accessibility_turned_on(session).await,
-                None => false,
-            };
+            let mut changed = false;
+            let mut guide = false;
+            if cfg!(target_os = "macos") {
+                if let Some(session) = &session {
+                    if let Ok(Some(now)) =
+                        tokio::task::spawn_blocking(super::permissions::check_now).await
+                    {
+                        (changed, guide) =
+                            super::helper::refresh(&state.paths, &session.ticket, now).await;
+                    }
+                }
+            }
             let listening = match session {
                 // No answer: what this session last said still stands.
                 Some(session) => super::helper::viewer_listening()
@@ -149,9 +127,9 @@ pub(crate) fn start_remote_screen_watch(state: Arc<AppState>) {
             if running != was_running
                 || locked != was_locked
                 || listening != was_listening
-                || control_allowed
+                || changed
             {
-                super::endpoint::broadcast_state_changed(&state);
+                super::endpoint::broadcast_screen(&state, guide);
             }
         }
     });

@@ -100,7 +100,10 @@ pub fn init(a: &HashMap<String, String>) {
             );
         }
         if !AXIsProcessTrusted() {
-            prompt_accessibility();
+            // The host shows the floating drag guide. A second modal prompt would cover it.
+            if std::env::var_os("GHOSTEX_SCREEN_GUIDED").is_none() {
+                prompt_accessibility();
+            }
             log::warn!(
                 "Accessibility permission is missing, so input is ignored: allow voxl (or the \
                  terminal running it) in System Settings > Privacy & Security > Accessibility"
