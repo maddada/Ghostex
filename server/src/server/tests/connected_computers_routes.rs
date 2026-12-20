@@ -2105,6 +2105,36 @@ async fn m3_list_returns_local_server_id_for_endpoint_controls() {
     );
 }
 
+#[tokio::test]
+async fn l1_malformed_pair_request_returns_plain_error() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, state) = temp_state("Sl1a");
+    let owner = state.security.session_tokens.mint_owner("dev-l1");
+
+    for payload in [
+        json!({"version":1,"action":"remove","expected":"Sl1a","id":"not-a-32-byte-array"}),
+        json!({"version":1,"action":"allow","expected":"Sl1a","id":vec![1u8;32],"entry":{"pair":"bad"}}),
+    ] {
+        let (status, body) = post(
+            &state,
+            crate::connected_computers::pairs::ENDPOINT,
+            &owner,
+            payload,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let msg = body["message"].as_str().unwrap_or_default();
+        assert!(!msg.is_empty(), "{body}");
+        for leaked in ["invalid type", "expected", "serde", "hub_id", "certificate"] {
+            assert!(
+                !msg.contains(leaked),
+                "pair error must be plain user text without '{leaked}': {msg}"
+            );
+        }
+    }
+}
+
 // Run in a separate process per participant, each using test_app_state_for's
 // own temporary profile. No real device keys or desktop approvals are used.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

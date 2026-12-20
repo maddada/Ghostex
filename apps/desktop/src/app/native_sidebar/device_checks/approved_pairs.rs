@@ -662,10 +662,10 @@ impl GhostexGpuiApp {
                         name(local)
                     );
                     body=body.child(v_flex().gap(px(8.)).rounded(px(12.)).bg(card_fill()).p(px(14.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(crate::app::screenshot_mode::masked_string(label)))
                         .child(muted(detail))
                         .child(muted("Only an owner of both computers can approve here. Remove the pair on either computer to stop both paths."))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Agent access · Off on both computers"))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(crate::app::screenshot_mode::masked_string("Agent access · Off on both computers")))
                         .child(muted("Allow both ways keeps it off. Turn it on separately to let agents read, message and start chats in both directions."))
                         .child(h_flex().child(press("Allow both ways",Look::Primary,Operation::Allow([left,right,main])))));
                 }

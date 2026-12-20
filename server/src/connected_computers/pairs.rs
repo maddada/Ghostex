@@ -54,9 +54,57 @@ fn explicit_access<'de, D: serde::Deserializer<'de>>(input: D) -> Result<bool, D
     Ok(Value::deserialize(input)?.as_bool() == Some(true))
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalNode {
+    server_id: String,
+    name: String,
+    address: std::net::SocketAddr,
+}
+impl<'de> Deserialize<'de> for LocalNode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Direct {
+                #[serde(rename = "serverId")]
+                server_id: String,
+                name: String,
+                address: std::net::SocketAddr,
+            },
+            Legacy {
+                public: LegacyPublic,
+            },
+        }
+        #[derive(Deserialize)]
+        struct LegacyPublic {
+            #[serde(rename = "serverId")]
+            server_id: String,
+            name: String,
+            address: std::net::SocketAddr,
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Direct {
+                server_id,
+                name,
+                address,
+            } => Ok(Self {
+                server_id,
+                name,
+                address,
+            }),
+            Wire::Legacy { public } => Ok(Self {
+                server_id: public.server_id,
+                name: public.name,
+                address: public.address,
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Store {
-    me: Identity,
+    me: LocalNode,
     entries: Vec<Entry>,
     #[serde(skip)]
     pending: Option<(Identity, Id, Instant)>,
@@ -288,9 +336,10 @@ fn saved_computer_on_main(paths: &GxserverPaths, server_id: &str) -> Result<Opti
 }
 
 fn save(path: &std::path::Path, data: &Store) -> Result<()> {
-    let bytes = serde_json::to_vec(data)?;
+    let bytes = serde_json::to_vec(data).map_err(|_| anyhow::anyhow!("Couldn't save the pair."))?;
     crate::remote_access::server_links::write_private(path, &bytes);
-    ensure!(std::fs::read(path)? == bytes, "Couldn't save the pair.");
+    let written = std::fs::read(path).map_err(|_| anyhow::anyhow!("Couldn't save the pair."))?;
+    ensure!(written == bytes, "Couldn't save the pair.");
     Ok(())
 }
 
@@ -311,13 +360,16 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
     }
     let (data, listener) = match std::fs::read(&path) {
         Ok(bytes) => {
-            let data: Store = serde_json::from_slice(&bytes)?;
+            let data: Store = serde_json::from_slice(&bytes)
+                .map_err(|_| anyhow::anyhow!("Could not read saved computer pairs."))?;
             ensure!(
-                data.me.public.server_id == server && tailnet(data.me.public.address.ip()),
+                data.me.server_id == server && tailnet(data.me.address.ip()),
                 "This link belongs to a different computer."
             );
             for row in &data.entries {
-                row.pair.validate()?;
+                row.pair
+                    .validate()
+                    .map_err(|_| anyhow::anyhow!("Invalid computer pair."))?;
                 validate_distinct_hosts(&row.pair, cfg!(test))?;
                 ensure!(
                     !data.retired.contains(&row.pair.id)
@@ -329,13 +381,13 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
                     row.other(&data.me).is_some()
                         || (row.local.is_none()
                             && row.hub_id == server
-                            && row.pair.hub == data.me.public.address),
+                            && row.pair.hub == data.me.address),
                     "Wrong endpoint"
                 );
             }
             // Always load the deny rules, including during startup before
             // Tailscale has brought up its interface.
-            let listener = TcpListener::bind(data.me.public.address).ok();
+            let listener = TcpListener::bind(data.me.address).ok();
             (data, listener)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -344,12 +396,16 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
                 .and_then(|s| s.parse::<IpAddr>().ok())
                 .filter(|ip| tailnet(*ip))
                 .context("Connect all three computers to Tailscale first.")?;
-            let listener = TcpListener::bind((ip, 0))?;
-            let me = Identity::new(
-                server.to_owned(),
-                super::this_computer_name(),
-                listener.local_addr()?,
-            )?;
+            let listener = TcpListener::bind((ip, 0))
+                .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
+            let address = listener
+                .local_addr()
+                .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
+            let me = LocalNode {
+                server_id: server.to_owned(),
+                name: super::this_computer_name(),
+                address,
+            };
             let data = Store {
                 me,
                 entries: vec![],
@@ -360,9 +416,9 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
             save(&path, &data)?;
             (data, Some(listener))
         }
-        Err(e) => return Err(e.into()),
+        Err(_) => bail!("Could not read saved computer pairs."),
     };
-    let address = data.me.public.address;
+    let address = data.me.address;
     let connections = Arc::new(Connections::default());
     *node() = Some(State {
         path,
@@ -385,7 +441,8 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
                 }
                 std::thread::sleep(Duration::from_secs(20));
             }
-        })?;
+        })
+        .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
     Ok(())
 }
 
@@ -465,11 +522,9 @@ impl Entry {
         }
     }
 
-    fn other(&self, me: &Identity) -> Option<&End> {
+    fn other(&self, me: &LocalNode) -> Option<&End> {
         let local = self.local.as_ref()?;
-        if local.public.server_id != me.public.server_id
-            || local.public.address != me.public.address
-        {
+        if local.public.server_id != me.server_id || local.public.address != me.address {
             return None;
         }
         Some(&self.pair.ends[1 - self.pair.side(local).ok()?])
@@ -482,20 +537,23 @@ impl Store {
             // One fresh identity per approval. Removal destroys the credential the other
             // endpoint pinned, including when that endpoint is offline during removal.
             let fresh = Identity::new(
-                self.me.public.server_id.clone(),
-                self.me.public.name.clone(),
-                self.me.public.address,
-            )?;
+                self.me.server_id.clone(),
+                self.me.name.clone(),
+                self.me.address,
+            )
+            .map_err(|_| anyhow::anyhow!("Could not prepare computer pair credentials."))?;
             let nonce = rand::random::<Id>();
             let result = json!({"version":1,"end":fresh.public,"nonce":nonce});
             self.pending = Some((fresh, nonce, Instant::now() + Duration::from_secs(120)));
             return Ok(result);
         }
-        let id: Id = serde_json::from_value(params["id"].clone())?;
+        let id: Id = serde_json::from_value(params["id"].clone())
+            .map_err(|_| anyhow::anyhow!("Check the pair and try again."))?;
         let index = self.entries.iter().position(|e| e.pair.id == id);
         match action {
             "allow" => {
-                let mut entry: Entry = serde_json::from_value(params["entry"].clone())?;
+                let mut entry: Entry = serde_json::from_value(params["entry"].clone())
+                    .map_err(|_| anyhow::anyhow!("Check the pair details and try again."))?;
                 let (identity, nonce, until) =
                     self.pending.take().context("Review this pair again.")?;
                 ensure!(
@@ -504,7 +562,8 @@ impl Store {
                 );
                 entry.local = None;
                 let p = &entry.pair;
-                p.validate()?;
+                p.validate()
+                    .map_err(|_| anyhow::anyhow!("Invalid computer pair."))?;
                 validate_distinct_hosts(p, cfg!(test))?;
                 ensure!(
                     p.id == id && index.is_none() && self.entries.len() < 64,
@@ -525,9 +584,9 @@ impl Store {
                         "Invalid computer."
                     );
                 }
-                if self.me.public.server_id == entry.hub_id {
+                if self.me.server_id == entry.hub_id {
                     ensure!(
-                        p.hub == self.me.public.address && id == nonce,
+                        p.hub == self.me.address && id == nonce,
                         "The main computer changed. Review this pair again."
                     );
                     let pair_ends = (&p.ends[0].server_id, &p.ends[1].server_id);
@@ -682,7 +741,8 @@ pub(crate) fn manage_with_security(
         let (server_id, saved_other, known_machines) = {
             let guard = node();
             let state = guard.as_ref().context("Pair state unavailable.")?;
-            let id: Id = serde_json::from_value(params["id"].clone())?;
+            let id: Id = serde_json::from_value(params["id"].clone())
+                .map_err(|_| anyhow::anyhow!("Check the pair and try again."))?;
             let row = state
                 .data
                 .entries
@@ -769,7 +829,7 @@ pub(crate) fn manage_with_security(
     let mut guard = node();
     let state = guard.as_mut().context("Pair state unavailable.")?;
     ensure!(
-        params["expected"] == state.data.me.public.server_id,
+        params["expected"] == state.data.me.server_id,
         "The computer changed. Check Devices again."
     );
     let mut next = state.data.clone();
@@ -942,8 +1002,8 @@ pub(crate) fn disable(server: &str) {
         }
     }
     if !closed.is_empty() {
-        if let Err(e) = save(&state.path, &state.data) {
-            eprintln!("Could not persist Agent access off: {e}");
+        if save(&state.path, &state.data).is_err() {
+            eprintln!("[gxserver] could not save Agent access off for computer pair");
         }
         let connections = state.connections.clone();
         drop(guard);
@@ -977,10 +1037,8 @@ pub(super) fn remember_saved_hub(server: &str, machine: &str) {
             changed = true;
         }
     }
-    if changed {
-        if let Err(error) = save(&state.path, &state.data) {
-            eprintln!("Could not remember saved backup: {error}");
-        }
+    if changed && save(&state.path, &state.data).is_err() {
+        eprintln!("[gxserver] could not save computer pair backup reference");
     }
 }
 
@@ -1063,10 +1121,8 @@ pub(crate) fn forget_computer(paths: &GxserverPaths, server: &str) {
         state.data.retired.insert(id);
     }
     let connections = state.connections.clone();
-    if changed {
-        if let Err(error) = save(&state.path, &state.data) {
-            eprintln!("Could not save removal of computer pair: {error}");
-        }
+    if changed && save(&state.path, &state.data).is_err() {
+        eprintln!("[gxserver] could not save computer pair removal");
     }
     drop(guard);
     for id in close_ids {
@@ -1131,10 +1187,8 @@ pub(crate) fn on_paired_computer_removed(
         }
     }
     let connections = state.connections.clone();
-    if !close_ids.is_empty() {
-        if let Err(error) = save(&state.path, &state.data) {
-            eprintln!("Could not save removal of pair backup: {error}");
-        }
+    if !close_ids.is_empty() && save(&state.path, &state.data).is_err() {
+        eprintln!("[gxserver] could not save computer pair backup removal");
     }
     drop(guard);
     for id in close_ids {
@@ -1337,8 +1391,8 @@ impl Handler for Incoming {
                 enabled: row.enabled && permitted,
                 backup: row.backup_allowed(&state.paths),
             }
-        } else if row.hub_id == state.data.me.public.server_id
-            && row.pair.hub == state.data.me.public.address
+        } else if row.hub_id == state.data.me.server_id
+            && row.pair.hub == state.data.me.address
             && row.local.is_none()
             && row.hub_ends_state(&state.paths) == HubEndsState::Active
         {
@@ -1441,12 +1495,11 @@ impl Handler for Incoming {
 mod tests {
     use super::*;
     fn fixture() -> (Store, Value) {
-        let me = Identity::new(
-            "S1".into(),
-            "First".into(),
-            "100.70.0.1:55001".parse().unwrap(),
-        )
-        .unwrap();
+        let me = LocalNode {
+            server_id: "S1".into(),
+            name: "First".into(),
+            address: "100.70.0.1:55001".parse().unwrap(),
+        };
         let other = Identity::new(
             "S2".into(),
             "Second".into(),
@@ -1641,12 +1694,11 @@ mod tests {
     }
     #[test]
     fn m4a_hub_enforces_prepare_nonce_and_rejects_duplicate_pairs() {
-        let hub = Identity::new(
-            "S3".into(),
-            "Main".into(),
-            "100.70.0.3:55003".parse().unwrap(),
-        )
-        .unwrap();
+        let hub = LocalNode {
+            server_id: "S3".into(),
+            name: "Main".into(),
+            address: "100.70.0.3:55003".parse().unwrap(),
+        };
         let end_a = Identity::new(
             "S1".into(),
             "EndA".into(),
@@ -1731,6 +1783,47 @@ mod tests {
             "hub must reject duplicate relay entries for the same two endpoints"
         );
         assert_eq!(store.entries.len(), 1);
+    }
+    #[test]
+    fn l3_store_persists_no_unused_private_key_after_removal() {
+        let (mut s, req) = fixture();
+        let fresh_json = serde_json::to_string(&s).unwrap();
+        assert!(!fresh_json.contains("\"key\""), "fresh store must not persist unused private key");
+        assert!(
+            !fresh_json.contains("\"certificate\""),
+            "fresh store must not persist unused certificate"
+        );
+        s.edit(&req).unwrap();
+        s.edit(&json!({"action":"remove","id":req["id"]})).unwrap();
+        let after_remove = serde_json::to_string(&s).unwrap();
+        assert!(
+            !after_remove.contains("\"key\""),
+            "store after removal must not retain any private key"
+        );
+        assert!(
+            !after_remove.contains("\"certificate\""),
+            "store after removal must not retain any certificate"
+        );
+
+        // Legacy Identity-shaped `me` still deserializes and strips unused key/cert on re-save.
+        let legacy_me = Identity::new(
+            "S9".into(),
+            "Legacy".into(),
+            "100.70.0.9:55009".parse().unwrap(),
+        )
+        .unwrap();
+        let legacy_json = json!({
+            "me": legacy_me,
+            "entries": [],
+            "retired": [],
+        });
+        let loaded: Store = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(loaded.me.server_id, "S9");
+        assert_eq!(loaded.me.name, "Legacy");
+        assert_eq!(loaded.me.address, "100.70.0.9:55009".parse().unwrap());
+        let resaved = serde_json::to_string(&loaded).unwrap();
+        assert!(!resaved.contains("\"key\""));
+        assert!(!resaved.contains("\"certificate\""));
     }
 }
 
