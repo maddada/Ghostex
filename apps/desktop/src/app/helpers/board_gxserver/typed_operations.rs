@@ -269,12 +269,25 @@ fn gxserver_post_typed_operation_on_connection(
         }
     };
     // A pairing code or an Approve goes with the app's owner session (CDXC:Security 2026-11-16
-    // in app/owner_security/mod.rs); every other call as before.
-    let token = match crate::app::owner_security::door_token(path, params) {
-        Some(token) => token?,
-        None => read_gpui_gxserver_auth_token()?,
+    // in app/owner_security/mod.rs); `/api/approvedComputerPair` requires full owner sign-in
+    // (both the full server auth token and an active owner session header); every other call as before.
+    let is_pair_endpoint = path == "/api/approvedComputerPair";
+    let (token, pair_owner_header) = if is_pair_endpoint {
+        let owner = match crate::app::owner_security::door_token(path, params) {
+            Some(token) => Some(token?),
+            None => None,
+        };
+        (read_gpui_gxserver_auth_token()?, owner)
+    } else {
+        let token = match crate::app::owner_security::door_token(path, params) {
+            Some(token) => token?,
+            None => read_gpui_gxserver_auth_token()?,
+        };
+        (token, None)
     };
-    let owner_token = token.starts_with("gxo_").then(|| token.clone());
+    let owner_token = pair_owner_header
+        .clone()
+        .or_else(|| token.starts_with("gxo_").then(|| token.clone()));
     // Removing a phone without an owner session: this app proves it is this computer's own
     // (`with_this_app_proof`, GitHub #1571).
     let proved = owner_token
@@ -303,8 +316,12 @@ fn gxserver_post_typed_operation_on_connection(
         "params": params,
     })
     .to_string();
+    let owner_header_line = pair_owner_header
+        .as_deref()
+        .map(|value| format!("x-ghostex-owner-session: {value}\r\n"))
+        .unwrap_or_default();
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n{owner_header_line}Content-Type: application/json\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let write_error = stream.write_all(request.as_bytes()).err();
@@ -364,7 +381,9 @@ fn gxserver_post_typed_operation_on_connection(
     };
     // gxserver no longer knows the owner session (its state was reset): the next call uses the
     // token file and opens a new one.
-    if status_code == 401 {
+    if status_code == 401
+        || (is_pair_endpoint && status_code == 403 && body.contains("Only a signed-in owner"))
+    {
         if let Some(token) = owner_token.as_deref() {
             crate::app::owner_security::forget_owner_token(token);
         }

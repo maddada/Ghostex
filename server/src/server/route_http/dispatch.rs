@@ -480,28 +480,67 @@ async fn route_http_unboxed(
     // Chief's own token is the head for this request (chief/head.rs).
     // A door session (the app's, for pairing codes and approvals) only on the door's routes
     // (review M2 in security/policy.rs); everywhere else it is no token at all.
-    let token_principal = bearer_token(&parts.headers)
-        .and_then(|token| {
-            state.security.session_tokens.resolve(token).or_else(|| {
-                crate::security::DOOR_SESSION_ENDPOINTS
-                    .contains(&endpoint.path.as_str())
-                    .then(|| {
-                        state
+    // On `/api/approvedComputerPair`, a bare door session is rejected (401); the desktop app
+    // sends both the full server auth token and its enrolled owner session header
+    // (`OWNER_SESSION_HEADER`), proving both full server access and owner key sign-in.
+    let main_token_ok = is_authorized_headers(&parts.headers, &state.auth_token);
+    let pair_full_owner = (endpoint.path == crate::connected_computers::pairs::ENDPOINT
+        && main_token_ok)
+        .then(|| {
+            let owner_header = parts
+                .headers
+                .get(crate::connected_computers::pairs::OWNER_SESSION_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())?;
+            let principal = state
+                .security
+                .session_tokens
+                .resolve(owner_header)
+                .or_else(|| {
+                    state
+                        .security
+                        .session_tokens
+                        .resolve_door(owner_header, crate::security::now_ms())
+                })?;
+            match &principal {
+                Principal::Owner { device_id } => {
+                    let key_active = state.security.owner_keys.list().is_empty()
+                        || state
                             .security
-                            .session_tokens
-                            .resolve_door(token, crate::security::now_ms())
-                    })
-                    .flatten()
-            })
+                            .listed_owner_keys()
+                            .iter()
+                            .any(|key| &key.device_id == device_id);
+                    key_active.then_some(principal)
+                }
+                _ => None,
+            }
         })
-        .map(|principal| crate::chief::settle_principal(principal, &state.paths));
+        .flatten();
+    let token_principal = pair_full_owner.clone().or_else(|| {
+        bearer_token(&parts.headers)
+            .and_then(|token| {
+                state.security.session_tokens.resolve(token).or_else(|| {
+                    crate::security::DOOR_SESSION_ENDPOINTS
+                        .contains(&endpoint.path.as_str())
+                        .then(|| {
+                            state
+                                .security
+                                .session_tokens
+                                .resolve_door(token, crate::security::now_ms())
+                        })
+                        .flatten()
+                })
+            })
+            .map(|principal| crate::chief::settle_principal(principal, &state.paths))
+    });
     if share.is_some()
         && !crate::collab_shim::registry::GUEST_READ_ENDPOINTS.contains(&endpoint.path.as_str())
     {
         return crate::collab_shim::http::guest_refusal(endpoint.path, request_id);
     }
     if endpoint.requires_auth
-        && !is_authorized_headers(&parts.headers, &state.auth_token)
+        && !main_token_ok
         && caller_token_hash.is_none()
         && token_extension_id.is_none()
         && peer.is_none()
@@ -520,7 +559,7 @@ async fn route_http_unboxed(
     }
 
     let caller = resolve_caller(
-        is_authorized_headers(&parts.headers, &state.auth_token),
+        main_token_ok && pair_full_owner.is_none(),
         token_principal,
         token_extension_id.as_deref(),
         caller_device

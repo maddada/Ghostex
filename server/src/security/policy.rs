@@ -98,7 +98,6 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/removePairedDevice",
     "/api/signComputerConnectBack",
     "/api/signManagerEnroll",
-    crate::connected_computers::pairs::ENDPOINT,
     // The owner has this computer connect to another (CDXC:RemotePairing 2026-12-17 in
     // remote_access/connect_back.rs).
     crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT,

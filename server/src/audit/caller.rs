@@ -101,6 +101,19 @@ impl Caller {
             return Self::Unknown;
         };
         if is_expected_gxserver_auth_token(token, auth_token) {
+            if let Some(owner_header) = headers
+                .get(crate::connected_computers::pairs::OWNER_SESSION_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                if let Some(principal) = session_tokens
+                    .resolve(owner_header)
+                    .or_else(|| session_tokens.resolve_door(owner_header, crate::security::now_ms()))
+                {
+                    return Self::Principal(principal);
+                }
+            }
             let claimed_session = headers
                 .get(CALLER_SESSION_HEADER)
                 .and_then(|value| value.to_str().ok())

@@ -70,6 +70,7 @@ def exercise(a, b, hub):
                 raise RuntimeError(result.get("message") or "Wrong route or status")
 
     def approve(omit_switch=False):
+        hub.call("save_endpoints", servers=[a.server, b.server])
         left, right, main = [p.call("prepare") for p in (a, b, hub)]
         pair_id = main["nonce"]
         entry = dict(pair=dict(id=pair_id, ends=[left["end"], right["end"]],
@@ -77,7 +78,7 @@ def exercise(a, b, hub):
                      hub_id=hub.server, hub_name="Test relay", enabled=False)
         if omit_switch:
             del entry["enabled"]
-        for participant in (a, b, hub):
+        for participant in (hub, a, b):
             reply = participant.call("allow", id=pair_id, entry=entry)
             if reply.get("enabled") is not False:
                 raise RuntimeError("Approval did not confirm Agent access off")

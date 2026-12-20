@@ -114,8 +114,12 @@ async fn run(op: Operation) -> Result<String, String> {
             let entry = json!({"pair":{"id":id,"ends":[prepared[0]["end"],prepared[1]["end"]],"hub":prepared[2]["end"]["address"]},
                 "hub_id":ends[2].server,"hub_name":prepared[2]["end"]["name"],"enabled":false});
             let allow = async {
-                for end in &ends {
-                    let reply = end.request(json!({"action":"allow","id":id,"entry":entry})).await?;
+                // Verify on the main computer first so both saved computers and their
+                // known identities are checked before either endpoint stores a key.
+                for end in [&ends[2], &ends[0], &ends[1]] {
+                    let reply = end
+                        .request(json!({"action":"allow","id":id,"entry":entry}))
+                        .await?;
                     if reply["enabled"] != false {
                         return Err("Couldn’t confirm Agent access is off. Update Ghostex on all three computers and try again.".to_string());
                     }

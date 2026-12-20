@@ -1049,6 +1049,404 @@ fn a_peers_user_send_needs_the_relays_header() {
     assert_eq!(with["params"]["userSend"], true);
 }
 
+fn rpc_request_with_owner_header(
+    path: &str,
+    auth_token: &str,
+    owner_session: Option<&str>,
+    body: Value,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {auth_token}"))
+        .header(
+            crate::constants::GXSERVER_PROTOCOL_HEADER,
+            GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(owner) = owner_session {
+        builder = builder.header("x-ghostex-owner-session", owner);
+    }
+    builder
+        .body(Body::from(body.to_string()))
+        .expect("rpc request")
+}
+
+async fn post_with_owner_header(
+    state: &Arc<AppState>,
+    path: &str,
+    auth_token: &str,
+    owner_session: Option<&str>,
+    params: Value,
+) -> (StatusCode, Value) {
+    let routed = route_http(
+        state.clone(),
+        rpc_request_with_owner_header(path, auth_token, owner_session, json!({ "params": params })),
+        "test".to_string(),
+    )
+    .await;
+    let status = routed.response.status();
+    (status, response_json(routed.response).await)
+}
+
+#[tokio::test]
+async fn h1_door_only_session_cannot_prepare_create_or_open_pair() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, state) = temp_state("Sh1a");
+    let door = state
+        .security
+        .session_tokens
+        .mint_door("dev-door", u64::MAX, 0);
+    // Confirm `door` is door-only (cannot list sessions).
+    let (ls_status, _) = post(&state, "/api/listSessions", &door, json!({})).await;
+    assert_eq!(ls_status, StatusCode::UNAUTHORIZED);
+
+    // Door-only session alone must be rejected with 401 on prepare, allow, access, and list.
+    for action in [
+        json!({"version":1,"action":"prepare","expected":"Sh1a"}),
+        json!({"version":1,"action":"list"}),
+        json!({"version":1,"action":"allow","expected":"Sh1a","id":vec![1u8;32],"entry":{}}),
+        json!({"version":1,"action":"access","expected":"Sh1a","id":vec![1u8;32],"enabled":true}),
+    ] {
+        let (status, body) = post(
+            &state,
+            crate::connected_computers::pairs::ENDPOINT,
+            &door,
+            action.clone(),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "door-only session must not access pair endpoint for {action}: {body}"
+        );
+    }
+
+    // Token file alone (LocalAgent) must still be refused with 403.
+    let (status, _) = post(
+        &state,
+        crate::connected_computers::pairs::ENDPOINT,
+        &state.auth_token,
+        json!({"version":1,"action":"prepare","expected":"Sh1a"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Full owner sign-in (auth_token + active owner session header) succeeds on prepare.
+    let (status, body) = post_with_owner_header(
+        &state,
+        crate::connected_computers::pairs::ENDPOINT,
+        &state.auth_token,
+        Some(&door),
+        json!({"version":1,"action":"prepare","expected":"Sh1a"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "full owner sign-in should work: {body}");
+
+    // Full owner session (mint_owner) also succeeds on prepare.
+    let full_owner = state.security.session_tokens.mint_owner("dev-full");
+    let (status, body) = post(
+        &state,
+        crate::connected_computers::pairs::ENDPOINT,
+        &full_owner,
+        json!({"version":1,"action":"prepare","expected":"Sh1a"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "full owner session should work: {body}");
+}
+
+#[tokio::test]
+async fn h1_main_requires_both_endpoints_saved_with_known_identity() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, hub) = temp_state("Sh1m");
+    let owner = hub.security.session_tokens.mint_owner("dev-main");
+
+    let (status, prepared) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh1m"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let hub_addr: std::net::SocketAddr = prepared["result"]["end"]["address"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let id = prepared["result"]["nonce"].clone();
+    let end_a = ghostex_pair_route::Identity::new(
+        "Sh1ea".into(),
+        "EndA".into(),
+        std::net::SocketAddr::new(hub_addr.ip(), 55101),
+    )
+    .unwrap();
+    let end_b = ghostex_pair_route::Identity::new(
+        "Sh1eb".into(),
+        "EndB".into(),
+        std::net::SocketAddr::new(hub_addr.ip(), 55102),
+    )
+    .unwrap();
+    let make_entry = |id_val: &Value| {
+        json!({
+            "pair": {
+                "id": id_val,
+                "ends": [end_a.public, end_b.public],
+                "hub": hub_addr,
+            },
+            "hub_id": "Sh1m",
+            "hub_name": "MainPC",
+            "enabled": false,
+        })
+    };
+
+    // Case 1: Neither endpoint is saved on Main -> MUST be refused.
+    let (status, body) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"allow","expected":"Sh1m","id":id,"entry":make_entry(&id)}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "unsaved endpoints must be refused on main: {body}"
+    );
+
+    // Prepare again for Case 2: Only one endpoint saved & registered.
+    let settings_path = crate::shared_settings_file::shared_settings_path(&hub.paths);
+    std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &settings_path,
+        serde_json::to_vec(&json!({
+            "remoteMachines": [
+                {"id": "remote-a", "name": "EndA"},
+                {"id": "remote-b", "name": "EndB"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    register(
+        &hub,
+        json!({
+            "serverId": "Sh1ea",
+            "machineId": "remote-a",
+            "name": "EndA",
+            "baseUrl": "http://127.0.0.1:58801",
+            "token": "tok-a",
+            "direction": "outbound",
+            "owner": true,
+            "agentAccess": true
+        }),
+    )
+    .await;
+    let (_, prepared) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh1m"}),
+    )
+    .await;
+    let id = prepared["result"]["nonce"].clone();
+    let (status, body) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"allow","expected":"Sh1m","id":id,"entry":make_entry(&id)}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "second endpoint not known with its identity must be refused: {body}"
+    );
+
+    // Case 3: Both registered, but computer-first-server-ids.json pins remote-b to a different serverId.
+    register(
+        &hub,
+        json!({
+            "serverId": "Sh1eb",
+            "machineId": "remote-b",
+            "name": "EndB",
+            "baseUrl": "http://127.0.0.1:58802",
+            "token": "tok-b",
+            "direction": "outbound",
+            "owner": true,
+            "agentAccess": true
+        }),
+    )
+    .await;
+    let first_ids_path = hub.paths.app_state_dir.join("computer-first-server-ids.json");
+    std::fs::create_dir_all(first_ids_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &first_ids_path,
+        serde_json::to_vec(&json!({
+            "remote-a": {"serverId": "Sh1ea", "name": "EndA"},
+            "remote-b": {"serverId": "Sother9", "name": "EndB"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (_, prepared) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh1m"}),
+    )
+    .await;
+    let id = prepared["result"]["nonce"].clone();
+    let (status, body) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"allow","expected":"Sh1m","id":id,"entry":make_entry(&id)}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "mismatched pinned serverId must be refused: {body}"
+    );
+
+    // Case 4: Both saved in remoteMachines, registered outbound, and known identities match -> succeeds.
+    std::fs::write(
+        &first_ids_path,
+        serde_json::to_vec(&json!({
+            "remote-a": {"serverId": "Sh1ea", "name": "EndA"},
+            "remote-b": {"serverId": "Sh1eb", "name": "EndB"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (_, prepared) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh1m"}),
+    )
+    .await;
+    let id = prepared["result"]["nonce"].clone();
+    let (status, body) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"allow","expected":"Sh1m","id":id,"entry":make_entry(&id)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "both saved with known identities should succeed: {body}");
+}
+
+#[tokio::test]
+async fn h1_creating_or_opening_a_pair_notifies_the_owner() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, end_state) = temp_state("Sh1n");
+    let owner = end_state.security.session_tokens.mint_owner("dev-notify");
+
+    let (status, prepared) = post(
+        &end_state,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh1n"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let my_end = prepared["result"]["end"].clone();
+    let my_addr: std::net::SocketAddr = my_end["address"].as_str().unwrap().parse().unwrap();
+    let other = ghostex_pair_route::Identity::new(
+        "Sh1peer".into(),
+        "OtherMac".into(),
+        std::net::SocketAddr::new(my_addr.ip(), 55111),
+    )
+    .unwrap();
+    let id = prepared["result"]["nonce"].clone();
+    let entry = json!({
+        "pair": {
+            "id": id,
+            "ends": [my_end, other.public],
+            "hub": std::net::SocketAddr::new(my_addr.ip(), 55112),
+        },
+        "hub_id": "Sh1hub",
+        "hub_name": "MainPC",
+        "enabled": false,
+    });
+
+    let before_seq = crate::audit::live_log()
+        .read_recent(1)
+        .first()
+        .map(|e| e.seq)
+        .unwrap_or(0);
+
+    let (status, body) = post(
+        &end_state,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"allow","expected":"Sh1n","id":id,"entry":entry}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = post(
+        &end_state,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"access","expected":"Sh1n","id":id,"enabled":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = post(
+        &end_state,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"access","expected":"Sh1n","id":id,"enabled":false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let new_entries: Vec<_> = crate::audit::live_log()
+        .read_recent(20)
+        .into_iter()
+        .filter(|e| e.seq > before_seq)
+        .collect();
+    let created = new_entries
+        .iter()
+        .find(|e| e.action == "computers.pairCreate")
+        .expect("allow must log computers.pairCreate");
+    assert!(
+        crate::audit::notifies(created, &[]),
+        "creating a pair must notify the owner: {created:?}"
+    );
+    assert_eq!(created.actor.kind, "owner");
+    assert!(
+        created.target.as_deref().unwrap_or("").contains("Sh1peer"),
+        "create target should name paired computer: {created:?}"
+    );
+
+    let opened = new_entries
+        .iter()
+        .find(|e| e.action == "computers.pairOpen")
+        .expect("turning agent access on must log computers.pairOpen");
+    assert!(
+        crate::audit::notifies(opened, &[]),
+        "opening a pair must notify the owner: {opened:?}"
+    );
+    assert_eq!(opened.actor.kind, "owner");
+
+    let closed = new_entries
+        .iter()
+        .find(|e| e.action == "computers.pairClose")
+        .expect("turning agent access off must log computers.pairClose");
+    assert!(
+        !crate::audit::notifies(closed, &[]),
+        "closing a pair should stay quiet in the security log"
+    );
+}
+
 // Run in a separate process per participant, each using test_app_state_for's
 // own temporary profile. No real device keys or desktop approvals are used.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
@@ -1059,10 +1457,18 @@ async fn private_pair_participant() {
     let server = std::env::var("GX_PAIR_TEST_ID").unwrap();
     let (_dir, state) = temp_state(&server);
     crate::server::peer_http::start_peer_listener(state.clone()).await;
-    let owner = state
+    let owner_door = state
         .security
         .session_tokens
         .mint_door("test-owner", u64::MAX, 0);
+    let (status, _) = post(
+        &state,
+        pairs::ENDPOINT,
+        &owner_door,
+        json!({"version":1,"action":"prepare","expected":server}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = post(
         &state,
         pairs::ENDPOINT,
@@ -1080,6 +1486,43 @@ async fn private_pair_participant() {
         params["expected"] = json!(server);
         let result = match params["action"].as_str().unwrap() {
             "exit" => break,
+            "save_endpoints" => {
+                let ids: Vec<String> = params["servers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect();
+                let machines: Vec<Value> = ids
+                    .iter()
+                    .enumerate()
+                    .map(|(i, sid)| json!({"id": format!("remote-test-{i}"), "name": sid}))
+                    .collect();
+                let settings_path = crate::shared_settings_file::shared_settings_path(&state.paths);
+                std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+                std::fs::write(
+                    &settings_path,
+                    serde_json::to_vec(&json!({"remoteMachines": machines})).unwrap(),
+                )
+                .unwrap();
+                for (i, sid) in ids.iter().enumerate() {
+                    register(
+                        &state,
+                        json!({
+                            "serverId": sid,
+                            "machineId": format!("remote-test-{i}"),
+                            "name": sid,
+                            "baseUrl": format!("http://127.0.0.1:{}", 58900 + i),
+                            "token": format!("tok-{sid}"),
+                            "direction": "outbound",
+                            "owner": true,
+                            "agentAccess": true,
+                        }),
+                    )
+                    .await;
+                }
+                json!({"saved": ids.len()})
+            }
             "mixed" => {
                 // Existing desktop registrations, including a queued send's lookup by
                 // machine id, must never bypass an explicit off switch on the pair.
@@ -1102,8 +1545,15 @@ async fn private_pair_participant() {
                 json!({"status":status.as_u16(),"ok":body["ok"],"error":body["error"],"message":body["message"]})
             }
             _ => {
-                let (status, response) = post(&state, pairs::ENDPOINT, &owner, params).await;
-                assert_eq!(status, StatusCode::OK, "Owner could not manage the pair");
+                let (status, response) = post_with_owner_header(
+                    &state,
+                    pairs::ENDPOINT,
+                    &state.auth_token,
+                    Some(&owner_door),
+                    params,
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "Owner could not manage the pair: {response}");
                 response["result"].clone()
             }
         };
